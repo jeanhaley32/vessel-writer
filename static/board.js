@@ -506,12 +506,18 @@
     const tags = [...svg.querySelectorAll(".btag")].map((g) => bb(g.querySelector(".bt-bg")));
     const notes = [...svg.querySelectorAll(".bn-note")].map(bb);
     const labels = [...tags.map((b) => ({ b, what: "link tag" })), ...notes.map((b) => ({ b, what: "note" }))];
-    // a note on a zone's border reads as part of the zone
+    // a note on a zone's border reads as part of the zone; an arrow running along
+    // one reads as the zone's own outline
     for (const g of zoneEls) {
       const z = bb(g.querySelector(".bz-rect"));
       const edges = [{ x: z.x, y: z.y - 1, w: z.w, h: 2 }, { x: z.x, y: z.y + z.h - 1, w: z.w, h: 2 },
                      { x: z.x - 1, y: z.y, w: 2, h: z.h }, { x: z.x + z.w - 1, y: z.y, w: 2, h: z.h }];
       for (const n of notes) if (edges.some((e) => hit(n, e, 0))) report.tagOverlaps.push({ what: "note/zone edge", box: "zone:" + g.dataset.id });
+      for (const l of m.links) for (let i = 0; l.pts && i < l.pts.length - 1; i++) {
+        const a = l.pts[i], c = l.pts[i + 1];
+        const seg = { x: Math.min(a.x, c.x), y: Math.min(a.y, c.y), w: Math.abs(a.x - c.x), h: Math.abs(a.y - c.y) };
+        if (edges.some((e) => hit(seg, e, 0))) { report.tagOverlaps.push({ what: "link/zone edge", box: "zone:" + g.dataset.id, link: l.from + "->" + l.to }); break; }
+      }
     }
     for (let i = 0; i < labels.length; i++) {
       const L = labels[i];

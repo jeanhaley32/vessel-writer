@@ -757,10 +757,24 @@ async function pollChanges() {
 setInterval(pollChanges, 3000);
 
 (async () => {
+  let struct;
+  try { struct = await api("GET", "api/structure"); lastStructJSON = JSON.stringify(struct); } catch {}
+  // a ?doc= param is a deep link (e.g. a redirect like /k8s-track/); it wins
+  // over the default "open the first file" only when that doc actually exists.
+  // Checked against the structure data, not the tree DOM: a doc inside a
+  // collapsed folder has no row rendered yet, so the DOM would always miss it.
+  const wanted = new URLSearchParams(location.search).get("doc");
+  const found = wanted && struct && (struct.documents || []).some((d) => d.path === wanted);
+  if (found) {
+    for (let p = parentOf(wanted); p; p = parentOf(p)) expanded.add(p);
+    persistExpanded();
+  }
   await render();
-  try { lastStructJSON = JSON.stringify(await api("GET", "api/structure")); } catch {}
-  const firstFile = treeEl.querySelector(".file");
-  if (firstFile) openDoc(firstFile.dataset.path); else pathInput.value = "";
+  if (found) openDoc(wanted);
+  else {
+    const firstFile = treeEl.querySelector(".file");
+    if (firstFile) openDoc(firstFile.dataset.path); else pathInput.value = "";
+  }
 })();
 
 // --- the seam other UI modules reach the writer through ---
