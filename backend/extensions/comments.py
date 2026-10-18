@@ -95,6 +95,8 @@ async def post_comment(body: dict):
     text = _text(body.get("text")).strip()
     if not text:
         raise HTTPException(status_code=400, detail="text is required")
+    if len(text) > TEXT_CAP:
+        raise HTTPException(status_code=413, detail=f"comment text exceeds {TEXT_CAP} characters; split it across multiple comments")
 
     author = _text(body.get("author")).lower() or "rodin"
     if author not in AUTHORS:
@@ -120,7 +122,7 @@ async def post_comment(body: dict):
         "id": uuid.uuid4().hex[:12],
         "path": path,
         "author": author,
-        "text": text[:TEXT_CAP],
+        "text": text,
         "quote": _text(body.get("quote"))[:TEXT_CAP] or None,
         "line": line,
         "kind": (_text(body.get("kind")) or "note")[:32],
@@ -265,13 +267,15 @@ async def reply(body: dict):
     text = _text(body.get("text")).strip()
     if not text:
         raise HTTPException(status_code=400, detail="text is required")
+    if len(text) > TEXT_CAP:
+        raise HTTPException(status_code=413, detail=f"reply text exceeds {TEXT_CAP} characters; split it across multiple replies")
     author = _text(body.get("author")).lower() or "jean"
     if author not in AUTHORS:
         raise HTTPException(status_code=400, detail="author must be jean or rodin")
     thread = comment.setdefault("replies", [])
     if len(thread) >= REPLY_CAP:
         raise HTTPException(status_code=429, detail="this thread is full")
-    entry = {"id": uuid.uuid4().hex[:12], "author": author, "text": text[:TEXT_CAP], "at": time.time()}
+    entry = {"id": uuid.uuid4().hex[:12], "author": author, "text": text, "at": time.time()}
     thread.append(entry)
     _persist()
     _publish({"type": "reply", "path": path, "id": comment["id"], "reply": entry})
