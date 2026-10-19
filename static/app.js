@@ -4,9 +4,9 @@ import {
   indentWithTab, markdown, syntaxHighlighting, defaultHighlightStyle, yCollab,
   Awareness, encodeAwarenessUpdate, applyAwarenessUpdate,
 } from "./vendor/editor/vessel-editor.bundle.mjs";
-import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=brd7";
-import { imageExtensions } from "./images.js?v=brd7";
-import { authorshipExtension } from "./authorship.js?v=brd7";
+import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=brd8";
+import { imageExtensions } from "./images.js?v=brd8";
+import { authorshipExtension } from "./authorship.js?v=brd8";
 
 const $ = (s) => document.querySelector(s);
 const editor = $("#editor"), pathInput = $("#path"), statusEl = $("#status"), treeEl = $("#tree"), toastEl = $("#toast");
@@ -773,7 +773,7 @@ function highlightRange(start, end, commentId) {
     mark.className = "vw-preview-comment-mark";
     mark.dataset.commentId = commentId;
     mark.title = "Open this comment";
-    mark.onclick = (e) => { e.stopPropagation(); openCommentFromPreview(commentId); };
+    mark.onclick = (e) => { e.stopPropagation(); openCommentFromPreview(commentId, mark.getBoundingClientRect()); };
     try { r.surroundContents(mark); } catch (_) { /* a range too irregular to wrap; skip rather than corrupt the DOM */ }
   }
 }
@@ -790,7 +790,7 @@ function highlightRange(start, end, commentId) {
 // that much directly, same markup classes as the editor's thread box.
 let previewThread = null;  // {box, id}
 
-async function openCommentFromPreview(id) {
+async function openCommentFromPreview(id, anchorRect) {
   if (!current) return;
   let comments;
   try {
@@ -799,7 +799,7 @@ async function openCommentFromPreview(id) {
   } catch (_) { return; }
   const comment = comments.find((c) => c.id === id);
   if (!comment) return;
-  renderPreviewThread(comment);
+  renderPreviewThread(comment, anchorRect);
 }
 
 function closePreviewThread() {
@@ -808,7 +808,7 @@ function closePreviewThread() {
   previewThread = null;
 }
 
-function renderPreviewThread(comment) {
+function renderPreviewThread(comment, anchorRect) {
   closePreviewThread();
   const host = document.querySelector("#main") || document.body;
   const box = document.createElement("div");
@@ -817,6 +817,16 @@ function renderPreviewThread(comment) {
   box.setAttribute("aria-label", "Comment thread");
   host.appendChild(box);
   previewThread = { box, id: comment.id };
+
+  // Without an explicit position, position: absolute with no top/left falls
+  // back to the element's static-flow position, which here lands the box
+  // underneath other UI (the mode toolbar, the chat panel) that sits above
+  // it in paint order -- visible, but its buttons never receive the click.
+  if (anchorRect) {
+    const h = host.getBoundingClientRect();
+    box.style.top = Math.max(8, anchorRect.bottom - h.top + 6) + "px";
+    box.style.left = Math.max(8, Math.min(anchorRect.left - h.left, h.width - box.offsetWidth - 8)) + "px";
+  }
 
   const head = document.createElement("div");
   head.className = "vw-thread-head";
@@ -864,7 +874,9 @@ function renderPreviewThread(comment) {
       const data = await res.json();
       comment.replies = comment.replies || [];
       comment.replies.push({ id: data.id, author: "jean", text, at: Date.now() / 1000 });
+      const pos = { top: box.style.top, left: box.style.left };  // re-render must not jump position
       renderPreviewThread(comment);
+      if (previewThread) { previewThread.box.style.top = pos.top; previewThread.box.style.left = pos.left; }
     } catch (_) { send.disabled = false; }
   };
   send.onclick = submit;

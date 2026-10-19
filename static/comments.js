@@ -10,7 +10,7 @@
 //     the editor's flow;
 //   - every dispatch carries effects only and never a selection;
 //   - a comment that arrives mid-keystroke waits in a queue until typing pauses.
-import { openComposer, openComposerForSelection } from "./compose.js?v=brd7";
+import { openComposer, openComposerForSelection } from "./compose.js?v=brd8";
 import { Decoration, StateEffect, StateField, EditorView }
   from "./vendor/editor/vessel-editor.bundle.mjs";
 
