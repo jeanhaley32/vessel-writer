@@ -10,7 +10,7 @@
 //     the editor's flow;
 //   - every dispatch carries effects only and never a selection;
 //   - a comment that arrives mid-keystroke waits in a queue until typing pauses.
-import { openComposer, openComposerForSelection } from "./compose.js?v=brd6";
+import { openComposer, openComposerForSelection } from "./compose.js?v=brd7";
 import { Decoration, StateEffect, StateField, EditorView }
   from "./vendor/editor/vessel-editor.bundle.mjs";
 
@@ -78,17 +78,41 @@ const commentField = StateField.define({
 
 let active = null;            // {view, path, items, stream, bubble, meta, queue, lastEdit}
 
+// A quote captured from the rendered reading view (compose.js
+// openComposerForSelection) has its internal newlines collapsed to single
+// spaces by the browser's own selection text; the raw markdown this searches
+// still has them wherever a paragraph soft-wraps. An exact indexOf then
+// misses a real match, so a comment made in the reading view would show no
+// mark here. Falls back to a whitespace-normalized search, mapping the match
+// back to real character offsets, only when the exact search fails -- a
+// quote from the editor itself (always exact) never pays for this.
+function findQuote(text, quote, from) {
+  const at = text.indexOf(quote, from || 0);
+  if (at >= 0) return { from: at, to: at + quote.length };
+  const needle = quote.replace(/\s+/g, " ").trim();
+  if (!needle) return null;
+  let collapsed = "", map = [], lastSpace = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (/\s/.test(ch)) { if (lastSpace) continue; collapsed += " "; map.push(i); lastSpace = true; }
+    else { collapsed += ch; map.push(i); lastSpace = false; }
+  }
+  const idx = collapsed.indexOf(needle);
+  if (idx < 0) return null;
+  return { from: map[idx], to: map[idx + needle.length - 1] + 1 };
+}
+
 function anchor(view, comment) {
   const doc = view.state.doc;
   const text = doc.toString();
   if (comment.quote) {
-    let at = -1;
+    let found = null;
     if (comment.line) {
       const line = doc.line(Math.min(comment.line, doc.lines));
-      at = text.indexOf(comment.quote, line.from);
+      found = findQuote(text, comment.quote, line.from);
     }
-    if (at < 0) at = text.indexOf(comment.quote);
-    if (at >= 0) return { from: at, to: at + comment.quote.length };
+    if (!found) found = findQuote(text, comment.quote);
+    if (found) return found;
   }
   if (comment.line) {
     const line = doc.line(Math.min(comment.line, doc.lines));

@@ -4,9 +4,9 @@ import {
   indentWithTab, markdown, syntaxHighlighting, defaultHighlightStyle, yCollab,
   Awareness, encodeAwarenessUpdate, applyAwarenessUpdate,
 } from "./vendor/editor/vessel-editor.bundle.mjs";
-import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=brd6";
-import { imageExtensions } from "./images.js?v=brd6";
-import { authorshipExtension } from "./authorship.js?v=brd6";
+import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=brd7";
+import { imageExtensions } from "./images.js?v=brd7";
+import { authorshipExtension } from "./authorship.js?v=brd7";
 
 const $ = (s) => document.querySelector(s);
 const editor = $("#editor"), pathInput = $("#path"), statusEl = $("#status"), treeEl = $("#tree"), toastEl = $("#toast");
