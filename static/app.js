@@ -4,9 +4,9 @@ import {
   indentWithTab, markdown, syntaxHighlighting, defaultHighlightStyle, yCollab,
   Awareness, encodeAwarenessUpdate, applyAwarenessUpdate,
 } from "./vendor/editor/vessel-editor.bundle.mjs";
-import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=brd5";
-import { imageExtensions } from "./images.js?v=brd5";
-import { authorshipExtension } from "./authorship.js?v=brd5";
+import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=brd6";
+import { imageExtensions } from "./images.js?v=brd6";
+import { authorshipExtension } from "./authorship.js?v=brd6";
 
 const $ = (s) => document.querySelector(s);
 const editor = $("#editor"), pathInput = $("#path"), statusEl = $("#status"), treeEl = $("#tree"), toastEl = $("#toast");
@@ -907,13 +907,44 @@ function setView(on) {
   if (previewing) return;   // history preview owns the view region
   closePreviewThread();     // leaving (or re-rendering) the reading view invalidates it
   viewMode = on;
-  if (on) renderPreview();
+  if (on) { renderPreview(); openPreviewCommentStream(); }
+  else closePreviewCommentStream();
   preview.hidden = !on;
   editor.hidden = on;
   viewBtn.setAttribute("aria-pressed", String(on));
   if (!on) focusEditor();
 }
 viewBtn.onclick = () => setView(!viewMode);
+
+// Without this, a comment posted (by Jean, elsewhere, or by Rodin) while the
+// reading view is open never shows up until view mode is toggled off and
+// back on -- renderPreview() only ever runs on that toggle or a doc switch,
+// never on its own. Same stream the editor's comments.js subscribes to
+// (api/comments/stream), just filtered and re-rendering the preview instead
+// of updating CodeMirror decorations.
+let previewCommentStream = null;
+
+function openPreviewCommentStream() {
+  closePreviewCommentStream();
+  try {
+    const stream = new EventSource("api/comments/stream");
+    stream.onmessage = (e) => {
+      let event;
+      try { event = JSON.parse(e.data); } catch (_) { return; }
+      const path = event.path || (event.comment && event.comment.path);
+      if (path && path !== current) return;
+      if (["comment", "reply", "resolve"].includes(event.type)) renderPreview();
+    };
+    stream.onerror = () => {};
+    previewCommentStream = stream;
+  } catch (_) {}
+}
+
+function closePreviewCommentStream() {
+  if (!previewCommentStream) return;
+  try { previewCommentStream.close(); } catch (_) {}
+  previewCommentStream = null;
+}
 
 // --- shortcuts help popover ---
 const helpBtn = $("#help-btn"), helpPop = $("#help");
