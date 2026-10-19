@@ -4,9 +4,9 @@ import {
   indentWithTab, markdown, syntaxHighlighting, defaultHighlightStyle, yCollab,
   Awareness, encodeAwarenessUpdate, applyAwarenessUpdate,
 } from "./vendor/editor/vessel-editor.bundle.mjs";
-import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=brd8";
-import { imageExtensions } from "./images.js?v=brd8";
-import { authorshipExtension } from "./authorship.js?v=brd8";
+import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=brd9";
+import { imageExtensions } from "./images.js?v=brd9";
+import { authorshipExtension } from "./authorship.js?v=brd9";
 
 const $ = (s) => document.querySelector(s);
 const editor = $("#editor"), pathInput = $("#path"), statusEl = $("#status"), treeEl = $("#tree"), toastEl = $("#toast");
@@ -812,20 +812,21 @@ function renderPreviewThread(comment, anchorRect) {
   closePreviewThread();
   const host = document.querySelector("#main") || document.body;
   const box = document.createElement("div");
-  box.className = "vw-thread";
+  box.className = "vw-thread vw-preview-thread";
   box.setAttribute("role", "dialog");
   box.setAttribute("aria-label", "Comment thread");
   host.appendChild(box);
   previewThread = { box, id: comment.id };
 
-  // Without an explicit position, position: absolute with no top/left falls
-  // back to the element's static-flow position, which here lands the box
-  // underneath other UI (the mode toolbar, the chat panel) that sits above
-  // it in paint order -- visible, but its buttons never receive the click.
+  // vw-preview-thread is position: fixed (comments.css), viewport-relative --
+  // same as this app's other floating panels (the chat panel, its context
+  // menu, the toast). The editor's own thread stays position: absolute,
+  // scrolling with the document, because there the mark it answers scrolls
+  // too; here the reader scrolls a plain div, and a box anchored to the
+  // document would drift away from wherever they're actually looking.
   if (anchorRect) {
-    const h = host.getBoundingClientRect();
-    box.style.top = Math.max(8, anchorRect.bottom - h.top + 6) + "px";
-    box.style.left = Math.max(8, Math.min(anchorRect.left - h.left, h.width - box.offsetWidth - 8)) + "px";
+    box.style.top = Math.max(8, anchorRect.bottom + 6) + "px";
+    box.style.left = Math.max(8, Math.min(anchorRect.left, window.innerWidth - box.offsetWidth - 8)) + "px";
   }
 
   const head = document.createElement("div");

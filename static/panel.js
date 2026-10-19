@@ -183,7 +183,7 @@
   }
 
   async function attachFiles(files) {
-    const { imageFiles, uploadImage } = await import("./images.js?v=brd6");
+    const { imageFiles, uploadImage } = await import("./images.js?v=brd9");
     for (const file of imageFiles(files)) {
       try { attached.push(await uploadImage(file)); renderAttached(); }
       catch (e) { appendMsg("rodin", "⚠️ " + e.message); }

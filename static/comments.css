@@ -76,6 +76,10 @@
 }
 .vw-thread[data-kind="praise"] { border-color: var(--vw-comment-praise); }
 .vw-thread[data-kind="flag"] { border-color: var(--vw-comment-flag); }
+/* The reading view's own thread (app.js renderPreviewThread): viewport-fixed,
+   like this app's other floating panels, so it opens where the reader is
+   looking, not wherever the document's static flow would have placed it. */
+.vw-preview-thread { position: fixed; }
 .vw-thread-head { display: flex; justify-content: space-between; align-items: center; font-size: .7rem;
   letter-spacing: .08em; text-transform: uppercase; color: var(--vw-comment); }
 .vw-thread button { font: inherit; cursor: pointer; }
