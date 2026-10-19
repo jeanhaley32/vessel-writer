@@ -4,9 +4,9 @@ import {
   indentWithTab, markdown, syntaxHighlighting, defaultHighlightStyle, yCollab,
   Awareness, encodeAwarenessUpdate, applyAwarenessUpdate,
 } from "./vendor/editor/vessel-editor.bundle.mjs";
-import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=brd4";
-import { imageExtensions } from "./images.js?v=brd4";
-import { authorshipExtension } from "./authorship.js?v=brd4";
+import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=brd5";
+import { imageExtensions } from "./images.js?v=brd5";
+import { authorshipExtension } from "./authorship.js?v=brd5";
 
 const $ = (s) => document.querySelector(s);
 const editor = $("#editor"), pathInput = $("#path"), statusEl = $("#status"), treeEl = $("#tree"), toastEl = $("#toast");
@@ -282,7 +282,7 @@ async function openDoc(path) {
   lastSaved = doc.content; currentHash = doc.hash; dirty = false; setStatus("opened");
   await buildEditor(doc.path, doc.content, doc.yseed, doc.ysession, doc.ywriter);   // CodeMirror + live CRDT for this document
   selectedFolder = parentOf(path); render();
-  if (viewMode) renderPreview();   // keep the reading view in sync when switching docs
+  if (viewMode) { closePreviewThread(); renderPreview(); }   // keep the reading view in sync when switching docs
   // A listener must never be able to stop a document opening.
   for (const fn of docOpenedHandlers) {
     try { fn(doc.path); } catch (e) { console.error("onDocOpened listener failed", e); }
@@ -778,20 +778,112 @@ function highlightRange(start, end, commentId) {
   }
 }
 
-// Jump to a comment found via a preview highlight: leave the reading view
-// (the thread UI lives in the editor's decoration layer, not the plain
-// rendered div) and open it once the editor's comment stream has actually
-// loaded -- commentsAttach() is async under the hood, so this polls briefly
-// rather than assuming it's ready the instant setView returns.
-function openCommentFromPreview(id) {
-  setView(false);
-  let tries = 0;
-  const tryOpen = () => {
-    if (window.vesselComments && window.vesselComments.open(id)) return;
-    if (++tries < 15) setTimeout(tryOpen, 150);
-  };
-  setTimeout(tryOpen, 150);
+// Open and reply to a comment found via a preview highlight WITHOUT leaving
+// the reading view. This is deliberately a separate, self-contained thread
+// box rather than a call into comments.js's openThread/renderThread: those
+// are tied to the editor's `active` attach state (its view, its decoration
+// layer, its own drafts map) by design, and reusing them here would mean
+// either attaching a hidden editor just to drive a UI panel, or unpicking
+// that coupling at real risk to the editor's own comment behaviour. A
+// reading-view reader only needs to see a thread and reply to it, both of
+// which are plain fetches -- not CodeMirror state -- so this reimplements
+// that much directly, same markup classes as the editor's thread box.
+let previewThread = null;  // {box, id}
+
+async function openCommentFromPreview(id) {
+  if (!current) return;
+  let comments;
+  try {
+    const res = await fetch("api/comments?path=" + encodeURIComponent(current));
+    comments = (await res.json()).comments || [];
+  } catch (_) { return; }
+  const comment = comments.find((c) => c.id === id);
+  if (!comment) return;
+  renderPreviewThread(comment);
 }
+
+function closePreviewThread() {
+  if (!previewThread) return;
+  try { previewThread.box.remove(); } catch (_) {}
+  previewThread = null;
+}
+
+function renderPreviewThread(comment) {
+  closePreviewThread();
+  const host = document.querySelector("#main") || document.body;
+  const box = document.createElement("div");
+  box.className = "vw-thread";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-label", "Comment thread");
+  host.appendChild(box);
+  previewThread = { box, id: comment.id };
+
+  const head = document.createElement("div");
+  head.className = "vw-thread-head";
+  const label = document.createElement("span");
+  label.textContent = "Comment";
+  const dismiss = document.createElement("button");
+  dismiss.type = "button"; dismiss.className = "vw-thread-dismiss"; dismiss.textContent = "Dismiss";
+  dismiss.title = "Dismiss this comment. It leaves the page and can be restored.";
+  dismiss.onclick = async () => {
+    try { await fetch("api/comments/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: current, id: comment.id }) }); } catch (_) { return; }
+    closePreviewThread();
+    renderPreview();  // the resolved comment's highlight should disappear too
+  };
+  head.append(label, dismiss);
+  box.appendChild(head);
+
+  const addMessage = (author, text) => {
+    const el = document.createElement("div");
+    el.className = "vw-thread-msg vw-from-" + author;
+    const who = document.createElement("div");
+    who.className = "vw-thread-who";
+    who.textContent = author === "jean" ? "You" : ((window.vesselConfig || {}).assistant || "Assistant");
+    const body = document.createElement("div");
+    body.className = "vw-thread-text";
+    body.textContent = text;
+    el.append(who, body);
+    box.appendChild(el);
+  };
+  addMessage(comment.author === "jean" ? "jean" : "rodin", comment.text);
+  for (const r of comment.replies || []) addMessage(r.author, r.text);
+
+  const form = document.createElement("div");
+  form.className = "vw-thread-form";
+  const input = document.createElement("textarea");
+  input.rows = 2; input.placeholder = "Reply…";
+  input.setAttribute("aria-label", "Reply to this comment");
+  const send = document.createElement("button");
+  send.type = "button"; send.className = "vw-thread-send"; send.textContent = "Send";
+  const submit = async () => {
+    const text = input.value.trim();
+    if (!text) return;
+    send.disabled = true;
+    try {
+      const res = await fetch("api/comments/reply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: current, id: comment.id, text, author: "jean" }) });
+      const data = await res.json();
+      comment.replies = comment.replies || [];
+      comment.replies.push({ id: data.id, author: "jean", text, at: Date.now() / 1000 });
+      renderPreviewThread(comment);
+    } catch (_) { send.disabled = false; }
+  };
+  send.onclick = submit;
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
+    else if (e.key === "Escape") { e.stopPropagation(); closePreviewThread(); }
+  });
+  form.append(input, send);
+  box.appendChild(form);
+}
+
+// A click outside the open preview thread (and not on a mark) closes it --
+// same rule as the editor's own thread (comments.js).
+document.addEventListener("mousedown", (e) => {
+  if (!previewThread) return;
+  if (previewThread.box.contains(e.target) || (e.target.closest && e.target.closest(".vw-preview-comment-mark"))) return;
+  closePreviewThread();
+});
+
 function renderMermaid() {
   if (!window.mermaid) return;
   const codes = preview.querySelectorAll("pre > code.language-mermaid, code.language-mermaid");
@@ -813,6 +905,7 @@ function renderMermaid() {
 }
 function setView(on) {
   if (previewing) return;   // history preview owns the view region
+  closePreviewThread();     // leaving (or re-rendering) the reading view invalidates it
   viewMode = on;
   if (on) renderPreview();
   preview.hidden = !on;
