@@ -95,3 +95,16 @@
 #comments-btn[hidden] { display: none; }
 #comments-btn .count { color: var(--vw-comment); font-weight: 600; margin-left: .15rem; }
 #comments-btn[aria-pressed="true"], #comments-btn:hover { color: var(--accent); border-color: var(--accent); }
+
+/* The reading-view highlight (app.js annotatePreviewComments): the exact
+   text each open comment is anchored to, same visual language as the
+   editor's .cm-comment-mark (tint fill + underline), clickable to open the
+   thread. A plain <mark>, not a button, since it wraps running prose and
+   must not change its layout -- no padding/border that would reflow text. */
+mark.vw-preview-comment-mark {
+  background-color: var(--vw-comment-tint);
+  box-shadow: inset 0 -2px 0 var(--vw-comment);
+  color: inherit;
+  cursor: pointer;
+}
+mark.vw-preview-comment-mark:hover { filter: brightness(1.08); }

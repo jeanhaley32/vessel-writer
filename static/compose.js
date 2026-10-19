@@ -4,13 +4,11 @@
 // arriving may move focus, and this box takes focus only because Jean asked for
 // it by selecting text and choosing Comment.
 
-export function openComposer({ view, path, post, onPosted, onClose }) {
-  const { from, to } = view.state.selection.main;
-  if (from === to) return null;
-  const doc = view.state.doc;
-  const quote = doc.sliceString(from, to).slice(0, 500);
-  const line = doc.lineAt(from).number;
-
+// Builds and positions the compose box; `anchorRect` places it (a selection's
+// own bounding rect works for either an editor or a plain rendered view), and
+// `onSubmit(text)` does the actual posting -- the two callers differ only in
+// how they derive the quote/line and where the selection's rect comes from.
+function buildComposer({ anchorRect, onSubmit, onClose }) {
   const host = document.querySelector("#main") || document.body;
   const box = document.createElement("div");
   box.className = "vw-thread vw-compose";
@@ -37,10 +35,9 @@ export function openComposer({ view, path, post, onPosted, onClose }) {
   const close = () => { box.remove(); onClose(); };
 
   const h = host.getBoundingClientRect();
-  const at = view.coordsAtPos(to) || view.coordsAtPos(from);
-  if (at) {
-    box.style.top = Math.max(8, at.bottom - h.top + 6) + "px";
-    box.style.left = Math.max(8, Math.min(at.left - h.left, h.width - box.offsetWidth - 8)) + "px";
+  if (anchorRect) {
+    box.style.top = Math.max(8, anchorRect.bottom - h.top + 6) + "px";
+    box.style.left = Math.max(8, Math.min(anchorRect.left - h.left, h.width - box.offsetWidth - 8)) + "px";
   }
 
   const submit = async () => {
@@ -48,8 +45,7 @@ export function openComposer({ view, path, post, onPosted, onClose }) {
     if (!text) return;
     send.disabled = true;
     try {
-      const res = await post("api/comments", { path, quote, line, text, kind: "note", author: "jean" });
-      onPosted(res);
+      await onSubmit(text);
       close();
     } catch (_) { send.disabled = false; label.textContent = "Could not post. Try again."; }
   };
@@ -61,4 +57,34 @@ export function openComposer({ view, path, post, onPosted, onClose }) {
   });
   input.focus();
   return { close };
+}
+
+export function openComposer({ view, path, post, onPosted, onClose }) {
+  const { from, to } = view.state.selection.main;
+  if (from === to) return null;
+  const doc = view.state.doc;
+  const quote = doc.sliceString(from, to).slice(0, 500);
+  const line = doc.lineAt(from).number;
+  const anchorRect = view.coordsAtPos(to) || view.coordsAtPos(from);
+  return buildComposer({
+    anchorRect,
+    onSubmit: async (text) => onPosted(await post("api/comments", { path, quote, line, text, kind: "note", author: "jean" })),
+    onClose,
+  });
+}
+
+// Same box, for the rendered-markdown reading view: no CodeMirror view, no
+// line number -- the quote is the whole anchor (the backend accepts a
+// quote-only comment; see backend/extensions/comments.py post_comment).
+export function openComposerForSelection({ path, post, onPosted, onClose }) {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+  const quote = sel.toString().trim().slice(0, 500);
+  if (!quote) return null;
+  const anchorRect = sel.getRangeAt(0).getBoundingClientRect();
+  return buildComposer({
+    anchorRect,
+    onSubmit: async (text) => onPosted(await post("api/comments", { path, quote, line: null, text, kind: "note", author: "jean" })),
+    onClose,
+  });
 }

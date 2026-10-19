@@ -10,7 +10,7 @@
 //     the editor's flow;
 //   - every dispatch carries effects only and never a selection;
 //   - a comment that arrives mid-keystroke waits in a queue until typing pauses.
-import { openComposer } from "./compose.js?v=brd1";
+import { openComposer, openComposerForSelection } from "./compose.js?v=brd4";
 import { Decoration, StateEffect, StateField, EditorView }
   from "./vendor/editor/vessel-editor.bundle.mjs";
 
@@ -509,11 +509,32 @@ function composeComment() {
 }
 
 document.addEventListener("keydown", (e) => {
-  if (e.code === "KeyM" && e.altKey && (e.ctrlKey || e.metaKey) && active && active.view.hasFocus) {
-    e.preventDefault();
-    composeComment();
-  }
+  if (e.code !== "KeyM" || !e.altKey || !(e.ctrlKey || e.metaKey)) return;
+  const preview = document.getElementById("preview");
+  const inPreview = preview && !preview.hidden && window.getSelection().anchorNode
+    && preview.contains(window.getSelection().anchorNode);
+  if (inPreview) { e.preventDefault(); composeCommentFromPreview(preview.dataset.path || (active && active.path)); return; }
+  if (active && active.view.hasFocus) { e.preventDefault(); composeComment(); }
 });
+
+// --- writing a comment of your own, from the rendered (reading) view -----------
+//
+// No CodeMirror view here, no `active` attach -- the preview is a plain
+// rendered <div>, so the anchor is the selected text alone (the backend takes
+// a quote with no line; see backend/extensions/comments.py post_comment).
+
+let previewComposer = null;
+
+function composeCommentFromPreview(path) {
+  if (!path) return false;
+  if (previewComposer) previewComposer.close();
+  previewComposer = openComposerForSelection({
+    path, post,
+    onPosted: () => {},
+    onClose: () => { previewComposer = null; },
+  });
+  return !!previewComposer;
+}
 
 // --- transport ------------------------------------------------------------
 
@@ -617,6 +638,7 @@ window.vesselComments = {
   get pinned() { return !!(active && active.pinned); },
   open(id) { return openThread(id, null, false); },
   compose() { return composeComment(); },
+  composePreview(path) { return composeCommentFromPreview(path); },
   get composing() { return !!composer; },
   get bubbleText() { return active && active.bubble && !active.bubble.hidden ? active.bubble.textContent : null; },
   hover(id) {

@@ -4,9 +4,9 @@ import {
   indentWithTab, markdown, syntaxHighlighting, defaultHighlightStyle, yCollab,
   Awareness, encodeAwarenessUpdate, applyAwarenessUpdate,
 } from "./vendor/editor/vessel-editor.bundle.mjs";
-import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=brd1";
-import { imageExtensions } from "./images.js?v=brd1";
-import { authorshipExtension } from "./authorship.js?v=brd1";
+import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=brd4";
+import { imageExtensions } from "./images.js?v=brd4";
+import { authorshipExtension } from "./authorship.js?v=brd4";
 
 const $ = (s) => document.querySelector(s);
 const editor = $("#editor"), pathInput = $("#path"), statusEl = $("#status"), treeEl = $("#tree"), toastEl = $("#toast");
@@ -681,7 +681,116 @@ function renderPreview() {
   const md = getContent();
   preview.classList.remove("raw");
   preview.innerHTML = window.marked ? sanitize(marked.parse(md, { gfm: true })) : md;
+  preview.dataset.path = current || "";
   renderMermaid();
+  annotatePreviewComments();
+}
+
+// Highlight, in the rendered reading view, the exact text each open comment
+// is anchored to -- the same thing the editor's .cm-comment-mark does, so a
+// reader can see where the discussion actually is, not just which section.
+//
+// The match runs against the RENDERED text (#preview's own textContent), not
+// the raw markdown: a quote captured from a selection in this same view (see
+// compose.js openComposerForSelection) is rendered text, and matching it
+// against raw markdown fails whenever marked has reformatted anything --
+// most commonly, a soft-wrapped paragraph's internal newlines become single
+// spaces once rendered. Matching rendered-against-rendered sidesteps that.
+// A quote captured from the EDITOR (raw markdown) still usually matches,
+// since plain prose renders unchanged; a quote that spans actual markdown
+// syntax may not highlight, and that's a known gap, not a crash -- it just
+// won't be found by indexOf and is silently skipped.
+async function annotatePreviewComments() {
+  if (!current) return;
+  let comments;
+  try {
+    const res = await fetch("api/comments?path=" + encodeURIComponent(current));
+    comments = (await res.json()).comments || [];
+  } catch (_) { return; }
+  const quoted = comments.filter((c) => c.quote);
+  if (!quoted.length) return;
+
+  // Walk every text node once, building (a) the concatenated rendered text
+  // and (b) a parallel array mapping each of its characters back to the
+  // (node, offsetInNode) it came from -- the standard technique for
+  // highlighting a plain-text match across element boundaries.
+  const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
+  const map = [];  // map[i] = {node, offset} for rendered character i
+  let rendered = "";
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const text = n.nodeValue;
+    for (let i = 0; i < text.length; i++) { rendered += text[i]; map.push({ node: n, offset: i }); }
+  }
+  // A second, whitespace-collapsed copy to search in, with its own map back
+  // to the first map's indices -- this is what makes a soft-wrapped quote
+  // ("...cohesive\napplication...") match the rendered text ("...cohesive
+  // application..."), and vice versa for a quote that itself came from here.
+  let collapsed = "";
+  const collapsedMap = [];
+  let lastWasSpace = false;
+  for (let i = 0; i < rendered.length; i++) {
+    const ch = rendered[i];
+    const isSpace = /\s/.test(ch);
+    if (isSpace) { if (lastWasSpace) continue; collapsed += " "; collapsedMap.push(i); lastWasSpace = true; }
+    else { collapsed += ch; collapsedMap.push(i); lastWasSpace = false; }
+  }
+
+  for (const c of quoted) {
+    const needle = c.quote.replace(/\s+/g, " ").trim();
+    if (!needle) continue;
+    const at = collapsed.indexOf(needle);
+    if (at === -1) continue;
+    const startIdx = collapsedMap[at];
+    const endIdx = collapsedMap[at + needle.length - 1];
+    highlightRange(map[startIdx], map[endIdx], c.id);
+  }
+}
+
+// Wraps the DOM range [start, end] (inclusive) in one or more <mark> spans --
+// more than one only when the match crosses element boundaries (e.g. spans a
+// bold run), each wrapping its own text node's covered slice.
+function highlightRange(start, end, commentId) {
+  const range = document.createRange();
+  range.setStart(start.node, start.offset);
+  range.setEnd(end.node, end.offset + 1);
+  const nodes = [];
+  if (start.node === end.node) {
+    nodes.push(start.node);
+  } else {
+    const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
+    walker.currentNode = start.node;
+    let n = start.node;
+    while (n) { if (range.intersectsNode(n)) nodes.push(n); if (n === end.node) break; n = walker.nextNode(); }
+  }
+  for (const node of nodes) {
+    const nodeStart = node === start.node ? start.offset : 0;
+    const nodeEnd = node === end.node ? end.offset + 1 : node.nodeValue.length;
+    if (nodeStart >= nodeEnd) continue;
+    const r = document.createRange();
+    r.setStart(node, nodeStart);
+    r.setEnd(node, nodeEnd);
+    const mark = document.createElement("mark");
+    mark.className = "vw-preview-comment-mark";
+    mark.dataset.commentId = commentId;
+    mark.title = "Open this comment";
+    mark.onclick = (e) => { e.stopPropagation(); openCommentFromPreview(commentId); };
+    try { r.surroundContents(mark); } catch (_) { /* a range too irregular to wrap; skip rather than corrupt the DOM */ }
+  }
+}
+
+// Jump to a comment found via a preview highlight: leave the reading view
+// (the thread UI lives in the editor's decoration layer, not the plain
+// rendered div) and open it once the editor's comment stream has actually
+// loaded -- commentsAttach() is async under the hood, so this polls briefly
+// rather than assuming it's ready the instant setView returns.
+function openCommentFromPreview(id) {
+  setView(false);
+  let tries = 0;
+  const tryOpen = () => {
+    if (window.vesselComments && window.vesselComments.open(id)) return;
+    if (++tries < 15) setTimeout(tryOpen, 150);
+  };
+  setTimeout(tryOpen, 150);
 }
 function renderMermaid() {
   if (!window.mermaid) return;

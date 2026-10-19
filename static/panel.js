@@ -183,7 +183,7 @@
   }
 
   async function attachFiles(files) {
-    const { imageFiles, uploadImage } = await import("./images.js?v=brd1");
+    const { imageFiles, uploadImage } = await import("./images.js?v=brd4");
     for (const file of imageFiles(files)) {
       try { attached.push(await uploadImage(file)); renderAttached(); }
       catch (e) { appendMsg("rodin", "⚠️ " + e.message); }
@@ -612,19 +612,23 @@
     });
   }
 
-  // Right-click a selection in the editor: ask about it (with a relay) or
-  // comment on it (always).
+  // Right-click a selection in the editor or the rendered reading view: ask
+  // about it (editor only, needs a relay) or comment on it (either, always).
   function wireContextMenu() {
-    // right-click a selection in the editor → ask about it
-    const editor = document.querySelector("#editor");
-    if (editor) {
-      editor.addEventListener("contextmenu", (e) => {
-        // CodeMirror is a contenteditable, so the selection lives in the window
+    // right-click a selection in the editor, or in the rendered reading view
+    // → ask about it (editor only) or comment on it (either)
+    for (const [id, isPreview] of [["#editor", false], ["#preview", true]]) {
+      const el = document.querySelector(id);
+      if (!el) continue;
+      el.addEventListener("contextmenu", (e) => {
+        // CodeMirror is a contenteditable, and the reading view is a plain
+        // rendered div, so either way the selection lives in the window
         // selection (the old textarea .value/.selectionStart API is gone).
         const sel = ((window.getSelection && window.getSelection().toString()) || "").trim();
         if (!sel) return; // no selection → normal browser menu
         e.preventDefault();
         ctx.dataset.sel = sel;
+        ctx.dataset.source = isPreview ? "preview" : "editor";
         ctx.style.left = clamp(e.clientX, 0, window.innerWidth - 200) + "px";
         ctx.style.top = clamp(e.clientY, 0, window.innerHeight - 60) + "px";
         ctx.hidden = false;
@@ -639,7 +643,13 @@
     };
     ctx.querySelector(".ctx-comment").onclick = () => {
       ctx.hidden = true;
-      if (window.vesselComments) window.vesselComments.compose();
+      if (!window.vesselComments) return;
+      if (ctx.dataset.source === "preview") {
+        const preview = document.getElementById("preview");
+        window.vesselComments.composePreview(preview && preview.dataset.path);
+      } else {
+        window.vesselComments.compose();
+      }
     };
     document.addEventListener("click", (e) => { if (!ctx.contains(e.target)) ctx.hidden = true; });
     document.addEventListener("keydown", (e) => { if (e.key === "Escape") ctx.hidden = true; });
