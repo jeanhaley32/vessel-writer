@@ -23,6 +23,8 @@ then spends applying them, which cannot leave the event loop.
 from __future__ import annotations
 
 import difflib
+import os
+import threading
 import time
 from collections import Counter
 
@@ -294,3 +296,21 @@ def minimal_splices(old: str, new: str, max_chars: int | None = MAX_CHARS) -> li
     splices = _coalesce(old, splices, APPLY_WORK_LIMIT // max(len(old), len(new)))
     splices.reverse()
     return splices
+
+
+PARENT_POLL_SECONDS = 1.0
+
+
+def exit_with_parent(parent_pid: int) -> None:
+    """Worker-process initializer: leave once the server process is gone. A
+    pool worker holds both ends of its own job queue, so it never sees its end
+    close, and would otherwise outlive a server that died without shutting the
+    pool down (and keep the forkserver alive with it)."""
+    def watch():
+        while True:
+            time.sleep(PARENT_POLL_SECONDS)
+            try:
+                os.kill(parent_pid, 0)
+            except ProcessLookupError:
+                os._exit(0)
+    threading.Thread(target=watch, daemon=True).start()

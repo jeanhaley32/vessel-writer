@@ -14,8 +14,11 @@ import datetime
 import html
 import json
 import logging
+import multiprocessing
 import os
 import secrets
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -359,16 +362,63 @@ def _session_text(session: dict) -> str:
     return str(session["doc"].get("content", type=Text))
 
 
+# The merge diff is plain string work and takes a core's worth of time, so it
+# runs in a worker process of its own rather than sharing the event loop's GIL.
+# One worker, started on first use. It is forkserver-started, not forked: this
+# process has an event loop, threads and open sockets that a fork would copy.
+# The worker imports textdiff alone, never this module, and leaves by itself
+# if this process dies without shutting the pool down.
+_merge_pool: ProcessPoolExecutor | None = None
+
+
+def _pool() -> ProcessPoolExecutor:
+    global _merge_pool
+    if _merge_pool is None:
+        context = multiprocessing.get_context("forkserver")
+        context.set_forkserver_preload(["textdiff"])
+        _merge_pool = ProcessPoolExecutor(max_workers=1, mp_context=context,
+                                          initializer=textdiff.exit_with_parent, initargs=(os.getpid(),))
+    return _merge_pool
+
+
+def _drop_pool() -> None:
+    global _merge_pool
+    pool, _merge_pool = _merge_pool, None
+    if pool is not None:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+@app.on_event("shutdown")
+def _shutdown_merge_pool() -> None:
+    if _merge_pool is not None:
+        _merge_pool.shutdown(cancel_futures=True)      # an idle worker leaves at once
+
+
+async def _diff_splices(old: str, new: str, max_chars: int | None) -> list[tuple[int, int, str]]:
+    """textdiff.minimal_splices in the worker process. If the worker is gone
+    (killed, out of memory) or cannot be started, a fresh one is tried once,
+    and then the diff runs in a thread so that a write never fails for it.
+    textdiff.TooLarge passes through."""
+    loop = asyncio.get_running_loop()
+    for _ in range(2):
+        try:
+            return await loop.run_in_executor(_pool(), textdiff.minimal_splices, old, new, max_chars)
+        except (BrokenProcessPool, OSError):
+            log.warning("merge worker unavailable; starting a new one")
+            _drop_pool()
+    return await asyncio.to_thread(textdiff.minimal_splices, old, new, max_chars)
+
+
 async def _merge_external(path: str, session: dict, new: str, max_chars: int | None = textdiff.MAX_CHARS) -> None:
     """Turn a whole-text write into a minimal Yjs edit and send it to the tabs.
-    The diff runs on strings alone, in a thread, so the event loop keeps
-    serving while it works; the splices are applied only if the live text is
-    still the one they were worked out against, and are applied in one go.
-    Raises textdiff.TooLarge, before touching the session, for a document over
-    `max_chars`."""
+    The diff runs on strings alone, in a worker process, so the event loop
+    keeps serving while it works; the splices are applied only if the live
+    text is still the one they were worked out against, and are applied in one
+    go. Raises textdiff.TooLarge, before touching the session, for a document
+    over `max_chars`."""
     for attempt in range(3):
         old = _session_text(session)
-        splices = await asyncio.to_thread(textdiff.minimal_splices, old, new, max_chars)
+        splices = await _diff_splices(old, new, max_chars)
         if _ysessions.get(path) is not session:
             return      # the session ended meanwhile; tabs reload from the store
         if _session_text(session) == old:

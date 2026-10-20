@@ -5,7 +5,9 @@
 import base64
 import difflib
 import json
+import os
 import random
+import signal
 import sqlite3
 import sys
 import threading
@@ -179,6 +181,23 @@ class SplicesTest(unittest.TestCase):
         self.assertEqual(textdiff.minimal_splices(big, big + "y", max_chars=None), [(len(big), 0, "y")])
 
 
+def descendants(pid, depth):
+    """Processes `depth` generations below `pid`, from /proc."""
+    level = {pid}
+    for _ in range(depth):
+        level = {int(name) for name in os.listdir("/proc") if name.isdigit()
+                 for ppid in [_ppid(name)] if ppid in level}
+    return level
+
+
+def _ppid(name):
+    try:
+        with open(f"/proc/{name}/stat") as stat:
+            return int(stat.read().rsplit(")", 1)[1].split()[1])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
 def var_uints(data):
     out, n, shift = [], 0, 0
     for byte in data:
@@ -283,6 +302,42 @@ class MergeTest(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 3)
         self.assertEqual(self.text("rewrite.md", live=True), new)
         self.assertEqual(self.text("rewrite.md"), new)
+
+    def test_a_killed_merge_worker_does_not_stop_the_next_write(self):
+        old = document(50_000)
+        self.live("worker.md", old)
+        edited = old.replace("garden", "orchard", 1)
+        self.assertEqual(self.put("worker.md", edited, external=True)[0], 200)
+        # The server's children are the forkserver and the resource tracker;
+        # the merge worker is one level further down.
+        workers = descendants(self.server.proc.pid, 2)
+        self.assertTrue(workers, "no merge worker process found")
+        for pid in workers:
+            os.kill(pid, signal.SIGKILL)
+        time.sleep(0.3)
+        edited_again = edited.replace("harbour", "quay", 1)
+        status, body, _ = self.put("worker.md", edited_again, external=True)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.text("worker.md", live=True), edited_again)
+        self.assertEqual(self.text("worker.md"), edited_again)
+
+    def test_the_merge_worker_does_not_outlive_a_server_that_was_killed(self):
+        server = Server()
+        try:
+            server.request("PUT", "/api/doc", {"path": "a.md", "content": "one\n"})
+            server.request("GET", "/api/doc?path=a.md&collab=1")
+            status, _, _ = server.request("PUT", "/api/doc", {"path": "a.md", "content": "one two\n", "external": True})
+            self.assertEqual(status, 200)
+            helpers = descendants(server.proc.pid, 1) | descendants(server.proc.pid, 2)
+            self.assertTrue(descendants(server.proc.pid, 2), "no merge worker process found")
+            server.proc.kill()
+            server.proc.wait()
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline and any(os.path.exists(f"/proc/{pid}") for pid in helpers):
+                time.sleep(0.2)
+            self.assertEqual([pid for pid in helpers if os.path.exists(f"/proc/{pid}")], [])
+        finally:
+            server.stop()
 
     def test_a_document_over_the_hard_limit_is_refused_pointing_at_edits(self):
         self.live("huge.md", "small\n")
