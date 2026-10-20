@@ -136,10 +136,10 @@ async def put_doc(body: SaveBody):
             content = _session_text(session)
         elif body.external:
             try:
-                _merge_external(session, body.content)
+                await _merge_external(_norm(body.path), session, body.content)
             except textdiff.TooLarge:
-                raise HTTPException(413, "this write changes too much of a document with a live session to merge "
-                                         "into it; send targeted edits to POST /api/doc/edit instead")
+                raise HTTPException(413, "this document is too large to rewrite whole while it has a live "
+                                         "session; send targeted edits to POST /api/doc/edit instead")
         else:
             # An editor tab from before live sessions existed, or one whose
             # session ended (server restart). Its copy can be stale, so it must
@@ -314,12 +314,10 @@ async def restore(path: str, hash: str):
         raise HTTPException(404, "no such version for this document")
     session = _ysessions.get(res["path"])
     if session is not None:
-        try:
-            _merge_external(session, vfs.read(res["path"])["content"])
-        except textdiff.TooLarge:
-            # Too different to merge as an edit. The restore is already saved,
-            # so end the session: tabs reload the restored text.
-            _end_session(res["path"])
+        # The restore is already saved, so this must not refuse. Ending the
+        # session would not do either: each tab would write its own text back
+        # when it rejoined.
+        await _merge_external(res["path"], session, vfs.read(res["path"])["content"], max_chars=None)
     # restoring changes the current text -> a new version slot -> re-ingest for recall
     if res.get("new_version"):
         registry.fire("on_save", vfs=vfs, path=res["path"], hash=res["hash"])
@@ -361,12 +359,23 @@ def _session_text(session: dict) -> str:
     return str(session["doc"].get("content", type=Text))
 
 
-def _merge_external(session: dict, new: str) -> None:
+async def _merge_external(path: str, session: dict, new: str, max_chars: int | None = textdiff.MAX_CHARS) -> None:
     """Turn a whole-text write into a minimal Yjs edit and send it to the tabs.
-    Raises textdiff.TooLarge, before touching the session, if the change is too
-    big to work out quickly."""
-    splices = textdiff.minimal_splices(_session_text(session), new)
-    _apply_splices(session, splices)
+    The diff runs on strings alone, in a thread, so the event loop keeps
+    serving while it works; the splices are applied only if the live text is
+    still the one they were worked out against, and are applied in one go.
+    Raises textdiff.TooLarge, before touching the session, for a document over
+    `max_chars`."""
+    for attempt in range(3):
+        old = _session_text(session)
+        splices = await asyncio.to_thread(textdiff.minimal_splices, old, new, max_chars)
+        if _ysessions.get(path) is not session:
+            return      # the session ended meanwhile; tabs reload from the store
+        if _session_text(session) == old:
+            _apply_splices(session, splices)
+            return
+    # A tab kept typing the whole time. Work it out in one go, no await between.
+    _apply_splices(session, textdiff.minimal_splices(_session_text(session), new, max_chars))
 
 
 def _byte_splices(current: str, splices: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:

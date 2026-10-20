@@ -3,10 +3,12 @@
     .venv/bin/python -m unittest discover -s tests
 """
 import base64
+import difflib
 import json
 import random
 import sqlite3
 import sys
+import threading
 import time
 import unittest
 import urllib.request
@@ -28,6 +30,25 @@ def applied(old, splices):
     for at, delete, insert in splices:
         old = old[:at] + insert + old[at + delete:]
     return old
+
+
+def exact_splices(old, new):
+    """What the original whole-text character diff produced: the minimal edit, to compare against."""
+    ops = difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+    return [(i1, i2 - i1, new[j1:j2]) for tag, i1, i2, j1, j2 in reversed(ops) if tag != "equal"]
+
+
+def changed(splices):
+    """(characters deleted, characters inserted), the amount of text a splice list re-attributes."""
+    return sum(delete for _, delete, _ in splices), sum(len(insert) for *_, insert in splices)
+
+
+def append_to_lines(text, count, seed):
+    rnd = random.Random(seed)
+    lines = text.split("\n")
+    for i in rnd.sample([i for i, line in enumerate(lines) if line], count):
+        lines[i] += " " + rnd.choice(["extra", "more words", "again"])
+    return "\n".join(lines)
 
 
 class SplicesTest(unittest.TestCase):
@@ -69,23 +90,93 @@ class SplicesTest(unittest.TestCase):
         for at, delete, _ in splices:
             self.assertLessEqual(at + delete, len(old))
 
-    def test_too_large_a_rewrite_is_refused_quickly(self):
+    def test_appending_to_a_few_lines_re_attributes_exactly_what_the_original_diff_did(self):
+        """A bare newline left at the start of the trimmed text once threw the line diff off by
+        one line, so whole unchanged lines were deleted and reinserted."""
+        for seed in range(25):
+            old = document(4_000, seed=seed)
+            new = append_to_lines(old, 10, seed)
+            splices = textdiff.minimal_splices(old, new)
+            self.assertEqual(applied(old, splices), new)
+            self.assertEqual(changed(splices), changed(exact_splices(old, new)), seed)
+
+    def test_edits_across_a_multi_line_document_cost_no_more_than_the_original_diff(self):
+        rnd = random.Random(9)
+        for seed in range(25):
+            old = document(5_000, seed=seed)
+            new = old
+            for target in rnd.sample([s for s in old.replace("\n", " ").split(". ") if len(s) > 30], 3):
+                new = new.replace(target, sentence(rnd, 7)[:-1], 1)
+            new = new.replace("\n\n", "\n", 1)
+            splices = textdiff.minimal_splices(old, new)
+            self.assertEqual(applied(old, splices), new)
+            ours, original = changed(splices), changed(exact_splices(old, new))
+            # Not always identical (the line diff may pair lines up differently), but never
+            # more than a line or so of unchanged text beyond the minimum.
+            self.assertLessEqual(ours[0], original[0] + 120, seed)
+            self.assertLessEqual(ours[1], original[1] + 120, seed)
+
+    def test_appending_a_word_to_every_line_of_a_big_document_is_exact_and_fast(self):
+        old = document(10_000)
+        new = "\n".join(line + " word" if line else line for line in old.split("\n"))
+        started = time.monotonic()
+        splices = textdiff.minimal_splices(old, new)
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(applied(old, splices), new)
+        self.assertEqual(changed(splices), (0, 5 * (new.count(" word"))))
+
+    def test_sweeping_edits_are_merged_not_refused(self):
+        big = document(274_000)
+        small = document(20_000)
+        cases = {
+            "case flip across most paragraphs": (big, big.replace(" an", " An")),
+            "line endings": (small, small.replace("\n", "\r\n")),
+            "a word on every line": (small, "\n".join(line + " ok" if line else line for line in small.split("\n"))),
+            "rename a word everywhere": (big, big.replace("garden", "orchard")),
+        }
+        for name, (old, new) in cases.items():
+            started = time.monotonic()
+            splices = textdiff.minimal_splices(old, new)
+            self.assertLess(time.monotonic() - started, 3, name)
+            self.assertEqual(applied(old, splices), new, name)
+            self.assertLessEqual(len(splices), textdiff.APPLY_WORK_LIMIT // len(old), name)
+
+    def test_the_splice_count_is_bounded_by_merging_the_closest_changes(self):
+        old = "".join(f"line {i:04d} stays\n" for i in range(2_000))
+        new = "".join(f"line {i:04d} stays\n" if i % 2 else f"LINE {i:04d} stays\n" for i in range(2_000))
+        limit = textdiff.APPLY_WORK_LIMIT
+        textdiff.APPLY_WORK_LIMIT = 10 * len(old)
+        try:
+            splices = textdiff.minimal_splices(old, new)
+        finally:
+            textdiff.APPLY_WORK_LIMIT = limit
+        self.assertLessEqual(len(splices), 10)
+        self.assertEqual(applied(old, splices), new)
+
+    def test_a_rewrite_too_big_to_compare_becomes_one_exact_splice_per_block(self):
         old, new = document(300_000), document(300_000, seed=99)
         started = time.monotonic()
-        with self.assertRaises(textdiff.TooLarge):
-            textdiff.minimal_splices(old, new)
-        self.assertLess(time.monotonic() - started, 1)
+        splices = textdiff.minimal_splices(old, new)
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(applied(old, splices), new)
+        self.assertLessEqual(len(splices), 20)
 
-    def test_a_diff_that_runs_out_of_time_is_refused(self):
+    def test_a_diff_that_runs_out_of_time_is_still_exact(self):
         rnd = random.Random(2)
         old = document(300_000)
         new = "\n".join(sentence(rnd, 30) if line and rnd.random() < 0.3 else line for line in old.split("\n"))
-        was, textdiff.TIME_BUDGET = textdiff.TIME_BUDGET, 0.05
+        was, textdiff.TIME_BUDGET = textdiff.TIME_BUDGET, 0.0
         try:
-            with self.assertRaises(textdiff.TooLarge):
-                textdiff.minimal_splices(old, new)
+            splices = textdiff.minimal_splices(old, new)
         finally:
             textdiff.TIME_BUDGET = was
+        self.assertEqual(applied(old, splices), new)
+
+    def test_only_a_document_over_the_hard_limit_is_refused(self):
+        big = "x\n" * (textdiff.MAX_CHARS // 2 + 1)
+        with self.assertRaises(textdiff.TooLarge):
+            textdiff.minimal_splices(big, big + "y")
+        self.assertEqual(textdiff.minimal_splices(big, big + "y", max_chars=None), [(len(big), 0, "y")])
 
 
 def var_uints(data):
@@ -183,32 +274,80 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(status, 200, body)
         self.assertEqual(self.text("fwd.md", live=True), "éé ALPHA! \U0001f642 B 中 gamma ü")
 
-    def test_a_rewrite_too_big_to_merge_is_refused_and_the_document_untouched(self):
-        old = document(300_000)
+    def test_a_rewrite_of_the_whole_document_is_merged_not_refused(self):
+        old, new = document(300_000), document(300_000, seed=99)
         self.live("rewrite.md", old)
         started = time.monotonic()
-        status, body, _ = self.put("rewrite.md", document(300_000, seed=99), external=True)
+        status, body, _ = self.put("rewrite.md", new, external=True)
+        self.assertEqual(status, 200, body)
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual(self.text("rewrite.md", live=True), new)
+        self.assertEqual(self.text("rewrite.md"), new)
+
+    def test_a_document_over_the_hard_limit_is_refused_pointing_at_edits(self):
+        self.live("huge.md", "small\n")
+        status, body, _ = self.put("huge.md", "x\n" * 2_100_000, external=True)
         self.assertEqual(status, 413)
         self.assertIn("/api/doc/edit", body)
-        self.assertLess(time.monotonic() - started, 2)
-        self.assertEqual(self.text("rewrite.md", live=True), old)
-        self.assertEqual(self.text("rewrite.md"), old)
+        self.assertEqual(self.text("huge.md", live=True), "small\n")
 
-    def test_restoring_a_version_too_different_to_merge_ends_the_session(self):
-        first = document(300_000)
+    def test_the_server_keeps_answering_while_a_big_write_merges(self):
+        old = document(300_000)
+        new = old.replace(" an", " An")
+        self.live("busy.md", old)
+        waits, done = [], threading.Event()
+
+        def probe():
+            while not done.is_set():
+                started = time.monotonic()
+                self.server.request("GET", "/api/history?path=busy.md")
+                waits.append(time.monotonic() - started)
+                time.sleep(0.01)
+
+        thread = threading.Thread(target=probe)
+        thread.start()
+        started = time.monotonic()
+        status, body, _ = self.put("busy.md", new, external=True)
+        elapsed = time.monotonic() - started
+        done.set()
+        thread.join()
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.text("busy.md", live=True), new)
+        # The merge itself takes a while; what matters is that no other request waited for it.
+        self.assertLess(max(waits), 0.6, waits)
+
+    def test_a_restore_far_from_the_live_text_keeps_the_session_and_the_restored_text(self):
+        first, second = document(300_000), document(300_000, seed=99)
         self.assertEqual(self.put("restore.md", first)[0], 200)
         # Saves within 30 seconds share one version slot; age this one so the next opens its own.
         db = sqlite3.connect(f"{self.server.tmp}/root/index.sqlite")
         db.execute("UPDATE versions SET at = at - 60")
         db.commit()
         db.close()
-        self.assertEqual(self.put("restore.md", document(300_000, seed=99))[0], 200)
-        self.live("restore.md", document(300_000, seed=99))
+        self.assertEqual(self.put("restore.md", second)[0], 200)
+        self.live("restore.md", second)
+        status, body, _ = self.server.request("GET", "/api/doc?path=restore.md&collab=1")
+        opened = json.loads(body)
+        tab = Doc()                                  # a tab open on the document, as it stood
+        tab.apply_update(base64.b64decode(opened["yseed"]))
         _, body, _ = self.server.request("GET", "/api/history?path=restore.md")
         original = next(v["hash"] for v in json.loads(body)["versions"] if json.loads(self.server.request(
             "GET", f"/api/version?path=restore.md&hash={v['hash']}")[1])["content"] == first)
         status, body, _ = self.server.request("POST", f"/api/restore?path=restore.md&hash={original}")
         self.assertEqual(status, 200, body)
-        self.assertEqual(self.text("restore.md"), first)
+        # The session is still the one the tab joined, so the tab never rejoins and
+        # never writes its own (pre-restore) text back over the restore.
         _, body, _ = self.server.request("GET", "/api/ystate?path=restore.md")
-        self.assertFalse(json.loads(body)["live"])
+        state = json.loads(body)
+        self.assertTrue(state["live"])
+        self.assertEqual(state["session"], opened["ysession"])
+        self.assertEqual(self.text("restore.md"), first)
+        self.assertEqual(self.text("restore.md", live=True), first)
+        # What the tab receives converges on the restored text.
+        with urllib.request.urlopen(f"{self.server.base}/api/ysync?path=restore.md&v=2", timeout=10) as stream:
+            for raw in stream:
+                line = raw.decode().strip()
+                if line.startswith("data: ") and not line.startswith("data: s:"):
+                    tab.apply_update(base64.b64decode(line[6:]))
+                    break
+        self.assertEqual(str(tab.get("content", type=Text)), first)

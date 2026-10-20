@@ -365,7 +365,17 @@ async function rejoinSession() {
   try {
     const path = current, content = getContent();
     if (content !== lastSaved && content.trim() !== "") {
-      await api("PUT", "api/doc", { path, content, external: true }).catch(() => {});
+      // Reopening replaces this tab's text, so it is only safe once the server has it.
+      let saved = false;
+      for (let attempt = 1; attempt <= 2 && !saved; attempt++) {
+        try { await api("PUT", "api/doc", { path, content, external: true }); saved = true; }
+        catch (e) { clog("error", `rejoin save of ${path} failed (attempt ${attempt}): ${e.message}`); }
+      }
+      if (!saved) {
+        toast("Your changes could not be saved to the server. They are still in this editor; copy them out before reloading.");
+        setStatus("save failed");
+        return;
+      }
     }
     dirty = false;
     await openDoc(path);
