@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import datetime
-import difflib
 import html
 import json
 import logging
@@ -28,6 +27,7 @@ from pycrdt import Doc, Text
 
 import auth
 import siteconfig
+import textdiff
 from vfs import VFS, norm as _norm
 from extensions import registry
 from extensions import ingestion
@@ -135,7 +135,11 @@ async def put_doc(body: SaveBody):
         if body.collab and body.session == session["id"]:
             content = _session_text(session)
         elif body.external:
-            _merge_external(session, body.content)
+            try:
+                _merge_external(session, body.content)
+            except textdiff.TooLarge:
+                raise HTTPException(413, "this write changes too much of a document with a live session to merge "
+                                         "into it; send targeted edits to POST /api/doc/edit instead")
         else:
             # An editor tab from before live sessions existed, or one whose
             # session ended (server restart). Its copy can be stale, so it must
@@ -310,7 +314,12 @@ async def restore(path: str, hash: str):
         raise HTTPException(404, "no such version for this document")
     session = _ysessions.get(res["path"])
     if session is not None:
-        _merge_external(session, vfs.read(res["path"])["content"])
+        try:
+            _merge_external(session, vfs.read(res["path"])["content"])
+        except textdiff.TooLarge:
+            # Too different to merge as an edit. The restore is already saved,
+            # so end the session: tabs reload the restored text.
+            _end_session(res["path"])
     # restoring changes the current text -> a new version slot -> re-ingest for recall
     if res.get("new_version"):
         registry.fire("on_save", vfs=vfs, path=res["path"], hash=res["hash"])
@@ -353,14 +362,31 @@ def _session_text(session: dict) -> str:
 
 
 def _merge_external(session: dict, new: str) -> None:
-    """Turn a whole-text write into a minimal Yjs edit and send it to the tabs."""
-    old = _session_text(session)
-    if old == new:
-        return
-    ops = difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
-    # Back to front, so each splice's position is still an offset into `old`.
-    _apply_splices(session, [(i1, i2 - i1, new[j1:j2])
-                             for tag, i1, i2, j1, j2 in reversed(ops) if tag != "equal"])
+    """Turn a whole-text write into a minimal Yjs edit and send it to the tabs.
+    Raises textdiff.TooLarge, before touching the session, if the change is too
+    big to work out quickly."""
+    splices = textdiff.minimal_splices(_session_text(session), new)
+    _apply_splices(session, splices)
+
+
+def _byte_splices(current: str, splices: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
+    """The splices as (start, end, insert) UTF-8 byte ranges, in the order they
+    apply. Never rebuilds the text per splice when they run last to first, as a
+    merge's do: each is then positioned in `current` itself, and one pass over
+    it finds every offset."""
+    if all(a[0] >= b[0] + b[1] for a, b in zip(splices, splices[1:])):
+        out, chars, size = [], 0, 0
+        for at, delete, insert in reversed(splices):
+            start = size + len(current[chars:at].encode())
+            size = start + len(current[at:at + delete].encode())
+            chars = at + delete
+            out.append((start, size, insert))
+        return out[::-1]
+    out = []
+    for at, delete, insert in splices:
+        out.append((len(current[:at].encode()), len(current[:at + delete].encode()), insert))
+        current = current[:at] + insert + current[at + delete:]
+    return out
 
 
 def _apply_splices(session: dict, splices: list[tuple[int, int, str]]) -> None:
@@ -376,19 +402,18 @@ def _apply_splices(session: dict, splices: list[tuple[int, int, str]]) -> None:
     doc = session["doc"]
     text = doc.get("content", type=Text)
     before = doc.get_state()
+    ranges = _byte_splices(str(text), splices)
     with doc.transaction():
-        for at, delete, insert in splices:
-            current = str(text)
-            start = len(current[:at].encode())
-            if delete:
-                del text[start:len(current[:at + delete].encode())]
+        for start, end, insert in ranges:
+            if end > start:
+                del text[start:end]
             if insert:
                 text.insert(start, insert)
     path = next(p for p, s in _ysessions.items() if s is session)
     _broadcast(path, base64.b64encode(doc.get_update(before)).decode())
-    at, _, insert = splices[-1]
+    start, _, insert = ranges[-1]
     try:
-        _show_cursor(path, session, len(str(text)[:at + len(insert)].encode()))
+        _show_cursor(path, session, start + len(insert.encode()))
     except Exception:
         # presence is a nicety; it must never fail the write it decorates
         log.exception("could not place Rodin's cursor in %s", path)
