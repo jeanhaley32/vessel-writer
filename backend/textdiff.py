@@ -1,30 +1,24 @@
 """Minimal, bounded text diffs, for turning a whole-document write into edits.
 
-A character diff of two whole documents is near quadratic, so it is done in
-stages: the shared start and end are trimmed to whole lines, the lines that
-differ are found by anchoring on lines unique to each side, and only inside a block of changed lines
-are characters compared. Where the budget allows, every splice deletes and
-inserts exactly the characters that changed, so a collaborator who attributes
-text by who typed it never sees unchanged text re-attributed.
+A character diff of two whole documents is near quadratic, so past a size it
+is done in stages: the shared start and end are trimmed to whole lines, and
+what is left is compared character by character if it is small enough.
+Otherwise the lines that differ are found by anchoring on lines unique to each
+side, and only inside a block of changed lines are characters compared. Where
+the budget allows, every splice deletes and inserts exactly the characters
+that changed, so a collaborator who attributes text by who typed it never sees
+unchanged text re-attributed.
 
 A write never fails for being hard to diff. A block too big to compare
 character by character is split line by line when both sides have the same
 number of lines (the usual shape of a sweeping edit), and otherwise becomes
 one splice for the block; a diff that runs out of time does the same for what
 is left. Only that block loses fine-grained attribution, and the result is
-always exact. Likewise the number of splices is bounded, because applying
-them costs time in proportion to the document: neighbours are merged until
-the count fits. The one refusal is a document over MAX_CHARS.
-
-The diff runs on strings alone, so the server can run it in a thread; the
-limits still bound its work, and the splice count bounds the time the server
-then spends applying them, which cannot leave the event loop.
+always exact. The one refusal is a document over MAX_CHARS.
 """
 from __future__ import annotations
 
 import difflib
-import os
-import threading
 import time
 from collections import Counter
 
@@ -40,9 +34,6 @@ RUN_WORK_LIMIT = 4_000_000
 # Their count is capped only so that the cap on time is not the only guard.
 LINE_LIMIT = 200_000
 TIME_BUDGET = 1.0          # seconds for the diff
-# Applying a splice to the live document takes about 1.7 ns per character of
-# document (0.5 ms at 300 KB), so the splice count is capped by splices x size.
-APPLY_WORK_LIMIT = 100_000_000
 # The one document too large to merge at all (characters, either side).
 MAX_CHARS = 4_000_000
 
@@ -156,6 +147,16 @@ def _chars(a: str, b: str, at: int, run: _Run) -> list[tuple[int, int, str]]:
     return [(at + i1, i2 - i1, b[j1:j2]) for tag, i1, i2, j1, j2 in ops if tag != "equal"]
 
 
+def _compare(a: str, b: str, run: _Run) -> list[tuple[int, int, str]]:
+    """The character diff of `a` and `b` as they are, untrimmed, or one splice
+    if time runs out."""
+    try:
+        ops = _Matcher(a, b, run).get_opcodes()
+    except _OutOfTime:
+        return _whole(0, a, b)
+    return [(i1, i2 - i1, b[j1:j2]) for tag, i1, i2, j1, j2 in ops if tag != "equal"]
+
+
 def _block(a: str, b: str, at: int, run: _Run) -> list[tuple[int, int, str]]:
     """Splices for a block of changed lines (`a` and `b` both start and end on
     line boundaries). Compare characters across the whole block if it is small
@@ -260,26 +261,6 @@ def _diff(a: str, b: str, run: _Run) -> list[tuple[int, int, str]]:
     return out
 
 
-def _coalesce(old: str, splices: list[tuple[int, int, str]], limit: int) -> list[tuple[int, int, str]]:
-    """Merge the closest neighbouring splices until at most `limit` remain.
-    A merged splice keeps the text between its two parts, so the result is
-    still exact, just coarser where changes were close together."""
-    excess = len(splices) - max(limit, 1)
-    if excess <= 0:
-        return splices
-    gaps = sorted(range(1, len(splices)), key=lambda k: splices[k][0] - splices[k - 1][0] - splices[k - 1][1])
-    joined = set(gaps[:excess])
-    out: list[list] = []
-    for k, (at, delete, insert) in enumerate(splices):
-        if k in joined:
-            last = out[-1]
-            last[2] += [old[last[1]:at], insert]
-            last[1] = at + delete
-        else:
-            out.append([at, at + delete, [insert]])
-    return [(at, end - at, "".join(parts)) for at, end, parts in out]
-
-
 def minimal_splices(old: str, new: str, max_chars: int | None = MAX_CHARS) -> list[tuple[int, int, str]]:
     """(at, delete, insert) splices that turn `old` into `new`, last first, so
     each `at` is an offset into `old` as it still stands. Offsets count
@@ -291,26 +272,17 @@ def minimal_splices(old: str, new: str, max_chars: int | None = MAX_CHARS) -> li
     if max_chars is not None and max(len(old), len(new)) > max_chars:
         raise TooLarge(f"a document over {max_chars} characters")
     run = _Run()
+    # The stages only bound the work, and each can pair text up differently
+    # from a character diff of the whole, re-attributing text it would keep.
+    # So whatever is small enough to compare whole is compared whole: both
+    # documents if they are small, else the lines that differ.
+    if len(old) * len(new) <= BLOCK_WORK_LIMIT:
+        return _compare(old, new, run)[::-1]
     base, a, b = _trim_lines(old, new)
-    splices = [(base + at, delete, insert) for at, delete, insert in _diff(a, b, run)]
-    splices = _coalesce(old, splices, APPLY_WORK_LIMIT // max(len(old), len(new)))
+    if len(a) * len(b) <= BLOCK_WORK_LIMIT:
+        found = _chars(a, b, 0, run)
+    else:
+        found = _diff(a, b, run)
+    splices = [(base + at, delete, insert) for at, delete, insert in found]
     splices.reverse()
     return splices
-
-
-PARENT_POLL_SECONDS = 1.0
-
-
-def exit_with_parent(parent_pid: int) -> None:
-    """Worker-process initializer: leave once the server process is gone. A
-    pool worker holds both ends of its own job queue, so it never sees its end
-    close, and would otherwise outlive a server that died without shutting the
-    pool down (and keep the forkserver alive with it)."""
-    def watch():
-        while True:
-            time.sleep(PARENT_POLL_SECONDS)
-            try:
-                os.kill(parent_pid, 0)
-            except ProcessLookupError:
-                os._exit(0)
-    threading.Thread(target=watch, daemon=True).start()

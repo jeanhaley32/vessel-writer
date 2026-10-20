@@ -7,19 +7,28 @@ import difflib
 import json
 import os
 import random
+import shutil
 import signal
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 import unittest
 import urllib.request
+
+from pathlib import Path
 
 from corpus import document, sentence
 from test_auth import REPO, Server, auth
 
 sys.path.insert(0, str(REPO / "backend"))
 import textdiff
+
+try:
+    import mergework
+except ImportError:          # no pycrdt on this interpreter
+    mergework = None
 
 try:
     from pycrdt import Doc, Text
@@ -43,6 +52,21 @@ def exact_splices(old, new):
 def changed(splices):
     """(characters deleted, characters inserted), the amount of text a splice list re-attributes."""
     return sum(delete for _, delete, _ in splices), sum(len(insert) for *_, insert in splices)
+
+
+def every_line(text, suffix):
+    return "\n".join(line + suffix if line else line for line in text.split("\n"))
+
+
+class LongerBudget:
+    """textdiff's time budget raised for a test about exactness, so that a
+    loaded machine cannot run the diff out of time and make it coarser."""
+
+    def __enter__(self):
+        self.was, textdiff.TIME_BUDGET = textdiff.TIME_BUDGET, 60.0
+
+    def __exit__(self, *exc):
+        textdiff.TIME_BUDGET = self.was
 
 
 def append_to_lines(text, count, seed):
@@ -112,11 +136,32 @@ class SplicesTest(unittest.TestCase):
             new = new.replace("\n\n", "\n", 1)
             splices = textdiff.minimal_splices(old, new)
             self.assertEqual(applied(old, splices), new)
-            ours, original = changed(splices), changed(exact_splices(old, new))
-            # Not always identical (the line diff may pair lines up differently), but never
-            # more than a line or so of unchanged text beyond the minimum.
-            self.assertLessEqual(ours[0], original[0] + 120, seed)
-            self.assertLessEqual(ours[1], original[1] + 120, seed)
+            self.assertEqual(changed(splices), changed(exact_splices(old, new)), seed)
+
+    def test_small_edits_re_attribute_exactly_what_the_character_diff_does(self):
+        """Where the changed lines are small enough to compare whole, they are, so the line
+        stage cannot pair lines up differently and re-attribute text the character diff keeps."""
+        lines = ["", "", "", "- item", "```", "---", "| a | b |", "Some prose line here about the garden.",
+                 "Another line.", "}", "\treturn x", "> quote"]
+        rnd = random.Random(1)
+        for case in range(400):
+            old = "\n".join(rnd.choice(lines) if rnd.random() < .6 else sentence(rnd)
+                            for _ in range(rnd.randint(1, 40))) + ("\n" if rnd.random() < .5 else "")
+            new = list(old)
+            for _ in range(rnd.randint(1, 4)):
+                at, kind = rnd.randint(0, len(new)), rnd.random()
+                if kind < .3:
+                    new[at:at] = list(rnd.choice(lines) + "\n")
+                elif kind < .6:
+                    del new[at:at + rnd.randint(1, 30)]
+                elif kind < .8:
+                    new[at:at] = list(rnd.choice(["x", " the", "\n", "\n\n"]))
+                else:
+                    new[at:at + 5] = list("REPL")
+            new = "".join(new)
+            splices = textdiff.minimal_splices(old, new)
+            self.assertEqual(applied(old, splices), new, case)
+            self.assertEqual(changed(splices), changed(exact_splices(old, new)), case)
 
     def test_appending_a_word_to_every_line_of_a_big_document_is_exact_and_fast(self):
         old = document(10_000)
@@ -133,7 +178,7 @@ class SplicesTest(unittest.TestCase):
         cases = {
             "case flip across most paragraphs": (big, big.replace(" an", " An")),
             "line endings": (small, small.replace("\n", "\r\n")),
-            "a word on every line": (small, "\n".join(line + " ok" if line else line for line in small.split("\n"))),
+            "a word on every line": (small, every_line(small, " ok")),
             "rename a word everywhere": (big, big.replace("garden", "orchard")),
         }
         for name, (old, new) in cases.items():
@@ -141,19 +186,17 @@ class SplicesTest(unittest.TestCase):
             splices = textdiff.minimal_splices(old, new)
             self.assertLess(time.monotonic() - started, 3, name)
             self.assertEqual(applied(old, splices), new, name)
-            self.assertLessEqual(len(splices), textdiff.APPLY_WORK_LIMIT // len(old), name)
 
-    def test_the_splice_count_is_bounded_by_merging_the_closest_changes(self):
-        old = "".join(f"line {i:04d} stays\n" for i in range(2_000))
-        new = "".join(f"line {i:04d} stays\n" if i % 2 else f"LINE {i:04d} stays\n" for i in range(2_000))
-        limit = textdiff.APPLY_WORK_LIMIT
-        textdiff.APPLY_WORK_LIMIT = 10 * len(old)
-        try:
-            splices = textdiff.minimal_splices(old, new)
-        finally:
-            textdiff.APPLY_WORK_LIMIT = limit
-        self.assertLessEqual(len(splices), 10)
-        self.assertEqual(applied(old, splices), new)
+    def test_a_sweeping_edit_of_a_big_document_re_attributes_only_what_changed(self):
+        """Nothing coarsens a sweeping edit for the sake of applying it: every changed
+        character is its own splice, however many there are."""
+        old = document(274_000)
+        with LongerBudget():
+            flipped = textdiff.minimal_splices(old, old.replace(" an", " An"))
+            appended = textdiff.minimal_splices(old, every_line(old, " ok"))
+        count = old.count(" an")
+        self.assertEqual(changed(flipped), (count, count))
+        self.assertEqual(changed(appended), (0, 3 * sum(1 for line in old.split("\n") if line)))
 
     def test_a_rewrite_too_big_to_compare_becomes_one_exact_splice_per_block(self):
         old, new = document(300_000), document(300_000, seed=99)
@@ -209,6 +252,27 @@ def var_uints(data):
     return out
 
 
+def rewrite_lines(text, share, seed):
+    """`text` with about `share` of its lines replaced by new sentences."""
+    rnd = random.Random(seed)
+    return "\n".join(sentence(rnd, 30) if line and rnd.random() < share else line for line in text.split("\n"))
+
+
+def is_forkserver(pid):
+    try:
+        with open(f"/proc/{pid}/cmdline") as cmdline:
+            return "forkserver" in cmdline.read()
+    except OSError:
+        return False
+
+
+@unittest.skipIf(mergework is None, "needs the app's dependencies (run with .venv/bin/python)")
+class WorkerTest(unittest.TestCase):
+    def test_a_worker_whose_code_differs_from_the_servers_refuses_to_start(self):
+        with self.assertRaises(mergework.StaleWorker):
+            mergework.start_worker(os.getpid(), "0" * 64)
+
+
 @unittest.skipIf(auth is None or Doc is None, "needs the app's dependencies (run with .venv/bin/python)")
 class MergeTest(unittest.TestCase):
     @classmethod
@@ -233,6 +297,26 @@ class MergeTest(unittest.TestCase):
         status, body, _ = self.server.request("GET", f"/api/doc?path={path}" + ("&collab=1" if live else ""))
         self.assertEqual(status, 200)
         return json.loads(body)["content"]
+
+    def tab(self, path):
+        """A tab joined to the live session: its Yjs document, which sees nothing the server sends."""
+        status, body, _ = self.server.request("GET", f"/api/doc?path={path}&collab=1")
+        self.assertEqual(status, 200)
+        tab = Doc()
+        tab.apply_update(base64.b64decode(json.loads(body)["yseed"]))
+        return tab
+
+    def type_into(self, tab, at, keys):
+        """The update for typing `keys` at character `at` in the tab, without posting it."""
+        text = tab.get("content", type=Text)
+        state = tab.get_state()
+        text.insert(len(str(text)[:at].encode()), keys)
+        return tab.get_update(state)
+
+    def post_update(self, path, update):
+        status, body, _ = self.server.request(
+            "POST", "/api/yupdate", {"path": path, "update": base64.b64encode(update).decode(), "v": 2})
+        self.assertEqual(status, 200, body)
 
     def session_clocks(self, path):
         """client id -> clock of the live session, as a joining tab would read it."""
@@ -346,11 +430,41 @@ class MergeTest(unittest.TestCase):
         self.assertIn("/api/doc/edit", body)
         self.assertEqual(self.text("huge.md", live=True), "small\n")
 
-    def test_the_server_keeps_answering_while_a_big_write_merges(self):
-        old = document(300_000)
-        new = old.replace(" an", " An")
+    def in_background(self, path, content):
+        """Start an external write in a thread; a function that waits for it and checks it."""
+        result = {}
+        thread = threading.Thread(target=lambda: result.update(zip(
+            ("status", "body"), self.put(path, content, external=True)[:2])))
+        thread.start()
+
+        def finish():
+            thread.join()
+            self.assertEqual(result["status"], 200, result["body"])
+        return finish
+
+    def busy_worker(self, path):
+        """Start a slow merge of another document in the background, which holds the one
+        merge worker for a while; a function that waits for it. A merge started after it
+        has certainly taken its snapshot and is waiting its turn a moment later."""
+        base = document(1_500_000, seed=3)
+        self.live(path, base)
+        finish = self.in_background(path, rewrite_lines(base, 0.3, seed=4))
+        time.sleep(0.3)
+        return finish
+
+    def test_the_server_keeps_answering_and_keeps_every_keystroke_while_a_big_write_merges(self):
+        ending = "The end.\n"
+        base = document(300_000)
+        old, new = base + ending, rewrite_lines(base, 0.3, seed=2) + ending
         self.live("busy.md", old)
-        waits, done = [], threading.Event()
+        tab = self.tab("busy.md")
+        typed, waits, done = [], [], threading.Event()
+
+        def typist():                   # the owner typing at the end, about 6 keys a second
+            while not done.is_set():
+                typed.append(time.monotonic())
+                self.post_update("busy.md", self.type_into(tab, len(str(tab.get("content", type=Text))), "k"))
+                time.sleep(0.15)
 
         def probe():
             while not done.is_set():
@@ -359,17 +473,130 @@ class MergeTest(unittest.TestCase):
                 waits.append(time.monotonic() - started)
                 time.sleep(0.01)
 
-        thread = threading.Thread(target=probe)
-        thread.start()
+        threads = [threading.Thread(target=typist), threading.Thread(target=probe)]
+        for thread in threads:
+            thread.start()
+        time.sleep(0.2)
         started = time.monotonic()
         status, body, _ = self.put("busy.md", new, external=True)
         elapsed = time.monotonic() - started
         done.set()
-        thread.join()
+        for thread in threads:
+            thread.join()
         self.assertEqual(status, 200, body)
-        self.assertEqual(self.text("busy.md", live=True), new)
-        # The merge itself takes a while; what matters is that no other request waited for it.
-        self.assertLess(max(waits), 0.6, waits)
+        # What was typed before the merge took its snapshot is not in the text written, so
+        # it goes; what was typed after is merged alongside the write, not written over.
+        # The snapshot is taken as the request arrives, so certainly before halfway.
+        live = self.text("busy.md", live=True)
+        kept = len(live) - len(new)
+        self.assertEqual(live, new + "k" * kept)
+        late = sum(1 for at in typed if at > started + elapsed / 2)
+        self.assertGreater(late, 0)
+        self.assertGreaterEqual(kept, late)
+        # Relative, so that a loaded machine, which slows both, cannot fail it: a merge
+        # on the event loop would hold some request up for most of its duration.
+        self.assertLess(max(waits), 0.5 * elapsed, (max(waits), elapsed))
+
+    def test_a_sweeping_merge_attributes_only_the_changed_characters_to_the_writer(self):
+        old = document(200_000)
+        new = every_line(old, " ok")
+        ywriter = self.live("sweep.md", old)
+        self.assertEqual(self.put("sweep.md", new, external=True)[0], 200)
+        self.assertEqual(self.text("sweep.md", live=True), new)
+        self.assertEqual(self.session_clocks("sweep.md")[ywriter], 3 * sum(1 for line in old.split("\n") if line))
+
+    def test_a_keystroke_typed_during_a_merge_stays_where_it_was_typed(self):
+        old = document(200_000)
+        new = every_line(old, " ok")
+        self.live("keys.md", old)
+        tab = self.tab("keys.md")
+        lines = old.split("\n")
+        # The shortest line between two changed lines: the changes nearest each other.
+        row = min((i for i in range(1, len(lines) - 1) if lines[i] and lines[i - 1] and lines[i + 1]),
+                  key=lambda i: len(lines[i]))
+        middle = len(lines[row]) // 2
+        keystroke = self.type_into(tab, sum(len(line) + 1 for line in lines[:row]) + middle, "X")
+        self.assertEqual(self.put("keys.md", new, external=True)[0], 200)
+        self.post_update("keys.md", keystroke)          # typed before the tab saw the merge
+        expected = new.split("\n")
+        expected[row] = lines[row][:middle] + "X" + lines[row][middle:] + " ok"
+        self.assertEqual(self.text("keys.md", live=True), "\n".join(expected))
+
+    def test_an_update_still_waiting_on_another_survives_a_merge(self):
+        self.live("pending.md", "alpha\n")
+        tab = self.tab("pending.md")
+        first = self.type_into(tab, 0, "ONE ")
+        second = self.type_into(tab, 4, "TWO ")
+        self.post_update("pending.md", second)        # arrives first, so it waits for `first`
+        self.assertEqual(self.put("pending.md", "alpha beta\n", external=True)[0], 200)
+        self.post_update("pending.md", first)
+        self.assertEqual(self.text("pending.md", live=True), "ONE TWO alpha beta\n")
+
+    def test_an_anchored_edit_waits_for_a_merge_in_progress_and_lands_after_it(self):
+        self.live("edit-race.md", "first line\n")
+        slow = self.busy_worker("slow-edit.md")
+        quick = self.in_background("edit-race.md", "first line, rewritten\n")
+        time.sleep(0.3)
+        status, body, _ = self.server.request("POST", "/api/doc/edit", {
+            "path": "edit-race.md", "ops": [{"op": "append", "text": "Postscript.\n"}]})
+        slow()
+        quick()
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.text("edit-race.md", live=True), "first line, rewritten\nPostscript.\n")
+        self.assertEqual(self.text("edit-race.md"), "first line, rewritten\nPostscript.\n")
+
+    def test_code_changed_on_disk_never_reaches_a_merge(self):
+        """A deploy can land on disk before the restart. The worker starts with the server,
+        so it has the server's code, and one started later from the new files refuses to run."""
+        root = tempfile.mkdtemp()
+        backend = Path(root) / "backend"
+        shutil.copytree(REPO / "backend", backend, ignore=shutil.ignore_patterns("__pycache__"))
+        (Path(root) / "static").symlink_to(REPO / "static")
+        server = Server(app_dir=backend)
+        try:
+            self.assertTrue(descendants(server.proc.pid, 2), "no merge worker running from the start")
+            put = lambda path, content, **extra: server.request(
+                "PUT", "/api/doc", {"path": path, "content": content, **extra})
+            text = lambda path: json.loads(server.request("GET", f"/api/doc?path={path}&collab=1")[1])["content"]
+            self.assertEqual(put("a.md", "one\n")[0], 200)
+            # Saves within 30 seconds share one version slot; age this one so it keeps its own.
+            db = sqlite3.connect(f"{server.tmp}/root/index.sqlite")
+            db.execute("UPDATE versions SET at = at - 60")
+            db.commit()
+            db.close()
+            text("a.md")
+            textdiff_py = backend / "textdiff.py"
+            original = textdiff_py.read_text()
+            textdiff_py.write_text(original.replace(
+                "def minimal_splices(old: str, new: str, max_chars",
+                "def minimal_splices(old: str, new: str, *, max_chars"))
+            status, body, _ = put("a.md", "one two\n", external=True)
+            self.assertEqual(status, 200, body)
+            self.assertEqual(text("a.md"), "one two\n")
+            # Now code that would quietly write the wrong text, and a worker that has to
+            # be started again from the files.
+            textdiff_py.write_text(original)
+            mergework_py = backend / "mergework.py"
+            mergework_py.write_text(mergework_py.read_text().replace(
+                "textdiff.minimal_splices(old, new, max_chars)",
+                "textdiff.minimal_splices(old, new + 'STALE', max_chars)"))
+            helpers = [pid for pid in descendants(server.proc.pid, 1) if is_forkserver(pid)]
+            self.assertTrue(helpers, "no forkserver found")
+            for pid in helpers + sorted(descendants(server.proc.pid, 2)):
+                os.kill(pid, signal.SIGKILL)
+            time.sleep(0.3)
+            status, body, _ = put("a.md", "one two three\n", external=True)
+            self.assertEqual(status, 200, body)
+            self.assertEqual(text("a.md"), "one two three\n")
+            _, body, _ = server.request("GET", "/api/history?path=a.md")
+            first = next(v["hash"] for v in json.loads(body)["versions"] if json.loads(server.request(
+                "GET", f"/api/version?path=a.md&hash={v['hash']}")[1])["content"] == "one\n")
+            status, body, _ = server.request("POST", f"/api/restore?path=a.md&hash={first}")
+            self.assertEqual(status, 200, body)
+            self.assertEqual(text("a.md"), "one\n")
+        finally:
+            server.stop()
+            shutil.rmtree(root, ignore_errors=True)
 
     def test_a_restore_far_from_the_live_text_keeps_the_session_and_the_restored_text(self):
         first, second = document(300_000), document(300_000, seed=99)

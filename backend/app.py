@@ -17,8 +17,8 @@ import logging
 import multiprocessing
 import os
 import secrets
+from collections import deque
 from concurrent.futures import ProcessPoolExecutor
-from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -29,6 +29,7 @@ from pydantic import BaseModel
 from pycrdt import Doc, Text
 
 import auth
+import mergework
 import siteconfig
 import textdiff
 from vfs import VFS, norm as _norm
@@ -150,7 +151,9 @@ async def put_doc(body: SaveBody):
             raise HTTPException(409, "document has a live session; reload the editor")
     res = _store(body.path, content, body.title)
     if body.author == "assistant":
-        after = _session_text(session) if session is not None else content
+        # What the assistant wrote. A tab typing while it merged is merged
+        # alongside it, and those keystrokes are the owner's.
+        after = content
         # A whole-document write has no anchors to replay, so only a baseline
         # that still matches the text before the write can be moved past it.
         # One that does not holds owner writing not yet reported; it is left
@@ -230,22 +233,33 @@ async def edit_doc(body: EditBody):
     if not body.ops:
         raise HTTPException(400, "no edits given")
     path = _norm(body.path)
+    while True:
+        session = _ysessions.get(path)
+        if session is None:
+            return _edit(path, None, body.ops)
+        # A whole-document merge writes as the session's client from a snapshot,
+        # so an edit by that client in the meantime would reuse its clocks.
+        async with session["lock"]:
+            if _ysessions.get(path) is session:
+                return _edit(path, session, body.ops)
+
+
+def _edit(path: str, session: dict | None, ops: list[EditOp]) -> dict:
     doc = vfs.read(path)
     if doc is None or path in {t["path"] for t in vfs.tombstones()}:
         raise HTTPException(404, "not found")
-    session = _ysessions.get(path)
     # No await between reading the live text and merging into it, so no tab's
     # update can land in between: the edits apply to exactly this text.
     current = _session_text(session) if session is not None else doc["content"]
-    updated, splices = _apply_ops(current, body.ops)
+    updated, splices = _apply_ops(current, ops)
     if session is not None:
         _apply_splices(session, splices)
     res = _store(path, updated)
     # Tell listeners which text is the assistant's: anything that keeps a
     # baseline of "what the owner has written" applies the same edits to it,
     # so the assistant's own words are never reported back to it as his.
-    registry.fire("on_assistant_edit", path=path, rebase=lambda text: _apply_ops(text, body.ops)[0])
-    return {**res, "applied": len(body.ops)}
+    registry.fire("on_assistant_edit", path=path, rebase=lambda text: _apply_ops(text, ops)[0])
+    return {**res, "applied": len(ops)}
 
 
 @app.post("/api/reconcile")
@@ -312,15 +326,20 @@ def version(path: str, hash: str):
 
 @app.post("/api/restore")
 async def restore(path: str, hash: str):
+    path = _norm(path)
+    content = vfs.version_content(path, hash)
+    if content is None:
+        raise HTTPException(404, "no such version for this document")
+    session = _ysessions.get(path)
+    if session is not None:
+        # Merged into the live session before it is saved, so a merge that
+        # fails leaves nothing saved for a tab to write its old text back over.
+        # It is never refused for size, and ending the session instead would not
+        # do: each tab would write its own text back when it rejoined.
+        await _merge_external(path, session, content, max_chars=None)
     res = vfs.restore(path, hash)
     if res is None:
         raise HTTPException(404, "no such version for this document")
-    session = _ysessions.get(res["path"])
-    if session is not None:
-        # The restore is already saved, so this must not refuse. Ending the
-        # session would not do either: each tab would write its own text back
-        # when it rejoined.
-        await _merge_external(res["path"], session, vfs.read(res["path"])["content"], max_chars=None)
     # restoring changes the current text -> a new version slot -> re-ingest for recall
     if res.get("new_version"):
         registry.fire("on_save", vfs=vfs, path=res["path"], hash=res["hash"])
@@ -338,9 +357,14 @@ async def restore(path: str, hash: str):
 #
 # Sessions live in memory. A restart ends them; tabs notice the new session id
 # on reconnect and reload.
-_ysessions: dict[str, dict] = {}                   # path -> {"id", "doc", "seed"}
+_ysessions: dict[str, dict] = {}                   # path -> {"id", "doc", "seed", "lock", "recent"}
 _ysubs: dict[str, set[asyncio.Queue]] = {}         # path -> set of subscriber queues
 SYNC_PROTOCOL = 2
+# Tabs post updates without waiting for each other, so one can arrive before
+# the update it builds on and wait, unintegrated, inside the session document.
+# A Yjs encoding of the document leaves such updates out, so a merge that
+# replaces the document replays this many of the latest ones into the new one.
+RECENT_UPDATES = 256
 
 
 def _session(path: str, content: str) -> dict:
@@ -353,7 +377,8 @@ def _session(path: str, content: str) -> dict:
     seed = seeder.get_update()
     doc = Doc(client_id=secrets.randbits(30) + 1)
     doc.apply_update(seed)
-    session = {"id": secrets.token_hex(8), "doc": doc, "seed": base64.b64encode(seed).decode()}
+    session = {"id": secrets.token_hex(8), "doc": doc, "seed": base64.b64encode(seed).decode(),
+               "lock": asyncio.Lock(), "recent": deque(maxlen=RECENT_UPDATES)}
     _ysessions[path] = session
     return session
 
@@ -362,12 +387,13 @@ def _session_text(session: dict) -> str:
     return str(session["doc"].get("content", type=Text))
 
 
-# The merge diff is plain string work and takes a core's worth of time, so it
-# runs in a worker process of its own rather than sharing the event loop's GIL.
-# One worker, started on first use. It is forkserver-started, not forked: this
-# process has an event loop, threads and open sockets that a fork would copy.
-# The worker imports textdiff alone, never this module, and leaves by itself
-# if this process dies without shutting the pool down.
+# A whole-document merge is diffing and CRDT work that takes a core's worth of
+# time, so it runs in a worker process of its own rather than sharing the event
+# loop's GIL (see mergework). One worker, started with the server, so that it
+# loads the same code the server did; it refuses to run if its code differs
+# all the same, and leaves by itself if this process dies without shutting the
+# pool down. It is forkserver-started, not forked: this process has an event
+# loop, threads and open sockets that a fork would copy.
 _merge_pool: ProcessPoolExecutor | None = None
 
 
@@ -375,9 +401,9 @@ def _pool() -> ProcessPoolExecutor:
     global _merge_pool
     if _merge_pool is None:
         context = multiprocessing.get_context("forkserver")
-        context.set_forkserver_preload(["textdiff"])
-        _merge_pool = ProcessPoolExecutor(max_workers=1, mp_context=context,
-                                          initializer=textdiff.exit_with_parent, initargs=(os.getpid(),))
+        context.set_forkserver_preload(["mergework"])
+        _merge_pool = ProcessPoolExecutor(max_workers=1, mp_context=context, initializer=mergework.start_worker,
+                                          initargs=(os.getpid(), mergework.FINGERPRINT))
     return _merge_pool
 
 
@@ -388,64 +414,85 @@ def _drop_pool() -> None:
         pool.shutdown(wait=False, cancel_futures=True)
 
 
+@app.on_event("startup")
+async def _start_merge_pool() -> None:
+    try:
+        await asyncio.get_running_loop().run_in_executor(_pool(), mergework.ready)
+    except Exception:
+        log.exception("merge worker did not start; merges will start one or run in a thread")
+        _drop_pool()
+
+
 @app.on_event("shutdown")
 def _shutdown_merge_pool() -> None:
     if _merge_pool is not None:
         _merge_pool.shutdown(cancel_futures=True)      # an idle worker leaves at once
 
 
-async def _diff_splices(old: str, new: str, max_chars: int | None) -> list[tuple[int, int, str]]:
-    """textdiff.minimal_splices in the worker process. If the worker is gone
-    (killed, out of memory) or cannot be started, a fresh one is tried once,
-    and then the diff runs in a thread so that a write never fails for it.
+async def _run_merge(snapshot: bytes, client_id: int, new: str, max_chars: int | None):
+    """mergework.merge in the worker process. If the worker is gone (killed,
+    out of memory), cannot start, refuses its code, or fails in any way, a
+    fresh one is tried once, and then the merge runs in a thread with this
+    process's own code, so that a write never fails for the worker.
     textdiff.TooLarge passes through."""
     loop = asyncio.get_running_loop()
     for _ in range(2):
         try:
-            return await loop.run_in_executor(_pool(), textdiff.minimal_splices, old, new, max_chars)
-        except (BrokenProcessPool, OSError):
-            log.warning("merge worker unavailable; starting a new one")
+            return await loop.run_in_executor(_pool(), mergework.merge, snapshot, client_id, new, max_chars)
+        except textdiff.TooLarge:
+            raise
+        except Exception:
+            log.warning("merge worker failed; starting a new one", exc_info=True)
             _drop_pool()
-    return await asyncio.to_thread(textdiff.minimal_splices, old, new, max_chars)
+    return await asyncio.to_thread(mergework.merge, snapshot, client_id, new, max_chars)
+
+
+def _clock(state: bytes, client_id: int) -> int:
+    """`client_id`'s clock in an encoded Yjs state vector."""
+    numbers, n, shift = [], 0, 0
+    for byte in state:
+        n |= (byte & 0x7F) << shift
+        shift += 7
+        if not byte & 0x80:
+            numbers.append(n)
+            n, shift = 0, 0
+    return dict(zip(numbers[1::2], numbers[2::2])).get(client_id, 0)
 
 
 async def _merge_external(path: str, session: dict, new: str, max_chars: int | None = textdiff.MAX_CHARS) -> None:
-    """Turn a whole-text write into a minimal Yjs edit and send it to the tabs.
-    The diff runs on strings alone, in a worker process, so the event loop
-    keeps serving while it works; the splices are applied only if the live
-    text is still the one they were worked out against, and are applied in one
-    go. Raises textdiff.TooLarge, before touching the session, for a document
-    over `max_chars`."""
-    for attempt in range(3):
-        old = _session_text(session)
-        splices = await _diff_splices(old, new, max_chars)
-        if _ysessions.get(path) is not session:
-            return      # the session ended meanwhile; tabs reload from the store
-        if _session_text(session) == old:
-            _apply_splices(session, splices)
-            return
-    # A tab kept typing the whole time. Work it out in one go, no await between.
-    _apply_splices(session, textdiff.minimal_splices(_session_text(session), new, max_chars))
-
-
-def _byte_splices(current: str, splices: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
-    """The splices as (start, end, insert) UTF-8 byte ranges, in the order they
-    apply. Never rebuilds the text per splice when they run last to first, as a
-    merge's do: each is then positioned in `current` itself, and one pass over
-    it finds every offset."""
-    if all(a[0] >= b[0] + b[1] for a, b in zip(splices, splices[1:])):
-        out, chars, size = [], 0, 0
-        for at, delete, insert in reversed(splices):
-            start = size + len(current[chars:at].encode())
-            size = start + len(current[at:at + delete].encode())
-            chars = at + delete
-            out.append((start, size, insert))
-        return out[::-1]
-    out = []
-    for at, delete, insert in splices:
-        out.append((len(current[:at].encode()), len(current[:at + delete].encode()), insert))
-        current = current[:at] + insert + current[at + delete:]
-    return out
+    """Write `new` into the live session as an edit by the session's own
+    client, exactly the characters that changed, and send it to the tabs.
+    The work happens in the worker on a snapshot, so the event loop keeps
+    serving; tabs that type meanwhile are merged with it by the CRDT, as any
+    two editors are. Merges and anchored edits take the session's lock, so the
+    session's client makes no edit while the snapshot is out. Raises
+    textdiff.TooLarge, before touching the session, for a document over
+    `max_chars`."""
+    async with session["lock"]:
+        doc = session["doc"]
+        snapshot, seen = doc.get_update(), doc.get_state()
+        result = await _run_merge(snapshot, doc.client_id, new, max_chars)
+        if _ysessions.get(path) is not session or result is None:
+            return      # nothing to change, or the session ended meanwhile and tabs reload from the store
+        update, state, cursor = result
+        live = session["doc"]
+        if _clock(live.get_state(), live.client_id) != _clock(seen, live.client_id):
+            raise RuntimeError("the session's own client wrote during a merge, which the lock forbids")
+        # Integrating the edit into the live document costs time in proportion to
+        # splices times document size; decoding the new state costs one pass.
+        merged = Doc(client_id=live.client_id)
+        merged.apply_update(state)
+        merged.apply_update(live.get_update(seen))         # what tabs typed meanwhile
+        for pending in session["recent"]:
+            merged.apply_update(pending)                    # and any update still waiting on another
+        session["doc"] = merged
+        _broadcast(path, base64.b64encode(update).decode())
+        if cursor is not None:
+            try:
+                _publish_cursor(path, session, cursor)
+            except Exception:
+                # presence is a nicety; it must never fail the write it decorates
+                log.exception("could not place Rodin's cursor in %s", path)
 
 
 def _apply_splices(session: dict, splices: list[tuple[int, int, str]]) -> None:
@@ -461,18 +508,19 @@ def _apply_splices(session: dict, splices: list[tuple[int, int, str]]) -> None:
     doc = session["doc"]
     text = doc.get("content", type=Text)
     before = doc.get_state()
-    ranges = _byte_splices(str(text), splices)
     with doc.transaction():
-        for start, end, insert in ranges:
-            if end > start:
-                del text[start:end]
+        for at, delete, insert in splices:
+            current = str(text)
+            start = len(current[:at].encode())
+            if delete:
+                del text[start:len(current[:at + delete].encode())]
             if insert:
                 text.insert(start, insert)
     path = next(p for p, s in _ysessions.items() if s is session)
     _broadcast(path, base64.b64encode(doc.get_update(before)).decode())
-    start, _, insert = ranges[-1]
+    at, _, insert = splices[-1]
     try:
-        _show_cursor(path, session, start + len(insert.encode()))
+        _show_cursor(path, session, len(str(text)[:at + len(insert)].encode()))
     except Exception:
         # presence is a nicety; it must never fail the write it decorates
         log.exception("could not place Rodin's cursor in %s", path)
@@ -501,23 +549,27 @@ def _awareness_update(client_id: int, clock: int, state) -> str:
 
 
 def _show_cursor(path: str, session: dict, byte_index: int) -> None:
-    doc = session["doc"]
-    text = doc.get("content", type=Text)
+    text = session["doc"].get("content", type=Text)
     # pycrdt panics on an index at the very end of the text, which is where an
     # append lands, so anchor to the last character instead.
     size = len(str(text).encode())
     if size == 0:
         return
-    position = text.sticky_index(min(byte_index, size - 1)).to_json()
+    _publish_cursor(path, session, text.sticky_index(min(byte_index, size - 1)).to_json())
+
+
+def _publish_cursor(path: str, session: dict, position: dict) -> None:
+    """Show Rodin's cursor at `position`, a sticky index as JSON."""
+    client_id = session["doc"].client_id
     session["aclock"] = session.get("aclock", 0) + 1
     state = {"user": RODIN_USER, "cursor": {"anchor": position, "head": position}}
-    _broadcast(path, "a:" + _awareness_update(doc.client_id, session["aclock"], state))
+    _broadcast(path, "a:" + _awareness_update(client_id, session["aclock"], state))
     clock = session["aclock"]
 
     def withdraw():
         if session.get("aclock") == clock and _ysessions.get(path) is session:
             session["aclock"] = clock + 1
-            _broadcast(path, "a:" + _awareness_update(doc.client_id, clock + 1, None))
+            _broadcast(path, "a:" + _awareness_update(client_id, clock + 1, None))
 
     asyncio.get_running_loop().call_later(CURSOR_LINGER_S, withdraw)
 
@@ -549,9 +601,11 @@ async def yupdate(body: YUpdateBody):
         # updates would duplicate text. Drop them; its saves get a 409.
         return {"ok": False, "reason": "reload the editor"}
     try:
-        session["doc"].apply_update(base64.b64decode(body.update, validate=True))
+        update = base64.b64decode(body.update, validate=True)
+        session["doc"].apply_update(update)
     except Exception:
         raise HTTPException(400, "update must be a base64 Yjs update")
+    session["recent"].append(update)
     _broadcast(_norm(body.path), body.update)
     return {"ok": True}
 

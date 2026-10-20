@@ -35,7 +35,7 @@ def free_port():
 
 
 class Server:
-    def __init__(self, token=None, env_extra=None, state=None):
+    def __init__(self, token=None, env_extra=None, state=None, app_dir=None):
         self.tmp = tempfile.mkdtemp()
         self.port = free_port()
         for name, value in (state or {}).items():    # state files already there at start-up
@@ -49,7 +49,7 @@ class Server:
             env["WRITER_TOKEN"] = token
         env.update(env_extra or {})
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "app:app", "--app-dir", str(REPO / "backend"),
+            [sys.executable, "-m", "uvicorn", "app:app", "--app-dir", str(app_dir or REPO / "backend"),
              "--host", "127.0.0.1", "--port", str(self.port)],
             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.base = f"http://127.0.0.1:{self.port}"

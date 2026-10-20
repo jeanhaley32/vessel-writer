@@ -109,6 +109,7 @@ so the corpus can be read and backed up without the app running.
 backend/
   app.py            FastAPI app: pages, document API, live co-editing sessions
   auth.py           owner-token authentication
+  mergework.py      merges a whole-document write into a live session, in a worker process
   textdiff.py       bounded minimal diffs, for merging whole-document writes
   vfs.py            the virtual filesystem over the blobs (SQLite + manifest)
   blobstore.py      content-addressed blob store
