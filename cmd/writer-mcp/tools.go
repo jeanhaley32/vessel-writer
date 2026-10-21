@@ -183,7 +183,7 @@ func registerTools(s *mcp.Server, c *Client, snap *Snapshotter) []string {
 			"exactly once, or set replace_all to act on every occurrence. An edit whose anchor is " +
 			"missing or ambiguous is skipped, not fatal: the result lists each edit as applied, " +
 			"no_match, multiple_matches (retry with a longer anchor or replace_all) or too_many_matches " +
-			"(replace_all would change over 1000 spans in one call; narrow the anchor). Retry only those. " +
+			"(the call would change over 1000 spans in total: narrow the anchor, or send that edit in another call). Retry only those. " +
 			"If nothing applied the call fails and the document is untouched. Edits land live in any " +
 			"open editor as Rodin's. It cannot replace a whole document. Use it when the owner has " +
 			"asked for text in the doc; for remarks about the writing, use comment_post.",

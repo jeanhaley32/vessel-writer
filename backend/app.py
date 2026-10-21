@@ -643,7 +643,7 @@ def _apply_splices(session: dict, groups: list[list[tuple[int, int, str]]]) -> N
     doc = session["doc"]
     text = doc.get("content", type=Text)
     before = doc.get_state()
-    current = str(text)         # read once and kept in step: reading it back per splice costs a pass each
+    current = str(text)         # read once per group, not per splice; pycrdt's read beats rebuilding it in Python
     with doc.transaction():
         for group in groups:
             spans, prev, byte = [], 0, 0
@@ -661,7 +661,7 @@ def _apply_splices(session: dict, groups: list[list[tuple[int, int, str]]]) -> N
                 if insert:
                     text.insert(start, insert)
                 shift += len(insert.encode()) - width
-            current = _splice_group(current, group)
+            current = str(text)
     path = next(p for p, s in _ysessions.items() if s is session)
     _broadcast(path, base64.b64encode(doc.get_update(before)).decode())
     last = groups[-1]
