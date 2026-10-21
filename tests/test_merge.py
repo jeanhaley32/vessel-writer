@@ -58,17 +58,6 @@ def every_line(text, suffix):
     return "\n".join(line + suffix if line else line for line in text.split("\n"))
 
 
-class LongerBudget:
-    """textdiff's time budget raised for a test about exactness, so that a
-    loaded machine cannot run the diff out of time and make it coarser."""
-
-    def __enter__(self):
-        self.was, textdiff.TIME_BUDGET = textdiff.TIME_BUDGET, 60.0
-
-    def __exit__(self, *exc):
-        textdiff.TIME_BUDGET = self.was
-
-
 def append_to_lines(text, count, seed):
     rnd = random.Random(seed)
     lines = text.split("\n")
@@ -191,12 +180,19 @@ class SplicesTest(unittest.TestCase):
         """Nothing coarsens a sweeping edit for the sake of applying it: every changed
         character is its own splice, however many there are."""
         old = document(274_000)
-        with LongerBudget():
-            flipped = textdiff.minimal_splices(old, old.replace(" an", " An"))
-            appended = textdiff.minimal_splices(old, every_line(old, " ok"))
+        flipped = textdiff.minimal_splices(old, old.replace(" an", " An"))
+        appended = textdiff.minimal_splices(old, every_line(old, " ok"))
         count = old.count(" an")
         self.assertEqual(changed(flipped), (count, count))
         self.assertEqual(changed(appended), (0, 3 * sum(1 for line in old.split("\n") if line)))
+
+    def test_a_sweeping_edit_up_to_the_hard_limit_is_diffed_exactly_in_time(self):
+        """The time a diff may take grows with the document, so a sweep of a big one is not
+        cut short and coarsened."""
+        for size in (2_500_000, 3_900_000):
+            old = document(size)
+            count = old.count(" an")
+            self.assertEqual(changed(textdiff.minimal_splices(old, old.replace(" an", " An"))), (count, count), size)
 
     def test_a_rewrite_too_big_to_compare_becomes_one_exact_splice_per_block(self):
         old, new = document(300_000), document(300_000, seed=99)
@@ -210,11 +206,12 @@ class SplicesTest(unittest.TestCase):
         rnd = random.Random(2)
         old = document(300_000)
         new = "\n".join(sentence(rnd, 30) if line and rnd.random() < 0.3 else line for line in old.split("\n"))
-        was, textdiff.TIME_BUDGET = textdiff.TIME_BUDGET, 0.0
+        was = textdiff.TIME_BUDGET, textdiff.TIME_PER_MILLION_CHARS
+        textdiff.TIME_BUDGET = textdiff.TIME_PER_MILLION_CHARS = 0.0
         try:
             splices = textdiff.minimal_splices(old, new)
         finally:
-            textdiff.TIME_BUDGET = was
+            textdiff.TIME_BUDGET, textdiff.TIME_PER_MILLION_CHARS = was
         self.assertEqual(applied(old, splices), new)
 
     def test_only_a_document_over_the_hard_limit_is_refused(self):
@@ -523,14 +520,61 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(self.text("keys.md", live=True), "\n".join(expected))
 
     def test_an_update_still_waiting_on_another_survives_a_merge(self):
+        """However many other updates arrive meanwhile: an insert, and a deletion of text
+        whose insert has not arrived yet."""
         self.live("pending.md", "alpha\n")
-        tab = self.tab("pending.md")
+        tab, other = self.tab("pending.md"), self.tab("pending.md")
         first = self.type_into(tab, 0, "ONE ")
         second = self.type_into(tab, 4, "TWO ")
-        self.post_update("pending.md", second)        # arrives first, so it waits for `first`
-        self.assertEqual(self.put("pending.md", "alpha beta\n", external=True)[0], 200)
-        self.post_update("pending.md", first)
-        self.assertEqual(self.text("pending.md", live=True), "ONE TWO alpha beta\n")
+        typo = self.type_into(tab, 8, "x")
+        state = tab.get_state()
+        text = tab.get("content", type=Text)
+        del text[8:9]
+        backspace = tab.get_update(state)
+        for update in (second, backspace):            # each arrives before what it builds on
+            self.post_update("pending.md", update)
+        for _ in range(300):                          # another tab keeps typing
+            self.post_update("pending.md", self.type_into(other, len(str(other.get("content", type=Text))), "b"))
+        live = self.text("pending.md", live=True)
+        self.assertEqual(self.put("pending.md", live.replace("alpha", "ALPHA"), external=True)[0], 200)
+        for update in (first, typo):
+            self.post_update("pending.md", update)
+        self.assertEqual(self.text("pending.md", live=True), "ONE TWO ALPHA\n" + "b" * 300)
+
+    def test_keystrokes_typed_during_a_merge_are_saved_with_it(self):
+        """What is saved after a merge, from a write or a restore, is the live text, keystrokes and all."""
+        self.assertEqual(self.put("saved.md", "first version\n")[0], 200)
+        db = sqlite3.connect(f"{self.server.tmp}/root/index.sqlite")
+        db.execute("UPDATE versions SET at = at - 60")      # a version slot of its own
+        db.commit()
+        db.close()
+        _, body, _ = self.server.request("GET", "/api/history?path=saved.md")
+        first = json.loads(body)["versions"][0]["hash"]
+        self.live("saved.md", "second version\n")
+        tab = self.tab("saved.md")
+
+        slow = self.busy_worker("slow-saved.md")
+        merge = self.in_background("saved.md", "second version, rewritten\n")
+        time.sleep(0.3)
+        self.post_update("saved.md", self.type_into(tab, 0, "K"))
+        slow()
+        merge()
+        self.assertEqual(self.text("saved.md", live=True), "Ksecond version, rewritten\n")
+        self.assertEqual(self.text("saved.md"), "Ksecond version, rewritten\n")
+
+        slow = self.busy_worker("slow-saved-2.md")
+        result = {}
+        restore = threading.Thread(target=lambda: result.update(zip(("status", "body"), self.server.request(
+            "POST", f"/api/restore?path=saved.md&hash={first}")[:2])))
+        restore.start()
+        time.sleep(0.3)
+        self.post_update("saved.md", self.type_into(tab, 0, "Z"))
+        slow()
+        restore.join()
+        self.assertEqual(result["status"], 200, result["body"])
+        self.assertEqual(self.text("saved.md", live=True), "Zfirst version\n")
+        self.assertEqual(self.text("saved.md"), "Zfirst version\n")
+        self.assertEqual(json.loads(result["body"])["content"], "Zfirst version\n")
 
     def test_an_anchored_edit_waits_for_a_merge_in_progress_and_lands_after_it(self):
         self.live("edit-race.md", "first line\n")

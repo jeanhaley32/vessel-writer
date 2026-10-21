@@ -361,10 +361,10 @@ function teardownEditor() {
 // CRDT history no longer matches it, so hand any local text to the server as an
 // ordinary write, then reopen and join the current session.
 let rejoining = false;
-// A document whose text the server refused outright (a 4xx, such as too large to
-// merge) when this tab tried to rejoin. Every autosave would ask again and fail
-// the same way, toast and all, so it is not asked again until the document is
-// opened again.
+// A document whose text the server refused as too large to merge (413) when this
+// tab tried to rejoin. Every autosave would ask again and fail the same way,
+// toast and all, so it is not asked again until the document is opened again.
+// Other refusals can pass (an expired login is a 401), so those are retried.
 let rejoinRefused = null;
 async function rejoinSession() {
   if (rejoining || !current) return;
@@ -379,7 +379,7 @@ async function rejoinSession() {
         try { await api("PUT", "api/doc", { path, content, external: true }); saved = true; }
         catch (e) {
           clog("error", `rejoin save of ${path} failed (attempt ${attempt}): ${e.message}`);
-          refused = e.status >= 400 && e.status < 500;
+          refused = e.status === 413;
         }
       }
       if (!saved) {

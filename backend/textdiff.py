@@ -33,7 +33,14 @@ RUN_WORK_LIMIT = 4_000_000
 # Lines are matched by anchoring on lines unique to each side, which is cheap.
 # Their count is capped only so that the cap on time is not the only guard.
 LINE_LIMIT = 200_000
-TIME_BUDGET = 1.0          # seconds for the diff
+# The diff runs in a worker, so its time no longer holds the server up, only
+# the write (and the document's session) waiting for it. So the time it may take
+# grows with the document, enough that a sweeping edit of a document at
+# MAX_CHARS is still diffed exactly (about 2 s unloaded at 3.9 MB), and the
+# ceiling only stops a runaway.
+TIME_BUDGET = 2.0                  # seconds, plus
+TIME_PER_MILLION_CHARS = 5.0       # this many per million characters of the larger side,
+TIME_CEILING = 30.0                # and never more than this
 # The one document too large to merge at all (characters, either side).
 MAX_CHARS = 4_000_000
 
@@ -49,8 +56,9 @@ class _OutOfTime(Exception):
 class _Run:
     """The clock and the work spent so far for one call."""
 
-    def __init__(self):
-        self.deadline = time.monotonic() + TIME_BUDGET
+    def __init__(self, size: int):
+        budget = min(TIME_BUDGET + TIME_PER_MILLION_CHARS * size / 1_000_000, TIME_CEILING)
+        self.deadline = time.monotonic() + budget
         self.work = 0
 
     def late(self) -> bool:
@@ -271,7 +279,7 @@ def minimal_splices(old: str, new: str, max_chars: int | None = MAX_CHARS) -> li
         return []
     if max_chars is not None and max(len(old), len(new)) > max_chars:
         raise TooLarge(f"a document over {max_chars} characters")
-    run = _Run()
+    run = _Run(max(len(old), len(new)))
     # The stages only bound the work, and each can pair text up differently
     # from a character diff of the whole, re-attributing text it would keep.
     # So whatever is small enough to compare whole is compared whole: both
