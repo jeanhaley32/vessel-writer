@@ -27,21 +27,34 @@ type resolveArgs struct {
 }
 
 type editOp struct {
-	Op     string `json:"op" jsonschema:"insert_after, insert_before, replace, or append"`
-	Anchor string `json:"anchor,omitempty" jsonschema:"exact text that is in the document now and appears exactly once; the edit lands next to it (or replaces it). Not used by append."`
-	Text   string `json:"text" jsonschema:"the text to insert, or the replacement (empty deletes the anchor)"`
+	Op         string `json:"op" jsonschema:"insert_after, insert_before, replace, or append"`
+	Anchor     string `json:"anchor,omitempty" jsonschema:"exact text that is in the document now; the edit lands next to it (or replaces it). It must appear exactly once, counting overlaps, unless replace_all is set. Not used by append."`
+	Text       string `json:"text" jsonschema:"the text to insert, or the replacement (empty deletes the anchor)"`
+	ReplaceAll bool   `json:"replace_all,omitempty" jsonschema:"act on every occurrence of the anchor instead of requiring exactly one"`
 }
 
 type editArgs struct {
 	Path string   `json:"path" jsonschema:"the document to edit"`
-	Ops  []editOp `json:"ops" jsonschema:"edits applied in order, all or nothing"`
+	Ops  []editOp `json:"ops" jsonschema:"up to 100 edits, each applied independently to the text the earlier ones left; a miss is reported and skipped"`
+}
+
+// editResult is the writer's verdict on one edit: applied, no_match,
+// multiple_matches (the anchor is ambiguous and replace_all was not set),
+// too_many_matches (the request would change more than the writer allows) or
+// invalid. Index counts from 1, in the order the edits were sent.
+type editResult struct {
+	Index   int    `json:"index"`
+	Status  string `json:"status"`
+	Count   int    `json:"count,omitempty"`
+	Message string `json:"message,omitempty"`
 }
 
 type editOut struct {
-	Path    string `json:"path"`
-	Hash    string `json:"hash"`
-	Changed bool   `json:"changed"`
-	Applied int    `json:"applied"`
+	Path    string       `json:"path"`
+	Hash    string       `json:"hash"`
+	Changed bool         `json:"changed"`
+	Applied int          `json:"applied"`
+	Results []editResult `json:"results"`
 }
 
 type listeningArgs struct {
@@ -109,9 +122,12 @@ func postComment(ctx context.Context, c *Client, in commentArgs) (*mcp.CallToolR
 	return nil, out, err
 }
 
-// editDoc validates anchored edits locally and sends them. The writer finds
-// each anchor in the live text at the moment it applies the edit, so only the
-// quoted span changes and nothing the owner typed elsewhere is overwritten.
+// editDoc sends anchored edits. The writer finds each anchor in the live text
+// at the moment it applies the edit, so only the quoted span changes and
+// nothing the owner typed elsewhere is overwritten. Each edit succeeds or
+// fails on its own and the writer reports which, so a problem with one edit
+// (a missing anchor, an unknown op) is not refused here: the model gets the
+// per-edit results back and retries only the misses.
 func editDoc(ctx context.Context, c *Client, in editArgs) (*mcp.CallToolResult, editOut, error) {
 	path, err := cleanPath(in.Path)
 	if err != nil {
@@ -119,20 +135,6 @@ func editDoc(ctx context.Context, c *Client, in editArgs) (*mcp.CallToolResult, 
 	}
 	if len(in.Ops) == 0 {
 		return nil, editOut{}, fmt.Errorf("at least one edit is required")
-	}
-	for i, op := range in.Ops {
-		switch op.Op {
-		case "append", "insert_after", "insert_before":
-			if op.Text == "" {
-				return nil, editOut{}, fmt.Errorf("edit %d: %s needs text", i+1, op.Op)
-			}
-		case "replace":
-		default:
-			return nil, editOut{}, fmt.Errorf("edit %d: op must be insert_after, insert_before, replace or append, got %q", i+1, op.Op)
-		}
-		if op.Op != "append" && op.Anchor == "" {
-			return nil, editOut{}, fmt.Errorf("edit %d: %s needs an anchor quoted from the document", i+1, op.Op)
-		}
 	}
 	var out editOut
 	err = c.do(ctx, "POST", "/api/doc/edit", map[string]any{"path": path, "ops": in.Ops}, &out)
@@ -176,11 +178,15 @@ func registerTools(s *mcp.Server, c *Client, snap *Snapshotter) []string {
 	mcp.AddTool(s, add(&mcp.Tool{
 		Name: "doc_edit",
 		Description: "Write into a document the way a collaborator would: insert after or before a " +
-			"quoted anchor, replace a quoted span, or append. Each anchor must appear exactly once in " +
-			"the document as it is now; if it is missing or ambiguous the whole request is refused, so " +
-			"read the document first. Edits land live in any open editor as Rodin's. It cannot replace " +
-			"a whole document. Use it when the owner has asked for text in the doc; for remarks about " +
-			"the writing, use comment_post.",
+			"quoted anchor, replace a quoted span, or append. Send up to 100 edits in one call. Each " +
+			"is applied on its own, in order, to the text the earlier ones left. An anchor must appear " +
+			"exactly once, or set replace_all to act on every occurrence. An edit whose anchor is " +
+			"missing or ambiguous is skipped, not fatal: the result lists each edit as applied, " +
+			"no_match, multiple_matches (retry with a longer anchor or replace_all) or too_many_matches " +
+			"(replace_all would change over 1000 spans in one call; narrow the anchor). Retry only those. " +
+			"If nothing applied the call fails and the document is untouched. Edits land live in any " +
+			"open editor as Rodin's. It cannot replace a whole document. Use it when the owner has " +
+			"asked for text in the doc; for remarks about the writing, use comment_post.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in editArgs) (*mcp.CallToolResult, editOut, error) {
 		return editDoc(ctx, c, in)
 	})

@@ -21,7 +21,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Match
 from pydantic import BaseModel
@@ -190,13 +190,23 @@ def _store(path: str, content: str, title: str | None = None) -> dict:
 # document: "insert this after X", "replace X with Y", "append this". Each edit
 # is located by quoting text that is in the document now, at the moment it is
 # applied, so it touches only its own span and can never write back a stale
-# copy over what the owner typed meanwhile. An anchor that is missing or
-# ambiguous refuses the whole request rather than guessing.
+# copy over what the owner typed meanwhile. Edits are independent: each is
+# applied to the text the ones before it left, and one whose anchor is missing
+# or ambiguous is skipped and reported, so a caller retries only the misses. A
+# request in which nothing applied changes nothing and is refused.
+
+MAX_EDITS = 100
+# Every match of a replace_all is a splice into the live document, applied while
+# the session lock is held, so the splices in one request are bounded too. An
+# edit that would go past the bound is refused as too_many_matches, not applied.
+MAX_SPLICES = 1000
+
 
 class EditOp(BaseModel):
     op: str                      # insert_after | insert_before | replace | append
     text: str
     anchor: str | None = None
+    replace_all: bool = False    # act on every occurrence of the anchor, not only a unique one
 
 
 class EditBody(BaseModel):
@@ -204,38 +214,98 @@ class EditBody(BaseModel):
     ops: list[EditOp]
 
 
-def _apply_ops(content: str, ops: list[EditOp]) -> tuple[str, list[tuple[int, int, str]]]:
-    """The edited text, and the (at, delete, insert) splices that produce it."""
-    splices = []
+def _occurrences(content: str, anchor: str, limit: int, overlapping: bool) -> list[int]:
+    """Where `anchor` starts in `content`, at most `limit` of them. Overlapping
+    ones count when deciding whether an anchor is unique ("aa" is not unique in
+    "aaa"); replace_all acts on non-overlapping ones, as str.replace does."""
+    found, step = [], 1 if overlapping else len(anchor)
+    at = content.find(anchor)
+    while at != -1 and len(found) < limit:
+        found.append(at)
+        at = content.find(anchor, at + step)
+    return found
+
+
+def _splice_group(content: str, group: list[tuple[int, int, str]]) -> str:
+    """`content` with a group of splices applied: (at, delete, insert) in
+    ascending order, none overlapping, all positioned in `content` itself."""
+    out, prev = [], 0
+    for at, delete, insert in group:
+        out += (content[prev:at], insert)
+        prev = at + delete
+    out.append(content[prev:])
+    return "".join(out)
+
+
+def _apply_ops(content: str, ops: list[EditOp]):
+    """Apply each op independently. Returns the edited text, the splices that
+    produce it (one group per op that changed anything, each positioned in the
+    text the previous groups left), one result per op (index counts from 1),
+    and the ops that applied, each with the number of spans it changed."""
+    groups, results, applied, used = [], [], [], 0
     for n, op in enumerate(ops, 1):
+        def refuse(status, **extra):
+            results.append({"index": n, "status": status, **extra})
+
+        if op.op not in ("append", "insert_after", "insert_before", "replace"):
+            refuse("invalid", message=f"unknown op {op.op!r}")
+            continue
+        if op.op != "replace" and not op.text:
+            refuse("invalid", message=f"{op.op} needs text")
+            continue
+        if op.op != "append" and not op.anchor:
+            refuse("invalid", message=f"{op.op} needs an anchor")
+            continue
+        if used >= MAX_SPLICES:
+            refuse("too_many_matches")
+            continue
         if op.op == "append":
             joiner = "" if not content or content.endswith("\n") else "\n"
-            splice = (len(content), 0, joiner + op.text)
+            group = [(len(content), 0, joiner + op.text)]
+            spans = 1
         else:
-            if op.op not in ("insert_after", "insert_before", "replace"):
-                raise HTTPException(400, f"edit {n}: unknown op {op.op!r}")
-            if not op.anchor:
-                raise HTTPException(400, f"edit {n}: {op.op} needs an anchor")
-            count = content.count(op.anchor)
-            if count != 1:
-                reason = "is not in the document" if count == 0 else f"appears {count} times; quote more of it"
-                raise HTTPException(409, f"edit {n}: the anchor {reason}")
-            if op.op == "replace" and len(op.anchor) == len(content):
-                raise HTTPException(400, f"edit {n}: an edit may not replace the whole document")
-            at = content.index(op.anchor)
-            splice = {"insert_before": (at, 0, op.text),
-                      "insert_after": (at + len(op.anchor), 0, op.text),
-                      "replace": (at, len(op.anchor), op.text)}[op.op]
-        at, delete, insert = splice
-        content = content[:at] + insert + content[at + delete:]
-        splices.append(splice)
-    return content, splices
+            anchor = op.anchor
+            found = _occurrences(content, anchor, 2, overlapping=True)
+            if not found:
+                refuse("no_match")
+                continue
+            if len(found) > 1 and not op.replace_all:
+                refuse("multiple_matches",
+                       count=len(_occurrences(content, anchor, MAX_SPLICES + 1, overlapping=True)))
+                continue
+            room = MAX_SPLICES - used
+            starts = _occurrences(content, anchor, room + 1, overlapping=False) if op.replace_all else found[:1]
+            if len(starts) > room:
+                refuse("too_many_matches", count=content.count(anchor))
+                continue
+            if op.op == "replace" and len(starts) * len(anchor) == len(content):
+                refuse("invalid", message="an edit may not replace the whole document")
+                continue
+            spans = len(starts)
+            if op.op == "replace":
+                # replacing a span with itself changes nothing, so it is not
+                # re-attributed to the assistant
+                group = [] if op.text == anchor else [(at, len(anchor), op.text) for at in starts]
+            elif op.op == "insert_before":
+                group = [(at, 0, op.text) for at in starts]
+            else:
+                group = [(at + len(anchor), 0, op.text) for at in starts]
+        if group:
+            content = _splice_group(content, group)
+            groups.append(group)
+            used += len(group)
+        applied.append((op, spans))
+        results.append({"index": n, "status": "applied", "count": spans})
+    return content, groups, results, applied
 
 
 @app.post("/api/doc/edit")
 async def edit_doc(body: EditBody):
     if not body.ops:
         raise HTTPException(400, "no edits given")
+    if len(body.ops) > MAX_EDITS:
+        raise HTTPException(413, f"{len(body.ops)} edits in one request; the limit is {MAX_EDITS}. "
+                                 "Send the rest in another request.")
     path = _norm(body.path)
     while True:
         session = _ysessions.get(path)
@@ -248,22 +318,38 @@ async def edit_doc(body: EditBody):
                 return _edit(path, session, body.ops)
 
 
-def _edit(path: str, session: dict | None, ops: list[EditOp]) -> dict:
+def _edit(path: str, session: dict | None, ops: list[EditOp]):
     doc = vfs.read(path)
     if doc is None or path in {t["path"] for t in vfs.tombstones()}:
         raise HTTPException(404, "not found")
     # No await between reading the live text and merging into it, so no tab's
     # update can land in between: the edits apply to exactly this text.
     current = _session_text(session) if session is not None else doc["content"]
-    updated, splices = _apply_ops(current, ops)
+    updated, groups, results, applied = _apply_ops(current, ops)
+    if not applied:
+        return JSONResponse({"detail": "no edit applied; the document is unchanged",
+                             "applied": 0, "results": results}, status_code=400)
     if session is not None:
-        _apply_splices(session, splices)
+        _apply_splices(session, groups)
     res = _store(path, updated)
+
+    def rebase(text: str) -> str:
+        # Replays what applied here, and only if it does the same there: a
+        # baseline where an anchor is missing, ambiguous or matches a different
+        # number of spans differs from the live text in more than the assistant's
+        # words, and moving it past them would hide the owner's. Raising leaves
+        # that baseline alone.
+        rebased, _, replayed, _ = _apply_ops(text, [op for op, _ in applied])
+        for (_, spans), result in zip(applied, replayed):
+            if result["status"] != "applied" or result["count"] != spans:
+                raise ValueError("the edits do not apply to this baseline as they did to the document")
+        return rebased
+
     # Tell listeners which text is the assistant's: anything that keeps a
     # baseline of "what the owner has written" applies the same edits to it,
     # so the assistant's own words are never reported back to it as his.
-    registry.fire("on_assistant_edit", path=path, rebase=lambda text: _apply_ops(text, ops)[0])
-    return {**res, "applied": len(ops)}
+    registry.fire("on_assistant_edit", path=path, rebase=rebase)
+    return {**res, "applied": len(applied), "results": results}
 
 
 @app.post("/api/reconcile")
@@ -541,32 +627,48 @@ async def _merge_external(path: str, session: dict, new: str, max_chars: int | N
                 log.exception("could not place Rodin's cursor in %s", path)
 
 
-def _apply_splices(session: dict, splices: list[tuple[int, int, str]]) -> None:
-    """Apply (at, delete, insert) splices, each positioned in the text as the
-    ones before it left it, as one Yjs transaction by the session's own client,
-    then broadcast it and show Rodin's cursor after the last one. That client is
-    how a tab attributes text to Rodin, so the splices must be exactly the
-    edit: an anchored insert goes in as itself, never as an equivalent diff
-    that would shift which characters count as his. pycrdt indexes text by
-    UTF-8 byte, so character offsets are converted."""
-    if not splices:
+def _apply_splices(session: dict, groups: list[list[tuple[int, int, str]]]) -> None:
+    """Apply groups of (at, delete, insert) splices, as one Yjs transaction by
+    the session's own client, then broadcast it and show Rodin's cursor after
+    the last one. A group is ascending and non-overlapping, positioned in the
+    text the groups before it left. That client is how a tab attributes text to
+    Rodin, so the splices must be exactly the edit: an anchored insert goes in
+    as itself, never as an equivalent diff that would shift which characters
+    count as his. pycrdt indexes text by UTF-8 byte, so character offsets are
+    converted, once per group in a single pass over the text it covers. A group
+    is applied front to back: pycrdt finds a position quickly when the last one
+    was just before it, and a hundred times slower when it was just after."""
+    if not groups:
         return
     doc = session["doc"]
     text = doc.get("content", type=Text)
     before = doc.get_state()
+    current = str(text)         # read once and kept in step: reading it back per splice costs a pass each
     with doc.transaction():
-        for at, delete, insert in splices:
-            current = str(text)
-            start = len(current[:at].encode())
-            if delete:
-                del text[start:len(current[:at + delete].encode())]
-            if insert:
-                text.insert(start, insert)
+        for group in groups:
+            spans, prev, byte = [], 0, 0
+            for at, delete, _ in group:
+                byte += len(current[prev:at].encode())
+                width = len(current[at:at + delete].encode())
+                spans.append((byte, width))
+                byte += width
+                prev = at + delete
+            shift = 0
+            for (start, width), (_, _, insert) in zip(spans, group):
+                start += shift
+                if width:
+                    del text[start:start + width]
+                if insert:
+                    text.insert(start, insert)
+                shift += len(insert.encode()) - width
+            current = _splice_group(current, group)
     path = next(p for p, s in _ysessions.items() if s is session)
     _broadcast(path, base64.b64encode(doc.get_update(before)).decode())
-    at, _, insert = splices[-1]
+    last = groups[-1]
+    # where the last splice ends in the finished text
+    end = last[-1][0] + sum(len(insert) - delete for _, delete, insert in last[:-1]) + len(last[-1][2])
     try:
-        _show_cursor(path, session, len(str(text)[:at + len(insert)].encode()))
+        _show_cursor(path, session, len(current[:end].encode()))
     except Exception:
         # presence is a nicety; it must never fail the write it decorates
         log.exception("could not place Rodin's cursor in %s", path)

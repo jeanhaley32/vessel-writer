@@ -36,11 +36,25 @@ optional and off unless configured.
   archives it rather than deleting it.
 - **Anchored edits.** The assistant writes into a document the way a co-author
   would: insert after or before a quoted passage, replace a quoted span, or
-  append (`POST /api/doc/edit`). Each anchor is found in the live text at the
-  moment the edit applies, so only that span changes, an open tab sees it
-  arrive with the assistant's cursor, and nothing typed elsewhere is lost. A
-  missing or ambiguous anchor refuses the whole request, and no edit can
-  replace a whole document.
+  append (`POST /api/doc/edit`, up to 100 edits and 1000 changed spans per
+  request; `replace_all` acts on every non-overlapping occurrence of an
+  anchor). Each anchor is found in the live text at the moment the edit
+  applies, so only that span changes, an open tab sees it arrive with the
+  assistant's cursor, and nothing typed elsewhere is lost. Edits are
+  independent: each applies to the text the ones before it left, and one that
+  cannot is skipped, not fatal. The response lists a `results` entry per edit
+  (`index` from 1, `status`, and `count` of spans changed) and `applied` counts
+  the edits that landed, so a caller retries only the misses. The statuses are
+  `applied`; `no_match`; `multiple_matches` (the anchor occurs more than once,
+  overlapping occurrences included, and `replace_all` was not set; its `count`
+  stops at 1001); `too_many_matches` (the spans would go past the 1000 a
+  request may change, so nothing of that edit is applied); and `invalid` (with
+  a `message`: an unknown op, a missing anchor, empty text on an insert or
+  append, or a replace whose matches cover the whole document, which would
+  empty or replace it). If none applied the answer is 400 with the same
+  `results` and the document is untouched; over 100 edits is a 413. A replace
+  of a span with itself is reported applied but writes nothing, so it is not
+  credited to the assistant.
 - **Who wrote what.** Text the assistant wrote is tinted in the editor, and
   active listening never reports the assistant's own edits back to it.
   Attribution comes from Yjs: every edit that is not a tab's is made by the
@@ -211,7 +225,8 @@ that is the owner's, from the board pane.
 
 **There is deliberately no `doc_write`.** Documents are the owner's prose. The
 assistant writes into a draft through comments and through `doc_edit`, whose
-edits are anchored to quoted text and change only that span. A test asserts
+edits are anchored to quoted text and change only that span (each reports
+applied or missed on its own, so the model retries just the misses). A test asserts
 that no registered tool can save, replace or delete a whole document, so this
 boundary cannot erode by accident. A non-2xx response, an
 unreachable writer and a wrong-shaped body each come back as an error, never as

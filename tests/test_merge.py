@@ -589,6 +589,24 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(self.text("edit-race.md", live=True), "first line, rewritten\nPostscript.\n")
         self.assertEqual(self.text("edit-race.md"), "first line, rewritten\nPostscript.\n")
 
+    def test_a_batch_of_edits_with_a_miss_waits_for_a_merge_and_applies_to_its_result(self):
+        self.live("edit-batch.md", "red green blue\n")
+        slow = self.busy_worker("slow-edit-batch.md")
+        quick = self.in_background("edit-batch.md", "red green blue, rewritten\n")
+        time.sleep(0.3)
+        status, body, _ = self.server.request("POST", "/api/doc/edit", {"path": "edit-batch.md", "ops": [
+            {"op": "replace", "anchor": "rewritten", "text": "REWRITTEN"},      # exists only after the merge
+            {"op": "replace", "anchor": "purple", "text": "x"},
+            {"op": "replace", "anchor": "e", "text": "E", "replace_all": True}]})
+        slow()
+        quick()
+        self.assertEqual(status, 200, body)
+        results = json.loads(body)["results"]
+        self.assertEqual([r["status"] for r in results], ["applied", "no_match", "applied"])
+        expected = "rEd grEEn bluE, REWRITTEN\n"
+        self.assertEqual(self.text("edit-batch.md", live=True), expected)
+        self.assertEqual(self.text("edit-batch.md"), expected)
+
     def test_code_changed_on_disk_never_reaches_a_merge(self):
         """A deploy can land on disk before the restart. The worker starts with the server,
         so it has the server's code, and one started later from the new files refuses to run."""

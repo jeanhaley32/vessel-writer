@@ -94,7 +94,7 @@ func TestTheExpectedToolsAreAllRegistered(t *testing.T) {
 	}
 }
 
-func TestDocEditRefusesMalformedEditsLocally(t *testing.T) {
+func TestDocEditRefusesAnEmptyCallLocally(t *testing.T) {
 	c := toolsOnDeadWriter(t)
 	cases := []struct {
 		name string
@@ -102,9 +102,6 @@ func TestDocEditRefusesMalformedEditsLocally(t *testing.T) {
 		want string
 	}{
 		{"no edits", editArgs{Path: "a.md"}, "at least one edit"},
-		{"unknown op", editArgs{Path: "a.md", Ops: []editOp{{Op: "overwrite", Text: "x"}}}, "op must be"},
-		{"no anchor", editArgs{Path: "a.md", Ops: []editOp{{Op: "insert_after", Text: "x"}}}, "needs an anchor"},
-		{"no text", editArgs{Path: "a.md", Ops: []editOp{{Op: "append"}}}, "needs text"},
 		{"no path", editArgs{Ops: []editOp{{Op: "append", Text: "x"}}}, "path is required"},
 	}
 	for _, tc := range cases {
@@ -112,6 +109,53 @@ func TestDocEditRefusesMalformedEditsLocally(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: want error containing %q, got %v", tc.name, tc.want, err)
 		}
+	}
+}
+
+func TestDocEditLeavesJudgingEachEditToTheWriter(t *testing.T) {
+	// A bad edit among good ones must not stop the call here: the writer
+	// reports it per edit and the rest apply.
+	var gotBody struct {
+		Ops []map[string]any `json:"ops"`
+	}
+	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Write([]byte(`{"path":"a.md","hash":"h","changed":true,"applied":1,"results":[` +
+			`{"index":1,"status":"applied","count":3},{"index":2,"status":"no_match"},` +
+			`{"index":3,"status":"invalid","message":"unknown op \"overwrite\""}]}`))
+	})
+	defer srv.Close()
+	_, out, err := editDoc(context.Background(), c, editArgs{Path: "a.md", Ops: []editOp{
+		{Op: "replace", Anchor: "cat", Text: "dog", ReplaceAll: true},
+		{Op: "replace", Anchor: "missing", Text: "x"},
+		{Op: "overwrite", Text: "x"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotBody.Ops) != 3 || gotBody.Ops[0]["replace_all"] != true {
+		t.Fatalf("replace_all was not passed through: %v", gotBody.Ops)
+	}
+	if _, sent := gotBody.Ops[1]["replace_all"]; sent {
+		t.Fatalf("replace_all should be omitted when unset: %v", gotBody.Ops[1])
+	}
+	if len(out.Results) != 3 || out.Results[0].Count != 3 || out.Results[1].Status != "no_match" ||
+		out.Results[2].Message == "" {
+		t.Fatalf("per-edit results did not reach the model: %+v", out.Results)
+	}
+}
+
+func TestDocEditReportsAnAllMissCallAsAnErrorCarryingTheResults(t *testing.T) {
+	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte(`{"detail":"no edit applied; the document is unchanged","applied":0,` +
+			`"results":[{"index":1,"status":"no_match"}]}`))
+	})
+	defer srv.Close()
+	_, _, err := editDoc(context.Background(), c, editArgs{Path: "a.md",
+		Ops: []editOp{{Op: "replace", Anchor: "missing", Text: "x"}}})
+	if err == nil || !strings.Contains(err.Error(), "no_match") {
+		t.Fatalf("a call where nothing applied must fail and say why, got: %v", err)
 	}
 }
 
