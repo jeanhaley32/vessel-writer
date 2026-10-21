@@ -11,12 +11,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import datetime
-import difflib
 import html
 import json
 import logging
+import multiprocessing
 import os
 import secrets
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -27,7 +28,10 @@ from pydantic import BaseModel
 from pycrdt import Doc, Text
 
 import auth
+import mergework
+import pycrdt
 import siteconfig
+import textdiff
 from vfs import VFS, norm as _norm
 from extensions import registry
 from extensions import ingestion
@@ -135,7 +139,15 @@ async def put_doc(body: SaveBody):
         if body.collab and body.session == session["id"]:
             content = _session_text(session)
         elif body.external:
-            _merge_external(session, body.content)
+            try:
+                await _merge_external(_norm(body.path), session, body.content)
+            except textdiff.TooLarge:
+                raise HTTPException(413, "this document is too large to rewrite whole while it has a live "
+                                         "session; send targeted edits to POST /api/doc/edit instead")
+            if _ysessions.get(_norm(body.path)) is session:
+                # What is saved is the live text: the write and whatever a tab
+                # typed while it merged. No await since the merge, so it is current.
+                content = _session_text(session)
         else:
             # An editor tab from before live sessions existed, or one whose
             # session ended (server restart). Its copy can be stale, so it must
@@ -143,7 +155,9 @@ async def put_doc(body: SaveBody):
             raise HTTPException(409, "document has a live session; reload the editor")
     res = _store(body.path, content, body.title)
     if body.author == "assistant":
-        after = _session_text(session) if session is not None else content
+        # What the assistant wrote. A tab typing while it merged is merged
+        # alongside it, and those keystrokes are the owner's.
+        after = body.content if body.external else content
         # A whole-document write has no anchors to replay, so only a baseline
         # that still matches the text before the write can be moved past it.
         # One that does not holds owner writing not yet reported; it is left
@@ -223,22 +237,33 @@ async def edit_doc(body: EditBody):
     if not body.ops:
         raise HTTPException(400, "no edits given")
     path = _norm(body.path)
+    while True:
+        session = _ysessions.get(path)
+        if session is None:
+            return _edit(path, None, body.ops)
+        # A whole-document merge writes as the session's client from a snapshot,
+        # so an edit by that client in the meantime would reuse its clocks.
+        async with session["lock"]:
+            if _ysessions.get(path) is session:
+                return _edit(path, session, body.ops)
+
+
+def _edit(path: str, session: dict | None, ops: list[EditOp]) -> dict:
     doc = vfs.read(path)
     if doc is None or path in {t["path"] for t in vfs.tombstones()}:
         raise HTTPException(404, "not found")
-    session = _ysessions.get(path)
     # No await between reading the live text and merging into it, so no tab's
     # update can land in between: the edits apply to exactly this text.
     current = _session_text(session) if session is not None else doc["content"]
-    updated, splices = _apply_ops(current, body.ops)
+    updated, splices = _apply_ops(current, ops)
     if session is not None:
         _apply_splices(session, splices)
     res = _store(path, updated)
     # Tell listeners which text is the assistant's: anything that keeps a
     # baseline of "what the owner has written" applies the same edits to it,
     # so the assistant's own words are never reported back to it as his.
-    registry.fire("on_assistant_edit", path=path, rebase=lambda text: _apply_ops(text, body.ops)[0])
-    return {**res, "applied": len(body.ops)}
+    registry.fire("on_assistant_edit", path=path, rebase=lambda text: _apply_ops(text, ops)[0])
+    return {**res, "applied": len(ops)}
 
 
 @app.post("/api/reconcile")
@@ -305,12 +330,25 @@ def version(path: str, hash: str):
 
 @app.post("/api/restore")
 async def restore(path: str, hash: str):
+    path = _norm(path)
+    content = vfs.version_content(path, hash)
+    if content is None:
+        raise HTTPException(404, "no such version for this document")
+    session = _ysessions.get(path)
+    if session is not None:
+        # Merged into the live session before it is saved, so a merge that
+        # fails leaves nothing saved for a tab to write its old text back over.
+        # It is never refused for size, and ending the session instead would not
+        # do: each tab would write its own text back when it rejoined.
+        await _merge_external(path, session, content, max_chars=None)
     res = vfs.restore(path, hash)
     if res is None:
         raise HTTPException(404, "no such version for this document")
-    session = _ysessions.get(res["path"])
-    if session is not None:
-        _merge_external(session, vfs.read(res["path"])["content"])
+    if session is not None and _ysessions.get(path) is session and _session_text(session) != content:
+        # A tab typed while the restore merged; the live text, with it, is the
+        # current text. Saved within the restore's version slot, it replaces it.
+        live = _session_text(session)
+        res = {**res, "hash": _store(path, live)["hash"], "content": live}
     # restoring changes the current text -> a new version slot -> re-ingest for recall
     if res.get("new_version"):
         registry.fire("on_save", vfs=vfs, path=res["path"], hash=res["hash"])
@@ -328,7 +366,7 @@ async def restore(path: str, hash: str):
 #
 # Sessions live in memory. A restart ends them; tabs notice the new session id
 # on reconnect and reload.
-_ysessions: dict[str, dict] = {}                   # path -> {"id", "doc", "seed"}
+_ysessions: dict[str, dict] = {}                   # path -> {"id", "doc", "seed", "lock", "pending"}
 _ysubs: dict[str, set[asyncio.Queue]] = {}         # path -> set of subscriber queues
 SYNC_PROTOCOL = 2
 
@@ -343,7 +381,8 @@ def _session(path: str, content: str) -> dict:
     seed = seeder.get_update()
     doc = Doc(client_id=secrets.randbits(30) + 1)
     doc.apply_update(seed)
-    session = {"id": secrets.token_hex(8), "doc": doc, "seed": base64.b64encode(seed).decode()}
+    session = {"id": secrets.token_hex(8), "doc": doc, "seed": base64.b64encode(seed).decode(),
+               "lock": asyncio.Lock(), "pending": []}
     _ysessions[path] = session
     return session
 
@@ -352,15 +391,154 @@ def _session_text(session: dict) -> str:
     return str(session["doc"].get("content", type=Text))
 
 
-def _merge_external(session: dict, new: str) -> None:
-    """Turn a whole-text write into a minimal Yjs edit and send it to the tabs."""
-    old = _session_text(session)
-    if old == new:
-        return
-    ops = difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
-    # Back to front, so each splice's position is still an offset into `old`.
-    _apply_splices(session, [(i1, i2 - i1, new[j1:j2])
-                             for tag, i1, i2, j1, j2 in reversed(ops) if tag != "equal"])
+# A whole-document merge is diffing and CRDT work that takes a core's worth of
+# time, so it runs in a worker process of its own rather than sharing the event
+# loop's GIL (see mergework). One worker, started with the server, so that it
+# loads the same code the server did; it refuses to run if its code differs
+# all the same, and leaves by itself if this process dies without shutting the
+# pool down. It is forkserver-started, not forked: this process has an event
+# loop, threads and open sockets that a fork would copy.
+_merge_pool: ProcessPoolExecutor | None = None
+
+
+def _pool() -> ProcessPoolExecutor:
+    global _merge_pool
+    if _merge_pool is None:
+        context = multiprocessing.get_context("forkserver")
+        context.set_forkserver_preload(["mergework"])
+        _merge_pool = ProcessPoolExecutor(max_workers=1, mp_context=context, initializer=mergework.start_worker,
+                                          initargs=(os.getpid(), mergework.FINGERPRINT))
+    return _merge_pool
+
+
+def _drop_pool() -> None:
+    global _merge_pool
+    pool, _merge_pool = _merge_pool, None
+    if pool is not None:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+@app.on_event("startup")
+async def _start_merge_pool() -> None:
+    try:
+        await asyncio.get_running_loop().run_in_executor(_pool(), mergework.ready)
+    except Exception:
+        log.exception("merge worker did not start; merges will start one or run in a thread")
+        _drop_pool()
+
+
+@app.on_event("shutdown")
+def _shutdown_merge_pool() -> None:
+    if _merge_pool is not None:
+        _merge_pool.shutdown(cancel_futures=True)      # an idle worker leaves at once
+
+
+async def _run_merge(snapshot: bytes, client_id: int, new: str, max_chars: int | None):
+    """mergework.merge in the worker process. If the worker is gone (killed,
+    out of memory), cannot start, refuses its code, or fails in any way, a
+    fresh one is tried once, and then the merge runs in a thread with this
+    process's own code, so that a write never fails for the worker.
+    textdiff.TooLarge passes through."""
+    loop = asyncio.get_running_loop()
+    for _ in range(2):
+        try:
+            return await loop.run_in_executor(_pool(), mergework.merge, snapshot, client_id, new, max_chars)
+        except textdiff.TooLarge:
+            raise
+        except Exception:
+            log.warning("merge worker failed; starting a new one", exc_info=True)
+            _drop_pool()
+    return await asyncio.to_thread(mergework.merge, snapshot, client_id, new, max_chars)
+
+
+def _var_uints(data: bytes) -> list[int]:
+    numbers, n, shift = [], 0, 0
+    for byte in data:
+        n |= (byte & 0x7F) << shift
+        shift += 7
+        if not byte & 0x80:
+            numbers.append(n)
+            n, shift = 0, 0
+    return numbers
+
+
+def _clocks(state: bytes) -> dict[int, int]:
+    """An encoded Yjs state vector as client id -> clock."""
+    numbers = _var_uints(state)
+    return dict(zip(numbers[1::2], numbers[2::2]))
+
+
+def _clock(state: bytes, client_id: int) -> int:
+    return _clocks(state).get(client_id, 0)
+
+
+# Tabs post updates without waiting for each other, so one can arrive before
+# the update it builds on and wait, unintegrated, inside the session document,
+# however long the other takes. A Yjs encoding of the document leaves such
+# updates out, so the session keeps every one until it is integrated, and a
+# merge that replaces the document replays them into the new one.
+
+def _is_pending(doc: Doc, update: bytes) -> bool:
+    """Whether some of `update` is not yet in `doc`: items it adds, or items it
+    deletes that the document does not have yet."""
+    state = doc.get_state()
+    missing = _var_uints(pycrdt.get_update(update, state))
+    if missing[0]:
+        return True                     # items the document does not have
+    # No items left, only the update's deletions: client, count, then (clock, length) each.
+    clocks, at = _clocks(state), 2
+    for _ in range(missing[1]):
+        client, count = missing[at], missing[at + 1]
+        at += 2
+        for _ in range(count):
+            clock, length = missing[at], missing[at + 1]
+            at += 2
+            if clock + length > clocks.get(client, 0):
+                return True
+    return False
+
+
+def _track_pending(session: dict, update: bytes) -> None:
+    """After `update` has been applied: keep it if it is waiting, and let go
+    of any it has unblocked."""
+    doc = session["doc"]
+    session["pending"] = [u for u in session["pending"] + [update] if _is_pending(doc, u)]
+
+
+async def _merge_external(path: str, session: dict, new: str, max_chars: int | None = textdiff.MAX_CHARS) -> None:
+    """Write `new` into the live session as an edit by the session's own
+    client, exactly the characters that changed, and send it to the tabs.
+    The work happens in the worker on a snapshot, so the event loop keeps
+    serving; tabs that type meanwhile are merged with it by the CRDT, as any
+    two editors are. Merges and anchored edits take the session's lock, so the
+    session's client makes no edit while the snapshot is out. Raises
+    textdiff.TooLarge, before touching the session, for a document over
+    `max_chars`."""
+    async with session["lock"]:
+        doc = session["doc"]
+        snapshot, seen = doc.get_update(), doc.get_state()
+        result = await _run_merge(snapshot, doc.client_id, new, max_chars)
+        if _ysessions.get(path) is not session or result is None:
+            return      # nothing to change, or the session ended meanwhile and tabs reload from the store
+        update, state, cursor = result
+        live = session["doc"]
+        if _clock(live.get_state(), live.client_id) != _clock(seen, live.client_id):
+            raise RuntimeError("the session's own client wrote during a merge, which the lock forbids")
+        # Integrating the edit into the live document costs time in proportion to
+        # splices times document size; decoding the new state costs one pass.
+        merged = Doc(client_id=live.client_id)
+        merged.apply_update(state)
+        merged.apply_update(live.get_update(seen))         # what tabs typed meanwhile
+        for pending in session["pending"]:
+            merged.apply_update(pending)                    # and any update still waiting on another
+        session["doc"] = merged
+        _broadcast(path, base64.b64encode(update).decode())
+        if cursor is not None:
+            try:
+                _publish_cursor(path, session, cursor)
+            except Exception:
+                # presence is a nicety; it must never fail the write it decorates
+                log.exception("could not place Rodin's cursor in %s", path)
 
 
 def _apply_splices(session: dict, splices: list[tuple[int, int, str]]) -> None:
@@ -417,23 +595,27 @@ def _awareness_update(client_id: int, clock: int, state) -> str:
 
 
 def _show_cursor(path: str, session: dict, byte_index: int) -> None:
-    doc = session["doc"]
-    text = doc.get("content", type=Text)
+    text = session["doc"].get("content", type=Text)
     # pycrdt panics on an index at the very end of the text, which is where an
     # append lands, so anchor to the last character instead.
     size = len(str(text).encode())
     if size == 0:
         return
-    position = text.sticky_index(min(byte_index, size - 1)).to_json()
+    _publish_cursor(path, session, text.sticky_index(min(byte_index, size - 1)).to_json())
+
+
+def _publish_cursor(path: str, session: dict, position: dict) -> None:
+    """Show Rodin's cursor at `position`, a sticky index as JSON."""
+    client_id = session["doc"].client_id
     session["aclock"] = session.get("aclock", 0) + 1
     state = {"user": RODIN_USER, "cursor": {"anchor": position, "head": position}}
-    _broadcast(path, "a:" + _awareness_update(doc.client_id, session["aclock"], state))
+    _broadcast(path, "a:" + _awareness_update(client_id, session["aclock"], state))
     clock = session["aclock"]
 
     def withdraw():
         if session.get("aclock") == clock and _ysessions.get(path) is session:
             session["aclock"] = clock + 1
-            _broadcast(path, "a:" + _awareness_update(doc.client_id, clock + 1, None))
+            _broadcast(path, "a:" + _awareness_update(client_id, clock + 1, None))
 
     asyncio.get_running_loop().call_later(CURSOR_LINGER_S, withdraw)
 
@@ -465,9 +647,11 @@ async def yupdate(body: YUpdateBody):
         # updates would duplicate text. Drop them; its saves get a 409.
         return {"ok": False, "reason": "reload the editor"}
     try:
-        session["doc"].apply_update(base64.b64decode(body.update, validate=True))
+        update = base64.b64decode(body.update, validate=True)
+        session["doc"].apply_update(update)
     except Exception:
         raise HTTPException(400, "update must be a base64 Yjs update")
+    _track_pending(session, update)
     _broadcast(_norm(body.path), body.update)
     return {"ok": True}
 

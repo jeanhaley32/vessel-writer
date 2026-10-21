@@ -97,7 +97,7 @@ async function api(method, url, body) {
   const opt = { method, headers: {} };
   if (body) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   const r = await fetch(url, opt);
-  if (!r.ok) throw new Error((await r.text()) || r.status);
+  if (!r.ok) { const e = new Error((await r.text()) || r.status); e.status = r.status; throw e; }
   return r.status === 200 ? r.json() : null;
 }
 
@@ -277,6 +277,7 @@ const docOpenedHandlers = [];
 async function openDoc(path) {
   if (previewing) exitPreview(true);   // leave preview before switching files
   if (dirty) await save(true);
+  rejoinRefused = null;
   const doc = await api("GET", "api/doc?collab=1&path=" + encodeURIComponent(path));
   current = doc.path; pathInput.value = doc.path;
   lastSaved = doc.content; currentHash = doc.hash; dirty = false; setStatus("opened");
@@ -300,6 +301,7 @@ async function save(immediate) {
     setStatus("save held (blank)"); dirty = false; return;
   }
   if (content === lastSaved && path === current) { dirty = false; setStatus("saved"); return; }
+  if (rejoinRefused === path) { setStatus("save failed"); return; }
   setStatus("saving…");
   try {
     const live = ySession && path === yPath;
@@ -359,13 +361,33 @@ function teardownEditor() {
 // CRDT history no longer matches it, so hand any local text to the server as an
 // ordinary write, then reopen and join the current session.
 let rejoining = false;
+// A document whose text the server refused as too large to merge (413) when this
+// tab tried to rejoin. Every autosave would ask again and fail the same way,
+// toast and all, so it is not asked again until the document is opened again.
+// Other refusals can pass (an expired login is a 401), so those are retried.
+let rejoinRefused = null;
 async function rejoinSession() {
   if (rejoining || !current) return;
+  if (rejoinRefused === current) { setStatus("save failed"); return; }
   rejoining = true;
   try {
     const path = current, content = getContent();
     if (content !== lastSaved && content.trim() !== "") {
-      await api("PUT", "api/doc", { path, content, external: true }).catch(() => {});
+      // Reopening replaces this tab's text, so it is only safe once the server has it.
+      let saved = false, refused = false;
+      for (let attempt = 1; attempt <= 2 && !saved && !refused; attempt++) {
+        try { await api("PUT", "api/doc", { path, content, external: true }); saved = true; }
+        catch (e) {
+          clog("error", `rejoin save of ${path} failed (attempt ${attempt}): ${e.message}`);
+          refused = e.status === 413;
+        }
+      }
+      if (!saved) {
+        if (refused) rejoinRefused = path;
+        toast("Your changes could not be saved to the server. They are still in this editor; copy them out before reloading.");
+        setStatus("save failed");
+        return;
+      }
     }
     dirty = false;
     await openDoc(path);
