@@ -44,6 +44,13 @@
   ctx.innerHTML = (HAS_RELAY ? `<button class="ctx-ask">Ask ${esc(AI)} about this</button>` : "") + `<button class="ctx-comment">Comment on this</button>`;
   const pill = el("div", { id: "chat-pill", hidden: true, role: "button", tabindex: "0", title: "Open chat (⌘J)" });
   pill.innerHTML = `<span class="pill-dot"></span><span class="pill-label">${esc(AI)}</span>`;
+  // Shown while the reply stream is down. Built from nodes and textContent,
+  // never innerHTML, like every other string that reaches the pane.
+  const banner = el("div", { class: "chat-banner", role: "status", hidden: true });
+  const bannerText = el("span", { class: "chat-banner-text" });
+  const bannerRetry = el("button", { class: "chat-banner-retry", type: "button" });
+  bannerRetry.textContent = "Retry now";
+  banner.append(bannerText, bannerRetry);
   document.addEventListener("DOMContentLoaded", mount);
   if (document.readyState !== "loading") mount();
   function mount() {
@@ -59,6 +66,7 @@
       return;
     }
     document.body.append(panel, bubble, ctx, pill);
+    head().after(banner);
     wire();
     wireContextMenu();
     restoreHistory();
@@ -76,6 +84,8 @@
     if (load(LS.baropen, true)) document.body.classList.add("chat-bar-open");
     applySplit(load(LS.splith, null));
     if (load(LS.open, false)) { load(LS.min, false) ? minimizePanel() : showPanel(); }
+    // the first connect gets a moment before "offline" is shown, so a normal load doesn't flash it
+    setTimeout(() => { graceOver = true; renderStream(); }, GRACE_MS);
     connect();
   }
   const inMode = () => document.body.classList.contains("mode-chat") || document.body.classList.contains("mode-writer");
@@ -85,18 +95,68 @@
   const ta = () => panel.querySelector(".chat-input textarea");
   const head = () => panel.querySelector(".chat-head");
 
-  // --- SSE stream (auto-reconnect) ---
-  let es = null;
+  // --- SSE stream (watchdog) ---
+  // The browser reconnects an EventSource by itself, but gives up for good after
+  // some failures (a non-200 while relayd restarts, a proxy error). The pane can
+  // still POST then, so messages go out while every reply is lost. A stream that
+  // reaches CLOSED is replaced by hand with backoff, and while the stream is not
+  // open the pane says so and refuses to send.
+  const RETRY_MS = [1000, 2000, 5000, 10000, 30000];
+  const GRACE_MS = 1500;
+  let es = null, retryTimer = null, tickTimer = null, retryAt = 0, failures = 0, graceOver = false;
+  const streamOpen = () => !!(es && es.readyState === 1);
+
   function connect() {
-    try { es = new EventSource(STREAM); } catch { return; }
-    es.onopen = () => dot().classList.add("live");
-    es.onerror = () => { dot().classList.remove("live"); };
-    es.onmessage = (ev) => {
+    clearTimeout(retryTimer); clearInterval(tickTimer); retryAt = 0;
+    if (es) { es.onopen = es.onerror = es.onmessage = null; es.close(); es = null; }   // never two streams
+    let stream;
+    try { stream = es = new EventSource(STREAM); } catch { scheduleRetry(); return; }
+    stream.onopen = () => { failures = 0; clearInterval(tickTimer); renderStream(); };
+    stream.onerror = () => {
+      if (es !== stream) return;
+      if (stream.readyState === 2) { stream.close(); es = null; scheduleRetry(); }   // CLOSED: the browser has given up
+      renderStream();
+    };
+    stream.onmessage = (ev) => {
       let text = ev.data;
       try { const j = JSON.parse(ev.data); if (j && typeof j.text === "string") text = j.text; } catch {}
       receive(text);
     };
+    renderStream();
   }
+
+  function scheduleRetry() {
+    const delay = RETRY_MS[Math.min(failures, RETRY_MS.length - 1)];
+    failures++;
+    retryAt = Date.now() + delay;
+    retryTimer = setTimeout(connect, delay);
+    clearInterval(tickTimer); tickTimer = setInterval(renderStream, 1000);   // the banner's countdown
+  }
+
+  // One place decides what the pane looks like for the stream's state.
+  function renderStream() {
+    if (!panel.isConnected) return;
+    const open = streamOpen(), off = !open && graceOver;
+    for (const node of [dot(), pill]) {
+      node.classList.toggle("live", open);
+      node.classList.toggle("offline", off);
+    }
+    panel.classList.toggle("offline", off);
+    const tip = off ? `Disconnected from ${AI}. Replies can't reach you.` : open ? `Connected to ${AI}` : "Connecting…";
+    dot().title = tip;
+    pill.title = off ? tip + " Click to open chat." : "Open chat (⌘J)";
+    const sendBtn = panel.querySelector(".chat-send");
+    sendBtn.disabled = !open;
+    sendBtn.title = open ? "" : "Not connected";
+    ta().placeholder = off ? `${AI} is unreachable. Your draft is kept.` : `Message ${AI}…`;
+    banner.hidden = !off;
+    if (off) {
+      const wait = Math.max(0, Math.ceil((retryAt - Date.now()) / 1000));
+      bannerText.textContent = `Disconnected from ${AI}. Replies can't reach you. ` + (retryAt ? `Reconnecting in ${wait}s…` : "Reconnecting…");
+    }
+  }
+
+  const reviveStream = () => { if (!streamOpen()) connect(); };
 
   // Turn bare URLs into real links. Built from text nodes and createElement,
   // never innerHTML — the message text is untrusted and this path must not
@@ -192,6 +252,7 @@
   }
 
   async function send(text, quote) {
+    if (!streamOpen()) { showPanel(); return; }   // replies would be lost; the banner explains why
     text = (text || "").trim();
     const images = attached; attached = []; renderAttached();
     if (!text && !images.length) return;
@@ -247,7 +308,7 @@
   }
   function minimizePanel() {
     panel.hidden = true; pill.hidden = false;
-    pill.classList.toggle("live", !!(es && es.readyState === 1));
+    renderStream();
     save(LS.open, true); save(LS.min, true);
   }
   function closePanel() {
@@ -503,10 +564,15 @@
     // click opens the chat; a drag repositions it (see the drag handler below)
     pill.onclick = () => { if (pillMoved) { pillMoved = false; return; } pill.classList.remove("alert"); showPanel(); };
     pill.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pill.classList.remove("alert"); showPanel(); } };
-    panel.querySelector(".chat-send").onclick = () => { const v = ta().value; ta().value = ""; send(v); };
+    // frozen while the stream is down: the draft stays in the box
+    const submitDraft = () => { if (!streamOpen()) return; const v = ta().value; ta().value = ""; send(v); };
+    panel.querySelector(".chat-send").onclick = submitDraft;
     ta().addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); const v = ta().value; ta().value = ""; send(v); }
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submitDraft(); }
     });
+    bannerRetry.onclick = connect;
+    window.addEventListener("online", reviveStream);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reviveStream(); });
     const input = panel.querySelector(".chat-input");
     ta().addEventListener("paste", (e) => {
       const files = e.clipboardData && e.clipboardData.files;

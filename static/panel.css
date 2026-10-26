@@ -282,3 +282,43 @@ body.mode-writer.chat-bar-open #chat-panel .chat-split-grip:hover { background: 
 .chat-chip button { position: absolute; top: -.35rem; right: -.35rem; width: 1.1rem; height: 1.1rem; padding: 0; line-height: 1; border-radius: 50%; font-size: .8rem; }
 .msg .chat-img { display: block; max-width: 100%; max-height: 18rem; margin: .35rem 0 .1rem; border-radius: 6px; }
 .chat-attach[hidden] { display: none; }
+
+
+/* --- reply stream down ----------------------------------------------------
+   While the SSE stream is not open, sends go out but replies are lost. The
+   pane says so (banner), refuses to send (button disabled, Enter ignored) and
+   the dots turn a colour that is unmistakably not "idle". Red sits on both the
+   light and dark paper, so it needs no theme-specific rule; the banner tint is
+   mixed from the pane's own paper, like the rest of the pane. */
+:root { --chat-offline: var(--danger, #d0453a); }
+.chat-banner { display: flex; align-items: center; gap: .6rem; padding: .45rem .7rem;
+  background: var(--chat-side);
+  background: color-mix(in srgb, var(--chat-offline) 14%, var(--chat-paper));
+  border-bottom: 1px solid var(--chat-offline); border-left: 3px solid var(--chat-offline);
+  color: var(--chat-ink); font-size: .8rem; line-height: 1.35; }
+.chat-banner[hidden] { display: none; }
+.chat-banner-text { flex: 1; }
+.chat-banner-retry { background: none; border: 1px solid var(--chat-offline); color: var(--chat-ink);
+  border-radius: 6px; padding: .15rem .6rem; font-size: .78rem; cursor: pointer; white-space: nowrap; }
+.chat-banner-retry:hover { background: var(--chat-me); }
+.chat-banner-retry:focus-visible { outline: 2px solid var(--chat-offline); outline-offset: 2px; }
+
+.chat-dot.offline, #chat-pill.offline .pill-dot {
+  background: var(--chat-offline);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--chat-offline) 30%, transparent); }
+#chat-pill.offline { border-color: var(--chat-offline); }
+/* an alert pulse (a reply waiting) must not repaint the dot accent-coloured while the stream is down */
+#chat-pill.alert.offline .pill-dot { background: var(--chat-offline); }
+body.mode-writer #chat-panel .chat-head.alert .chat-dot.offline { background: var(--chat-offline); }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-dot.offline, #chat-pill.offline .pill-dot { animation: pill-pulse 2s ease-in-out infinite; }
+}
+
+#chat-panel.offline .chat-input textarea { border-color: var(--chat-offline); }
+.chat-input button:disabled { cursor: not-allowed; opacity: .45; border-color: var(--chat-hair); color: var(--chat-soft); }
+.chat-input button:disabled:hover { background: var(--chat-paper); }
+
+/* Write mode's collapsed bar shows only the header (its dot already goes red);
+   the banner returns with the transcript when the bar is opened. */
+body.mode-writer #chat-panel .chat-banner { display: none; }
+body.mode-writer.chat-bar-open #chat-panel .chat-banner:not([hidden]) { display: flex; }
