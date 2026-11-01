@@ -460,6 +460,7 @@ async function buildEditor(path, content, yseed, session, writer) {
       } else {
         applyingRemote = true;
         try { Y.applyUpdate(ydoc, _unb64(e.data), "remote"); } finally { applyingRemote = false; }
+        schedulePreviewRefresh();
       }
     } catch (err) { clog("error", "ysync apply failed: " + err); }
   };
@@ -701,11 +702,29 @@ function sanitize(html) {
 }
 function renderPreview() {
   const md = getContent();
+  const scrollTop = preview.scrollTop;
   preview.classList.remove("raw");
   preview.innerHTML = window.marked ? sanitize(marked.parse(md, { gfm: true })) : md;
   preview.dataset.path = current || "";
   renderMermaid();
   annotatePreviewComments();
+  preview.scrollTop = scrollTop;
+}
+
+// Edits from peers (Rodin, another tab) arrive on the ysync stream and update
+// the CRDT, but the reading view is rendered HTML, not bound to it. Re-render
+// shortly after a burst of remote updates settles. An open comment thread is
+// anchored to the current render, so wait until it is closed.
+let previewRefreshTimer = null;
+function schedulePreviewRefresh() {
+  if (!viewMode || previewing) return;
+  clearTimeout(previewRefreshTimer);
+  previewRefreshTimer = setTimeout(() => {
+    previewRefreshTimer = null;
+    if (!viewMode || previewing) return;
+    if (previewThread) { schedulePreviewRefresh(); return; }
+    renderPreview();
+  }, 300);
 }
 
 // Highlight, in the rendered reading view, the exact text each open comment
