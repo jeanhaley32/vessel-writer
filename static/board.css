@@ -125,3 +125,10 @@ body.board-render .board-canvas { overflow: visible; }
 body.mode-board.writer-full { grid-template-columns: auto minmax(0, 1fr); }
 /* text that a line may pass behind keeps a halo of the ground colour */
 .bn-note, .bn-llabel, .bn-zlabel { paint-order: stroke; stroke: var(--paper); stroke-width: 4px; stroke-linejoin: round; }
+
+/* Play: into the lessons room; lit while a lesson is running */
+#mode-switch .lesson-toggle { text-decoration: none; display: inline-flex; align-items: center; }
+#mode-switch .lesson-toggle.live::after {
+  content: ""; position: absolute; top: 2px; right: 2px; width: 5px; height: 5px; border-radius: 50%;
+  background: var(--accent);
+}

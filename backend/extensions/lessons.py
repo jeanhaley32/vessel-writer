@@ -461,6 +461,14 @@ async def state(events: int = STATE_EVENTS):
             "persistent": lessonstore.enabled()}
 
 
+@router.get("/api/lessons/status")
+async def status():
+    """Whether a lesson is running, for the writer's Play button."""
+    await _ensure_restored()
+    s = _session
+    return {"active": bool(s and s.live), "title": s.meta["title"] if s else None}
+
+
 @router.get("/api/lessons/history")
 async def history(before: int, limit: int = 100, session: str | None = None):
     await _ensure_restored()

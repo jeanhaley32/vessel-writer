@@ -21,7 +21,9 @@ body.lessons {
   grid-area: bar; display: flex; align-items: center; gap: .8rem;
   padding: .55rem 1rem; border-bottom: 1px solid var(--hair); background: var(--side);
 }
-#bar .back { color: var(--ink-soft); text-decoration: none; font-size: 1.1rem; }
+#bar .back { color: var(--ink-soft); text-decoration: none; font-size: .72rem; letter-spacing: .03em; text-transform: uppercase;
+  border: 1px solid var(--hair); border-radius: 4px; padding: .18rem .5rem; }
+#bar .back:hover, #bar .back:focus-visible { border-color: var(--accent); }
 #bar .back:hover, #bar .back:focus-visible { color: var(--accent); }
 .bar-title { flex: 1; min-width: 0; }
 #bar h1 { margin: 0; font-size: .95rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
