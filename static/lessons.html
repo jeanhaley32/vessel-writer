@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lessons</title>
+<script>window.vesselConfig = /*{{config}}*/null;</script>
+<link rel="stylesheet" href="static/style.css?v=les1">
+<link rel="stylesheet" href="static/vendor/xterm/xterm.css?v=5.5.0">
+<link rel="stylesheet" href="static/lessons.css?v=les1">
+</head>
+<body class="lessons" data-conn="connecting">
+  <header id="bar">
+    <a class="back" href="./" title="Back to the writer">&larr;</a>
+    <div class="bar-title">
+      <h1 id="title">No lesson running</h1>
+      <p id="subtitle"></p>
+    </div>
+    <span id="conn" title="Connection"></span>
+    <button id="history-btn" type="button" aria-haspopup="true" aria-expanded="false">Past lessons</button>
+    <button id="ooc-toggle" type="button" aria-pressed="true">Side chat</button>
+  </header>
+
+  <aside id="sheet" aria-label="Character sheet">
+    <nav id="tabs" role="tablist"></nav>
+    <div id="panels"></div>
+  </aside>
+
+  <main id="story">
+    <div id="scroll" role="log" aria-live="polite" aria-label="Story">
+      <button id="earlier" type="button" hidden>Load earlier</button>
+      <div id="entries"></div>
+    </div>
+    <form id="act" autocomplete="off">
+      <label for="act-input" class="prompt">&gt;</label>
+      <input id="act-input" name="text" maxlength="2000" spellcheck="false"
+             placeholder="What do you do?" disabled>
+    </form>
+  </main>
+
+  <section id="ooc" class="float" aria-label="Side chat with {{assistant}}">
+    <header class="float-head">
+      <span>{{assistant}}, out of character</span>
+      <button type="button" class="float-close" aria-label="Hide side chat">&times;</button>
+    </header>
+    <div id="ooc-log" role="log" aria-live="polite"></div>
+    <form id="ooc-form" autocomplete="off">
+      <input id="ooc-input" maxlength="2000" placeholder="Ask, or say hint" disabled>
+    </form>
+    <span class="float-grip" aria-hidden="true"></span>
+  </section>
+
+  <div id="history" class="menu" hidden></div>
+  <template id="term-tpl">
+    <section class="float term" aria-label="Terminal">
+      <header class="float-head">
+        <span class="term-title"></span>
+        <span class="term-state"></span>
+        <button type="button" class="float-close" aria-label="Close terminal">&times;</button>
+      </header>
+      <div class="term-body"></div>
+      <span class="float-grip" aria-hidden="true"></span>
+    </section>
+  </template>
+
+  <script src="static/vendor/xterm/xterm.js?v=5.5.0"></script>
+  <script src="static/vendor/xterm/addon-fit.js?v=0.10.0"></script>
+  <script type="module" src="static/lessons.js?v=les1"></script>
+</body>
+</html>

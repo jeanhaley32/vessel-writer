@@ -1,0 +1,251 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// Lessons are the writer's MUD room: the assistant narrates a world, builds
+// the player's sheet out of panels, and talks to him out of character, while
+// the player acts on the page. The player's own moves (his lines, his shell,
+// widget actions) are refused to bearer callers by the writer itself, so
+// there is no tool here that can speak or type as him.
+
+type lessonShell struct {
+	Container string   `json:"container" jsonschema:"sandbox container: a lesson-* name or kali-ctf. Create it first with podman"`
+	User      string   `json:"user,omitempty" jsonschema:"user inside the container"`
+	Cwd       string   `json:"cwd,omitempty" jsonschema:"working directory inside the container"`
+	Command   []string `json:"command,omitempty" jsonschema:"what runs, default /bin/bash -l; e.g. [psql]"`
+	Label     string   `json:"label,omitempty" jsonschema:"the button's in-world wording, e.g. Jack into the ledger"`
+}
+
+type lessonPanelOp struct {
+	Op     string       `json:"op,omitempty" jsonschema:"set (create or replace, the default), patch (change only the fields given), append (add items to a list or log), remove"`
+	ID     string       `json:"id" jsonschema:"panel id: letters, digits, - or _"`
+	Title  string       `json:"title,omitempty" jsonschema:"heading on the panel"`
+	Tab    string       `json:"tab,omitempty" jsonschema:"which sheet tab it sits in, e.g. Gear, People, Map; default Info"`
+	Widget string       `json:"widget,omitempty" jsonschema:"list, kv, text, tree, gauge, timer, log, html or shell"`
+	Badge  string       `json:"badge,omitempty" jsonschema:"short tag in the heading, e.g. 3/5"`
+	Order  *int         `json:"order,omitempty" jsonschema:"sort position within the tab"`
+	Data   any          `json:"data,omitempty" jsonschema:"list: [string | {label, sub?, icon?, state? (new, active, locked, spent)}]; kv: {key: value}; text: markdown string; tree: [{name, note?, children?}]; gauge: {value, max, label?}; timer: {ends_at (ISO time), label?}; log: [lines]; html: any JSON, given to the widget as lesson.data"`
+	HTML   string       `json:"html,omitempty" jsonschema:"html widget only: a fragment run in a sandboxed iframe with no network. Script sees lesson.data, sets lesson.onData = fn for updates, and calls lesson.act(value) to send the player's action to you. Theme colours are CSS vars --paper --ink --ink-soft --accent --side --hair --ok --bad"`
+	Shell  *lessonShell `json:"shell,omitempty" jsonschema:"shell widget only: the sandbox this item opens"`
+	Items  []any        `json:"items,omitempty" jsonschema:"append only: items to add"`
+}
+
+type lessonStartArgs struct {
+	Title     string          `json:"title" jsonschema:"the lesson's name in-world"`
+	World     string          `json:"world,omitempty" jsonschema:"the setting, one line"`
+	Topic     string          `json:"topic,omitempty" jsonschema:"what is really being taught, e.g. Postgres RBAC"`
+	Objective string          `json:"objective,omitempty" jsonschema:"what the player is trying to do, shown in the header"`
+	Intro     string          `json:"intro,omitempty" jsonschema:"opening scene, markdown"`
+	Panels    []lessonPanelOp `json:"panels,omitempty" jsonschema:"the starting sheet"`
+}
+
+type lessonNarrateArgs struct {
+	Text    string          `json:"text,omitempty" jsonschema:"what happens, markdown; may be empty when only panels change"`
+	Style   string          `json:"style,omitempty" jsonschema:"narration (default), scene, dialogue, system, success or failure"`
+	Speaker string          `json:"speaker,omitempty" jsonschema:"dialogue: who is talking"`
+	Panels  []lessonPanelOp `json:"panels,omitempty" jsonschema:"panel changes applied with this narration, all or none"`
+}
+
+type lessonSayArgs struct {
+	Text string `json:"text" jsonschema:"out of character, to the side chat: hints, teaching, check-ins"`
+}
+
+type lessonPanelsArgs struct {
+	Ops []lessonPanelOp `json:"ops" jsonschema:"panel changes, checked as one batch and applied all or none"`
+}
+
+type lessonSkill struct {
+	Name  string `json:"name" jsonschema:"the skill, e.g. GRANT and REVOKE"`
+	Level int    `json:"level,omitempty" jsonschema:"1-10; a level never goes down"`
+	Note  string `json:"note,omitempty" jsonschema:"what he showed to earn it"`
+}
+
+type lessonSheetArgs struct {
+	Set    map[string]any `json:"set,omitempty" jsonschema:"character sheet fields to set; the sheet outlives lessons"`
+	Unset  []string       `json:"unset,omitempty" jsonschema:"fields to remove"`
+	Skills []lessonSkill  `json:"skills,omitempty" jsonschema:"skills earned"`
+}
+
+type lessonEndArgs struct {
+	Summary string        `json:"summary" jsonschema:"what he did, what he learned, what to work on next; markdown"`
+	Skills  []lessonSkill `json:"skills,omitempty" jsonschema:"skills earned in this lesson"`
+}
+
+type lessonStateArgs struct {
+	After int `json:"after,omitempty" jsonschema:"only events after this seq; 0 for the latest"`
+	Limit int `json:"limit,omitempty" jsonschema:"at most this many events, default 30"`
+}
+
+type lessonRecallArgs struct {
+	Query   string `json:"query" jsonschema:"what to look for, by meaning, across every past lesson"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"default 8"`
+	Session string `json:"session,omitempty" jsonschema:"only this lesson"`
+}
+
+var lessonWidgets = map[string]bool{"list": true, "kv": true, "text": true, "tree": true, "gauge": true,
+	"timer": true, "log": true, "html": true, "shell": true}
+
+// checkPanelOps refuses what is certainly wrong before the call goes out;
+// sizes, sandbox names and what exists are the writer's to judge.
+func checkPanelOps(ops []lessonPanelOp) error {
+	for i, op := range ops {
+		where := fmt.Sprintf("panel op %d", i+1)
+		if strings.TrimSpace(op.ID) == "" {
+			return fmt.Errorf("%s: id is required", where)
+		}
+		kind := op.Op
+		if kind == "" {
+			kind = "set"
+		}
+		switch kind {
+		case "set":
+			if !lessonWidgets[op.Widget] {
+				return fmt.Errorf("%s (%s): set needs widget: list, kv, text, tree, gauge, timer, log, html or shell", where, op.ID)
+			}
+			if op.Widget == "html" && op.HTML == "" {
+				return fmt.Errorf("%s (%s): an html widget needs html", where, op.ID)
+			}
+			if op.Widget == "shell" && (op.Shell == nil || op.Shell.Container == "") {
+				return fmt.Errorf("%s (%s): a shell widget needs shell.container", where, op.ID)
+			}
+		case "patch", "remove":
+		case "append":
+			if len(op.Items) == 0 {
+				return fmt.Errorf("%s (%s): append needs items", where, op.ID)
+			}
+		default:
+			return fmt.Errorf("%s: op must be set, patch, append or remove, got %q", where, op.Op)
+		}
+	}
+	return nil
+}
+
+func registerLessonTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Tool) {
+	post := func(ctx context.Context, path string, body any) (map[string]any, error) {
+		var out map[string]any
+		err := c.do(ctx, "POST", path, body, &out)
+		return out, err
+	}
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name: "lesson_start",
+		Description: "Start a lesson in the writer's MUD room (/writer/lessons): a world, what it really teaches, " +
+			"the player's objective, an opening scene and the starting sheet of panels. Ends any lesson " +
+			"running. The player's lines then arrive as injected '[lesson <id> · world]' messages; answer " +
+			"them with lesson_narrate, never the relay reply. Every event is recorded for good.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in lessonStartArgs) (*mcp.CallToolResult, map[string]any, error) {
+		if strings.TrimSpace(in.Title) == "" {
+			return nil, nil, fmt.Errorf("title is required")
+		}
+		if err := checkPanelOps(in.Panels); err != nil {
+			return nil, nil, err
+		}
+		out, err := post(ctx, "/api/lessons/start", in)
+		return nil, out, err
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name: "lesson_narrate",
+		Description: "Tell the story: what the player sees and how the world answers his move. Can change " +
+			"panels in the same call (an item gained, a door now open), applied all or none.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in lessonNarrateArgs) (*mcp.CallToolResult, map[string]any, error) {
+		if strings.TrimSpace(in.Text) == "" && len(in.Panels) == 0 {
+			return nil, nil, fmt.Errorf("narrate needs text, panels, or both")
+		}
+		if err := checkPanelOps(in.Panels); err != nil {
+			return nil, nil, err
+		}
+		out, err := post(ctx, "/api/lessons/narrate", in)
+		return nil, out, err
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name:        "lesson_say",
+		Description: "Speak to the player out of character, in the floating side chat: hints, the real concept behind a scene, a check-in.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in lessonSayArgs) (*mcp.CallToolResult, map[string]any, error) {
+		if strings.TrimSpace(in.Text) == "" {
+			return nil, nil, fmt.Errorf("text is required")
+		}
+		out, err := post(ctx, "/api/lessons/say", in)
+		return nil, out, err
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name: "lesson_panels",
+		Description: "Reshape the player's sheet without narrating: add, patch, append to or remove panels. " +
+			"Widgets: list, kv, text, tree, gauge, timer, log, shell (an item that opens a real terminal into " +
+			"a sandbox container), or html for anything else, written on the spot.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in lessonPanelsArgs) (*mcp.CallToolResult, map[string]any, error) {
+		if len(in.Ops) == 0 {
+			return nil, nil, fmt.Errorf("at least one op is required")
+		}
+		if err := checkPanelOps(in.Ops); err != nil {
+			return nil, nil, err
+		}
+		out, err := post(ctx, "/api/lessons/panels", map[string]any{"ops": in.Ops})
+		return nil, out, err
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name:        "lesson_sheet",
+		Description: "Update the player's character sheet and skills, which persist across lessons (the campaign).",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in lessonSheetArgs) (*mcp.CallToolResult, map[string]any, error) {
+		if len(in.Set) == 0 && len(in.Unset) == 0 && len(in.Skills) == 0 {
+			return nil, nil, fmt.Errorf("nothing to change: give set, unset or skills")
+		}
+		out, err := post(ctx, "/api/lessons/sheet", in)
+		return nil, out, err
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name:        "lesson_end",
+		Description: "End the lesson with a summary (what he did, what he learned, what is next) and the skills he earned. Closes its shells.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in lessonEndArgs) (*mcp.CallToolResult, map[string]any, error) {
+		if strings.TrimSpace(in.Summary) == "" {
+			return nil, nil, fmt.Errorf("summary is required")
+		}
+		out, err := post(ctx, "/api/lessons/end", in)
+		return nil, out, err
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name: "lesson_state",
+		Description: "Catch up on the lesson: its header, the panels (ids, tabs, widgets) and recent events, " +
+			"including what the player did in his shells. Pass after to see only what is new.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in lessonStateArgs) (*mcp.CallToolResult, map[string]any, error) {
+		kv := map[string]string{"after": strconv.Itoa(in.After)}
+		if in.Limit > 0 {
+			kv["limit"] = strconv.Itoa(in.Limit)
+		}
+		var out map[string]any
+		err := c.do(ctx, "GET", query("/api/lessons/recent", kv), nil, &out)
+		return nil, out, err
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name: "lesson_recall",
+		Description: "Search every past lesson by meaning: what he tried, got wrong, asked, or learned. " +
+			"Use it before teaching something he may have met before.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in lessonRecallArgs) (*mcp.CallToolResult, map[string]any, error) {
+		if strings.TrimSpace(in.Query) == "" {
+			return nil, nil, fmt.Errorf("query is required")
+		}
+		kv := map[string]string{"q": in.Query}
+		if in.Limit > 0 {
+			kv["limit"] = strconv.Itoa(in.Limit)
+		}
+		if in.Session != "" {
+			kv["session"] = in.Session
+		}
+		var out map[string]any
+		err := c.do(ctx, "GET", query("/api/lessons/recall", kv), nil, &out)
+		return nil, out, err
+	})
+}

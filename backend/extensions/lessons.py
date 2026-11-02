@@ -1,0 +1,727 @@
+"""Lessons: a MUD-style room for learning a system by playing through it.
+
+The page has four parts. The scroll in the middle is the story, which the
+assistant narrates. The line under it is where the player acts. The sheet on
+the left holds panels the assistant builds per lesson (inventory, programs,
+people, a map, a timer, anything), each one a widget, and a Character tab that
+persists across lessons. A floating side chat is the out-of-character channel.
+
+Panels are the reshapeable part. A panel names a widget from a small library
+(list, kv, text, tree, gauge, timer, log, shell) or carries its own HTML, which
+runs in a sandboxed iframe with no access to the page, so the assistant can
+build what a lesson needs on the spot. A `shell` panel is an in-world item that
+opens a real terminal into a sandbox container (see lessonshell).
+
+Everything that happens is an event with a per-session sequence number: the
+player's lines, the narration, every panel change, the side chat, shell
+output, widget actions. Events go to the page over SSE, to a bounded ring here
+for reconnects, and to Postgres through lessonstore, which keeps all of it.
+The player's lines reach the assistant through relayd's inject webhook, from a
+single sender thread, so a slow relay never holds up the page.
+
+One session is live at a time. It is restored from the database the first
+time anything asks after a restart.
+"""
+from __future__ import annotations
+
+import asyncio
+import datetime
+import html
+import json
+import logging
+import os
+import queue
+import re
+import secrets
+import threading
+import time
+from collections import deque
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse, StreamingResponse
+
+import siteconfig
+
+from . import lessonshell, lessonstore, listening, registry
+
+log = logging.getLogger("vessel-writer.lessons")
+
+STATIC = Path(__file__).resolve().parent.parent.parent / "static"
+CHARACTER = os.environ.get("LESSONS_CHARACTER") or siteconfig.OWNER_NAME
+SOURCE = "vessel-writer lessons"
+
+RING = 600
+PANEL_CAP = 40
+DATA_CAP = 32 * 1024
+HTML_CAP = 64 * 1024
+TEXT_CAP = 8000
+INPUT_CAP = 2000
+LOG_LINES = 200
+STATE_EVENTS = 200
+SUBSCRIBER_QUEUE = 500
+LAYOUT_DEBOUNCE_S = 2.0
+ACTION_MIN_INTERVAL_S = 0.25
+
+WIDGETS = ("list", "kv", "text", "tree", "gauge", "timer", "log", "html", "shell")
+STYLES = ("narration", "scene", "dialogue", "system", "success", "failure")
+IDENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
+SHELL_USER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:-]{0,31}")
+
+router = APIRouter()
+
+
+def _now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
+
+
+def _text(value, field: str, cap: int, required: bool = False) -> str:
+    if value is None or value == "":
+        if required:
+            raise HTTPException(400, f"{field} is required")
+        return ""
+    if not isinstance(value, str):
+        raise HTTPException(400, f"{field} must be a string")
+    if len(value) > cap:
+        raise HTTPException(400, f"{field} is {len(value)} characters; the cap is {cap}")
+    return value
+
+
+def _ident(value, field: str) -> str:
+    if not isinstance(value, str) or not IDENT.fullmatch(value):
+        raise HTTPException(400, f"{field} must be 1-40 letters, digits, - or _, starting with a letter or digit")
+    return value
+
+
+def _owner_only(request: Request, doing: str) -> None:
+    """The player's own moves come from his browser, never from a bearer
+    caller: the assistant must not be able to speak or type as him."""
+    if request.headers.get("authorization", "").lower().startswith("bearer "):
+        raise HTTPException(403, f"{doing} is the player's to do, from the lessons page")
+
+
+# --- the live session ---
+
+class Session:
+    def __init__(self, meta: dict, panels: list[dict], events: list[dict], seq: int):
+        self.meta = meta
+        self.panels: dict[str, dict] = {p["id"]: p for p in panels}
+        self.ring: deque = deque(events[-RING:], maxlen=RING)
+        self.seq = seq
+        self.shells: dict[str, lessonshell.Shell] = {}
+        self.last_action = 0.0
+        self._layout_timer: asyncio.TimerHandle | None = None
+
+    @property
+    def id(self) -> str:
+        return self.meta["id"]
+
+    @property
+    def live(self) -> bool:
+        return self.meta["status"] == "active"
+
+    def record(self) -> dict:
+        return {**self.meta, "layout": {"panels": list(self.panels.values())}}
+
+    def save_soon(self) -> None:
+        if self._layout_timer is None:
+            self._layout_timer = asyncio.get_running_loop().call_later(LAYOUT_DEBOUNCE_S, self.save_now)
+
+    def save_now(self) -> None:
+        if self._layout_timer is not None:
+            self._layout_timer.cancel()
+            self._layout_timer = None
+        lessonstore.enqueue("session", self.record())
+
+    def close_shells(self) -> None:
+        for shell in self.shells.values():
+            shell.close()
+        self.shells.clear()
+
+
+_session: Session | None = None
+_restored = False
+_restore_lock = asyncio.Lock()
+_subscribers: set[asyncio.Queue] = set()
+_sheet_cache: dict | None = None
+
+
+async def _ensure_restored() -> None:
+    global _session, _restored
+    if _restored:
+        return
+    async with _restore_lock:
+        if _restored:
+            return
+        if not lessonstore.enabled():
+            _restored = True
+            return
+        lessonstore.start()
+        if not await asyncio.to_thread(lessonstore.wait_ready, 10):
+            return              # the database is not up yet; the next request tries again
+        try:
+            data = await asyncio.to_thread(lessonstore.active_session)
+        except Exception:
+            log.exception("lessons: could not restore the active session")
+            return
+        if data and _session is None:
+            meta = {k: data[k] for k in ("id", "character", "title", "world", "topic", "objective", "started_at")}
+            meta.update(status="active", ended_at=None, summary="")
+            _session = Session(meta, data["layout"].get("panels", []), data["events"], data["seq"])
+            log.info("lessons: restored session %s at seq %d", _session.id, _session.seq)
+        _restored = True
+
+
+def _publish(event: dict, seq: int | None = None) -> None:
+    item = (seq, json.dumps(event))
+    for q in list(_subscribers):
+        try:
+            q.put_nowait(item)
+        except asyncio.QueueFull:
+            # A reader this far behind is dropped; it reconnects and replays from the ring.
+            _subscribers.discard(q)
+            q.get_nowait()
+            q.put_nowait(None)
+
+
+def _emit(s: Session, kind: str, actor: str, body: str = "", data: dict | None = None) -> dict:
+    s.seq += 1
+    event = {"seq": s.seq, "ts": _now(), "kind": kind, "actor": actor, "body": body, "data": data}
+    s.ring.append(event)
+    _publish({"type": "event", "session": s.id, "event": event}, s.seq)
+    lessonstore.enqueue("event", {"session_id": s.id, **event})
+    return event
+
+
+def _live() -> Session:
+    if _session is None or not _session.live:
+        raise HTTPException(409, "no lesson is running; start one first")
+    return _session
+
+
+# --- the assistant's inbox: one sender, in order, never on a request ---
+
+_inbox: queue.Queue = queue.Queue(maxsize=500)
+
+
+def _sender() -> None:
+    while True:
+        text = _inbox.get()
+        ok, error = listening._inject(text, source=SOURCE)
+        if not ok:
+            log.warning("lessons: a message did not reach the assistant (%s)", error)
+
+
+threading.Thread(target=_sender, name="lessons-inject", daemon=True).start()
+
+
+def _tell_assistant(s: Session, where: str, text: str) -> None:
+    message = (f"[lesson {s.id} · {where}] {text}\n"
+               "(Answer in the lesson: lesson_narrate for the world, lesson_say for the side chat. "
+               "Not the relay reply.)")
+    try:
+        _inbox.put_nowait(message)
+    except queue.Full:
+        log.warning("lessons: inbox full, a message to the assistant was dropped")
+
+
+# --- panels ---
+
+def _check_panel(op: dict, existing: dict | None) -> dict:
+    """Return the panel as it will be stored, or refuse with what is wrong."""
+    panel = dict(existing or {})
+    pid = _ident(op.get("id"), "panel id")
+    panel["id"] = pid
+    for field, cap in (("title", 60), ("tab", 24), ("badge", 16)):
+        if field in op:
+            panel[field] = _text(op[field], field, cap)
+    widget = op.get("widget", panel.get("widget"))
+    if widget not in WIDGETS:
+        raise HTTPException(400, f"panel {pid}: widget must be one of {', '.join(WIDGETS)}")
+    panel["widget"] = widget
+    panel.setdefault("title", pid)
+    panel.setdefault("tab", "Info")
+    if "order" in op:
+        if not isinstance(op["order"], int):
+            raise HTTPException(400, f"panel {pid}: order must be an integer")
+        panel["order"] = op["order"]
+    if "data" in op:
+        if len(json.dumps(op["data"])) > DATA_CAP:
+            raise HTTPException(400, f"panel {pid}: data is over {DATA_CAP} bytes")
+        panel["data"] = op["data"]
+    if widget == "html":
+        if "html" in op:
+            panel["html"] = _text(op["html"], f"panel {pid} html", HTML_CAP, required=True)
+        if not panel.get("html"):
+            raise HTTPException(400, f"panel {pid}: an html widget needs html")
+    else:
+        panel.pop("html", None)
+    if widget == "shell":
+        cfg = op.get("shell", panel.get("shell"))
+        if not isinstance(cfg, dict):
+            raise HTTPException(400, f"panel {pid}: a shell widget needs shell: {{container, user?, cwd?, command?}}")
+        container = cfg.get("container")
+        if not isinstance(container, str) or not lessonshell.allowed(container):
+            raise HTTPException(400, f"panel {pid}: container must be a sandbox (lesson-*) "
+                                     f"or one of {', '.join(sorted(lessonshell.ALLOW)) or 'none'}")
+        user = cfg.get("user") or ""
+        if user and not SHELL_USER.fullmatch(user):
+            raise HTTPException(400, f"panel {pid}: user is not a valid user name")
+        cwd = _text(cfg.get("cwd"), "cwd", 200)
+        command = cfg.get("command") or ["/bin/bash", "-l"]
+        if (not isinstance(command, list) or not command or len(command) > 8
+                or not all(isinstance(a, str) and 0 < len(a) <= 200 for a in command)):
+            raise HTTPException(400, f"panel {pid}: command must be a list of 1-8 strings")
+        panel["shell"] = {"container": container, "user": user, "cwd": cwd, "command": command,
+                          "label": _text(cfg.get("label"), "shell label", 40)}
+    else:
+        panel.pop("shell", None)
+    return panel
+
+
+def _apply_panels(s: Session, ops) -> list[dict]:
+    """Check every op first and apply none unless all pass, so a lesson never
+    shows half of a change. Returns the events emitted."""
+    if not isinstance(ops, list) or not ops:
+        raise HTTPException(400, "panels must be a non-empty list of ops")
+    staged = dict(s.panels)
+    plan = []
+    for i, op in enumerate(ops, 1):
+        if not isinstance(op, dict):
+            raise HTTPException(400, f"panel op {i} must be an object")
+        kind = op.get("op", "set")
+        try:
+            if kind == "remove":
+                pid = _ident(op.get("id"), "panel id")
+                if pid not in staged:
+                    raise HTTPException(400, f"there is no panel {pid} to remove")
+                del staged[pid]
+                plan.append(("remove", pid, None))
+            elif kind in ("set", "patch"):
+                pid = _ident(op.get("id"), "panel id")
+                base = staged.get(pid) if kind == "patch" else None
+                if kind == "patch" and base is None:
+                    raise HTTPException(400, f"there is no panel {pid} to patch; use set")
+                panel = _check_panel(op, base)
+                staged[pid] = panel
+                plan.append(("set", pid, panel))
+            elif kind == "append":
+                pid = _ident(op.get("id"), "panel id")
+                panel = staged.get(pid)
+                if panel is None or panel["widget"] not in ("list", "log"):
+                    raise HTTPException(400, f"append needs an existing list or log panel; {pid} is not one")
+                items = op.get("items")
+                if not isinstance(items, list) or not items:
+                    raise HTTPException(400, "append needs a non-empty items list")
+                data = list(panel.get("data") or []) + items
+                if panel["widget"] == "log":
+                    data = data[-LOG_LINES:]
+                panel = _check_panel({"id": pid, "data": data}, panel)
+                staged[pid] = panel
+                plan.append(("set", pid, panel))
+            else:
+                raise HTTPException(400, "op must be set, patch, append or remove")
+        except HTTPException as e:
+            raise HTTPException(e.status_code, f"panel op {i}: {e.detail}") from None
+    if len(staged) > PANEL_CAP:
+        raise HTTPException(400, f"a lesson holds at most {PANEL_CAP} panels")
+
+    events = []
+    for kind, pid, panel in plan:
+        old_shell = s.shells.get(pid)
+        if kind == "remove" or (panel and panel.get("shell") != (s.panels.get(pid) or {}).get("shell")):
+            if old_shell is not None:
+                old_shell.close()
+                del s.shells[pid]
+        if kind == "remove":
+            s.panels.pop(pid, None)
+            events.append(_emit(s, "panel", "assistant", data={"op": "remove", "id": pid}))
+        else:
+            s.panels[pid] = panel
+            events.append(_emit(s, "panel", "assistant", data={"op": "set", "panel": panel}))
+    s.save_soon()
+    return events
+
+
+def _shell_for(s: Session, pid: str) -> lessonshell.Shell:
+    panel = s.panels.get(pid)
+    if panel is None or panel["widget"] != "shell":
+        raise HTTPException(404, f"no shell panel {pid}")
+    shell = s.shells.get(pid)
+    if shell is None:
+        cfg = panel["shell"]
+
+        def record(direction: str, text: str, s=s, pid=pid):
+            if _session is s and s.live:
+                _emit(s, "shell", "jean" if direction == "in" else "sandbox", text,
+                      {"panel": pid, "dir": direction})
+
+        def digest(text: str, s=s, pid=pid):
+            if _session is s and s.live:
+                _tell_assistant(s, f"shell {pid}", f"{CHARACTER} ran something; the output was:\n```\n{text}\n```")
+
+        shell = lessonshell.Shell(pid, cfg["container"], cfg["user"], cfg["cwd"], cfg["command"], record, digest)
+        s.shells[pid] = shell
+    return shell
+
+
+# --- the page ---
+
+@router.get("/lessons")
+async def page():
+    config = json.dumps({**siteconfig.browser_config(), "character": CHARACTER}).replace("</", "<\\/")
+    text = (STATIC / "lessons.html").read_text()
+    text = text.replace("/*{{config}}*/null", config)
+    text = text.replace("{{assistant}}", html.escape(siteconfig.ASSISTANT_NAME))
+    return HTMLResponse(text)
+
+
+def _meta_out(s: Session | None) -> dict | None:
+    return None if s is None else dict(s.meta)
+
+
+async def _sheet() -> dict:
+    global _sheet_cache
+    if _sheet_cache is None:
+        try:
+            _sheet_cache = await asyncio.to_thread(lessonstore.sheet, CHARACTER)
+        except Exception:
+            log.exception("lessons: character sheet unreadable")
+            return {"sheet": {}, "skills": []}
+    return _sheet_cache
+
+
+@router.get("/api/lessons/state")
+async def state(events: int = STATE_EVENTS):
+    await _ensure_restored()
+    s = _session
+    events = max(0, min(events, RING))
+    return {"session": _meta_out(s),
+            "panels": [] if s is None else sorted(s.panels.values(), key=lambda p: (p.get("order", 0), p["id"])),
+            "events": [] if s is None else list(s.ring)[-events:] if events else [],
+            "seq": 0 if s is None else s.seq,
+            "character": CHARACTER, "sheet": await _sheet(),
+            "persistent": lessonstore.enabled()}
+
+
+@router.get("/api/lessons/history")
+async def history(before: int, limit: int = 100, session: str | None = None):
+    await _ensure_restored()
+    limit = max(1, min(limit, 300))
+    sid = session or (_session.id if _session else None)
+    if sid is None:
+        return {"events": []}
+    if _session is not None and sid == _session.id and _session.ring and _session.ring[0]["seq"] < before:
+        held = [e for e in _session.ring if e["seq"] < before]
+        if len(held) >= limit or held[0]["seq"] == 1:
+            return {"events": held[-limit:]}
+    return {"events": await asyncio.to_thread(lessonstore.events_before, sid, before, limit)}
+
+
+@router.get("/api/lessons/sessions")
+async def sessions(limit: int = 30):
+    return {"sessions": await asyncio.to_thread(lessonstore.sessions, max(1, min(limit, 200)))}
+
+
+@router.get("/api/lessons/recall")
+async def recall(q: str, limit: int = 8, session: str | None = None):
+    _text(q, "q", 1000, required=True)
+    try:
+        hits = await asyncio.to_thread(lessonstore.recall, q, max(1, min(limit, 30)), session)
+    except Exception as e:
+        raise HTTPException(503, f"recall is unavailable: {type(e).__name__}: {e}")
+    return {"hits": hits}
+
+
+@router.get("/api/lessons/stream")
+async def stream(request: Request, after: int | None = None):
+    await _ensure_restored()
+    q: asyncio.Queue = asyncio.Queue(maxsize=SUBSCRIBER_QUEUE)
+    # On an automatic reconnect the browser resends the original URL, so its
+    # Last-Event-ID is fresher than the `after` in the query.
+    last = request.headers.get("last-event-id")
+    if last and last.isdigit():
+        after = int(last)
+    s = _session
+    if s is not None and after is not None:
+        if after < s.seq and (not s.ring or s.ring[0]["seq"] > after + 1):
+            q.put_nowait((None, json.dumps({"type": "reset"})))
+        else:
+            for event in s.ring:
+                if event["seq"] > after and not q.full():
+                    q.put_nowait((event["seq"], json.dumps({"type": "event", "session": s.id, "event": event})))
+    _subscribers.add(q)
+
+    async def gen():
+        try:
+            yield "retry: 2000\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    item = await asyncio.wait_for(q.get(), timeout=20)
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+                if item is None:
+                    break
+                seq, payload = item
+                yield (f"id: {seq}\n" if seq else "") + f"data: {payload}\n\n"
+        finally:
+            _subscribers.discard(q)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# --- the assistant's moves ---
+
+@router.post("/api/lessons/start")
+async def start(body: dict):
+    global _session
+    await _ensure_restored()
+    title = _text(body.get("title"), "title", 80, required=True)
+    meta = {"id": f"L{datetime.date.today():%Y%m%d}-{secrets.token_hex(3)}", "character": CHARACTER,
+            "title": title, "world": _text(body.get("world"), "world", 200),
+            "topic": _text(body.get("topic"), "topic", 200),
+            "objective": _text(body.get("objective"), "objective", 400),
+            "status": "active", "started_at": _now(), "ended_at": None, "summary": ""}
+    if _session is not None:
+        old = _session
+        old.close_shells()
+        if old.live:
+            old.meta.update(status="ended", ended_at=_now(), summary=old.meta.get("summary") or "superseded")
+        old.save_now()
+    s = Session(meta, [], [], 0)
+    lessonstore.enqueue("session", s.record())
+    _session = s
+    _publish({"type": "session", "session": dict(meta)})
+    _emit(s, "start", "assistant", "", {"title": title, "world": meta["world"], "topic": meta["topic"],
+                                        "objective": meta["objective"]})
+    if body.get("panels"):
+        _apply_panels(s, body["panels"])
+    intro = _text(body.get("intro"), "intro", TEXT_CAP)
+    if intro:
+        _emit(s, "narration", "assistant", intro, {"style": "scene"})
+    s.save_now()
+    return {"ok": True, "session": meta["id"], "seq": s.seq}
+
+
+@router.post("/api/lessons/narrate")
+async def narrate(body: dict):
+    await _ensure_restored()
+    s = _live()
+    text = _text(body.get("text"), "text", TEXT_CAP)
+    style = body.get("style") or "narration"
+    if style not in STYLES:
+        raise HTTPException(400, f"style must be one of {', '.join(STYLES)}")
+    speaker = _text(body.get("speaker"), "speaker", 40)
+    if not text and not body.get("panels"):
+        raise HTTPException(400, "narrate needs text, panels, or both")
+    if body.get("panels"):
+        _apply_panels(s, body["panels"])
+    if text:
+        _emit(s, "narration", "assistant", text, {"style": style, "speaker": speaker} if speaker else {"style": style})
+    return {"ok": True, "seq": s.seq}
+
+
+@router.post("/api/lessons/say")
+async def say(body: dict):
+    await _ensure_restored()
+    s = _live()
+    _emit(s, "ooc", "assistant", _text(body.get("text"), "text", TEXT_CAP, required=True))
+    return {"ok": True, "seq": s.seq}
+
+
+@router.post("/api/lessons/panels")
+async def panels(body: dict):
+    await _ensure_restored()
+    s = _live()
+    events = _apply_panels(s, body.get("ops"))
+    return {"ok": True, "seq": s.seq, "changed": len(events), "panels": len(s.panels)}
+
+
+@router.post("/api/lessons/sheet")
+async def update_sheet(body: dict):
+    """The character sheet outlives a lesson: it is the player's progress."""
+    global _sheet_cache
+    await _ensure_restored()
+    current = await _sheet()
+    sheet = dict(current["sheet"])
+    if not isinstance(body.get("set") or {}, dict) or not isinstance(body.get("unset") or [], list):
+        raise HTTPException(400, "set is an object of fields, unset a list of field names")
+    for k, v in (body.get("set") or {}).items():
+        sheet[_text(k, "sheet key", 40, required=True)] = v
+    for k in body.get("unset") or []:
+        sheet.pop(k, None)
+    if len(json.dumps(sheet)) > DATA_CAP:
+        raise HTTPException(400, f"the sheet would be over {DATA_CAP} bytes")
+    skills = {k["name"]: k for k in current["skills"]}
+    earned = []
+    for sk in body.get("skills") or []:
+        if not isinstance(sk, dict):
+            raise HTTPException(400, "each skill is {name, level?, note?}")
+        name = _text(sk.get("name"), "skill name", 60, required=True)
+        level = sk.get("level", 1)
+        if not isinstance(level, int) or not 1 <= level <= 10:
+            raise HTTPException(400, f"skill {name}: level is 1-10")
+        prior = skills.get(name, {}).get("level", 0)
+        entry = {"name": name, "level": max(level, prior), "note": _text(sk.get("note"), "note", 200),
+                 "earned_at": _now()}
+        skills[name] = entry
+        earned.append(entry)
+    _sheet_cache = {"sheet": sheet, "skills": list(skills.values())}
+    lessonstore.enqueue("sheet", {"name": CHARACTER, "sheet": sheet})
+    sid = _session.id if _session is not None and _session.live else None
+    for entry in earned:
+        lessonstore.enqueue("skill", {"character": CHARACTER, "name": entry["name"], "level": entry["level"],
+                                      "note": entry["note"], "session_id": sid})
+    if _session is not None and _session.live:
+        _emit(_session, "sheet", "assistant", "", {"sheet": sheet, "earned": earned})
+    else:
+        _publish({"type": "sheet", "sheet": _sheet_cache})
+    return {"ok": True, "sheet": _sheet_cache}
+
+
+@router.post("/api/lessons/end")
+async def end(body: dict):
+    await _ensure_restored()
+    s = _live()
+    summary = _text(body.get("summary"), "summary", TEXT_CAP, required=True)
+    if body.get("skills"):
+        await update_sheet({"skills": body["skills"]})
+    _emit(s, "summary", "assistant", summary)
+    s.close_shells()
+    s.meta.update(status="ended", ended_at=_now(), summary=summary)
+    s.save_now()
+    _publish({"type": "session", "session": dict(s.meta)})
+    return {"ok": True, "session": s.id}
+
+
+@router.get("/api/lessons/recent")
+async def recent(after: int = 0, limit: int = 30):
+    """What the assistant reads to catch up: the session, a short listing of
+    the panels, and the events after `after`, with panel bodies left out."""
+    await _ensure_restored()
+    s = _session
+    if s is None:
+        return {"session": None}
+    limit = max(1, min(limit, 200))
+    picked = [e for e in s.ring if e["seq"] > after][-limit:]
+    out = []
+    for e in picked:
+        item = {k: e[k] for k in ("seq", "kind", "actor", "body") if e[k]}
+        if e["kind"] == "panel":
+            d = e["data"]
+            item["panel"] = d["id"] if d["op"] == "remove" else d["panel"]["id"]
+            item["op"] = d["op"]
+        elif e["data"]:
+            item["data"] = e["data"]
+        out.append(item)
+    return {"session": _meta_out(s), "seq": s.seq,
+            "panels": [{"id": p["id"], "title": p["title"], "tab": p["tab"], "widget": p["widget"]}
+                       for p in s.panels.values()],
+            "events": out}
+
+
+# --- the player's moves (his browser only) ---
+
+@router.post("/api/lessons/input")
+async def player_input(body: dict, request: Request):
+    _owner_only(request, "speaking as the player")
+    await _ensure_restored()
+    s = _live()
+    text = _text(body.get("text"), "text", INPUT_CAP, required=True).strip()
+    if not text:
+        raise HTTPException(400, "text is empty")
+    channel = body.get("channel", "world")
+    if channel not in ("world", "ooc"):
+        raise HTTPException(400, "channel is world or ooc")
+    if channel == "world":
+        _emit(s, "input", "jean", text)
+        _tell_assistant(s, "world", f"{CHARACTER}: > {text}")
+    else:
+        _emit(s, "ooc_in", "jean", text)
+        _tell_assistant(s, "side chat", f"{CHARACTER}: {text}")
+    return {"ok": True, "seq": s.seq}
+
+
+@router.post("/api/lessons/action")
+async def widget_action(body: dict, request: Request):
+    _owner_only(request, "acting in a widget")
+    await _ensure_restored()
+    s = _live()
+    pid = _ident(body.get("panel"), "panel")
+    if pid not in s.panels:
+        raise HTTPException(404, f"no panel {pid}")
+    value = body.get("value")
+    encoded = json.dumps(value)
+    if len(encoded) > INPUT_CAP:
+        raise HTTPException(400, f"an action is at most {INPUT_CAP} bytes")
+    now = time.monotonic()
+    if now - s.last_action < ACTION_MIN_INTERVAL_S:
+        raise HTTPException(429, "actions are coming too fast")
+    s.last_action = now
+    _emit(s, "action", "jean", encoded, {"panel": pid})
+    _tell_assistant(s, f"panel {pid}", f"{CHARACTER} used the {s.panels[pid]['title']!r} panel: {encoded}")
+    return {"ok": True, "seq": s.seq}
+
+
+@router.get("/api/lessons/shell/stream")
+async def shell_stream(panel: str, request: Request):
+    await _ensure_restored()
+    s = _live()
+    shell = _shell_for(s, _ident(panel, "panel"))
+    try:
+        await shell.ensure()
+    except LookupError as e:
+        raise HTTPException(409, str(e))
+    q = shell.attach()
+
+    async def gen():
+        try:
+            yield "retry: 3000\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    msg = await asyncio.wait_for(q.get(), timeout=20)
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+                yield f"data: {json.dumps(msg)}\n\n"
+                if msg["type"] in ("lagged", "closed"):
+                    break
+        finally:
+            shell.detach(q)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@router.post("/api/lessons/shell/input")
+async def shell_input(body: dict, request: Request):
+    _owner_only(request, "typing in the player's shell")
+    s = _live()
+    shell = _shell_for(s, _ident(body.get("panel"), "panel"))
+    data = _text(body.get("data"), "data", 8192, required=True)
+    try:
+        await shell.write(data)
+    except LookupError as e:
+        raise HTTPException(409, str(e))
+    return {"ok": True}
+
+
+@router.post("/api/lessons/shell/resize")
+async def shell_resize(body: dict):
+    s = _live()
+    shell = _shell_for(s, _ident(body.get("panel"), "panel"))
+    rows, cols = body.get("rows"), body.get("cols")
+    if not isinstance(rows, int) or not isinstance(cols, int):
+        raise HTTPException(400, "rows and cols are integers")
+    shell.resize(rows, cols)
+    return {"ok": True}
+
+
+lessonstore.start()
+registry.route(router)

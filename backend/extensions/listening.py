@@ -215,8 +215,8 @@ def _message(sections: list[str]) -> str:
     return head + "\n\n" + "\n\n".join(sections)
 
 
-def _inject(text: str) -> tuple[bool, str | None]:
-    payload = json.dumps({"text": text, "source": SOURCE, "conv_id": CONV_ID}).encode()
+def _inject(text: str, source: str = SOURCE) -> tuple[bool, str | None]:
+    payload = json.dumps({"text": text, "source": source, "conv_id": CONV_ID}).encode()
     req = urllib.request.Request(INJECT_URL, data=payload, method="POST",
                                  headers={"Content-Type": "application/json"})
     try:

@@ -1,0 +1,749 @@
+// Lessons page: renders the session the server holds and sends the player's
+// moves back. The server is the only source of truth. This file keeps
+// nothing it cannot rebuild from GET /api/lessons/state, and every long-lived
+// resource it opens (the event stream, terminals, widget iframes, the timer
+// tick) has exactly one owner that closes it.
+
+const cfg = window.vesselConfig || {};
+const $ = (id) => document.getElementById(id);
+const MAX_ENTRIES = 400;
+const HISTORY_PAGE = 100;
+const CHARACTER_TAB = "Character";
+
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode: fine */ } },
+};
+
+(() => {
+  let theme = "system";
+  try { theme = localStorage.getItem("vw_theme") || "system"; } catch { /* default */ }
+  if (theme !== "system") document.documentElement.setAttribute("data-theme", theme);
+})();
+
+const state = {
+  session: null, seq: 0, firstSeq: null, panels: new Map(), sheet: { sheet: {}, skills: [] },
+  tab: store.get("lessons_tab", null), unseen: new Set(), es: null,
+};
+
+// --- text: escaped first, then a small markdown subset; never raw HTML ---
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function inline(s) {
+  return s
+    .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, "$1<em>$2</em>");
+}
+
+function md(text) {
+  const parts = esc(text).split(/```[a-z0-9]*\n?/i);
+  return parts.map((part, i) => {
+    if (i % 2) return `<pre>${part.replace(/\n$/, "")}</pre>`;
+    return part.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)
+      .map((p) => `<p>${inline(p).replace(/\n/g, "<br>")}</p>`).join("");
+  }).join("");
+}
+
+// --- network ---
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    let detail = res.statusText;
+    try { detail = (await res.json()).detail || detail; } catch { /* not json */ }
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+function connect() {
+  if (state.es) state.es.close();
+  const es = new EventSource(`api/lessons/stream?after=${state.seq}`);
+  state.es = es;
+  es.onopen = () => { document.body.dataset.conn = "live"; };
+  es.onerror = () => { document.body.dataset.conn = "down"; };
+  es.onmessage = (m) => {
+    const msg = JSON.parse(m.data);
+    if (msg.type === "event") {
+      if (!state.session || msg.session !== state.session.id) return reload();
+      onEvent(msg.event, true);
+    } else if (msg.type === "session" || msg.type === "reset") {
+      reload();
+    } else if (msg.type === "sheet") {
+      state.sheet = msg.sheet;
+      renderPanels();
+    }
+  };
+}
+
+let reloading = null;
+function reload() {
+  if (!reloading) reloading = load().finally(() => { reloading = null; });
+  return reloading;
+}
+
+async function load() {
+  const s = await api("api/lessons/state");
+  closeAllTerminals();
+  state.session = s.session;
+  state.seq = s.seq;
+  state.sheet = s.sheet;
+  state.panels = new Map(s.panels.map((p) => [p.id, p]));
+  state.unseen.clear();
+  $("entries").replaceChildren();
+  $("ooc-log").replaceChildren();
+  state.firstSeq = s.events.length ? s.events[0].seq : null;
+  $("earlier").hidden = !(state.firstSeq > 1);
+  for (const e of s.events) onEvent(e, false);
+  renderHeader();
+  renderPanels();
+  scrollToEnd(true);
+  connect();
+}
+
+// --- header ---
+
+function renderHeader() {
+  const s = state.session;
+  const live = s && s.status === "active";
+  $("title").textContent = s ? s.title : "No lesson running";
+  $("subtitle").textContent = s ? [s.world, s.objective && `Goal: ${s.objective}`, !live && "ended"].filter(Boolean).join(" · ")
+    : `Ask ${cfg.assistant || "the assistant"} to start one.`;
+  document.title = s ? `${s.title} · Lessons` : "Lessons";
+  $("act-input").disabled = !live;
+  $("ooc-input").disabled = !live;
+}
+
+// --- events ---
+
+function onEvent(e, live) {
+  if (e.seq <= state.seq && live) return;
+  if (live) state.seq = e.seq;
+  switch (e.kind) {
+    case "panel":
+      if (!live) return;          // the state snapshot already holds every panel
+      if (e.data.op === "remove") { removePanel(e.data.id); } else { setPanel(e.data.panel); }
+      return;
+    case "sheet":
+      if (live) { state.sheet = { sheet: e.data.sheet, skills: mergeSkills(state.sheet.skills, e.data.earned) }; renderPanels(); }
+      if (e.data.earned && e.data.earned.length) {
+        addEntry(entryNode(e, "note", esc(`Learned: ${e.data.earned.map((k) => `${k.name} (level ${k.level})`).join(", ")}`)), live);
+      }
+      return;
+    case "ooc": case "ooc_in":
+      addOoc(e);
+      if (live && e.kind === "ooc") showOoc(true);
+      return;
+    case "shell":
+      return;
+    case "start": case "narration": case "input":
+      addEntry(renderHistoric(e), live); return;
+    case "action": {
+      const p = state.panels.get(e.data.panel);
+      addEntry(entryNode(e, "note", esc(`You used ${p ? p.title : e.data.panel}`)), live); return;
+    }
+    case "summary":
+      addEntry(renderHistoric(e), live);
+      if (live && state.session) { state.session.status = "ended"; renderHeader(); }
+      return;
+  }
+}
+
+function mergeSkills(skills, earned) {
+  const by = new Map(skills.map((k) => [k.name, k]));
+  for (const k of earned || []) by.set(k.name, k);
+  return [...by.values()];
+}
+
+function entryNode(e, cls, htmlText) {
+  const el = document.createElement("div");
+  el.className = `e e-${cls}`;
+  el.dataset.seq = e.seq;
+  el.innerHTML = htmlText;
+  return el;
+}
+
+function addEntry(node, live) {
+  const box = $("entries");
+  const stick = atBottom();
+  box.append(node);
+  if (box.childElementCount > MAX_ENTRIES && (stick || !live)) {
+    while (box.childElementCount > MAX_ENTRIES) box.firstElementChild.remove();
+    state.firstSeq = Number(box.firstElementChild.dataset.seq);
+    $("earlier").hidden = false;
+  }
+  if (live && stick) scrollToEnd();
+}
+
+const atBottom = () => { const s = $("scroll"); return s.scrollHeight - s.scrollTop - s.clientHeight < 80; };
+function scrollToEnd(force) { const s = $("scroll"); if (force || atBottom()) s.scrollTop = s.scrollHeight; requestAnimationFrame(() => { s.scrollTop = s.scrollHeight; }); }
+
+$("earlier").addEventListener("click", async () => {
+  if (!state.session || !state.firstSeq) return;
+  const btn = $("earlier");
+  btn.disabled = true;
+  try {
+    const { events } = await api(`api/lessons/history?session=${encodeURIComponent(state.session.id)}&before=${state.firstSeq}&limit=${HISTORY_PAGE}`);
+    const scroller = $("scroll");
+    const from = scroller.scrollHeight;
+    const frag = document.createDocumentFragment();
+    for (const e of events) {
+      const node = renderHistoric(e);
+      if (node) frag.append(node);
+    }
+    $("entries").prepend(frag);
+    scroller.scrollTop += scroller.scrollHeight - from;
+    if (events.length) state.firstSeq = events[0].seq;
+    btn.hidden = !events.length || events[0].seq <= 1;
+  } catch (err) {
+    btn.textContent = `Could not load: ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+function renderHistoric(e) {
+  switch (e.kind) {
+    case "start": return entryNode(e, "note", esc(`Lesson begins: ${e.data.title}`));
+    case "narration": {
+      const style = (e.data && e.data.style) || "narration";
+      const who = e.data && e.data.speaker ? `<span class="who">${esc(e.data.speaker)}</span>` : "";
+      return entryNode(e, style, who + md(e.body));
+    }
+    case "input": return entryNode(e, "input", esc(e.body));
+    case "summary": return entryNode(e, "summary", md(e.body));
+    default: return null;
+  }
+}
+
+// --- the player's line, with recall of earlier lines ---
+
+const recallLines = store.get("lessons_lines", []);
+let recallAt = recallLines.length;
+
+$("act").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const input = $("act-input");
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = "";
+  if (recallLines[recallLines.length - 1] !== text) { recallLines.push(text); recallLines.splice(0, recallLines.length - 50); store.set("lessons_lines", recallLines); }
+  recallAt = recallLines.length;
+  try { await api("api/lessons/input", { text, channel: "world" }); } catch (err) { input.value = text; flashError(input, err); }
+});
+
+$("act-input").addEventListener("keydown", (ev) => {
+  if (ev.key !== "ArrowUp" && ev.key !== "ArrowDown") return;
+  ev.preventDefault();
+  recallAt = Math.max(0, Math.min(recallLines.length, recallAt + (ev.key === "ArrowUp" ? -1 : 1)));
+  ev.target.value = recallLines[recallAt] || "";
+});
+
+function flashError(input, err) {
+  input.setCustomValidity(err.message);
+  input.reportValidity();
+  setTimeout(() => input.setCustomValidity(""), 2500);
+}
+
+// --- side chat ---
+
+function addOoc(e) {
+  const el = document.createElement("div");
+  el.className = `ooc-msg ${e.kind === "ooc" ? "them" : "me"}`;
+  el.innerHTML = md(e.body);
+  const log = $("ooc-log");
+  const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+  log.append(el);
+  while (log.childElementCount > 200) log.firstElementChild.remove();
+  if (stick) log.scrollTop = log.scrollHeight;
+}
+
+function showOoc(show) {
+  $("ooc").hidden = !show;
+  $("ooc-toggle").setAttribute("aria-pressed", String(show));
+  store.set("lessons_ooc", show);
+  if (show) { const log = $("ooc-log"); log.scrollTop = log.scrollHeight; }
+}
+
+$("ooc-toggle").addEventListener("click", () => showOoc($("ooc").hidden));
+$("ooc").querySelector(".float-close").addEventListener("click", () => showOoc(false));
+$("ooc-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const input = $("ooc-input");
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = "";
+  try { await api("api/lessons/input", { text, channel: "ooc" }); } catch (err) { input.value = text; flashError(input, err); }
+});
+
+// --- floating windows: drag by the head, resize by the grip, kept on screen ---
+
+const floats = new Set();
+
+function makeFloating(el, key) {
+  const saved = key && store.get(`lessons_float_${key}`, null);
+  if (saved) Object.assign(el.style, { left: `${saved.x}px`, top: `${saved.y}px`, width: `${saved.w}px`, height: `${saved.h}px`, right: "auto", bottom: "auto" });
+  const head = el.querySelector(".float-head");
+  const grip = el.querySelector(".float-grip");
+  const persist = () => {
+    if (!key) return;
+    const r = el.getBoundingClientRect();
+    store.set(`lessons_float_${key}`, { x: r.left, y: r.top, w: r.width, h: r.height });
+  };
+  const drag = (ev, mode) => {
+    if (ev.button !== 0 || (mode === "move" && ev.target.closest("button"))) return;
+    ev.preventDefault();
+    raise(el);
+    const r = el.getBoundingClientRect();
+    const sx = ev.clientX, sy = ev.clientY;
+    const target = ev.currentTarget;
+    target.setPointerCapture(ev.pointerId);
+    const move = (m) => {
+      if (mode === "move") {
+        el.style.left = `${clampN(r.left + m.clientX - sx, 0, innerWidth - 60)}px`;
+        el.style.top = `${clampN(r.top + m.clientY - sy, 0, innerHeight - 40)}px`;
+      } else {
+        el.style.width = `${Math.max(256, r.width + m.clientX - sx)}px`;
+        el.style.height = `${Math.max(160, r.height + m.clientY - sy)}px`;
+      }
+      el.style.right = el.style.bottom = "auto";
+      if (mode === "move") { el.style.left ||= `${r.left}px`; } else { el.style.left = `${r.left}px`; el.style.top = `${r.top}px`; }
+    };
+    const up = () => {
+      target.removeEventListener("pointermove", move);
+      target.removeEventListener("pointerup", up);
+      target.removeEventListener("pointercancel", up);
+      persist();
+      el.dispatchEvent(new Event("floatresize"));
+    };
+    target.addEventListener("pointermove", move);
+    target.addEventListener("pointerup", up);
+    target.addEventListener("pointercancel", up);
+  };
+  head.addEventListener("pointerdown", (ev) => drag(ev, "move"));
+  grip.addEventListener("pointerdown", (ev) => drag(ev, "size"));
+  el.addEventListener("pointerdown", () => raise(el));
+  floats.add(el);
+  keepOnScreen(el);
+  return () => floats.delete(el);
+}
+
+const clampN = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+function raise(el) { for (const f of floats) f.classList.toggle("front", f === el); }
+function keepOnScreen(el) {
+  const r = el.getBoundingClientRect();
+  if (!r.width) return;
+  if (r.left > innerWidth - 60 || r.top > innerHeight - 40 || r.left < 0 || r.top < 0) {
+    el.style.left = `${clampN(r.left, 0, Math.max(0, innerWidth - r.width))}px`;
+    el.style.top = `${clampN(r.top, 0, Math.max(0, innerHeight - r.height))}px`;
+    el.style.right = el.style.bottom = "auto";
+  }
+}
+let resizeQueued = false;
+addEventListener("resize", () => {
+  if (resizeQueued) return;
+  resizeQueued = true;
+  requestAnimationFrame(() => { resizeQueued = false; for (const f of floats) keepOnScreen(f); });
+});
+
+makeFloating($("ooc"), "ooc");
+showOoc(store.get("lessons_ooc", true));
+
+// --- the sheet: tabs and panels ---
+
+function tabsInUse() {
+  const tabs = [];
+  for (const p of sortedPanels()) if (!tabs.includes(p.tab)) tabs.push(p.tab);
+  tabs.push(CHARACTER_TAB);
+  return tabs;
+}
+
+const sortedPanels = () => [...state.panels.values()].sort((a, b) => (a.order || 0) - (b.order || 0) || a.id.localeCompare(b.id));
+
+function renderTabs() {
+  const tabs = tabsInUse();
+  if (!tabs.includes(state.tab)) state.tab = tabs[0];
+  const nav = $("tabs");
+  nav.replaceChildren(...tabs.map((t) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", String(t === state.tab));
+    b.textContent = t;
+    if (state.unseen.has(t) && t !== state.tab) { const c = document.createElement("span"); c.className = "count"; c.textContent = "•"; b.append(c); }
+    b.addEventListener("click", () => { state.tab = t; store.set("lessons_tab", t); state.unseen.delete(t); renderPanels(); });
+    return b;
+  }));
+}
+
+function renderPanels() {
+  renderTabs();
+  const box = $("panels");
+  const keep = new Set();
+  if (state.tab === CHARACTER_TAB) {
+    box.replaceChildren(characterPanel());
+    dropFrames(keep);
+    restartTicker();
+    return;
+  }
+  const wanted = sortedPanels().filter((p) => p.tab === state.tab);
+  const nodes = wanted.map((p) => { keep.add(p.id); return panelNode(p); });
+  box.replaceChildren(...nodes);
+  dropFrames(keep);
+  restartTicker();
+}
+
+function setPanel(panel) {
+  const prior = state.panels.get(panel.id);
+  state.panels.set(panel.id, panel);
+  if (panel.tab !== state.tab) { state.unseen.add(panel.tab); renderTabs(); return; }
+  if (!prior || prior.tab !== panel.tab || (prior.order || 0) !== (panel.order || 0)) { renderPanels(); flash(panel.id); return; }
+  const old = $("panels").querySelector(`[data-panel="${CSS.escape(panel.id)}"]`);
+  if (!old) { renderPanels(); return; }
+  if (panel.widget === "html" && prior.widget === "html" && prior.html === panel.html) {
+    updateFrameData(panel);
+    old.querySelector("h2").replaceWith(panelHead(panel));
+  } else {
+    old.replaceWith(panelNode(panel));
+  }
+  restartTicker();
+  flash(panel.id);
+}
+
+function removePanel(id) {
+  state.panels.delete(id);
+  closeTerminal(id);
+  renderPanels();
+}
+
+function flash(id) {
+  const el = $("panels").querySelector(`[data-panel="${CSS.escape(id)}"]`);
+  if (!el) return;
+  el.classList.remove("flash");
+  void el.offsetWidth;
+  el.classList.add("flash");
+}
+
+function panelHead(p) {
+  const h = document.createElement("h2");
+  h.textContent = p.title;
+  if (p.badge) { const b = document.createElement("span"); b.className = "badge"; b.textContent = p.badge; h.append(b); }
+  return h;
+}
+
+function panelNode(p) {
+  const card = document.createElement("section");
+  card.className = "panel";
+  card.dataset.panel = p.id;
+  const body = document.createElement("div");
+  body.className = "body";
+  try { body.append(WIDGETS[p.widget](p)); } catch (err) { body.textContent = `This panel could not be drawn: ${err.message}`; }
+  card.append(panelHead(p), body);
+  return card;
+}
+
+const asItems = (d) => (Array.isArray(d) ? d : d && Array.isArray(d.items) ? d.items : []);
+const STATE_MARK = { locked: "▪", spent: "·", active: "▸", new: "•" };
+
+const WIDGETS = {
+  list(p) {
+    const ul = document.createElement("ul");
+    ul.className = "w-list";
+    for (const raw of asItems(p.data)) {
+      const it = typeof raw === "string" ? { label: raw } : raw || {};
+      const li = document.createElement("li");
+      if (it.state) li.dataset.state = it.state;
+      li.innerHTML = `<span class="mark">${esc(it.icon || STATE_MARK[it.state] || "–")}</span><span class="label">${inline(esc(it.label ?? ""))}</span>`
+        + (it.sub ? `<span class="sub">${inline(esc(it.sub))}</span>` : "");
+      ul.append(li);
+    }
+    if (!ul.childElementCount) ul.innerHTML = `<li><span class="mark">–</span><span class="label">Nothing yet</span></li>`;
+    return ul;
+  },
+  kv(p) {
+    const dl = document.createElement("dl");
+    dl.className = "w-kv";
+    const pairs = Array.isArray(p.data) ? p.data : Object.entries(p.data || {});
+    for (const [k, v] of pairs) {
+      const dt = document.createElement("dt"); dt.textContent = k;
+      const dd = document.createElement("dd"); dd.textContent = typeof v === "string" ? v : JSON.stringify(v);
+      dl.append(dt, dd);
+    }
+    return dl;
+  },
+  text(p) {
+    const div = document.createElement("div");
+    div.className = "e";
+    div.innerHTML = md(typeof p.data === "string" ? p.data : (p.data && p.data.text) || "");
+    return div;
+  },
+  tree(p) {
+    const build = (nodes) => {
+      const ul = document.createElement("ul");
+      for (const n of nodes || []) {
+        const node = typeof n === "string" ? { name: n } : n || {};
+        const li = document.createElement("li");
+        li.innerHTML = esc(node.name ?? "") + (node.note ? ` <span class="note">${esc(node.note)}</span>` : "");
+        if (node.children && node.children.length) li.append(build(node.children));
+        ul.append(li);
+      }
+      return ul;
+    };
+    const ul = build(Array.isArray(p.data) ? p.data : [p.data].filter(Boolean));
+    ul.className = "w-tree";
+    return ul;
+  },
+  gauge(p) {
+    const d = p.data || {};
+    const max = Number(d.max) || 100, value = clampN(Number(d.value) || 0, 0, max);
+    const div = document.createElement("div");
+    div.className = "w-gauge";
+    div.innerHTML = `<div class="track" role="meter" aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${value}" aria-label="${esc(d.label || p.title)}"><div class="fill" style="width:${(value / max) * 100}%"></div></div>`
+      + `<div class="nums"><span>${esc(d.label || "")}</span><span>${value} / ${max}</span></div>`;
+    return div;
+  },
+  timer(p) {
+    const d = p.data || {};
+    const div = document.createElement("div");
+    div.className = "w-timer";
+    const ends = d.ends_at ? Date.parse(d.ends_at) : NaN;
+    div.dataset.ends = Number.isNaN(ends) ? "" : String(ends);
+    div.dataset.label = d.label || "";
+    tickOne(div);
+    return div;
+  },
+  log(p) {
+    const pre = document.createElement("pre");
+    pre.className = "w-log";
+    pre.textContent = asItems(p.data).map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n");
+    requestAnimationFrame(() => { pre.scrollTop = pre.scrollHeight; });
+    return pre;
+  },
+  html(p) { return frameFor(p); },
+  shell(p) {
+    const div = document.createElement("div");
+    div.className = "w-shell";
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = p.shell.label || "Jack in";
+    b.addEventListener("click", () => openTerminal(p.id));
+    const where = document.createElement("div");
+    where.className = "where";
+    where.textContent = `${p.shell.user ? `${p.shell.user}@` : ""}${p.shell.container}`;
+    div.append(b, where);
+    return div;
+  },
+};
+
+function characterPanel() {
+  const wrap = document.createElement("div");
+  wrap.style.display = "contents";
+  const sheet = state.sheet.sheet || {};
+  wrap.append(panelNode({ id: "_sheet", title: cfg.character || "Character", widget: "kv",
+    data: Object.keys(sheet).length ? sheet : { status: "a blank sheet" } }));
+  wrap.append(panelNode({ id: "_skills", title: "Skills", widget: "list",
+    data: (state.sheet.skills || []).map((k) => ({ label: k.name, sub: `level ${k.level}${k.note ? ` · ${k.note}` : ""}`, icon: "★" })) }));
+  return wrap;
+}
+
+// --- timers: one tick for all of them, only while any is showing ---
+
+let ticker = null;
+function tickOne(el) {
+  if (!el.dataset.ends) { el.textContent = "--:--"; return; }
+  const left = Math.max(0, Math.round((Number(el.dataset.ends) - Date.now()) / 1000));
+  const h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60), s = left % 60;
+  el.textContent = `${h ? `${h}:` : ""}${String(m).padStart(h ? 2 : 1, "0")}:${String(s).padStart(2, "0")}`;
+  el.classList.toggle("done", left === 0);
+}
+function restartTicker() {
+  const any = $("panels").querySelector(".w-timer[data-ends]:not([data-ends=''])");
+  if (any && !ticker) ticker = setInterval(() => { const ts = $("panels").querySelectorAll(".w-timer"); if (!ts.length) { clearInterval(ticker); ticker = null; return; } ts.forEach(tickOne); }, 1000);
+  if (!any && ticker) { clearInterval(ticker); ticker = null; }
+}
+
+// --- custom widgets: the assistant's own HTML, sandboxed with no way out ---
+// sandbox="allow-scripts" without allow-same-origin gives the frame an opaque
+// origin: no cookies, no API calls as the player, no reach into this page. It
+// talks only through postMessage, and only these three messages are honoured.
+
+const frames = new Map();   // panel id -> iframe
+
+function frameDoc(p) {
+  const css = getComputedStyle(document.documentElement);
+  const vars = ["--paper", "--ink", "--ink-soft", "--hair", "--accent", "--side", "--sel", "--ok", "--bad"]
+    .map((v) => `${v}:${css.getPropertyValue(v).trim() || "inherit"}`).join(";");
+  const data = JSON.stringify(p.data ?? null).replace(/</g, "\\u003c");
+  return `<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">
+<style>:root{${vars}}html,body{margin:0;background:transparent;color:var(--ink);font:13px/1.4 system-ui,sans-serif}body{display:flow-root}button{font:inherit;color:inherit;background:var(--side);border:1px solid var(--hair);border-radius:4px;padding:.25rem .5rem;cursor:pointer}button:hover{border-color:var(--accent)}</style>
+<script>
+(function(){
+  var lesson = window.lesson = { data: ${data}, onData: null,
+    act: function (value) { parent.postMessage({ lesson: "action", value: value }, "*"); } };
+  addEventListener("message", function (e) {
+    if (e.source !== parent || !e.data || e.data.lesson !== "data") return;
+    lesson.data = e.data.data;
+    if (typeof lesson.onData === "function") lesson.onData(lesson.data);
+  });
+  var last = 0;
+  function size() { var h = Math.ceil(document.body.getBoundingClientRect().height); if (h !== last) { last = h; parent.postMessage({ lesson: "height", px: h }, "*"); } }
+  addEventListener("load", function () { size(); new ResizeObserver(size).observe(document.body); });
+})();
+</script></head><body>${p.html}</body></html>`;
+}
+
+function frameFor(p) {
+  let f = frames.get(p.id);
+  if (f && f.dataset.html === p.html) { updateFrameData(p); return f; }
+  f = document.createElement("iframe");
+  f.className = "w-html";
+  f.setAttribute("sandbox", "allow-scripts");
+  f.setAttribute("referrerpolicy", "no-referrer");
+  f.title = p.title;
+  f.dataset.panel = p.id;
+  f.dataset.html = p.html;
+  f.srcdoc = frameDoc(p);
+  frames.set(p.id, f);
+  return f;
+}
+
+function updateFrameData(p) {
+  const f = frames.get(p.id);
+  if (f && f.contentWindow) f.contentWindow.postMessage({ lesson: "data", data: p.data ?? null }, "*");
+}
+
+function dropFrames(keep) {
+  for (const [id, f] of frames) if (!keep.has(id) || !f.isConnected) { f.remove(); frames.delete(id); }
+}
+
+addEventListener("message", (e) => {
+  if (!e.data || typeof e.data !== "object") return;
+  let panel = null;
+  for (const [id, f] of frames) if (f.contentWindow === e.source) { panel = id; break; }
+  if (!panel) return;
+  const f = frames.get(panel);
+  if (e.data.lesson === "height") {
+    f.style.height = `${clampN(Number(e.data.px) || 0, 40, 600)}px`;
+  } else if (e.data.lesson === "action") {
+    api("api/lessons/action", { panel, value: e.data.value }).catch((err) => console.warn("widget action refused:", err.message));
+  }
+});
+
+// --- terminals: an in-world item opens a real shell into a sandbox ---
+
+const terminals = new Map();   // panel id -> { el, term, fit, es, ro, sendChain, buf, timer }
+
+function openTerminal(id) {
+  const open = terminals.get(id);
+  if (open) { raise(open.el); open.term.focus(); return; }
+  const p = state.panels.get(id);
+  if (!p || p.widget !== "shell" || !window.Terminal) return;
+  const el = $("term-tpl").content.firstElementChild.cloneNode(true);
+  el.querySelector(".term-title").textContent = `${p.title} · ${p.shell.container}`;
+  document.body.append(el);
+  const unfloat = makeFloating(el, `term_${id}`);
+  const term = new window.Terminal({ fontFamily: "ui-monospace, Menlo, Consolas, monospace", fontSize: 13, cursorBlink: true,
+    scrollback: 3000, theme: { background: "#0e0f11" } });
+  const fit = new window.FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(el.querySelector(".term-body"));
+  const t = { el, term, fit, es: null, ro: null, chain: Promise.resolve(), buf: "", timer: null, unfloat, resizeTimer: null };
+  terminals.set(id, t);
+
+  const setState = (s) => { el.querySelector(".term-state").textContent = s; };
+  const flush = () => {
+    t.timer = null;
+    const data = t.buf; t.buf = "";
+    if (!data) return;
+    t.chain = t.chain.then(() => api("api/lessons/shell/input", { panel: id, data })).catch((err) => setState(err.message));
+  };
+  term.onData((d) => { t.buf += d; if (!t.timer) t.timer = setTimeout(flush, 12); });
+
+  const sendSize = () => {
+    try { fit.fit(); } catch { return; }
+    api("api/lessons/shell/resize", { panel: id, rows: term.rows, cols: term.cols }).catch(() => {});
+  };
+  t.ro = new ResizeObserver(() => { clearTimeout(t.resizeTimer); t.resizeTimer = setTimeout(sendSize, 120); });
+  t.ro.observe(el.querySelector(".term-body"));
+
+  const attach = () => {
+    if (t.es) t.es.close();
+    const es = new EventSource(`api/lessons/shell/stream?panel=${encodeURIComponent(id)}`);
+    t.es = es;
+    let fresh = true;
+    es.onopen = () => { setState("connected"); };
+    es.onerror = () => { setState("reconnecting"); };
+    es.onmessage = (m) => {
+      const msg = JSON.parse(m.data);
+      if (msg.type === "out") {
+        if (fresh) { term.reset(); fresh = false; sendSize(); }
+        term.write(Uint8Array.from(atob(msg.b64), (c) => c.charCodeAt(0)));
+      } else if (msg.type === "exit") {
+        setState("exited · press a key to reopen");
+      } else if (msg.type === "lagged") {
+        es.close(); setTimeout(attach, 200);
+      } else if (msg.type === "closed") {
+        setState("closed"); es.close();
+      }
+    };
+  };
+  attach();
+  el.querySelector(".float-close").addEventListener("click", () => closeTerminal(id));
+  term.focus();
+}
+
+function closeTerminal(id) {
+  const t = terminals.get(id);
+  if (!t) return;
+  terminals.delete(id);
+  if (t.es) t.es.close();
+  if (t.ro) t.ro.disconnect();
+  clearTimeout(t.timer); clearTimeout(t.resizeTimer);
+  t.term.dispose();
+  t.unfloat();
+  t.el.remove();
+}
+
+function closeAllTerminals() { for (const id of [...terminals.keys()]) closeTerminal(id); }
+
+// --- past lessons ---
+
+$("history-btn").addEventListener("click", async (ev) => {
+  const menu = $("history");
+  const open = menu.hidden;
+  menu.hidden = !open;
+  ev.currentTarget.setAttribute("aria-expanded", String(open));
+  if (!open) return;
+  menu.innerHTML = `<div class="empty">Loading…</div>`;
+  try {
+    const { sessions } = await api("api/lessons/sessions");
+    menu.replaceChildren(...(sessions.length ? sessions.map((s) => {
+      const d = document.createElement("div");
+      d.className = "item";
+      const when = new Date(s.started_at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      d.innerHTML = `<b>${esc(s.title)}</b><span>${esc([when, s.world, s.status === "active" ? "running" : s.summary.slice(0, 120)].filter(Boolean).join(" · "))}</span>`;
+      return d;
+    }) : [Object.assign(document.createElement("div"), { className: "empty", textContent: "No lessons yet." })]));
+  } catch (err) {
+    menu.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+  }
+});
+document.addEventListener("pointerdown", (ev) => {
+  const menu = $("history");
+  if (!menu.hidden && !menu.contains(ev.target) && ev.target !== $("history-btn")) {
+    menu.hidden = true;
+    $("history-btn").setAttribute("aria-expanded", "false");
+  }
+});
+
+// A hidden tab keeps its stream; on return, make sure it is still attached.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && state.es && state.es.readyState === EventSource.CLOSED) connect();
+});
+
+reload().catch((err) => { $("title").textContent = `Could not load lessons: ${err.message}`; document.body.dataset.conn = "down"; });
