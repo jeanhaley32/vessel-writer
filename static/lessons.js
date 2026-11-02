@@ -112,7 +112,7 @@ function renderHeader() {
   const s = state.session;
   const live = s && s.status === "active";
   $("title").textContent = s ? s.title : "No lesson running";
-  $("subtitle").textContent = s ? [s.world, s.objective && `Goal: ${s.objective}`, !live && "ended"].filter(Boolean).join(" · ")
+  $("subtitle").textContent = s ? [s.world, s.objective && `Goal: ${s.objective}`, !live && (s.status === "paused" ? "paused" : "ended")].filter(Boolean).join(" · ")
     : `Ask ${cfg.assistant || "the assistant"} to start one.`;
   document.title = s ? `${s.title} · Lessons` : "Lessons";
   $("act-input").disabled = !live;
@@ -785,7 +785,20 @@ $("history-btn").addEventListener("click", async (ev) => {
       const d = document.createElement("div");
       d.className = "item";
       const when = new Date(s.started_at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-      d.innerHTML = `<b>${esc(s.title)}</b><span>${esc([when, s.world, s.status === "active" ? "running" : s.summary.slice(0, 120)].filter(Boolean).join(" · "))}</span>`;
+      const status = { active: "running", paused: "paused" }[s.status] || s.summary.slice(0, 120);
+      d.innerHTML = `<b>${esc(s.title)}</b><span>${esc([when, s.world, status].filter(Boolean).join(" · "))}</span>`;
+      if (s.status === "paused") {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "resume";
+        b.textContent = "Resume";
+        b.addEventListener("click", async () => {
+          b.disabled = true;
+          try { await api("api/lessons/resume", { session: s.id }); menu.hidden = true; await reload(); }
+          catch (err) { b.textContent = err.message; }
+        });
+        d.append(b);
+      }
       return d;
     }) : [Object.assign(document.createElement("div"), { className: "empty", textContent: "No lessons yet." })]));
   } catch (err) {

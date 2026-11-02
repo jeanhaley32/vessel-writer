@@ -107,6 +107,14 @@ class LessonsTest(unittest.TestCase):
         self.assertNotIn("html", ev["data"]["panel"])
         self.assertEqual(ev["data"]["panel"]["data"], 2)
 
+    def test_starting_a_lesson_pauses_the_running_one(self):
+        self.start(title="First")
+        self.start(title="Second")
+        status, body = self.call("GET", "/api/lessons/state")
+        self.assertEqual(body["session"]["title"], "Second")
+        # with no database there is nothing to resume from
+        self.assertEqual(self.call("POST", "/api/lessons/resume", {"session": "L0"})[0], 409)
+
     def test_end_closes_the_lesson_and_refuses_more_moves(self):
         self.start()
         status, _ = self.call("POST", "/api/lessons/end", {"summary": "done"})

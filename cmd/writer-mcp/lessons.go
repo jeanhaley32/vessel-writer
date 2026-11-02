@@ -78,6 +78,10 @@ type lessonEndArgs struct {
 	Skills  []lessonSkill `json:"skills,omitempty" jsonschema:"skills earned in this lesson"`
 }
 
+type lessonResumeArgs struct {
+	Session string `json:"session" jsonschema:"the paused lesson's id, from lesson_state or the start reply"`
+}
+
 type lessonStateArgs struct {
 	After int `json:"after,omitempty" jsonschema:"only events after this seq; 0 for the latest"`
 	Limit int `json:"limit,omitempty" jsonschema:"at most this many events, default 30"`
@@ -137,7 +141,7 @@ func registerLessonTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Tool
 	mcp.AddTool(s, add(&mcp.Tool{
 		Name: "lesson_start",
 		Description: "Start a lesson in the writer's MUD room (/writer/lessons): a world, what it really teaches, " +
-			"the player's objective, an opening scene and the starting sheet of panels. Ends any lesson " +
+			"the player's objective, an opening scene and the starting sheet of panels. Pauses any lesson " +
 			"running. The player's lines then arrive as injected '[lesson <id> · world]' messages; answer " +
 			"them with lesson_narrate, never the relay reply. Every event is recorded for good.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in lessonStartArgs) (*mcp.CallToolResult, map[string]any, error) {
@@ -201,6 +205,17 @@ func registerLessonTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Tool
 			return nil, nil, fmt.Errorf("nothing to change: give set, unset or skills")
 		}
 		out, err := post(ctx, "/api/lessons/sheet", in)
+		return nil, out, err
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name:        "lesson_resume",
+		Description: "Bring back a paused lesson (starting a new one pauses the running one), with its sheet, shells and story.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in lessonResumeArgs) (*mcp.CallToolResult, map[string]any, error) {
+		if strings.TrimSpace(in.Session) == "" {
+			return nil, nil, fmt.Errorf("session is required")
+		}
+		out, err := post(ctx, "/api/lessons/resume", in)
 		return nil, out, err
 	})
 

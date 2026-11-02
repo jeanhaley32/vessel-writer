@@ -558,11 +558,7 @@ async def start(body: dict):
             "objective": _text(body.get("objective"), "objective", 400),
             "status": "active", "started_at": _now(), "ended_at": None, "summary": ""}
     if _session is not None:
-        old = _session
-        old.close_shells()
-        if old.live:
-            old.meta.update(status="ended", ended_at=_now(), summary=old.meta.get("summary") or "superseded")
-        old.save_now()
+        _pause(_session)
     s = Session(meta, [], [], 0)
     lessonstore.enqueue("session", s.record())
     _session = s
@@ -575,6 +571,41 @@ async def start(body: dict):
         _emit(s, "narration", "assistant", intro, {"style": "scene"})
     s.save_now()
     return {"ok": True, "session": meta["id"], "seq": s.seq}
+
+
+def _pause(s: Session) -> None:
+    """Set a lesson aside so it can be resumed: its shells close, its record stays."""
+    s.close_shells()
+    if s.live:
+        s.meta["status"] = "paused"
+        _publish({"type": "session", "session": dict(s.meta)})
+    s.save_now()
+
+
+@router.post("/api/lessons/resume")
+async def resume(body: dict):
+    """Bring back a paused lesson, pausing whichever is running."""
+    global _session
+    await _ensure_restored()
+    sid = _text(body.get("session"), "session", 40, required=True)
+    if _session is not None and _session.id == sid and _session.live:
+        return {"ok": True, "session": sid, "seq": _session.seq}
+    if not lessonstore.enabled():
+        raise HTTPException(409, "lessons are not being stored, so there is nothing to resume")
+    if _session is not None:
+        _pause(_session)
+    # the paused lesson's last events may still be on their way to the database
+    await asyncio.to_thread(lessonstore.wait_written, 10)
+    data = await asyncio.to_thread(lessonstore.load_session, sid)
+    if data is None:
+        raise HTTPException(404, f"no lesson {sid}")
+    meta = {k: data[k] for k in ("id", "character", "title", "world", "topic", "objective", "started_at")}
+    meta.update(status="active", ended_at=None, summary="")
+    s = Session(meta, data["layout"].get("panels", []), data["events"], data["seq"])
+    _session = s
+    s.save_now()
+    _publish({"type": "session", "session": dict(meta)})
+    return {"ok": True, "session": sid, "seq": s.seq}
 
 
 @router.post("/api/lessons/narrate")

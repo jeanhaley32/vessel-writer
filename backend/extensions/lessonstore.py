@@ -101,6 +101,8 @@ _q: queue.Queue = queue.Queue(maxsize=QUEUE_CAP)
 _embed_wake = threading.Event()
 _spool_lock = threading.Lock()
 _ready = threading.Event()
+_idle = threading.Event()       # set while everything handed to enqueue has been written
+_idle.set()
 _started = False
 
 
@@ -133,6 +135,7 @@ def enqueue(op: str, record: dict) -> None:
     if not DSN:
         return
     record = clean(record)
+    _idle.clear()
     try:
         _q.put_nowait((op, record))
     except queue.Full:
@@ -285,6 +288,8 @@ def _writer() -> None:
             _embed_wake.set()
         backoff = 1.0
         pending = _take_spool() if _q.empty() else []
+        if not pending and _q.empty():
+            _idle.set()
 
 
 def _embed(texts: list[str]) -> list[list[float]]:
@@ -354,6 +359,11 @@ def wait_ready(timeout: float) -> bool:
     return _ready.wait(timeout)
 
 
+def wait_written(timeout: float) -> bool:
+    """Wait until every record enqueued so far is in Postgres."""
+    return _idle.wait(timeout)
+
+
 def start() -> None:
     """Start the writer and embedder once. The schema is applied first, on the
     writer's own thread, so a slow database never delays the app's startup."""
@@ -381,8 +391,15 @@ def _read(sql: str, params=()) -> list:
 
 
 def active_session() -> dict | None:
+    rows = _read("select id from sessions where status = 'active' order by started_at desc limit 1")
+    return load_session(rows[0][0]) if rows else None
+
+
+def load_session(session_id: str) -> dict | None:
+    """A session as the live room needs it: header, layout, the latest events
+    and the highest seq stored, so new events continue the numbering."""
     rows = _read("select id, character, title, world, topic, objective, started_at, layout "
-                 "from sessions where status = 'active' order by started_at desc limit 1")
+                 "from sessions where id = %s", (session_id,))
     if not rows:
         return None
     sid, character, title, world, topic, objective, started, layout = rows[0]
