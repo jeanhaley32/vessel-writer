@@ -26,8 +26,10 @@ import json
 import logging
 import os
 import queue
+import re
 import threading
 import time
+import urllib.error
 import urllib.request
 
 import siteconfig
@@ -43,6 +45,7 @@ EMBED_CHARS = 2000
 QUEUE_CAP = 20000
 BATCH_CAP = 500
 SPOOL = siteconfig.STATE_DIR / "lessons-spool.jsonl"
+SPOOL_CAP = 64 * 1024 * 1024
 
 # Kinds whose text is worth recalling by meaning. Panel changes carry data, not prose.
 EMBED_KINDS = ("input", "ooc_in", "narration", "ooc", "shell", "action", "summary")
@@ -85,8 +88,10 @@ create table if not exists skills (
   session_id text references sessions(id) on delete set null,
   earned_at timestamptz not null default now(),
   primary key (character, name));
-create index if not exists events_to_embed on events (id)
-  where embedding is null and body <> '';
+alter table events add column if not exists embed_skip boolean not null default false;
+drop index if exists events_to_embed;
+create index if not exists events_to_embed2 on events (id)
+  where embedding is null and body <> '' and not embed_skip;
 create index if not exists events_by_meaning on events
   using hnsw (embedding vector_cosine_ops);
 create index if not exists sessions_by_start on sessions (started_at desc);
@@ -108,10 +113,26 @@ def _connect():
     return psycopg.connect(DSN, connect_timeout=5, autocommit=False)
 
 
+_BAD_TEXT = re.compile("[\x00\ud800-\udfff]")
+
+
+def clean(value):
+    """What Postgres will refuse inside text or jsonb: NULs and lone
+    surrogates. Removed at the door, so one bad byte can never wedge the writer."""
+    if isinstance(value, str):
+        return _BAD_TEXT.sub("", value) if _BAD_TEXT.search(value) else value
+    if isinstance(value, dict):
+        return {clean(k): clean(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [clean(v) for v in value]
+    return value
+
+
 def enqueue(op: str, record: dict) -> None:
     """Hand a record to the writer. Never blocks and never raises."""
     if not DSN:
         return
+    record = clean(record)
     try:
         _q.put_nowait((op, record))
     except queue.Full:
@@ -120,6 +141,9 @@ def enqueue(op: str, record: dict) -> None:
 
 def _spill(items) -> None:
     try:
+        if SPOOL.exists() and SPOOL.stat().st_size > SPOOL_CAP:
+            log.error("lessons: spool is over %d bytes, %d records dropped", SPOOL_CAP, len(items))
+            return
         with _spool_lock, open(SPOOL, "a") as f:
             for op, record in items:
                 f.write(json.dumps({"op": op, "record": record}, default=str) + "\n")
@@ -196,12 +220,37 @@ def _write(conn, batch) -> None:
     conn.commit()
 
 
+def _permanent(exc: Exception) -> bool:
+    """A record Postgres will never accept, as opposed to a database that is away."""
+    import psycopg
+    return isinstance(exc, (psycopg.DataError, psycopg.IntegrityError))
+
+
+def _write_isolating(conn, batch) -> None:
+    """A batch held a record Postgres refuses: write one at a time, drop and log
+    only the bad ones."""
+    conn.rollback()
+    for item in batch:
+        try:
+            _write(conn, [item])
+        except Exception as exc:
+            if not _permanent(exc):
+                raise
+            conn.rollback()
+            log.error("lessons: dropped a %s record Postgres refuses (%s): %.200r", item[0], exc, item[1])
+
+
 def _writer() -> None:
+    """Drain the queue in order. The spool holds what overflowed during an
+    outage, which is newer than anything still queued, so it is replayed only
+    once the queue is empty, and the database is called ready only after the
+    spool left by a previous run has landed (a restore must see every seq)."""
     conn = None
     backoff = 1.0
     pending = _take_spool()
+    first = True
     while True:
-        if not pending:
+        if not pending and not first:
             pending.append(_q.get())
         while len(pending) < BATCH_CAP:
             try:
@@ -211,7 +260,12 @@ def _writer() -> None:
         try:
             if conn is None or conn.closed:
                 conn = _connect()
-            _write(conn, pending)
+            try:
+                _write(conn, pending)
+            except Exception as exc:
+                if not _permanent(exc):
+                    raise
+                _write_isolating(conn, pending)
         except Exception as exc:
             log.warning("lessons: write of %d records failed, retrying in %.0fs (%s)",
                         len(pending), backoff, exc)
@@ -224,10 +278,13 @@ def _writer() -> None:
             time.sleep(backoff)
             backoff = min(backoff * 2, 30.0)
             continue
+        if first:
+            first = False
+            _ready.set()
         if any(op == "event" for op, _ in pending):
             _embed_wake.set()
-        pending = _take_spool() if backoff > 1.0 else []
         backoff = 1.0
+        pending = _take_spool() if _q.empty() else []
 
 
 def _embed(texts: list[str]) -> list[list[float]]:
@@ -242,6 +299,18 @@ def _vec(v: list[float]) -> str:
     return "[" + ",".join(f"{x:.6f}" for x in v) + "]"
 
 
+def _embed_one_by_one(conn, rows) -> list:
+    """The model refused a batch: embed each row alone, and mark the ones it
+    refuses so they are not retried forever."""
+    done = []
+    for row in rows:
+        try:
+            done.append((row, _embed([row[1][:EMBED_CHARS]])[0]))
+        except urllib.error.HTTPError:
+            conn.execute("update events set embed_skip = true where id = %s", (row[0],))
+    return done
+
+
 def _embedder() -> None:
     while True:
         _embed_wake.wait(timeout=300)
@@ -251,14 +320,17 @@ def _embedder() -> None:
                 while True:
                     rows = conn.execute(
                         "select id, body from events where embedding is null and body <> '' "
-                        "and kind = any(%s) order by id limit %s",
+                        "and not embed_skip and kind = any(%s) order by id limit %s",
                         (list(EMBED_KINDS), EMBED_BATCH)).fetchall()
                     if not rows:
                         break
-                    vecs = _embed([body[:EMBED_CHARS] for _, body in rows])
+                    try:
+                        done = list(zip(rows, _embed([body[:EMBED_CHARS] for _, body in rows])))
+                    except urllib.error.HTTPError:
+                        done = _embed_one_by_one(conn, rows)
                     with conn.cursor() as cur:
                         cur.executemany("update events set embedding = %s::vector where id = %s",
-                                        [(_vec(v), i) for (i, _), v in zip(rows, vecs)])
+                                        [(_vec(v), i) for (i, _), v in done])
                     conn.commit()
         except Exception as exc:
             log.warning("lessons: embedding pass failed (%s)", exc)
@@ -272,7 +344,6 @@ def _migrate() -> None:
             with _connect() as conn:
                 conn.execute(SCHEMA)
                 conn.commit()
-            _ready.set()
             return
         except Exception as exc:
             log.warning("lessons: schema not ready, retrying in 30s (%s)", exc)
@@ -343,7 +414,15 @@ def sessions(limit: int = 30) -> list[dict]:
              "summary": r[7]} for r in rows]
 
 
+class NotReady(RuntimeError):
+    pass
+
+
 def sheet(character: str) -> dict:
+    """Raises NotReady rather than answer "empty" for a database that is not up:
+    an empty sheet would be written back over the real one."""
+    if DSN and not _ready.is_set():
+        raise NotReady("the lessons database is not ready")
     rows = _read("select sheet from characters where name = %s", (character,))
     skills = _read("select name, level, note, earned_at from skills where character = %s "
                    "order by earned_at", (character,))

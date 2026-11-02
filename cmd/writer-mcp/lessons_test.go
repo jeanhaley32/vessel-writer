@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"strings"
 	"testing"
 )
 
@@ -34,7 +33,7 @@ func TestPanelOpsAreRefusedLocallyWhenCertainlyWrong(t *testing.T) {
 	}
 }
 
-func TestPanelsGoToThePanelsEndpointWithOnlyTheFieldsGiven(t *testing.T) {
+func TestAPanelOpEncodesOnlyTheFieldsGiven(t *testing.T) {
 	var got map[string]any
 	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/lessons/panels" {
@@ -51,9 +50,13 @@ func TestPanelsGoToThePanelsEndpointWithOnlyTheFieldsGiven(t *testing.T) {
 		t.Fatal(err)
 	}
 	op := got["ops"].([]any)[0].(map[string]any)
+	want := map[string]bool{"id": true, "op": true, "badge": true}
 	for k := range op {
-		if !strings.Contains("id op badge", k) {
+		if !want[k] {
 			t.Errorf("unset field %q went out on the wire", k)
 		}
+	}
+	if len(op) != len(want) {
+		t.Errorf("sent %v, want exactly id, op and badge", op)
 	}
 }

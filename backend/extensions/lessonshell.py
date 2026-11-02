@@ -30,6 +30,7 @@ import fcntl
 import logging
 import os
 import re
+import secrets
 import signal
 import struct
 import subprocess
@@ -51,8 +52,13 @@ VIEWER_QUEUE = 512
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]|\r")
 
 
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
 def plain(text: str) -> str:
-    return _ANSI.sub("", text)
+    """Terminal output as text for the record: no escape sequences, no NULs
+    or other control bytes (Postgres refuses a NUL)."""
+    return _CONTROL.sub("", _ANSI.sub("", text))
 
 
 def allowed(container: str) -> bool:
@@ -63,7 +69,7 @@ class Shell:
     """One pty-backed `podman exec` into a sandbox, shared by its viewers."""
 
     def __init__(self, panel: str, container: str, user: str, cwd: str, command: list[str],
-                 record: Callable[[str, str], None], digest: Callable[[str], None]):
+                 record: Callable[[str], None], digest: Callable[[str], None]):
         self.panel, self.container, self.user, self.cwd = panel, container, user, cwd
         self.command = command
         self._record, self._digest = record, digest
@@ -80,14 +86,19 @@ class Shell:
         self._dig_timer: asyncio.TimerHandle | None = None
         self._idle_timer: asyncio.TimerHandle | None = None
         self._size = (24, 80)
+        self._starting = asyncio.Lock()
+        self._pidfile: str | None = None
 
     @property
     def alive(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
 
     async def ensure(self) -> None:
-        if self.alive:
-            return
+        async with self._starting:          # two callers must not start two processes
+            if not self.alive:
+                await self._start()
+
+    async def _start(self) -> None:
         self._teardown()
         exists = await asyncio.create_subprocess_exec(
             "podman", "container", "exists", self.container,
@@ -99,7 +110,10 @@ class Shell:
             argv += ["--user", self.user]
         if self.cwd:
             argv += ["--workdir", self.cwd]
-        argv += [self.container, *self.command]
+        # Killing the podman client leaves the command running inside the
+        # container, so the command records its pid there and teardown stops it.
+        self._pidfile = f"/tmp/.lesson-shell-{secrets.token_hex(6)}.pid"
+        argv += [self.container, "sh", "-c", 'echo $$ > "$0"; exec "$@"', self._pidfile, *self.command]
         master, slave = os.openpty()
         try:
             self._resize_fd(master)
@@ -114,12 +128,15 @@ class Shell:
             os.close(slave)
         os.set_blocking(master, False)
         self._fd = master
-        asyncio.get_running_loop().add_reader(master, self._on_readable)
+        asyncio.get_running_loop().add_reader(master, self._on_readable, master)
         log.info("lesson shell %s: opened into %s", self.panel, self.container)
 
-    def _on_readable(self) -> None:
+    def _on_readable(self, fd: int) -> None:
+        if fd != self._fd:                  # a stale registration: never leave it spinning
+            asyncio.get_running_loop().remove_reader(fd)
+            return
         try:
-            data = os.read(self._fd, 65536)
+            data = os.read(fd, 65536)
         except BlockingIOError:
             return
         except OSError:
@@ -166,8 +183,10 @@ class Shell:
             text = "".join(self._rec_buf)
             self._rec_buf.clear()
             self._rec_len = 0
-            if text.strip():
-                self._record("out", text)
+            for i in range(0, len(text), RECORD_CHUNK):
+                part = text[i:i + RECORD_CHUNK]
+                if part.strip():
+                    self._record(part)
 
     # --- the digest the assistant sees once a command's output settles ---
 
@@ -198,11 +217,10 @@ class Shell:
     async def write(self, data: str) -> None:
         await self.ensure()
         if "\r" in data or "\n" in data:
+            # What he typed is in the record through its echo; input itself is
+            # not recorded, so a password pasted at a silent prompt is not kept.
             self._dig_armed = True
             self._arm_digest()
-            line = plain(data).strip()
-            if line:
-                self._record("in", line)
         raw = data.encode()
         while raw:
             try:
@@ -251,16 +269,18 @@ class Shell:
                 pass
             os.close(self._fd)
             self._fd = None
+        if self._pidfile is not None:
+            _spawn(_stop_inside(self.container, self._pidfile))
+            self._pidfile = None
         proc, self._proc = self._proc, None
         if proc is not None and proc.poll() is None:
             try:
                 os.killpg(proc.pid, signal.SIGHUP)
             except ProcessLookupError:
                 pass
-            loop = asyncio.get_running_loop()
-            loop.call_later(2.0, _reap, proc)
+            asyncio.get_running_loop().call_later(2.0, _reap, proc)
         elif proc is not None:
-            proc.wait()
+            proc.poll()
 
     def close(self) -> None:
         """End the shell and release everything it holds."""
@@ -277,13 +297,39 @@ class Shell:
         log.info("lesson shell %s: closed", self.panel)
 
 
-def _reap(proc: subprocess.Popen) -> None:
-    if proc.poll() is None:
+def _reap(proc: subprocess.Popen, tries: int = 0) -> None:
+    """SIGHUP was sent two seconds ago; escalate without ever blocking the loop."""
+    if proc.poll() is not None:
+        return
+    if tries == 0:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
-            pass
-        try:
-            proc.wait(timeout=1)
-        except subprocess.TimeoutExpired:
-            log.warning("lesson shell pid %d did not exit after SIGKILL", proc.pid)
+            return
+    if tries < 10:
+        asyncio.get_running_loop().call_later(0.5, _reap, proc, tries + 1)
+    else:
+        log.warning("lesson shell pid %d did not exit after SIGKILL", proc.pid)
+
+
+_background: set[asyncio.Task] = set()
+
+
+def _spawn(coro) -> None:
+    task = asyncio.get_running_loop().create_task(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
+async def _stop_inside(container: str, pidfile: str) -> None:
+    """Hang up the shell's command inside the container, then kill it if it
+    is still there, and remove its pid file."""
+    script = (f'p=$(cat {pidfile} 2>/dev/null) || exit 0; kill -HUP "$p" 2>/dev/null; '
+              f'sleep 2; kill -KILL "$p" 2>/dev/null; rm -f {pidfile}')
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "podman", "exec", container, "sh", "-c", script,
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        await asyncio.wait_for(proc.wait(), timeout=15)
+    except (OSError, asyncio.TimeoutError) as exc:
+        log.warning("lesson shell: could not stop its command inside %s (%s)", container, exc)

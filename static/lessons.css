@@ -141,7 +141,7 @@ body[data-conn="down"] #conn { background: var(--bad); }
 .float-fold { border: 0; background: none; color: var(--ink-soft); font-size: 1rem; cursor: pointer; line-height: 1; }
 .float-fold:hover, .float-fold:focus-visible { color: var(--accent); }
 .float.folded { height: auto !important; min-height: 0; }
-.float.folded > :not(.float-head) { display: none; }
+.float.folded > :not(.float-head) { display: none !important; }
 .float.folded .float-head { border-bottom: 0; border-radius: 8px; }
 .unread { margin-left: .4rem; font: 600 .62rem var(--ui-font); text-transform: uppercase; color: var(--paper);
   background: var(--accent); border-radius: 3px; padding: 0 .3rem; }

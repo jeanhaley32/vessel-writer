@@ -70,12 +70,13 @@ function connect() {
     const msg = JSON.parse(m.data);
     if (msg.type === "event") {
       if (!state.session || msg.session !== state.session.id) return reload();
+      if (msg.prev > state.seq) return reload();      // an event went missing: start from the snapshot
       onEvent(msg.event, true);
     } else if (msg.type === "session" || msg.type === "reset") {
       reload();
     } else if (msg.type === "sheet") {
       state.sheet = msg.sheet;
-      renderPanels();
+      if (state.tab === CHARACTER_TAB) renderPanels();
     }
   };
 }
@@ -126,10 +127,15 @@ function onEvent(e, live) {
   switch (e.kind) {
     case "panel":
       if (!live) return;          // the state snapshot already holds every panel
-      if (e.data.op === "remove") { removePanel(e.data.id); } else { setPanel(e.data.panel); }
+      if (e.data.op === "remove") removePanel(e.data.id);
+      else if (e.data.op === "patch") setPanel({ ...state.panels.get(e.data.panel.id), ...e.data.panel });
+      else setPanel(e.data.panel);
       return;
     case "sheet":
-      if (live) { state.sheet = { sheet: e.data.sheet, skills: mergeSkills(state.sheet.skills, e.data.earned) }; renderPanels(); }
+      if (live) {
+        state.sheet = { sheet: e.data.sheet, skills: mergeSkills(state.sheet.skills, e.data.earned) };
+        if (state.tab === CHARACTER_TAB) renderPanels();
+      }
       if (e.data.earned && e.data.earned.length) {
         addEntry(entryNode(e, "note", esc(`Learned: ${e.data.earned.map((k) => `${k.name} (level ${k.level})`).join(", ")}`)), live);
       }
@@ -199,6 +205,7 @@ $("earlier").addEventListener("click", async () => {
       if (node) frag.append(node);
     }
     $("entries").prepend(frag);
+    if ($("entries").childElementCount > MAX_ENTRIES * 3) { btn.hidden = true; return; }
     scroller.scrollTop += scroller.scrollHeight - from;
     if (events.length) state.firstSeq = events[0].seq;
     btn.hidden = !events.length || events[0].seq <= 1;
@@ -626,7 +633,10 @@ function frameDoc(p) {
   });
   var last = 0;
   function size() { var h = Math.ceil(document.body.getBoundingClientRect().height); if (h !== last) { last = h; parent.postMessage({ lesson: "height", px: h }, "*"); } }
-  addEventListener("load", function () { size(); new ResizeObserver(size).observe(document.body); });
+  addEventListener("load", function () {
+    size(); new ResizeObserver(size).observe(document.body);
+    parent.postMessage({ lesson: "ready" }, "*");
+  });
 })();
 </script></head><body>${p.html}</body></html>`;
 }
@@ -642,12 +652,23 @@ function frameFor(p) {
   f.dataset.panel = p.id;
   f.dataset.html = p.html;
   f.srcdoc = frameDoc(p);
+  // srcdoc loads once. A second load means the widget navigated itself away,
+  // out from under its CSP; such a frame is torn down, not trusted.
+  let loads = 0;
+  f.addEventListener("load", () => {
+    if (++loads < 2) return;
+    frames.delete(p.id);
+    const note = document.createElement("p");
+    note.className = "e-system";
+    note.textContent = "This widget tried to leave its sandbox and was closed.";
+    f.replaceWith(note);
+  });
   frames.set(p.id, f);
   return f;
 }
 
 function updateFrameData(p) {
-  const f = frames.get(p.id);
+  const f = p.id && frames.get(p.id);
   if (f && f.contentWindow) f.contentWindow.postMessage({ lesson: "data", data: p.data ?? null }, "*");
 }
 
@@ -661,7 +682,10 @@ addEventListener("message", (e) => {
   for (const [id, f] of frames) if (f.contentWindow === e.source) { panel = id; break; }
   if (!panel) return;
   const f = frames.get(panel);
-  if (e.data.lesson === "height") {
+  if (e.data.lesson === "ready") {
+    // A frame (re)loads whenever its card is redrawn; hand it the data as it is now.
+    updateFrameData(state.panels.get(panel) || {});
+  } else if (e.data.lesson === "height") {
     f.style.height = `${clampN(Number(e.data.px) || 0, 40, 600)}px`;
   } else if (e.data.lesson === "action") {
     api("api/lessons/action", { panel, value: e.data.value }).catch((err) => console.warn("widget action refused:", err.message));
@@ -670,7 +694,7 @@ addEventListener("message", (e) => {
 
 // --- terminals: an in-world item opens a real shell into a sandbox ---
 
-const terminals = new Map();   // panel id -> { el, term, fit, es, ro, sendChain, buf, timer }
+const terminals = new Map();   // panel id -> { el, term, fit, es, ro, chain, buf, timer, resizeTimer, unfloat }
 
 function openTerminal(id) {
   const open = terminals.get(id);
@@ -720,9 +744,10 @@ function openTerminal(id) {
       } else if (msg.type === "exit") {
         setState("exited · press a key to reopen");
       } else if (msg.type === "lagged") {
-        es.close(); setTimeout(attach, 200);
+        es.close();
+        setTimeout(() => { if (terminals.get(id) === t) attach(); }, 200);
       } else if (msg.type === "closed") {
-        setState("closed"); es.close();
+        closeTerminal(id);      // the item went away or the lesson ended
       }
     };
   };
