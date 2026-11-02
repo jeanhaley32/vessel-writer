@@ -84,6 +84,9 @@ body[data-conn="down"] #conn { background: var(--bad); }
 .w-timer.done { color: var(--bad); }
 .w-log { margin: 0; max-height: 12rem; overflow-y: auto; font: .74rem/1.45 var(--mono); white-space: pre-wrap; }
 .w-html { display: block; width: 100%; border: 0; min-height: 3rem; background: transparent; }
+.w-notes { width: 100%; box-sizing: border-box; min-height: 14rem; resize: vertical; font: .8rem/1.5 var(--mono);
+  padding: .45rem .5rem; border: 1px solid var(--hair); border-radius: 4px; background: var(--side); color: var(--ink); }
+.w-notes:focus { outline: none; border-color: var(--accent); }
 .w-shell button {
   width: 100%; padding: .5rem; border-radius: 5px; cursor: pointer; font: 600 .8rem var(--mono);
   border: 1px dashed var(--accent); background: none; color: var(--accent);
@@ -135,6 +138,14 @@ body[data-conn="down"] #conn { background: var(--bad); }
   background: var(--side); border-radius: 8px 8px 0 0; touch-action: none;
 }
 .float-head > span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.float-fold { border: 0; background: none; color: var(--ink-soft); font-size: 1rem; cursor: pointer; line-height: 1; }
+.float-fold:hover, .float-fold:focus-visible { color: var(--accent); }
+.float.folded { height: auto !important; min-height: 0; }
+.float.folded > :not(.float-head) { display: none; }
+.float.folded .float-head { border-bottom: 0; border-radius: 8px; }
+.unread { margin-left: .4rem; font: 600 .62rem var(--ui-font); text-transform: uppercase; color: var(--paper);
+  background: var(--accent); border-radius: 3px; padding: 0 .3rem; }
+.unread[hidden] { display: none; }
 .float-close { border: 0; background: none; color: var(--ink-soft); font-size: 1rem; cursor: pointer; line-height: 1; }
 .float-close:hover, .float-close:focus-visible { color: var(--accent); }
 .float-grip { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; touch-action: none;

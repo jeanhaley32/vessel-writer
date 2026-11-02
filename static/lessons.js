@@ -136,7 +136,10 @@ function onEvent(e, live) {
       return;
     case "ooc": case "ooc_in":
       addOoc(e);
-      if (live && e.kind === "ooc") showOoc(true);
+      if (live && e.kind === "ooc") {
+        showOoc(true);
+        if ($("ooc").classList.contains("folded")) $("ooc").querySelector(".unread").hidden = false;
+      }
       return;
     case "shell":
       return;
@@ -269,6 +272,17 @@ function showOoc(show) {
   if (show) { const log = $("ooc-log"); log.scrollTop = log.scrollHeight; }
 }
 
+function foldOoc(folded) {
+  const box = $("ooc");
+  box.classList.toggle("folded", folded);
+  box.querySelector(".float-fold").setAttribute("aria-expanded", String(!folded));
+  box.querySelector(".float-fold").innerHTML = folded ? "&#43;" : "&minus;";
+  if (!folded) { box.querySelector(".unread").hidden = true; const log = $("ooc-log"); log.scrollTop = log.scrollHeight; }
+  store.set("lessons_ooc_folded", folded);
+}
+
+$("ooc").querySelector(".float-fold").addEventListener("click", () => foldOoc(!$("ooc").classList.contains("folded")));
+$("ooc").querySelector(".float-head").addEventListener("dblclick", (ev) => { if (!ev.target.closest("button")) foldOoc(!$("ooc").classList.contains("folded")); });
 $("ooc-toggle").addEventListener("click", () => showOoc($("ooc").hidden));
 $("ooc").querySelector(".float-close").addEventListener("click", () => showOoc(false));
 $("ooc-form").addEventListener("submit", async (ev) => {
@@ -352,6 +366,7 @@ addEventListener("resize", () => {
 
 makeFloating($("ooc"), "ooc");
 showOoc(store.get("lessons_ooc", true));
+foldOoc(store.get("lessons_ooc_folded", false));
 
 // --- the sheet: tabs and panels ---
 
@@ -524,6 +539,25 @@ const WIDGETS = {
     return pre;
   },
   html(p) { return frameFor(p); },
+  notes(p) {
+    const ta = document.createElement("textarea");
+    ta.className = "w-notes";
+    ta.spellcheck = false;
+    ta.placeholder = "Your notes. Saved as you type.";
+    ta.value = typeof p.data === "string" ? p.data : "";
+    let timer = null;
+    const save = () => {
+      clearTimeout(timer); timer = null;
+      const text = ta.value;
+      const panel = state.panels.get(p.id);
+      if (!panel || panel.data === text) return;
+      panel.data = text;
+      api("api/lessons/notes", { panel: p.id, text }).catch((err) => flashError(ta, err));
+    };
+    ta.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(save, 1200); });
+    ta.addEventListener("blur", save);
+    return ta;
+  },
   shell(p) {
     const div = document.createElement("div");
     div.className = "w-shell";

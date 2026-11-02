@@ -62,8 +62,9 @@ STATE_EVENTS = 200
 SUBSCRIBER_QUEUE = 500
 LAYOUT_DEBOUNCE_S = 2.0
 ACTION_MIN_INTERVAL_S = 0.25
+NOTES_CAP = 20000
 
-WIDGETS = ("list", "kv", "text", "tree", "gauge", "timer", "log", "html", "shell")
+WIDGETS = ("list", "kv", "text", "tree", "gauge", "timer", "log", "html", "shell", "notes")
 STYLES = ("narration", "scene", "dialogue", "system", "success", "failure")
 IDENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 SHELL_USER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:-]{0,31}")
@@ -184,11 +185,16 @@ def _publish(event: dict, seq: int | None = None) -> None:
             q.put_nowait(None)
 
 
-def _emit(s: Session, kind: str, actor: str, body: str = "", data: dict | None = None) -> dict:
+def _emit(s: Session, kind: str, actor: str, body: str = "", data: dict | None = None,
+          broadcast: bool = True) -> dict:
+    """Record an event. broadcast=False keeps it out of the ring and off the
+    stream (it is still stored): for things only the record needs, like each
+    save of the player's notebook."""
     s.seq += 1
     event = {"seq": s.seq, "ts": _now(), "kind": kind, "actor": actor, "body": body, "data": data}
-    s.ring.append(event)
-    _publish({"type": "event", "session": s.id, "event": event}, s.seq)
+    if broadcast:
+        s.ring.append(event)
+        _publish({"type": "event", "session": s.id, "event": event}, s.seq)
     lessonstore.enqueue("event", {"session_id": s.id, **event})
     return event
 
@@ -619,7 +625,8 @@ async def recent(after: int = 0, limit: int = 30):
             item["data"] = e["data"]
         out.append(item)
     return {"session": _meta_out(s), "seq": s.seq,
-            "panels": [{"id": p["id"], "title": p["title"], "tab": p["tab"], "widget": p["widget"]}
+            "panels": [{"id": p["id"], "title": p["title"], "tab": p["tab"], "widget": p["widget"],
+                        **({"notes": p.get("data") or ""} if p["widget"] == "notes" else {})}
                        for p in s.panels.values()],
             "events": out}
 
@@ -665,6 +672,26 @@ async def widget_action(body: dict, request: Request):
     _emit(s, "action", "jean", encoded, {"panel": pid})
     _tell_assistant(s, f"panel {pid}", f"{CHARACTER} used the {s.panels[pid]['title']!r} panel: {encoded}")
     return {"ok": True, "seq": s.seq}
+
+
+@router.post("/api/lessons/notes")
+async def save_notes(body: dict, request: Request):
+    """The player's notebook. Saved as he types (the page debounces), kept in
+    the panel and in the record, and never sent to the assistant or other tabs:
+    it is his scratchpad, read only when he asks or the assistant catches up."""
+    _owner_only(request, "writing in the player's notebook")
+    await _ensure_restored()
+    s = _live()
+    pid = _ident(body.get("panel"), "panel")
+    panel = s.panels.get(pid)
+    if panel is None or panel["widget"] != "notes":
+        raise HTTPException(404, f"no notebook panel {pid}")
+    text = _text(body.get("text"), "text", NOTES_CAP)
+    if text != panel.get("data"):
+        panel["data"] = text
+        _emit(s, "notes", "jean", text, {"panel": pid}, broadcast=False)
+        s.save_soon()
+    return {"ok": True}
 
 
 @router.get("/api/lessons/shell/stream")

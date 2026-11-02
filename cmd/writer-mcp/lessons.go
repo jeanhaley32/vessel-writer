@@ -28,7 +28,7 @@ type lessonPanelOp struct {
 	ID     string       `json:"id" jsonschema:"panel id: letters, digits, - or _"`
 	Title  string       `json:"title,omitempty" jsonschema:"heading on the panel"`
 	Tab    string       `json:"tab,omitempty" jsonschema:"which sheet tab it sits in, e.g. Gear, People, Map; default Info"`
-	Widget string       `json:"widget,omitempty" jsonschema:"list, kv, text, tree, gauge, timer, log, html or shell"`
+	Widget string       `json:"widget,omitempty" jsonschema:"list, kv, text, tree, gauge, timer, log, html, shell, or notes (a notebook the player writes in; lesson_state shows its text)"`
 	Badge  string       `json:"badge,omitempty" jsonschema:"short tag in the heading, e.g. 3/5"`
 	Order  *int         `json:"order,omitempty" jsonschema:"sort position within the tab"`
 	Data   any          `json:"data,omitempty" jsonschema:"list: [string | {label, sub?, icon?, state? (new, active, locked, spent)}]; kv: {key: value}; text: markdown string; tree: [{name, note?, children?}]; gauge: {value, max, label?}; timer: {ends_at (ISO time), label?}; log: [lines]; html: any JSON, given to the widget as lesson.data"`
@@ -90,7 +90,7 @@ type lessonRecallArgs struct {
 }
 
 var lessonWidgets = map[string]bool{"list": true, "kv": true, "text": true, "tree": true, "gauge": true,
-	"timer": true, "log": true, "html": true, "shell": true}
+	"timer": true, "log": true, "html": true, "shell": true, "notes": true}
 
 // checkPanelOps refuses what is certainly wrong before the call goes out;
 // sizes, sandbox names and what exists are the writer's to judge.
@@ -107,7 +107,7 @@ func checkPanelOps(ops []lessonPanelOp) error {
 		switch kind {
 		case "set":
 			if !lessonWidgets[op.Widget] {
-				return fmt.Errorf("%s (%s): set needs widget: list, kv, text, tree, gauge, timer, log, html or shell", where, op.ID)
+				return fmt.Errorf("%s (%s): set needs widget: list, kv, text, tree, gauge, timer, log, html, shell or notes", where, op.ID)
 			}
 			if op.Widget == "html" && op.HTML == "" {
 				return fmt.Errorf("%s (%s): an html widget needs html", where, op.ID)

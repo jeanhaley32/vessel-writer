@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lessons</title>
 <script>window.vesselConfig = /*{{config}}*/null;</script>
-<link rel="stylesheet" href="static/style.css?v=les1">
+<link rel="stylesheet" href="static/style.css?v=les2">
 <link rel="stylesheet" href="static/vendor/xterm/xterm.css?v=5.5.0">
-<link rel="stylesheet" href="static/lessons.css?v=les1">
+<link rel="stylesheet" href="static/lessons.css?v=les2">
 </head>
 <body class="lessons" data-conn="connecting">
   <header id="bar">
@@ -40,7 +40,8 @@
 
   <section id="ooc" class="float" aria-label="Side chat with {{assistant}}">
     <header class="float-head">
-      <span>{{assistant}}, out of character</span>
+      <span>{{assistant}}, out of character <span class="unread" hidden>new</span></span>
+      <button type="button" class="float-fold" aria-label="Fold side chat" aria-expanded="true">&minus;</button>
       <button type="button" class="float-close" aria-label="Hide side chat">&times;</button>
     </header>
     <div id="ooc-log" role="log" aria-live="polite"></div>
@@ -65,6 +66,6 @@
 
   <script src="static/vendor/xterm/xterm.js?v=5.5.0"></script>
   <script src="static/vendor/xterm/addon-fit.js?v=0.10.0"></script>
-  <script type="module" src="static/lessons.js?v=les1"></script>
+  <script type="module" src="static/lessons.js?v=les2"></script>
 </body>
 </html>
