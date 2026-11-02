@@ -100,6 +100,18 @@ optional and off unless configured.
   with each document's board as its `main` and is kept as `boards-v1.json`.
   `tools/board_tabs_check.mjs` checks the tabs headless against a scratch
   writer.
+- **Lessons.** A MUD-style room at `lessons` for learning a system by playing
+  through it. The assistant narrates a world in the story scroll and builds the
+  player's sheet on the left out of panels (list, kv, text, tree, gauge, timer,
+  log, or its own HTML in a sandboxed iframe that can only talk back through
+  `lesson.act()`); the player acts on the line under the story; a floating side
+  chat is the out-of-character channel. A `shell` panel is an in-world item that
+  opens a real terminal (`podman exec` on a pty, over SSE and POST) into a
+  sandbox container named `lesson-*` or listed in `LESSONS_SHELL_ALLOW`. The
+  player's lines, shell commands and widget actions are refused to bearer
+  callers, so the assistant cannot act as him. Every event is kept in its own
+  Postgres database (`LESSONS_PG_DSN`) with an embedding for recall, along with
+  a character sheet and skills that carry across lessons.
 - **writer-mcp.** A stdio MCP server, so an agent can read documents and work
   with comments through tools instead of hand-written HTTP calls. See below.
 
@@ -197,6 +209,8 @@ loopback-only install behaves as before.
 | `ACTIVITY_ENABLED` | off | `1` turns on the activity rail |
 | `ACTIVITY_PROJECT_DIR` | derived from `~/agent-relay` | the Claude Code project whose transcript the rail reads |
 | `ACTIVITY_REDACT_EXTRA` | unset | one extra regex the rail redacts (a key file's name, say) |
+| `LESSONS_PG_DSN` | unset | the lessons database; unset keeps lessons in memory only |
+| `LESSONS_SHELL_ALLOW`, `LESSONS_SHELL_IDLE_S` | `kali-ctf`, `600` | containers besides `lesson-*` a shell item may open; how long a shell with no viewer lives |
 | `RESOURCES_FILE` | `<state>/resources.json`, else the starter list | the launcher page's list |
 
 The comment API's `author` field takes `jean` or `rodin`: stable role ids for
@@ -213,10 +227,12 @@ to the writer. Build it with `go build -o bin/writer-mcp ./cmd/writer-mcp` and
 register it with your MCP client. Pass `-base` for the writer's URL and
 `-token-file` (or `WRITER_TOKEN`) when auth is on.
 
-It has thirteen tools: `doc_read`, `doc_list`, `doc_edit`, `comment_post`,
+It has twenty-one tools: `doc_read`, `doc_list`, `doc_edit`, `comment_post`,
 `comment_list`, `comment_resolve`, `listening_get`, `listening_set`, and the
 board tools `board_append`, `board_undo`, `board_read`, `board_snapshot`,
-`board_list`. The first four board tools take an optional `board`, `main`
+`board_list`, and the lesson tools `lesson_start`, `lesson_narrate`, `lesson_say`,
+`lesson_panels`, `lesson_sheet`, `lesson_end`, `lesson_state` and `lesson_recall`.
+The first four board tools take an optional `board`, `main`
 when omitted. `board_snapshot` runs `tools/board_snapshot.py` (`-python`,
 `-snapshot` flags; `--board` on the script), which needs node,
 `playwright-core` (`BOARD_PLAYWRIGHT_DIR`) and a Chromium (`BOARD_CHROMIUM`,
