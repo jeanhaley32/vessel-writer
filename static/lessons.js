@@ -33,8 +33,8 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 function inline(s) {
   return s
     .replace(/`([^`\n]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, "$1<em>$2</em>")
+    .replace(/\*\*([^\n]+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[\s(\-\u2014]|&quot;)\*([^*\s](?:[^*\n]*?[^*\s])?)\*(?=[\s).,;:!?\-\u2014]|&quot;|$)/g, "$1<em>$2</em>")
     .replace(/~~([^~\n]+)~~/g, "<s>$1</s>")
     .replace(/\{([a-z]+):([^{}\n]+)\}/g, (m, name, body) => (EFFECTS.has(name) ? effect(name, body) : m));
 }
@@ -139,7 +139,7 @@ function setLook(look) { document.body.dataset.look = look || "plain"; }
 
 const FONTS = {
   look: { name: "The lesson's own", stack: "" },
-  book: { name: "Book", stack: '"Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "URW Palladio L", Georgia, serif' },
+  book: { name: "Book", stack: '"EB Garamond", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif' },
   classic: { name: "Classic", stack: 'Georgia, "Times New Roman", "DejaVu Serif", serif' },
   humanist: { name: "Humanist", stack: 'Optima, Candara, "Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif' },
   plain: { name: "Plain", stack: "system-ui, -apple-system, sans-serif" },
@@ -674,8 +674,8 @@ const WIDGETS = {
 // window shows all of it and can be panned and zoomed. A marker can point at
 // a panel (and an item in it): pressing it brings that entry up on the sheet.
 
-const CELL = 64, ROOM_W = 46, ROOM_H = 30, PAD = 26;
-const NEAR = { w: 3.4 * CELL, h: 2.3 * CELL };
+const CELL = 72, ROOM_W = 52, ROOM_H = 32, PAD = 24;
+const NEAR = { dx: 2, dy: 1 };
 const maps = new Map();     // panel id -> the expanded window: { el, view, unfloat }
 
 function mapModel(p) {
@@ -690,20 +690,23 @@ function mapModel(p) {
 function mapExtent(m) {
   const xs = m.rooms.map((r) => r.x * CELL), ys = m.rooms.map((r) => r.y * CELL);
   const x = Math.min(...xs) - ROOM_W / 2 - PAD, y = Math.min(...ys) - ROOM_H / 2 - PAD;
-  return { x, y, w: Math.max(...xs) - Math.min(...xs) + ROOM_W + 2 * PAD, h: Math.max(...ys) - Math.min(...ys) + ROOM_H + 2 * PAD + 10 };
+  return { x, y, w: Math.max(...xs) - Math.min(...xs) + ROOM_W + 2 * PAD, h: Math.max(...ys) - Math.min(...ys) + ROOM_H + 2 * PAD + 12 };
 }
 
+// The small map frames the rooms next to him (two cells across, one up or
+// down), whole, so nothing is cut at the edge; the rest waits in the window.
 function nearView(m) {
   if (!m.here) return mapExtent(m);
-  return { x: m.here.x * CELL - NEAR.w / 2, y: m.here.y * CELL - NEAR.h / 2 + 5, w: NEAR.w, h: NEAR.h };
+  const near = m.rooms.filter((r) => Math.abs(r.x - m.here.x) <= NEAR.dx && Math.abs(r.y - m.here.y) <= NEAR.dy);
+  return mapExtent({ ...m, rooms: near });
 }
 
 function mapSvg(m, v) {
   const byRoom = new Map();
   m.markers.forEach((mk, i) => { if (!byRoom.has(mk.room)) byRoom.set(mk.room, []); byRoom.get(mk.room).push(i); });
-  const links = m.links.map(([a, b]) => {
+  const links = m.links.map(([a, b, kind]) => {
     const ra = m.at.get(a), rb = m.at.get(b);
-    return `<line class="link" x1="${ra.x * CELL}" y1="${ra.y * CELL}" x2="${rb.x * CELL}" y2="${rb.y * CELL}"/>`;
+    return `<line class="link${kind === "sea" ? " sea" : ""}" x1="${ra.x * CELL}" y1="${ra.y * CELL}" x2="${rb.x * CELL}" y2="${rb.y * CELL}"/>`;
   }).join("");
   const rooms = m.rooms.map((r) => {
     const cx = r.x * CELL, cy = r.y * CELL;
@@ -715,7 +718,7 @@ function mapSvg(m, v) {
     }).join("");
     const you = r === m.here ? `<circle class="you" cx="${cx + ROOM_W / 2 - 6}" cy="${cy - ROOM_H / 2 + 6}" r="3"/>` : "";
     return `<g class="${cls}"><rect x="${cx - ROOM_W / 2}" y="${cy - ROOM_H / 2}" width="${ROOM_W}" height="${ROOM_H}" rx="4"/>`
-      + `<text class="name" x="${cx}" y="${cy + ROOM_H / 2 + 10}">${esc(r.name || r.id)}</text>${you}${dots}</g>`;
+      + `<text class="name" x="${cx}" y="${cy + ROOM_H / 2 + 12}">${esc(r.name || r.id)}</text>${you}${dots}</g>`;
   }).join("");
   return `<svg class="map-svg" viewBox="${v.x} ${v.y} ${v.w} ${v.h}" role="img" aria-label="${esc(m.title)}">${links}${rooms}</svg>`;
 }
@@ -752,7 +755,7 @@ function mapNode(p) {
   return wrap;
 }
 
-const inView = (r, v) => r.x * CELL >= v.x && r.x * CELL <= v.x + v.w && r.y * CELL >= v.y && r.y * CELL <= v.y + v.h;
+const inView = (r, v) => r.x * CELL > v.x && r.x * CELL < v.x + v.w && r.y * CELL > v.y && r.y * CELL < v.y + v.h;
 
 function openMap(id) {
   const open = maps.get(id);

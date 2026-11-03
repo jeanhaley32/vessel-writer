@@ -76,6 +76,7 @@ Paragraphs:
 Rules for effects:
 
 - Use at most one or two per passage. If every line moves, nothing does.
+- Italic and bold need a space, a quote or a dash on each side, so `eighty-*five*` works and `*.txt` stays as written.
 - Keep effects short: a word or a phrase. Past about 80 characters the page
   keeps the look but drops the per-letter motion.
 - An effect carries meaning. Use the same one for the same kind of thing all
@@ -106,7 +107,7 @@ The `map` widget is a grid of rooms that fills in as the player explores.
   game away.
 - **Coordinates are grid cells.** Use whole numbers, with neighbouring rooms one
   apart. Leave a gap of two for water or a long road. `links` draw the
-  corridors between rooms.
+  corridors between rooms; add a third element `"sea"` (`["jetty", "post99", "sea"]`) for a crossing by water, drawn dashed.
 - **`here`** is the room he is in. The small map in the panel shows only the area
   around it. The expanded window (Expand, or a click on the map) shows
   everything and can be panned and zoomed.

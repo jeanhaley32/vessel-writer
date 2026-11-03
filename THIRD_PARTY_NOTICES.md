@@ -13,6 +13,7 @@ the copyright lines are theirs.
 | [y-codemirror.next](https://github.com/yjs/y-codemirror.next) | latest at build | Copyright (c) 2021 Kevin Jahns | `static/vendor/editor/` |
 | [y-protocols](https://github.com/yjs/y-protocols) | latest at build | Copyright (c) 2019 Kevin Jahns | `static/vendor/editor/` |
 | [xterm.js](https://github.com/xtermjs/xterm.js) and `@xterm/addon-fit` | 5.5.0 / 0.10.0 | Copyright (c) 2017-2019, The xterm.js authors; Copyright (c) 2014-2016, SourceLair Private Company; Copyright (c) 2012-2013, Christopher Jeffrey | `static/vendor/xterm/` |
+| [EB Garamond](https://github.com/octaviopardo/EBGaramond12) (via @fontsource/eb-garamond 5.1.0) | 1.0 | Copyright 2017 The EB Garamond Project Authors; SIL Open Font License 1.1 (`OFL-EB-Garamond.txt`) | `static/vendor/fonts/` |
 
 `static/vendor/editor/BUILD.md` records how the editor bundle is rebuilt.
 

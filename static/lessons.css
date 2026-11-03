@@ -1,5 +1,10 @@
 /* Lessons: a MUD room. Inherits the writer's theme tokens (style.css) so it
    follows the same appearance setting; only role colours are added here. */
+/* EB Garamond (SIL OFL, static/vendor/fonts) for the book look; loaded only when used */
+@font-face { font-family: "EB Garamond"; src: url("vendor/fonts/eb-garamond-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "EB Garamond"; src: url("vendor/fonts/eb-garamond-latin-400-italic.woff2") format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "EB Garamond"; src: url("vendor/fonts/eb-garamond-latin-600-normal.woff2") format("woff2"); font-weight: 600 800; font-style: normal; font-display: swap; }
+
 :root {
   --mono: ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace;
   --ok: #3f7d4e; --bad: #a3412f; --sys: var(--ink-soft);
@@ -202,9 +207,9 @@ body[data-conn="down"] #conn { background: var(--bad); }
 }
 
 /* --- text effects: {jitter:...} and friends; see docs/lessons-style.md --- */
-.fx-jitter > span, .fx-wave > span { display: inline-block; }
-.fx-jitter > span { animation: fx-jitter .32s steps(2, jump-none) infinite; animation-delay: calc(var(--i) * -53ms); }
-.fx-wave > span { animation: fx-wave 1.8s ease-in-out infinite; animation-delay: calc(var(--i) * 90ms); }
+.fx-jitter span[style], .fx-wave span[style] { display: inline-block; text-indent: 0; }
+.fx-jitter span[style] { animation: fx-jitter .32s steps(2, jump-none) infinite; animation-delay: calc(var(--i) * -53ms); }
+.fx-wave span[style] { animation: fx-wave 1.8s ease-in-out infinite; animation-delay: calc(var(--i) * 90ms); }
 .fx-glow { text-shadow: 0 0 .4em color-mix(in srgb, var(--accent) 70%, transparent); animation: fx-glow 2.6s ease-in-out infinite alternate; }
 .fx-flicker { animation: fx-flicker 4s linear infinite; }
 .fx-fade { animation: fx-fade 2.2s ease-out both; }
@@ -214,14 +219,14 @@ body[data-conn="down"] #conn { background: var(--bad); }
 .fx-caps { font-variant: small-caps; letter-spacing: .06em; }
 .fx-redact { background: var(--ink); color: transparent; border-radius: 2px; padding: 0 .15em; cursor: help; transition: color .2s, background .2s; }
 .fx-redact:hover, .fx-redact:focus { background: var(--sel); color: var(--ink); outline: none; }
-@keyframes fx-jitter { 0% { transform: translate(0, 0); } 50% { transform: translate(.04em, -.05em) rotate(-2deg); } 100% { transform: translate(-.04em, .04em) rotate(1.5deg); } }
+@keyframes fx-jitter { 0% { transform: translate(0, 0); } 50% { transform: translate(.025em, -.03em) rotate(-1.2deg); } 100% { transform: translate(-.025em, .025em) rotate(1deg); } }
 @keyframes fx-wave { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-.2em); } }
 @keyframes fx-glow { from { text-shadow: 0 0 .15em color-mix(in srgb, var(--accent) 40%, transparent); } to { text-shadow: 0 0 .55em color-mix(in srgb, var(--accent) 85%, transparent); } }
 @keyframes fx-flicker { 0%, 18%, 22%, 62%, 64%, 100% { opacity: 1; } 20%, 63% { opacity: .35; } }
 @keyframes fx-fade { from { opacity: 0; filter: blur(2px); } to { opacity: 1; filter: none; } }
 /* only the newest entries move; older ones keep the look and stand still */
-#entries > .e:nth-last-child(n+25) .fx, #entries > .e:nth-last-child(n+25) .fx > span { animation: none; }
-@media (prefers-reduced-motion: reduce) { .fx, .fx > span { animation: none !important; } }
+#entries > .e:nth-last-child(n+25) .fx, #entries > .e:nth-last-child(n+25) .fx span { animation: none; }
+@media (prefers-reduced-motion: reduce) { .fx, .fx span { animation: none !important; } }
 
 /* --- the reader's type menu --- */
 #type-menu { right: 12rem; width: 15rem; padding: .4rem; }
@@ -234,10 +239,11 @@ body[data-conn="down"] #conn { background: var(--bad); }
 /* --- the map widget --- */
 .w-map svg { display: block; width: 100%; height: auto; }
 .map-svg .link { stroke: var(--hair); stroke-width: 3; stroke-linecap: round; }
+.map-svg .link.sea { stroke: var(--ink-soft); stroke-width: 1.4; stroke-dasharray: 2 4; opacity: .7; }
 .map-svg .room rect { fill: var(--side); stroke: var(--ink-soft); stroke-width: 1.2; }
 .map-svg .room.seen rect { stroke-dasharray: 3 3; fill: none; }
 .map-svg .room.here rect { stroke: var(--accent); stroke-width: 2.2; fill: var(--sel); }
-.map-svg .name { font: 600 8.5px var(--ui-font); fill: var(--ink-soft); text-anchor: middle; }
+.map-svg .name { font: 600 10.5px var(--ui-font); fill: var(--ink-soft); text-anchor: middle; }
 .map-svg .room.here .name { fill: var(--accent); }
 .map-svg .marker { cursor: pointer; outline: none; }
 .map-svg .marker circle { fill: var(--accent); stroke: var(--paper); stroke-width: 1.2; transition: r .15s; }
@@ -252,10 +258,10 @@ body[data-conn="down"] #conn { background: var(--bad); }
 
 /* --- looks: the assistant dresses each lesson as plain, book or terminal --- */
 body[data-look="book"] {
-  --look-font: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "URW Palladio L", Georgia, serif;
+  --look-font: "EB Garamond", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
 }
 body[data-look="book"] #entries { max-width: 38rem; gap: 1.1rem; }
-body[data-look="book"] .e-narration, body[data-look="book"] .e-scene { line-height: 1.72; hyphens: auto; }
+body[data-look="book"] .e-narration, body[data-look="book"] .e-scene, body[data-look="book"] .e-dialogue { line-height: 1.66; hyphens: auto; font-size: calc(1.2rem * var(--story-scale, 1)); }
 body[data-look="book"] .e-narration p + p, body[data-look="book"] .e-scene p + p { text-indent: 1.4em; margin-top: -.55rem; }
 body[data-look="book"] .e-scene { border-left: 0; padding-left: 0; }
 body[data-look="book"] .e-scene > p:first-of-type::first-letter {
@@ -291,3 +297,7 @@ body[data-look="terminal"] .panel > h2 { font-family: var(--mono); }
 .map-float .map-body svg { flex: 1; min-height: 0; width: 100%; height: 100%; }
 .map-float .map-body .map-note { margin: .2rem 0 0; font-size: .82rem; color: var(--ink-soft); }
 .map-float .map-body .map-note strong { color: var(--ink); }
+body[data-look="book"] .w-kv dd { font-family: var(--story-font, var(--look-font)); font-size: .88rem; }
+body[data-look="book"] .w-kv dt { font-style: italic; }
+body[data-look="book"] .panel .body { font-family: var(--story-font, var(--look-font)); font-size: .95rem; }
+body[data-look="book"] .panel .body code, body[data-look="book"] .w-log, body[data-look="book"] .w-notes, body[data-look="book"] .w-shell button { font-family: var(--mono); }
