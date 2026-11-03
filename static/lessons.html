@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lessons</title>
 <script>window.vesselConfig = /*{{config}}*/null;</script>
-<link rel="stylesheet" href="static/style.css?v=les12">
+<link rel="stylesheet" href="static/style.css?v=les14">
 <link rel="stylesheet" href="static/vendor/xterm/xterm.css?v=5.5.0">
-<link rel="stylesheet" href="static/lessons.css?v=les12">
+<link rel="stylesheet" href="static/lessons.css?v=les14">
 </head>
 <body class="lessons" data-conn="connecting">
   <header id="bar">
@@ -33,6 +33,7 @@
       <button id="earlier" type="button" hidden>Load earlier</button>
       <div id="entries"></div>
     </div>
+    <nav id="where" aria-label="Where you are and what you can do" hidden></nav>
     <form id="act" autocomplete="off">
       <label for="act-input" class="prompt">&gt;</label>
       <input id="act-input" name="text" maxlength="2000" spellcheck="false"
@@ -80,6 +81,6 @@
 
   <script src="static/vendor/xterm/xterm.js?v=5.5.0"></script>
   <script src="static/vendor/xterm/addon-fit.js?v=0.10.0"></script>
-  <script type="module" src="static/lessons.js?v=les12"></script>
+  <script type="module" src="static/lessons.js?v=les14"></script>
 </body>
 </html>

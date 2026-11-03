@@ -31,27 +31,63 @@ type lessonPanelOp struct {
 	Widget string       `json:"widget,omitempty" jsonschema:"list, kv, text, tree, gauge, timer, log, html, shell, notes (a notebook the player writes in; lesson_state shows its text), or map"`
 	Badge  string       `json:"badge,omitempty" jsonschema:"short tag in the heading, e.g. 3/5"`
 	Order  *int         `json:"order,omitempty" jsonschema:"sort position within the tab"`
-	Data   any          `json:"data,omitempty" jsonschema:"list: [string | {label, sub?, icon?, state? (new, active, locked, spent)}]; kv: {key: value}; text: markdown string; tree: [{name, note?, children?}]; gauge: {value, max, label?}; timer: {ends_at (ISO time), label?}; log: [lines]; map: {rooms: [{id, name, x, y (grid cells), visited?, seen?}], links?: [[room, room, "sea"?]], here?: room, goal?: room he is heading for, markers?: [{room, label, note?, glyph?, kind? (person, danger, clue), ref?: {panel, item?}}]}, only what the player has reached or seen; html: any JSON, given to the widget as lesson.data"`
+	Data   any          `json:"data,omitempty" jsonschema:"list: [string | {label, sub?, icon?, state? (new, active, locked, spent)}]; kv: {key: value}; text: markdown string; tree: [{name, note?, children?}]; gauge: {value, max, label?}; timer: {ends_at (ISO time), label?}; log: [lines]; map: {rooms: [{id, name, x, y (grid cells), visited?, seen?}], links?: [[room, room, sea?]], here?: room, goal?: room he is heading for, markers?: [{room, label, note?, glyph?, kind? (person, danger, clue), ref?: {panel, item?}}]}, only what the player has reached or seen; html: any JSON, given to the widget as lesson.data"`
 	HTML   string       `json:"html,omitempty" jsonschema:"html widget only: a fragment run in a sandboxed iframe with no network. Script sees lesson.data, sets lesson.onData = fn for updates, and calls lesson.act(value) to send the player's action to you. Theme colours are CSS vars --paper --ink --ink-soft --accent --side --hair --ok --bad"`
 	Shell  *lessonShell `json:"shell,omitempty" jsonschema:"shell widget only: the sandbox this item opens"`
 	Items  []any        `json:"items,omitempty" jsonschema:"append only: items to add"`
 }
 
+type lessonExit struct {
+	To     string `json:"to" jsonschema:"the place it leads to; it may not be in the atlas yet (a path into fog)"`
+	Label  string `json:"label,omitempty" jsonschema:"how the exit reads, e.g. up the hill; default the place's name"`
+	By     string `json:"by,omitempty" jsonschema:"land (default) or sea, drawn dashed"`
+	Hidden bool   `json:"hidden,omitempty" jsonschema:"not offered to the player yet"`
+}
+
+type lessonThing struct {
+	ID    string         `json:"id,omitempty" jsonschema:"stable id, if a panel item refers to it"`
+	Label string         `json:"label" jsonschema:"what it is, e.g. The fisherman"`
+	Note  string         `json:"note,omitempty" jsonschema:"one line he sees when he picks it"`
+	Kind  string         `json:"kind,omitempty" jsonschema:"person, danger, clue, or empty for an item"`
+	Ref   map[string]any `json:"ref,omitempty" jsonschema:"{panel, item?}: the entry on the sheet it opens"`
+}
+
+type lessonPlace struct {
+	ID      string        `json:"id" jsonschema:"place id: letters, digits, - or _"`
+	Name    string        `json:"name,omitempty" jsonschema:"its name in the world"`
+	X       *int          `json:"x,omitempty" jsonschema:"grid column, neighbours one apart"`
+	Y       *int          `json:"y,omitempty" jsonschema:"grid row; up is negative"`
+	Desc    string        `json:"desc,omitempty" jsonschema:"what he sees there, in the lesson markup; shown on the Here tab"`
+	Seen    *bool         `json:"seen,omitempty" jsonschema:"seen from afar but not yet visited, drawn dashed"`
+	Exits   []lessonExit  `json:"exits,omitempty" jsonschema:"ways out, offered as buttons above his line"`
+	Things  []lessonThing `json:"things,omitempty" jsonschema:"people, items and clues here, drawn as markers on the map"`
+	Actions []string      `json:"actions,omitempty" jsonschema:"what he can do here, offered as buttons, e.g. Read the book"`
+}
+
+type lessonAtlasArgs struct {
+	Places []lessonPlace `json:"places,omitempty" jsonschema:"places to add, or fields to change on known ones; only what he has reached or seen"`
+	Remove []string      `json:"remove,omitempty" jsonschema:"place ids to drop"`
+	Here   string        `json:"here,omitempty" jsonschema:"move him here; marks it visited"`
+	Goal   *string       `json:"goal,omitempty" jsonschema:"where he is heading now; empty string clears it"`
+}
+
 type lessonStartArgs struct {
-	Title     string          `json:"title" jsonschema:"the lesson's name in-world"`
-	World     string          `json:"world,omitempty" jsonschema:"the setting, one line"`
-	Topic     string          `json:"topic,omitempty" jsonschema:"what is really being taught, e.g. Postgres RBAC"`
-	Objective string          `json:"objective,omitempty" jsonschema:"what the player is trying to do, shown in the header"`
-	Intro     string          `json:"intro,omitempty" jsonschema:"opening scene, in the lesson markup"`
-	Look      string          `json:"look,omitempty" jsonschema:"plain (default), book or terminal; see lesson_look"`
-	Panels    []lessonPanelOp `json:"panels,omitempty" jsonschema:"the starting sheet"`
+	Title     string           `json:"title" jsonschema:"the lesson's name in-world"`
+	World     string           `json:"world,omitempty" jsonschema:"the setting, one line"`
+	Topic     string           `json:"topic,omitempty" jsonschema:"what is really being taught, e.g. Postgres RBAC"`
+	Objective string           `json:"objective,omitempty" jsonschema:"what the player is trying to do, shown in the header"`
+	Intro     string           `json:"intro,omitempty" jsonschema:"opening scene, in the lesson markup"`
+	Look      string           `json:"look,omitempty" jsonschema:"plain (default), book or terminal; see lesson_look"`
+	Atlas     *lessonAtlasArgs `json:"atlas,omitempty" jsonschema:"the first places, where he starts (here) and where he is heading (goal)"`
+	Panels    []lessonPanelOp  `json:"panels,omitempty" jsonschema:"the starting sheet"`
 }
 
 type lessonNarrateArgs struct {
-	Text    string          `json:"text,omitempty" jsonschema:"what happens, in the lesson markup: **bold**, *italic*, ~~struck~~, backticks for code, {effect:text} with effect jitter, wave, glow, flicker, fade, whisper, shout, ink, caps or redact; paragraphs '## ' chapter, '> ' read-aloud, '---' scene break. Style guide: docs/lessons-style.md. May be empty when only panels change"`
-	Style   string          `json:"style,omitempty" jsonschema:"narration (default), scene, dialogue, system, success or failure"`
-	Speaker string          `json:"speaker,omitempty" jsonschema:"dialogue: who is talking"`
-	Panels  []lessonPanelOp `json:"panels,omitempty" jsonschema:"panel changes applied with this narration, all or none"`
+	Text    string           `json:"text,omitempty" jsonschema:"what happens, in the lesson markup: **bold**, *italic*, ~~struck~~, backticks for code, {effect:text} with effect jitter, wave, glow, flicker, fade, whisper, shout, ink, caps or redact; paragraphs '## ' chapter, '> ' read-aloud, '---' scene break. Style guide: docs/lessons-style.md. May be empty when only panels change"`
+	Style   string           `json:"style,omitempty" jsonschema:"narration (default), scene, dialogue, system, success or failure"`
+	Speaker string           `json:"speaker,omitempty" jsonschema:"dialogue: who is talking"`
+	Panels  []lessonPanelOp  `json:"panels,omitempty" jsonschema:"panel changes applied with this narration, all or none"`
+	Atlas   *lessonAtlasArgs `json:"atlas,omitempty" jsonschema:"move him (here), reveal places, change his goal, with this narration, all or none"`
 }
 
 type lessonLookArgs struct {
@@ -165,8 +201,8 @@ func registerLessonTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Tool
 		Description: "Tell the story: what the player sees and how the world answers his move. Can change " +
 			"panels in the same call (an item gained, a door now open), applied all or none.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in lessonNarrateArgs) (*mcp.CallToolResult, map[string]any, error) {
-		if strings.TrimSpace(in.Text) == "" && len(in.Panels) == 0 {
-			return nil, nil, fmt.Errorf("narrate needs text, panels, or both")
+		if strings.TrimSpace(in.Text) == "" && len(in.Panels) == 0 && in.Atlas == nil {
+			return nil, nil, fmt.Errorf("narrate needs text, panels, an atlas change, or some of each")
 		}
 		if err := checkPanelOps(in.Panels); err != nil {
 			return nil, nil, err
@@ -183,6 +219,19 @@ func registerLessonTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Tool
 			return nil, nil, fmt.Errorf("text is required")
 		}
 		out, err := post(ctx, "/api/lessons/say", in)
+		return nil, out, err
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name: "lesson_atlas",
+		Description: "The lesson's places: where the player is, where he is heading, and what he has found. The page " +
+			"draws the map, the Here tab and the exit and action buttons above his line from it. Move him with " +
+			"here whenever he goes somewhere (or use atlas on lesson_narrate to move him with the scene).",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in lessonAtlasArgs) (*mcp.CallToolResult, map[string]any, error) {
+		if len(in.Places) == 0 && len(in.Remove) == 0 && in.Here == "" && in.Goal == nil {
+			return nil, nil, fmt.Errorf("nothing to change: give places, remove, here or goal")
+		}
+		out, err := post(ctx, "/api/lessons/atlas", in)
 		return nil, out, err
 	})
 

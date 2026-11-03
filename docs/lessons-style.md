@@ -97,31 +97,46 @@ The lighthouse stands on its rock, {flicker:dark}. A sign is nailed to the bolla
 The Primer writes beneath the picture: {ink:It was the telling that was wrong.}
 ```
 
-## The map
+## Places: the atlas
 
-The `map` widget is a grid of rooms that fills in as the player explores.
+The atlas (`lesson_atlas`, or `atlas` on `lesson_narrate` and `lesson_start`)
+is the lesson's record of places. It holds where the player is (`here`), where
+he is heading (`goal`), and every place he has found. The page draws three
+things from it:
 
-- **Only what he has reached or seen.** Add a room when he arrives, or when he
-  can plainly see it from where he is (then `seen: true`, which draws dashed).
-  Never pre-fill the world. A map that grows is a reward; a full map gives the
-  game away.
-- **Coordinates are grid cells.** Use whole numbers, with neighbouring rooms one
-  apart. Leave a gap of two for water or a long road. `links` draw the
-  corridors between rooms; add a third element `"sea"` (`["jetty", "post99", "sea"]`) for a crossing by water, drawn dashed.
-- **`here`** is the room he is in. The small map in the panel shows only the area
-  around it. The expanded window (Expand, or a click on the map) shows
-  everything and can be panned and zoomed.
-- **`goal`** is where he is heading now: the place the story has pointed him at, or where he said he is going. It gets a pulsing ring and a line under the small map, and the small map always keeps it in frame. Move `here` with him on every trip, and change `goal` as soon as his aim changes.
-- **Markers** are things in a room: an item, a person, a clue. Give each a
-  `label`, a one-line `note`, and a `kind` (`person`, `danger`, `clue`, or none
-  for an item). Use a `glyph` of one character only when it helps. Point `ref`
-  at the panel holding its entry (`{panel: "inv", item: "Spyglass"}`, matching
-  the item's `id` or `label`), so a click brings that entry up on the sheet.
-- At most six markers per room are drawn. A room that needs more should be
-  split.
+- **The map**, on the Here tab and in the expanded window.
+- **The Here tab**, with the place's description, the things in it and what he
+  can do there.
+- **The strip above his line**, showing the place's name, its exits and its
+  actions as buttons. Pressing one sends that move as his line.
 
-Send the whole map each time it changes (`op: patch`, `data`). It is small, and
-the page redraws it in place.
+Rules:
+
+- **Move him every time he moves.** Every narration that takes him somewhere
+  carries `atlas: {here: …}` in the same call. A map that lags the story is
+  worse than no map.
+- **Only what he has reached or seen.** Add a place when he arrives, or when he
+  can plainly see it (`seen: true`, drawn dashed). Never pre-fill the world. A
+  map that grows is a reward, and a full one gives the game away.
+- **Keep `goal` true.** Set it when the story points him somewhere or he says
+  where he is going. Clear it (`goal: ""`) when he arrives or changes his mind.
+- **Exits are choices, not spoilers.** An exit may lead somewhere not yet in
+  the atlas (`label: "north, into the fog"`). Keep an exit `hidden` until he
+  could know about it. Use `by: "sea"` for crossings by water.
+- **Actions are the interesting verbs here**, not every verb: two to four, each
+  one worth doing (*Read the book*, *Knock*). Never turn the answer to the
+  puzzle into a button.
+- **Things** are people, items and clues in the place. Give each a `label`, a
+  one-line `note` and a `kind` (`person`, `danger`, `clue`, or none for an
+  item). Point `ref` at the entry on the sheet (`{panel: "people", item:
+  "clerk"}`, matching a list item's `id` or label), so pressing it brings that
+  entry up. At most six per place are drawn on the map.
+- **Coordinates are grid cells.** Use whole numbers, with neighbours one apart
+  and up negative. Leave a gap of two for water or a long road.
+
+The `map` panel widget still exists for a map that is not the player's own,
+such as a chart he finds or a building plan. It takes `{rooms, links, markers,
+here, goal}` in the same shape.
 
 ## Panels
 

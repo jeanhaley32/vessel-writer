@@ -43,7 +43,8 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 
 import siteconfig
 
-from . import lessonshell, lessonstore, listening, registry
+from . import lessonatlas, lessonshell, lessonstore, listening, registry
+from .lessontext import ident as _ident, text as _text
 
 log = logging.getLogger("vessel-writer.lessons")
 
@@ -72,8 +73,8 @@ MAP_ROOMS = 200
 MAP_MARKERS = 400
 MAP_SPAN = 50
 STYLES = ("narration", "scene", "dialogue", "system", "success", "failure")
-LOOKS = ("plain", "book", "terminal")   # how the page dresses the lesson; see docs/lessons-style.md
-IDENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
+LOOKS = ("plain", "book", "terminal")
+RESERVED_TABS = ("Character", "Here")     # the sheet's and the atlas's   # how the page dresses the lesson; see docs/lessons-style.md
 SHELL_USER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:-]{0,31}")
 
 router = APIRouter()
@@ -81,24 +82,6 @@ router = APIRouter()
 
 def _now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
-
-
-def _text(value, field: str, cap: int, required: bool = False) -> str:
-    if value is None or value == "":
-        if required:
-            raise HTTPException(400, f"{field} is required")
-        return ""
-    if not isinstance(value, str):
-        raise HTTPException(400, f"{field} must be a string")
-    if len(value) > cap:
-        raise HTTPException(400, f"{field} is {len(value)} characters; the cap is {cap}")
-    return value
-
-
-def _ident(value, field: str) -> str:
-    if not isinstance(value, str) or not IDENT.fullmatch(value):
-        raise HTTPException(400, f"{field} must be 1-40 letters, digits, - or _, starting with a letter or digit")
-    return value
 
 
 def _owner_only(request: Request, doing: str) -> None:
@@ -113,9 +96,11 @@ def _owner_only(request: Request, doing: str) -> None:
 # --- the live session ---
 
 class Session:
-    def __init__(self, meta: dict, panels: list[dict], events: list[dict], seq: int, look: str = "plain"):
+    def __init__(self, meta: dict, panels: list[dict], events: list[dict], seq: int, layout: dict | None = None):
+        layout = layout or {}
         self.meta = meta
-        self.look = look if look in LOOKS else "plain"
+        self.look = layout.get("look") if layout.get("look") in LOOKS else "plain"
+        self.atlas = lessonatlas.restore(layout.get("atlas"))
         self.panels: dict[str, dict] = {p["id"]: p for p in panels}
         events = [e for e in events if e["kind"] not in QUIET_KINDS][-RING:]
         self.ring: deque = deque(events, maxlen=RING)
@@ -139,7 +124,7 @@ class Session:
         return self.meta["status"] == "active"
 
     def record(self) -> dict:
-        return {**self.meta, "layout": {"panels": list(self.panels.values()), "look": self.look}}
+        return {**self.meta, "layout": {"panels": list(self.panels.values()), "look": self.look, "atlas": self.atlas}}
 
     def save_soon(self) -> None:
         if self._layout_timer is None:
@@ -186,8 +171,7 @@ async def _ensure_restored() -> None:
         if data and _session is None:
             meta = {k: data[k] for k in ("id", "character", "title", "world", "topic", "objective", "started_at")}
             meta.update(status="active", ended_at=None, summary="")
-            _session = Session(meta, data["layout"].get("panels", []), data["events"], data["seq"],
-                               data["layout"].get("look", "plain"))
+            _session = Session(meta, data["layout"].get("panels", []), data["events"], data["seq"], data["layout"])
             log.info("lessons: restored session %s at seq %d", _session.id, _session.seq)
         _restored = True
 
@@ -275,8 +259,8 @@ def _check_panel(op: dict, existing: dict | None) -> dict:
     panel["widget"] = widget
     panel.setdefault("title", pid)
     panel.setdefault("tab", "Info")
-    if panel["tab"] == "Character":
-        raise HTTPException(400, f"panel {pid}: the Character tab is the sheet's own; pick another tab")
+    if panel["tab"] in RESERVED_TABS:
+        raise HTTPException(400, f"panel {pid}: the {panel['tab']} tab is the page's own; pick another tab")
     if "order" in op:
         if not isinstance(op["order"], int):
             raise HTTPException(400, f"panel {pid}: order must be an integer")
@@ -480,6 +464,7 @@ async def state(events: int = STATE_EVENTS):
     s = _session
     events = max(0, min(events, RING))
     return {"session": _meta_out(s), "look": "plain" if s is None else s.look,
+            "atlas": lessonatlas.out(lessonatlas.empty() if s is None else s.atlas),
             "panels": [] if s is None else sorted(s.panels.values(), key=lambda p: (p.get("order", 0), p["id"])),
             "events": [] if s is None else list(s.ring)[-events:] if events else [],
             "seq": 0 if s is None else s.last_broadcast,
@@ -579,6 +564,7 @@ async def start(body: dict):
     intro = _text(body.get("intro"), "intro", TEXT_CAP)
     plan = _stage_panels({}, body["panels"]) if body.get("panels") else []    # refuse before ending anything
     look = _look(body.get("look") or "plain")
+    atlas = lessonatlas.stage(lessonatlas.empty(), body["atlas"]) if body.get("atlas") else None
     meta = {"id": f"L{datetime.date.today():%Y%m%d}-{secrets.token_hex(3)}", "character": CHARACTER,
             "title": title, "world": _text(body.get("world"), "world", 200),
             "topic": _text(body.get("topic"), "topic", 200),
@@ -586,7 +572,7 @@ async def start(body: dict):
             "status": "active", "started_at": _now(), "ended_at": None, "summary": ""}
     if _session is not None:
         _pause(_session)
-    s = Session(meta, [], [], 0, look)
+    s = Session(meta, [], [], 0, {"look": look})
     lessonstore.enqueue("session", s.record())
     _session = s
     _publish({"type": "session", "session": dict(meta)})
@@ -594,6 +580,8 @@ async def start(body: dict):
                                         "objective": meta["objective"]})
     if plan:
         _commit_panels(s, plan)
+    if atlas:
+        _commit_atlas(s, atlas)
     if intro:
         _emit(s, "narration", "assistant", intro, {"style": "scene"})
     s.save_now()
@@ -628,7 +616,7 @@ async def resume(body: dict):
         raise HTTPException(404, f"no lesson {sid}")
     meta = {k: data[k] for k in ("id", "character", "title", "world", "topic", "objective", "started_at")}
     meta.update(status="active", ended_at=None, summary="")
-    s = Session(meta, data["layout"].get("panels", []), data["events"], data["seq"], data["layout"].get("look", "plain"))
+    s = Session(meta, data["layout"].get("panels", []), data["events"], data["seq"], data["layout"])
     _session = s
     s.save_now()
     _publish({"type": "session", "session": dict(meta)})
@@ -644,10 +632,14 @@ async def narrate(body: dict):
     if style not in STYLES:
         raise HTTPException(400, f"style must be one of {', '.join(STYLES)}")
     speaker = _text(body.get("speaker"), "speaker", 40)
-    if not text and not body.get("panels"):
-        raise HTTPException(400, "narrate needs text, panels, or both")
-    if body.get("panels"):
-        _apply_panels(s, body["panels"])      # all checks above passed first
+    if not text and not body.get("panels") and not body.get("atlas"):
+        raise HTTPException(400, "narrate needs text, panels, an atlas change, or some of each")
+    plan = _stage_panels(s.panels, body["panels"]) if body.get("panels") else None
+    atlas = lessonatlas.stage(s.atlas, body["atlas"]) if body.get("atlas") else None
+    if plan:                                  # every check above passed first
+        _commit_panels(s, plan)
+    if atlas:
+        _commit_atlas(s, atlas)
     if text:
         _emit(s, "narration", "assistant", text, {"style": style, "speaker": speaker} if speaker else {"style": style})
     return {"ok": True, "seq": s.seq}
@@ -668,6 +660,21 @@ async def look(body: dict):
     _emit(s, "look", "assistant", "", {"look": s.look})
     s.save_now()
     return {"ok": True, "seq": s.seq}
+
+
+def _commit_atlas(s: Session, atlas: dict) -> None:
+    s.atlas = atlas
+    _emit(s, "atlas", "assistant", "", lessonatlas.out(atlas))
+    s.save_soon()
+
+
+@router.post("/api/lessons/atlas")
+async def atlas(body: dict):
+    """Add or change places, move the player (here), or set where he is heading (goal)."""
+    await _ensure_restored()
+    s = _live()
+    _commit_atlas(s, lessonatlas.stage(s.atlas, body))
+    return {"ok": True, "seq": s.seq, "here": s.atlas["here"], "goal": s.atlas["goal"]}
 
 
 @router.post("/api/lessons/say")
@@ -765,10 +772,15 @@ async def recent(after: int = 0, limit: int = 30):
             d = e["data"]
             item["panel"] = d["id"] if d["op"] == "remove" else d["panel"]["id"]
             item["op"] = d["op"]
+        elif e["kind"] == "atlas":
+            item["data"] = {"here": e["data"]["here"], "goal": e["data"]["goal"]}
         elif e["data"]:
             item["data"] = e["data"]
         out.append(item)
+    here = s.atlas["places"].get(s.atlas["here"] or "")
     return {"session": _meta_out(s), "seq": s.seq,
+            "atlas": {"here": s.atlas["here"], "goal": s.atlas["goal"], "places": list(s.atlas["places"]),
+                      "exits": [x["to"] for x in (here or {}).get("exits", [])]},
             "panels": [{"id": p["id"], "title": p["title"], "tab": p["tab"], "widget": p["widget"],
                         **({"notes": p.get("data") or ""} if p["widget"] == "notes" else {})}
                        for p in s.panels.values()],

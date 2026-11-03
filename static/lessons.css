@@ -305,3 +305,25 @@ body[data-look="book"] .panel .body code, body[data-look="book"] .w-log, body[da
 .map-svg .room.goal .name { fill: var(--accent); }
 @keyframes goal-pulse { 0%, 100% { opacity: .45; transform: scale(1); } 50% { opacity: 1; transform: scale(1.06); } }
 @media (prefers-reduced-motion: reduce) { .map-svg .goal-ring { animation: none; } }
+
+/* --- where he is: the Here tab and the strip above the line --- */
+.here-card .here-desc { font-family: var(--story-font, var(--look-font, var(--editor-font))); font-size: .92rem; line-height: 1.5; }
+.here-card .here-goal { margin: .45rem 0 0; font-size: .8rem; color: var(--ink-soft); }
+.here-card .here-goal strong { color: var(--accent); }
+.here-sub { margin: .7rem 0 .3rem; font: 600 .66rem var(--ui-font); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-soft); }
+.here-things li[data-kind="person"] .mark { color: var(--ok); }
+.here-things li[data-kind="danger"] .mark { color: var(--bad); }
+.linkish { border: 0; padding: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline dotted var(--accent); text-underline-offset: 3px; }
+.linkish:hover, .linkish:focus-visible { color: var(--accent); }
+.choices { display: flex; flex-wrap: wrap; gap: .3rem; }
+.choice { font: 500 .76rem var(--ui-font); padding: .22rem .55rem; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--hair); background: var(--paper); color: var(--ink); }
+.choice:hover, .choice:focus-visible { border-color: var(--accent); color: var(--accent); outline: none; }
+.choice.c-act { border-style: dashed; }
+#where[hidden] { display: none; }
+#where { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; padding: .45rem 1.6rem 0; max-width: 46rem; width: 100%; margin: 0 auto; box-sizing: border-box; }
+#where .where-name { font: 600 .74rem var(--ui-font); letter-spacing: .05em; text-transform: uppercase; color: var(--accent);
+  border: 0; background: none; padding: 0; cursor: pointer; }
+#where .where-name::before { content: "\25C9  "; }
+#where .choices { flex: 1; }
+body[data-look="book"] .choice, body[data-look="book"] #where .where-name { font-family: var(--story-font, var(--look-font)); font-size: .85rem; letter-spacing: .02em; text-transform: none; }

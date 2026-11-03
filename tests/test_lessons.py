@@ -137,6 +137,42 @@ class LessonsTest(unittest.TestCase):
             status, body = self.call("POST", "/api/lessons/panels", {"ops": [{"op": "patch", "id": "map", "data": bad}]})
             self.assertEqual(status, 400, (bad, body))
 
+    def test_the_atlas_moves_the_player_and_marks_where_he_has_been(self):
+        self.start()
+        status, body = self.call("POST", "/api/lessons/atlas", {"places": [
+            {"id": "shore", "name": "The Shore", "x": 0, "y": 0, "exits": [{"to": "jetty"}, {"to": "fog", "label": "north"}]},
+            {"id": "jetty", "name": "Stone jetty", "x": 1, "y": 0, "seen": True}], "here": "shore", "goal": "jetty"})
+        self.assertEqual(status, 200, body)
+        w = self.state()["atlas"]
+        self.assertEqual((w["here"], w["goal"]), ("shore", "jetty"))
+        self.assertTrue(w["places"][0]["visited"])
+        self.assertTrue(w["places"][1]["seen"])
+        self.call("POST", "/api/lessons/narrate", {"text": "You walk out.", "atlas": {"here": "jetty", "goal": None}})
+        w = self.state()["atlas"]
+        self.assertEqual((w["here"], w["goal"]), ("jetty", None))
+        jetty = w["places"][1]
+        self.assertTrue(jetty["visited"])
+        self.assertNotIn("seen", jetty)
+
+    def test_a_refused_atlas_change_changes_nothing(self):
+        self.start(atlas={"places": [{"id": "a", "name": "A"}], "here": "a"})
+        before = self.state()
+        for bad in ({"here": "nowhere"}, {"goal": "b"}, {"places": [{"id": "b", "x": 1.5}]},
+                    {"places": [{"id": "b", "exits": [{"to": "a", "by": "air"}]}]},
+                    {"places": [{"id": "b", "things": [{"label": "x", "kind": "dragon"}]}]}, {"remove": ["zz"]}):
+            status, body = self.call("POST", "/api/lessons/atlas", bad)
+            self.assertEqual(status, 400, (bad, body))
+        status, _ = self.call("POST", "/api/lessons/narrate", {"text": "x", "atlas": {"here": "nowhere"}})
+        self.assertEqual(status, 400)
+        after = self.state()
+        self.assertEqual(after["atlas"], before["atlas"])
+        self.assertEqual(after["seq"], before["seq"])
+
+    def test_the_here_tab_is_reserved(self):
+        self.start()
+        status, _ = self.call("POST", "/api/lessons/panels", {"ops": [{"id": "x", "widget": "text", "tab": "Here"}]})
+        self.assertEqual(status, 400)
+
     def test_end_closes_the_lesson_and_refuses_more_moves(self):
         self.start()
         status, _ = self.call("POST", "/api/lessons/end", {"summary": "done"})

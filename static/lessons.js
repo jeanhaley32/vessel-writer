@@ -9,6 +9,8 @@ const $ = (id) => document.getElementById(id);
 const MAX_ENTRIES = 400;
 const HISTORY_PAGE = 100;
 const CHARACTER_TAB = "Character";
+const HERE_TAB = "Here";
+const ATLAS_MAP = "_atlas";
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
@@ -22,7 +24,7 @@ const store = {
 })();
 
 const state = {
-  session: null, seq: 0, firstSeq: null, panels: new Map(), sheet: { sheet: {}, skills: [] },
+  session: null, seq: 0, firstSeq: null, panels: new Map(), atlas: { places: [], here: null, goal: null }, sheet: { sheet: {}, skills: [] },
   tab: store.get("lessons_tab", null), unseen: new Set(), es: null,
 };
 
@@ -119,6 +121,7 @@ async function load() {
   state.session = s.session;
   state.seq = s.seq;
   setLook(s.look);
+  state.atlas = s.atlas || { places: [], here: null, goal: null };
   state.sheet = s.sheet;
   state.panels = new Map(s.panels.map((p) => [p.id, p]));
   state.unseen.clear();
@@ -129,6 +132,7 @@ async function load() {
   for (const e of s.events) onEvent(e, false);
   renderHeader();
   renderPanels();
+  renderWhere();
   scrollToEnd(true);
   connect();
 }
@@ -233,6 +237,9 @@ function onEvent(e, live) {
     case "look":
       if (live) setLook(e.data.look);   // the snapshot carries the current look
       return;
+    case "atlas":
+      if (live) { state.atlas = e.data; atlasChanged(); }
+      return;
     case "start": case "narration": case "input":
       addEntry(renderHistoric(e), live); return;
     case "action": {
@@ -319,16 +326,22 @@ function renderHistoric(e) {
 const recallLines = store.get("lessons_lines", []);
 let recallAt = recallLines.length;
 
-$("act").addEventListener("submit", async (ev) => {
+$("act").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const input = $("act-input");
   const text = input.value.trim();
   if (!text) return;
   input.value = "";
+  sendLine(text);
+});
+
+async function sendLine(text) {
+  const input = $("act-input");
+  if (input.disabled) return;
   if (recallLines[recallLines.length - 1] !== text) { recallLines.push(text); recallLines.splice(0, recallLines.length - 50); store.set("lessons_lines", recallLines); }
   recallAt = recallLines.length;
   try { await api("api/lessons/input", { text, channel: "world" }); } catch (err) { input.value = text; flashError(input, err); }
-});
+}
 
 $("act-input").addEventListener("keydown", (ev) => {
   if (ev.key !== "ArrowUp" && ev.key !== "ArrowDown") return;
@@ -463,6 +476,7 @@ foldOoc(store.get("lessons_ooc_folded", false));
 
 function tabsInUse() {
   const tabs = [];
+  if (state.atlas.places.length) tabs.push(HERE_TAB);
   for (const p of sortedPanels()) if (!tabs.includes(p.tab)) tabs.push(p.tab);
   tabs.push(CHARACTER_TAB);
   return tabs;
@@ -490,6 +504,12 @@ function renderPanels() {
   renderTabs();
   const box = $("panels");
   const keep = new Set();
+  if (state.tab === HERE_TAB) {
+    box.replaceChildren(...hereNodes());
+    dropFrames(keep);
+    restartTicker();
+    return;
+  }
   if (state.tab === CHARACTER_TAB) {
     box.replaceChildren(characterPanel());
     dropFrames(keep);
@@ -678,6 +698,27 @@ const CELL = 72, ROOM_W = 52, ROOM_H = 32, PAD = 24;
 const NEAR = { dx: 2, dy: 1 };
 const maps = new Map();     // panel id -> the expanded window: { el, view, unfloat }
 
+// A map is drawn from a map panel's data or, for ATLAS_MAP, from the atlas.
+function mapSource(id) {
+  if (id === ATLAS_MAP) return state.atlas.places.length ? { title: "The map", widget: "map", data: atlasMap() } : null;
+  return state.panels.get(id);
+}
+
+function atlasMap() {
+  const w = state.atlas, known = new Set(w.places.map((p) => p.id)), seen = new Set();
+  const links = [], markers = [];
+  for (const p of w.places) {
+    for (const x of p.exits || []) {
+      const key = [p.id, x.to].sort().join(" ");
+      if (x.hidden || !known.has(x.to) || seen.has(key)) continue;
+      seen.add(key);
+      links.push([p.id, x.to, x.by === "sea" ? "sea" : "land"]);
+    }
+    for (const th of p.things || []) markers.push({ room: p.id, ...th });
+  }
+  return { rooms: w.places, links, markers, here: w.here, goal: w.goal };
+}
+
 function mapModel(p) {
   const d = p.data || {};
   const rooms = (Array.isArray(d.rooms) ? d.rooms : []).filter((r) => r && typeof r.id === "string" && Number.isInteger(r.x) && Number.isInteger(r.y));
@@ -752,8 +793,9 @@ function mapNode(p) {
     + `${m.goal && m.goal !== m.here ? ` Bound for <strong>${esc(m.goal.name || m.goal.id)}</strong>.` : ""}</p>`
     + `<button type="button" class="map-expand">${hidden > 0 ? `Expand (${hidden} more)` : "Expand"}</button></div>`;
   bindMarkers(wrap, m);
-  wrap.querySelector(".map-expand").addEventListener("click", () => openMap(p.id));
-  wrap.querySelector(".map-frame").addEventListener("click", () => openMap(p.id));
+  const id = p.id || ATLAS_MAP;
+  wrap.querySelector(".map-expand").addEventListener("click", () => openMap(id));
+  wrap.querySelector(".map-frame").addEventListener("click", () => openMap(id));
   return wrap;
 }
 
@@ -762,7 +804,7 @@ const inView = (r, v) => r.x * CELL > v.x && r.x * CELL < v.x + v.w && r.y * CEL
 function openMap(id) {
   const open = maps.get(id);
   if (open) { raise(open.el); return; }
-  const p = state.panels.get(id);
+  const p = mapSource(id);
   if (!p || p.widget !== "map") return;
   const el = $("map-tpl").content.firstElementChild.cloneNode(true);
   document.body.append(el);
@@ -771,7 +813,7 @@ function openMap(id) {
   el.querySelector(".float-close").addEventListener("click", () => closeMap(id));
   el.querySelector(".map-fit").addEventListener("click", () => { w.view = null; drawMap(id); });
   el.querySelector(".map-here").addEventListener("click", () => {
-    const m = mapModel(state.panels.get(id));
+    const m = mapModel(mapSource(id));
     if (m.here) { const v = w.view || mapExtent(m); w.view = { ...v, x: m.here.x * CELL - v.w / 2, y: m.here.y * CELL - v.h / 2 }; drawMap(id); }
   });
   el.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeMap(id); });
@@ -781,7 +823,7 @@ function openMap(id) {
 }
 
 function drawMap(id) {
-  const w = maps.get(id), p = state.panels.get(id);
+  const w = maps.get(id), p = mapSource(id);
   if (!w) return;
   if (!p || p.widget !== "map") { closeMap(id); return; }
   const m = mapModel(p);
@@ -795,12 +837,12 @@ function drawMap(id) {
 // The expanded body is redrawn in place, so its marker handlers read the
 // current panel each time instead of closing over one drawing's model.
 function bindMarkersLive(body, id) {
-  const proxy = { get markers() { return mapModel(state.panels.get(id) || {}).markers; } };
+  const proxy = { get markers() { return mapModel(mapSource(id) || {}).markers; } };
   bindMarkers(body, proxy);
 }
 
 function panZoom(body, w, id) {
-  const view = () => w.view || mapExtent(mapModel(state.panels.get(id)));
+  const view = () => w.view || mapExtent(mapModel(mapSource(id)));
   const apply = (v) => { w.view = v; const svg = body.querySelector("svg"); if (svg) svg.setAttribute("viewBox", `${v.x} ${v.y} ${v.w} ${v.h}`); };
   body.addEventListener("wheel", (ev) => {
     const svg = body.querySelector("svg");
@@ -841,6 +883,95 @@ function closeMap(id) {
 }
 
 function closeAllMaps() { for (const id of [...maps.keys()]) closeMap(id); }
+
+// --- where he is: the Here tab and the strip of exits and actions above the line ---
+
+const place = (id) => state.atlas.places.find((p) => p.id === id);
+const placeName = (id) => (place(id) || {}).name || id;
+
+function atlasChanged() {
+  if (state.tab === HERE_TAB) renderPanels();
+  else { state.unseen.add(HERE_TAB); renderTabs(); }
+  drawMap(ATLAS_MAP);
+  renderWhere();
+}
+
+function exitLabel(x) { return x.label || (place(x.to) ? placeName(x.to) : "somewhere unseen"); }
+function exitLine(x) { return place(x.to) ? `go to ${placeName(x.to)}` : `go ${x.label || x.to}`; }
+
+function hereNodes() {
+  const here = place(state.atlas.here);
+  const nodes = [];
+  const card = document.createElement("section");
+  card.className = "panel here-card";
+  const body = document.createElement("div");
+  body.className = "body";
+  if (!here) {
+    body.innerHTML = `<p class="map-empty">Nowhere yet.</p>`;
+  } else {
+    const goal = state.atlas.goal && state.atlas.goal !== here.id ? place(state.atlas.goal) : null;
+    body.innerHTML = `<div class="e here-desc">${md(here.desc || "")}</div>`
+      + (goal ? `<p class="here-goal">Bound for <strong>${esc(goal.name)}</strong></p>` : "");
+    const things = here.things || [];
+    if (things.length) {
+      const ul = document.createElement("ul");
+      ul.className = "w-list here-things";
+      things.forEach((th) => {
+        const li = document.createElement("li");
+        if (th.kind) li.dataset.kind = th.kind;
+        li.innerHTML = `<span class="mark">${th.kind === "person" ? "☺" : th.kind === "danger" ? "!" : th.kind === "clue" ? "?" : "•"}</span>`
+          + `<span class="label">${th.ref ? `<button type="button" class="linkish">${inline(esc(th.label))}</button>` : inline(esc(th.label))}</span>`
+          + (th.note ? `<span class="sub">${inline(esc(th.note))}</span>` : "");
+        if (th.ref) li.querySelector("button").addEventListener("click", () => openRef(th.ref));
+        ul.append(li);
+      });
+      body.append(subhead("Here"), ul);
+    }
+    const doing = choices(here);
+    if (doing) body.append(subhead("You can"), doing);
+  }
+  card.append(panelHead({ title: here ? here.name : "Where you are" }), body);
+  nodes.push(card);
+  if (state.atlas.places.length) nodes.push(panelNode({ id: ATLAS_MAP, title: "The map", widget: "map", data: atlasMap() }));
+  return nodes;
+}
+
+function subhead(text) { const h = document.createElement("h3"); h.className = "here-sub"; h.textContent = text; return h; }
+
+function choices(here) {
+  const exits = (here.exits || []).filter((x) => !x.hidden), acts = here.actions || [];
+  if (!exits.length && !acts.length) return null;
+  const div = document.createElement("div");
+  div.className = "choices";
+  for (const x of exits) div.append(choice(exitLabel(x), exitLine(x), "exit", x.by));
+  for (const a of acts) div.append(choice(a, a, "act"));
+  return div;
+}
+
+function choice(label, line, kind, by) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = `choice c-${kind}${by === "sea" ? " c-sea" : ""}`;
+  b.textContent = kind === "exit" ? `${by === "sea" ? "⛵" : "→"} ${label}` : label;
+  b.title = line;
+  b.addEventListener("click", () => sendLine(line));
+  return b;
+}
+
+function renderWhere() {
+  const strip = $("where");
+  const here = place(state.atlas.here);
+  if (!here) { strip.hidden = true; strip.replaceChildren(); return; }
+  strip.hidden = false;
+  const name = document.createElement("button");
+  name.type = "button";
+  name.className = "where-name";
+  name.textContent = here.name;
+  name.title = "Show where you are";
+  name.addEventListener("click", () => { state.tab = HERE_TAB; store.set("lessons_tab", HERE_TAB); state.unseen.delete(HERE_TAB); renderPanels(); });
+  const doing = choices(here);
+  strip.replaceChildren(name, ...(doing ? [doing] : []));
+}
 
 function openRef(ref) {
   const target = state.panels.get(ref.panel);
