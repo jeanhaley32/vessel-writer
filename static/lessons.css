@@ -108,12 +108,17 @@ body[data-conn="down"] #conn { background: var(--bad); }
 .e code { font: .88em var(--mono); background: var(--sel); padding: 0 .2rem; border-radius: 3px; }
 .e pre { font: .82rem/1.45 var(--mono); background: var(--side); border: 1px solid var(--hair);
   padding: .5rem .7rem; border-radius: 5px; overflow-x: auto; white-space: pre; margin: .3rem 0; }
-.e-narration, .e-scene, .e-dialogue { font-family: var(--editor-font); font-size: 1.06rem; }
+.e-narration, .e-scene, .e-dialogue, .e-success, .e-failure {
+  font-family: var(--story-font, var(--look-font, var(--editor-font))); font-size: calc(1.06rem * var(--story-scale, 1)); }
+.e .chapter { margin: .6rem 0 .5rem; text-align: center; font: 600 .82em var(--ui-font); letter-spacing: .18em; text-transform: uppercase; color: var(--accent); text-wrap: balance; }
+.e blockquote { margin: .4rem 0 .6rem; padding: .1rem 0 .1rem 1rem; border-left: 2px solid var(--hair); font-style: italic; color: var(--ink-soft); }
+.e hr.break { border: 0; margin: .9rem 0; text-align: center; }
+.e hr.break::after { content: "* * *"; letter-spacing: .6em; color: var(--ink-soft); }
 .e-scene { border-left: 2px solid var(--accent); padding-left: .9rem; }
 .e-dialogue .who { font: 600 .74rem var(--ui-font); letter-spacing: .05em; text-transform: uppercase; color: var(--accent); display: block; }
 .e-system { font: .8rem var(--mono); color: var(--sys); }
-.e-success { font-family: var(--editor-font); color: var(--ok); }
-.e-failure { font-family: var(--editor-font); color: var(--bad); }
+.e-success { color: var(--ok); }
+.e-failure { color: var(--bad); }
 .e-input { font: .9rem var(--mono); color: var(--ink-soft); }
 .e-input::before { content: "> "; color: var(--accent); }
 .e-note { font: .74rem var(--ui-font); color: var(--ink-soft); text-align: center; letter-spacing: .04em; }
@@ -195,3 +200,94 @@ body[data-conn="down"] #conn { background: var(--bad); }
   .panel.flash { animation: none; }
   .w-gauge .fill { transition: none; }
 }
+
+/* --- text effects: {jitter:...} and friends; see docs/lessons-style.md --- */
+.fx-jitter > span, .fx-wave > span { display: inline-block; }
+.fx-jitter > span { animation: fx-jitter .32s steps(2, jump-none) infinite; animation-delay: calc(var(--i) * -53ms); }
+.fx-wave > span { animation: fx-wave 1.8s ease-in-out infinite; animation-delay: calc(var(--i) * 90ms); }
+.fx-glow { text-shadow: 0 0 .4em color-mix(in srgb, var(--accent) 70%, transparent); animation: fx-glow 2.6s ease-in-out infinite alternate; }
+.fx-flicker { animation: fx-flicker 4s linear infinite; }
+.fx-fade { animation: fx-fade 2.2s ease-out both; }
+.fx-whisper { font-style: italic; font-size: .88em; letter-spacing: .02em; color: var(--ink-soft); }
+.fx-shout { font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
+.fx-ink { font-family: "Segoe Script", "Bradley Hand", "Snell Roundhand", "URW Chancery L", "Z003", cursive; font-size: 1.1em; color: var(--accent); }
+.fx-caps { font-variant: small-caps; letter-spacing: .06em; }
+.fx-redact { background: var(--ink); color: transparent; border-radius: 2px; padding: 0 .15em; cursor: help; transition: color .2s, background .2s; }
+.fx-redact:hover, .fx-redact:focus { background: var(--sel); color: var(--ink); outline: none; }
+@keyframes fx-jitter { 0% { transform: translate(0, 0); } 50% { transform: translate(.04em, -.05em) rotate(-2deg); } 100% { transform: translate(-.04em, .04em) rotate(1.5deg); } }
+@keyframes fx-wave { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-.2em); } }
+@keyframes fx-glow { from { text-shadow: 0 0 .15em color-mix(in srgb, var(--accent) 40%, transparent); } to { text-shadow: 0 0 .55em color-mix(in srgb, var(--accent) 85%, transparent); } }
+@keyframes fx-flicker { 0%, 18%, 22%, 62%, 64%, 100% { opacity: 1; } 20%, 63% { opacity: .35; } }
+@keyframes fx-fade { from { opacity: 0; filter: blur(2px); } to { opacity: 1; filter: none; } }
+/* only the newest entries move; older ones keep the look and stand still */
+#entries > .e:nth-last-child(n+25) .fx, #entries > .e:nth-last-child(n+25) .fx > span { animation: none; }
+@media (prefers-reduced-motion: reduce) { .fx, .fx > span { animation: none !important; } }
+
+/* --- the reader's type menu --- */
+#type-menu { right: 12rem; width: 15rem; padding: .4rem; }
+#type-menu .type-fonts { display: flex; flex-direction: column; }
+#type-menu button { text-align: left; font-size: .95rem; padding: .35rem .55rem; border: 0; border-radius: 4px; background: none; color: var(--ink); cursor: pointer; }
+#type-menu button[aria-checked="true"] { background: var(--sel); }
+#type-menu button:hover, #type-menu button:focus-visible { outline: 1px solid var(--accent); }
+#type-menu .type-size { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--hair); margin-top: .35rem; padding-top: .35rem; font: .78rem var(--ui-font); color: var(--ink-soft); }
+
+/* --- the map widget --- */
+.w-map svg { display: block; width: 100%; height: auto; }
+.map-svg .link { stroke: var(--hair); stroke-width: 3; stroke-linecap: round; }
+.map-svg .room rect { fill: var(--side); stroke: var(--ink-soft); stroke-width: 1.2; }
+.map-svg .room.seen rect { stroke-dasharray: 3 3; fill: none; }
+.map-svg .room.here rect { stroke: var(--accent); stroke-width: 2.2; fill: var(--sel); }
+.map-svg .name { font: 600 8.5px var(--ui-font); fill: var(--ink-soft); text-anchor: middle; }
+.map-svg .room.here .name { fill: var(--accent); }
+.map-svg .marker { cursor: pointer; outline: none; }
+.map-svg .marker circle { fill: var(--accent); stroke: var(--paper); stroke-width: 1.2; transition: r .15s; }
+.map-svg .marker .glyph { font: 700 6px var(--ui-font); fill: var(--paper); text-anchor: middle; pointer-events: none; }
+.map-svg .marker:hover circle, .map-svg .marker:focus-visible circle, .map-svg .marker.on circle { r: 6; stroke: var(--ink); }
+.map-svg .m-person circle { fill: var(--ok); } .map-svg .m-danger circle { fill: var(--bad); } .map-svg .m-clue circle { fill: var(--ink-soft); }
+.w-map .map-note { margin: .35rem 0 0; font-size: .8rem; min-height: 1.1em; color: var(--ink-soft); }
+.w-map .map-note strong { color: var(--ink); }
+.w-map .map-empty { margin: 0; color: var(--ink-soft); font-style: italic; }
+.w-list li.picked { animation: picked 2.4s ease-out; border-radius: 3px; }
+@keyframes picked { from { background: var(--sel); box-shadow: 0 0 0 2px var(--accent); } }
+
+/* --- looks: the assistant dresses each lesson as plain, book or terminal --- */
+body[data-look="book"] {
+  --look-font: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "URW Palladio L", Georgia, serif;
+}
+body[data-look="book"] #entries { max-width: 38rem; gap: 1.1rem; }
+body[data-look="book"] .e-narration, body[data-look="book"] .e-scene { line-height: 1.72; hyphens: auto; }
+body[data-look="book"] .e-narration p + p, body[data-look="book"] .e-scene p + p { text-indent: 1.4em; margin-top: -.55rem; }
+body[data-look="book"] .e-scene { border-left: 0; padding-left: 0; }
+body[data-look="book"] .e-scene > p:first-of-type::first-letter {
+  float: left; font-size: 3.3em; line-height: .82; padding: .06em .1em 0 0; color: var(--accent); font-weight: 600; }
+body[data-look="book"] .e .chapter { font-family: var(--story-font, var(--look-font)); font-weight: 400; font-size: 1.05em; letter-spacing: .22em; }
+body[data-look="book"] .e .chapter::before, body[data-look="book"] .e .chapter::after { content: " \2766 "; letter-spacing: 0; color: var(--ink-soft); }
+body[data-look="book"] .e hr.break::after { content: "\2042"; letter-spacing: 0; font-size: 1.2em; }
+body[data-look="book"] .e-dialogue .who { font-family: var(--story-font, var(--look-font)); font-variant: small-caps; text-transform: none; letter-spacing: .08em; font-size: .9em; }
+body[data-look="book"] .e-input { font-family: var(--story-font, var(--look-font)); font-style: italic; }
+body[data-look="book"] .e-input::before { content: "\2014\00a0"; }
+body[data-look="book"] .panel { border-color: transparent; border-bottom-color: var(--hair); border-radius: 0; background: none; }
+body[data-look="book"] .panel > h2 { font: italic 400 .95rem var(--story-font, var(--look-font)); letter-spacing: .02em; text-transform: none; color: var(--accent); }
+body[data-look="book"] #act-input { font-family: var(--story-font, var(--look-font)); font-style: italic; }
+
+body[data-look="terminal"] { --look-font: var(--mono); }
+body[data-look="terminal"] .e-narration, body[data-look="terminal"] .e-scene, body[data-look="terminal"] .e-dialogue { font-size: calc(.95rem * var(--story-scale, 1)); }
+body[data-look="terminal"] .e .chapter { font-family: var(--mono); text-shadow: 0 0 .4em color-mix(in srgb, var(--accent) 60%, transparent); }
+body[data-look="terminal"] .panel > h2 { font-family: var(--mono); }
+.w-map .map-frame { cursor: zoom-in; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, var(--side) 60%, var(--paper)); }
+.w-map .map-frame svg { max-height: 12rem; }
+.w-map .map-foot { display: flex; align-items: baseline; gap: .5rem; }
+.w-map .map-foot .map-note { flex: 1; }
+.w-map .map-expand { font: 600 .7rem var(--ui-font); letter-spacing: .04em; padding: .2rem .5rem; border-radius: 4px;
+  border: 1px solid var(--hair); background: none; color: var(--ink-soft); cursor: pointer; white-space: nowrap; }
+.w-map .map-expand:hover, .w-map .map-expand:focus-visible { border-color: var(--accent); color: var(--accent); }
+.map-svg .you { fill: var(--accent); }
+.map-float { left: 22rem; top: 5rem; width: min(40rem, 70vw); height: min(28rem, 70vh); }
+.map-float .float-head button:not(.float-close) { font: 600 .68rem var(--ui-font); padding: .1rem .45rem; border-radius: 4px;
+  border: 1px solid var(--hair); background: none; color: var(--ink-soft); cursor: pointer; }
+.map-float .float-head button:not(.float-close):hover { color: var(--accent); border-color: var(--accent); }
+.map-float .map-body { flex: 1; min-height: 0; display: flex; flex-direction: column; cursor: grab; touch-action: none; padding: .4rem .6rem; }
+.map-float .map-body.panning { cursor: grabbing; }
+.map-float .map-body svg { flex: 1; min-height: 0; width: 100%; height: 100%; }
+.map-float .map-body .map-note { margin: .2rem 0 0; font-size: .82rem; color: var(--ink-soft); }
+.map-float .map-body .map-note strong { color: var(--ink); }

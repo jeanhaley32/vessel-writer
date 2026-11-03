@@ -115,6 +115,28 @@ class LessonsTest(unittest.TestCase):
         # with no database there is nothing to resume from
         self.assertEqual(self.call("POST", "/api/lessons/resume", {"session": "L0"})[0], 409)
 
+    def test_a_lesson_keeps_its_look_and_refuses_unknown_ones(self):
+        self.start(look="book")
+        self.assertEqual(self.state()["look"], "book")
+        self.assertEqual(self.call("POST", "/api/lessons/look", {"look": "neon"})[0], 400)
+        status, _ = self.call("POST", "/api/lessons/look", {"look": "terminal"})
+        self.assertEqual(status, 200)
+        st = self.state()
+        self.assertEqual(st["look"], "terminal")
+        self.assertEqual(st["events"][-1]["kind"], "look")
+        self.assertEqual(self.call("POST", "/api/lessons/start", {"title": "T", "look": "neon"})[0], 400)
+
+    def test_a_map_needs_rooms_on_whole_grid_cells(self):
+        self.start()
+        good = {"rooms": [{"id": "shore", "x": 0, "y": 0}], "here": "shore",
+                "markers": [{"room": "shore", "label": "Spyglass", "ref": {"panel": "inv"}}]}
+        status, _ = self.call("POST", "/api/lessons/panels", {"ops": [{"id": "map", "widget": "map", "data": good}]})
+        self.assertEqual(status, 200)
+        for bad in ({"rooms": "shore"}, {"rooms": [{"id": "a", "x": 0.5, "y": 0}]},
+                    {"rooms": [{"id": "a", "x": 0, "y": 99}]}, {"rooms": [{"x": 0, "y": 0}]}, ["a"]):
+            status, body = self.call("POST", "/api/lessons/panels", {"ops": [{"op": "patch", "id": "map", "data": bad}]})
+            self.assertEqual(status, 400, (bad, body))
+
     def test_end_closes_the_lesson_and_refuses_more_moves(self):
         self.start()
         status, _ = self.call("POST", "/api/lessons/end", {"summary": "done"})

@@ -34,15 +34,40 @@ function inline(s) {
   return s
     .replace(/`([^`\n]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, "$1<em>$2</em>");
+    .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, "$1<em>$2</em>")
+    .replace(/~~([^~\n]+)~~/g, "<s>$1</s>")
+    .replace(/\{([a-z]+):([^{}\n]+)\}/g, (m, name, body) => (EFFECTS.has(name) ? effect(name, body) : m));
+}
+
+// {effect:text}. The text is already escaped and may hold inline tags, so
+// per-letter effects split it into tags, entities and characters, and number
+// only the characters. Long runs keep the look without the per-letter motion.
+const EFFECTS = new Set(["jitter", "wave", "glow", "flicker", "whisper", "shout", "ink", "caps", "fade", "redact"]);
+const PER_LETTER = new Set(["jitter", "wave"]);
+const PER_LETTER_MAX = 80;
+function effect(name, body) {
+  if (name === "redact") return `<span class="fx fx-redact" tabindex="0" title="Hidden; focus to read">${body}</span>`;
+  const bits = body.match(/<[^>]+>|&[#a-z0-9]+;|[\s\S]/gi) || [];
+  if (!PER_LETTER.has(name) || bits.length > PER_LETTER_MAX) return `<span class="fx fx-${name}">${body}</span>`;
+  let i = 0;
+  const inner = bits.map((b) => (b[0] === "<" || /^\s$/.test(b) ? b : `<span style="--i:${i++}">${b}</span>`)).join("");
+  return `<span class="fx fx-${name}">${inner}</span>`;
+}
+
+// Paragraph forms on top of the inline ones: "## " a chapter heading,
+// "> " an epigraph or a read-aloud passage, "---" a scene break.
+function block(p) {
+  if (p === "---") return `<hr class="break">`;
+  if (p.startsWith("## ")) return `<h3 class="chapter">${inline(p.slice(3))}</h3>`;
+  if (p.startsWith("&gt; ")) return `<blockquote>${inline(p.replace(/^&gt; ?/gm, "")).replace(/\n/g, "<br>")}</blockquote>`;
+  return `<p>${inline(p).replace(/\n/g, "<br>")}</p>`;
 }
 
 function md(text) {
   const parts = esc(text).split(/```[a-z0-9]*\n?/i);
   return parts.map((part, i) => {
     if (i % 2) return `<pre>${part.replace(/\n$/, "")}</pre>`;
-    return part.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)
-      .map((p) => `<p>${inline(p).replace(/\n/g, "<br>")}</p>`).join("");
+    return part.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean).map(block).join("");
   }).join("");
 }
 
@@ -90,8 +115,10 @@ function reload() {
 async function load() {
   const s = await api("api/lessons/state");
   closeAllTerminals();
+  closeAllMaps();
   state.session = s.session;
   state.seq = s.seq;
+  setLook(s.look);
   state.sheet = s.sheet;
   state.panels = new Map(s.panels.map((p) => [p.id, p]));
   state.unseen.clear();
@@ -105,6 +132,60 @@ async function load() {
   scrollToEnd(true);
   connect();
 }
+
+// --- the lesson's look (the assistant picks it) and the reader's type (the player does) ---
+
+function setLook(look) { document.body.dataset.look = look || "plain"; }
+
+const FONTS = {
+  look: { name: "The lesson's own", stack: "" },
+  book: { name: "Book", stack: '"Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "URW Palladio L", Georgia, serif' },
+  classic: { name: "Classic", stack: 'Georgia, "Times New Roman", "DejaVu Serif", serif' },
+  humanist: { name: "Humanist", stack: 'Optima, Candara, "Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif' },
+  plain: { name: "Plain", stack: "system-ui, -apple-system, sans-serif" },
+  typewriter: { name: "Typewriter", stack: '"American Typewriter", "Courier Prime", "Courier New", "Nimbus Mono PS", monospace' },
+};
+const SIZES = [0.9, 1, 1.12, 1.25, 1.4];
+const type = { font: "look", size: 1, ...store.get("lessons_type", {}) };
+
+function applyType() {
+  const font = FONTS[type.font] || FONTS.look;
+  const root = document.body.style;
+  if (font.stack) root.setProperty("--story-font", font.stack); else root.removeProperty("--story-font");
+  root.setProperty("--story-scale", String(type.size));
+  store.set("lessons_type", type);
+}
+
+function typeMenu() {
+  const menu = $("type-menu");
+  const fonts = Object.entries(FONTS).map(([k, f]) =>
+    `<button type="button" role="menuitemradio" data-font="${k}" aria-checked="${type.font === k}"${f.stack ? ` style="font-family:${esc(f.stack)}"` : ""}>${esc(f.name)}</button>`).join("");
+  menu.innerHTML = `<div class="type-fonts">${fonts}</div><div class="type-size"><button type="button" data-size="-1" aria-label="Smaller text">A&minus;</button>`
+    + `<span>${Math.round(type.size * 100)}%</span><button type="button" data-size="1" aria-label="Larger text">A+</button></div>`;
+}
+
+$("type-btn").addEventListener("click", (ev) => {
+  ev.stopPropagation();
+  const menu = $("type-menu");
+  const open = menu.hidden;
+  menu.hidden = !open;
+  $("type-btn").setAttribute("aria-expanded", String(open));
+  if (open) typeMenu();
+});
+$("type-menu").addEventListener("click", (ev) => {
+  ev.stopPropagation();
+  const b = ev.target.closest("button");
+  if (!b) return;
+  if (b.dataset.font) type.font = b.dataset.font;
+  if (b.dataset.size) {
+    const at = SIZES.indexOf(type.size);
+    type.size = SIZES[clampN((at < 0 ? 1 : at) + Number(b.dataset.size), 0, SIZES.length - 1)];
+  }
+  applyType();
+  typeMenu();
+});
+document.addEventListener("click", () => { if (!$("type-menu").hidden) { $("type-menu").hidden = true; $("type-btn").setAttribute("aria-expanded", "false"); } });
+applyType();
 
 // --- header ---
 
@@ -148,6 +229,9 @@ function onEvent(e, live) {
       }
       return;
     case "shell":
+      return;
+    case "look":
+      if (live) setLook(e.data.look);   // the snapshot carries the current look
       return;
     case "start": case "narration": case "input":
       addEntry(renderHistoric(e), live); return;
@@ -422,6 +506,7 @@ function renderPanels() {
 function setPanel(panel) {
   const prior = state.panels.get(panel.id);
   state.panels.set(panel.id, panel);
+  if (maps.has(panel.id)) drawMap(panel.id);
   if (panel.tab !== state.tab) { state.unseen.add(panel.tab); renderTabs(); return; }
   if (!prior || prior.tab !== panel.tab || (prior.order || 0) !== (panel.order || 0)) { renderPanels(); flash(panel.id); return; }
   const old = $("panels").querySelector(`[data-panel="${CSS.escape(panel.id)}"]`);
@@ -439,6 +524,7 @@ function setPanel(panel) {
 function removePanel(id) {
   state.panels.delete(id);
   closeTerminal(id);
+  closeMap(id);
   renderPanels();
 }
 
@@ -479,6 +565,7 @@ const WIDGETS = {
       const it = typeof raw === "string" ? { label: raw } : raw || {};
       const li = document.createElement("li");
       if (it.state) li.dataset.state = it.state;
+      li.dataset.key = it.id || it.label || "";
       li.innerHTML = `<span class="mark">${esc(it.icon || STATE_MARK[it.state] || "–")}</span><span class="label">${inline(esc(it.label ?? ""))}</span>`
         + (it.sub ? `<span class="sub">${inline(esc(it.sub))}</span>` : "");
       ul.append(li);
@@ -546,6 +633,7 @@ const WIDGETS = {
     return pre;
   },
   html(p) { return frameFor(p); },
+  map(p) { return mapNode(p); },
   notes(p) {
     const ta = document.createElement("textarea");
     ta.className = "w-notes";
@@ -579,6 +667,188 @@ const WIDGETS = {
     return div;
   },
 };
+
+// --- the map: rooms on a grid that fill in as the player explores, with
+// markers for what is in them. Only what he has reached or seen is ever in
+// the data. Small, the panel shows the area around him; expanded, a floating
+// window shows all of it and can be panned and zoomed. A marker can point at
+// a panel (and an item in it): pressing it brings that entry up on the sheet.
+
+const CELL = 64, ROOM_W = 46, ROOM_H = 30, PAD = 26;
+const NEAR = { w: 3.4 * CELL, h: 2.3 * CELL };
+const maps = new Map();     // panel id -> the expanded window: { el, view, unfloat }
+
+function mapModel(p) {
+  const d = p.data || {};
+  const rooms = (Array.isArray(d.rooms) ? d.rooms : []).filter((r) => r && typeof r.id === "string" && Number.isInteger(r.x) && Number.isInteger(r.y));
+  const at = new Map(rooms.map((r) => [r.id, r]));
+  const markers = Array.isArray(d.markers) ? d.markers.filter((m) => m && at.has(m.room)) : [];
+  const links = (Array.isArray(d.links) ? d.links : []).filter((l) => Array.isArray(l) && at.has(l[0]) && at.has(l[1]));
+  return { title: p.title, rooms, at, markers, links, here: at.get(d.here) };
+}
+
+function mapExtent(m) {
+  const xs = m.rooms.map((r) => r.x * CELL), ys = m.rooms.map((r) => r.y * CELL);
+  const x = Math.min(...xs) - ROOM_W / 2 - PAD, y = Math.min(...ys) - ROOM_H / 2 - PAD;
+  return { x, y, w: Math.max(...xs) - Math.min(...xs) + ROOM_W + 2 * PAD, h: Math.max(...ys) - Math.min(...ys) + ROOM_H + 2 * PAD + 10 };
+}
+
+function nearView(m) {
+  if (!m.here) return mapExtent(m);
+  return { x: m.here.x * CELL - NEAR.w / 2, y: m.here.y * CELL - NEAR.h / 2 + 5, w: NEAR.w, h: NEAR.h };
+}
+
+function mapSvg(m, v) {
+  const byRoom = new Map();
+  m.markers.forEach((mk, i) => { if (!byRoom.has(mk.room)) byRoom.set(mk.room, []); byRoom.get(mk.room).push(i); });
+  const links = m.links.map(([a, b]) => {
+    const ra = m.at.get(a), rb = m.at.get(b);
+    return `<line class="link" x1="${ra.x * CELL}" y1="${ra.y * CELL}" x2="${rb.x * CELL}" y2="${rb.y * CELL}"/>`;
+  }).join("");
+  const rooms = m.rooms.map((r) => {
+    const cx = r.x * CELL, cy = r.y * CELL;
+    const cls = ["room", r === m.here && "here", r.seen && !r.visited && r !== m.here && "seen"].filter(Boolean).join(" ");
+    const dots = (byRoom.get(r.id) || []).slice(0, 6).map((i, k) => {
+      const mk = m.markers[i], mx = cx - ROOM_W / 2 + 8 + (k % 3) * 15, my = cy - 4 + Math.floor(k / 3) * 11;
+      return `<g class="marker${mk.kind ? ` m-${esc(String(mk.kind))}` : ""}" data-m="${i}" tabindex="0" role="button" aria-label="${esc(mk.label || "marker")}">`
+        + `<circle cx="${mx}" cy="${my}" r="4.5"/>${mk.glyph ? `<text x="${mx}" y="${my + 2.2}" class="glyph">${esc(String(mk.glyph).slice(0, 2))}</text>` : ""}<title>${esc(mk.label || "")}</title></g>`;
+    }).join("");
+    const you = r === m.here ? `<circle class="you" cx="${cx + ROOM_W / 2 - 6}" cy="${cy - ROOM_H / 2 + 6}" r="3"/>` : "";
+    return `<g class="${cls}"><rect x="${cx - ROOM_W / 2}" y="${cy - ROOM_H / 2}" width="${ROOM_W}" height="${ROOM_H}" rx="4"/>`
+      + `<text class="name" x="${cx}" y="${cy + ROOM_H / 2 + 10}">${esc(r.name || r.id)}</text>${you}${dots}</g>`;
+  }).join("");
+  return `<svg class="map-svg" viewBox="${v.x} ${v.y} ${v.w} ${v.h}" role="img" aria-label="${esc(m.title)}">${links}${rooms}</svg>`;
+}
+
+function bindMarkers(root, m) {
+  const pick = (g) => {
+    const mk = m.markers[Number(g.dataset.m)];
+    if (!mk) return;
+    for (const o of root.querySelectorAll(".marker.on")) o.classList.remove("on");
+    g.classList.add("on");
+    root.querySelector(".map-note").innerHTML = `<strong>${inline(esc(mk.label || ""))}</strong>${mk.note ? ` ${inline(esc(mk.note))}` : ""}`;
+    if (mk.ref && mk.ref.panel) openRef(mk.ref);
+  };
+  root.addEventListener("click", (ev) => { const g = ev.target.closest(".marker"); if (g) { ev.stopPropagation(); pick(g); } });
+  root.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter" && ev.key !== " ") return;
+    const g = ev.target.closest(".marker");
+    if (g) { ev.preventDefault(); pick(g); }
+  });
+}
+
+function mapNode(p) {
+  const m = mapModel(p);
+  const wrap = document.createElement("div");
+  wrap.className = "w-map";
+  if (!m.rooms.length) { wrap.innerHTML = `<p class="map-empty">Nothing charted yet.</p>`; return wrap; }
+  const hidden = m.rooms.length - m.rooms.filter((r) => inView(r, nearView(m))).length;
+  wrap.innerHTML = `<div class="map-frame" title="Expand the map">${mapSvg(m, nearView(m))}</div>`
+    + `<div class="map-foot"><p class="map-note" aria-live="polite">${m.here ? `You are at <strong>${esc(m.here.name || m.here.id)}</strong>.` : ""}</p>`
+    + `<button type="button" class="map-expand">${hidden > 0 ? `Expand (${hidden} more)` : "Expand"}</button></div>`;
+  bindMarkers(wrap, m);
+  wrap.querySelector(".map-expand").addEventListener("click", () => openMap(p.id));
+  wrap.querySelector(".map-frame").addEventListener("click", () => openMap(p.id));
+  return wrap;
+}
+
+const inView = (r, v) => r.x * CELL >= v.x && r.x * CELL <= v.x + v.w && r.y * CELL >= v.y && r.y * CELL <= v.y + v.h;
+
+function openMap(id) {
+  const open = maps.get(id);
+  if (open) { raise(open.el); return; }
+  const p = state.panels.get(id);
+  if (!p || p.widget !== "map") return;
+  const el = $("map-tpl").content.firstElementChild.cloneNode(true);
+  document.body.append(el);
+  const w = { el, view: null, unfloat: makeFloating(el, `map_${id}`) };
+  maps.set(id, w);
+  el.querySelector(".float-close").addEventListener("click", () => closeMap(id));
+  el.querySelector(".map-fit").addEventListener("click", () => { w.view = null; drawMap(id); });
+  el.querySelector(".map-here").addEventListener("click", () => {
+    const m = mapModel(state.panels.get(id));
+    if (m.here) { const v = w.view || mapExtent(m); w.view = { ...v, x: m.here.x * CELL - v.w / 2, y: m.here.y * CELL - v.h / 2 }; drawMap(id); }
+  });
+  el.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeMap(id); });
+  panZoom(el.querySelector(".map-body"), w, id);
+  drawMap(id);
+  raise(el);
+}
+
+function drawMap(id) {
+  const w = maps.get(id), p = state.panels.get(id);
+  if (!w) return;
+  if (!p || p.widget !== "map") { closeMap(id); return; }
+  const m = mapModel(p);
+  w.el.querySelector(".map-title").textContent = p.title;
+  const body = w.el.querySelector(".map-body");
+  if (!m.rooms.length) { body.innerHTML = `<p class="map-empty">Nothing charted yet.</p>`; return; }
+  body.innerHTML = mapSvg(m, w.view || mapExtent(m)) + `<p class="map-note" aria-live="polite"></p>`;
+  if (!body.dataset.bound) { bindMarkersLive(body, id); body.dataset.bound = "1"; }
+}
+
+// The expanded body is redrawn in place, so its marker handlers read the
+// current panel each time instead of closing over one drawing's model.
+function bindMarkersLive(body, id) {
+  const proxy = { get markers() { return mapModel(state.panels.get(id) || {}).markers; } };
+  bindMarkers(body, proxy);
+}
+
+function panZoom(body, w, id) {
+  const view = () => w.view || mapExtent(mapModel(state.panels.get(id)));
+  const apply = (v) => { w.view = v; const svg = body.querySelector("svg"); if (svg) svg.setAttribute("viewBox", `${v.x} ${v.y} ${v.w} ${v.h}`); };
+  body.addEventListener("wheel", (ev) => {
+    const svg = body.querySelector("svg");
+    if (!svg) return;
+    ev.preventDefault();
+    const v = view(), r = svg.getBoundingClientRect();
+    const f = ev.deltaY > 0 ? 1.15 : 1 / 1.15;
+    const nw = clampN(v.w * f, 2 * CELL, 40 * CELL), k = nw / v.w;
+    const px = v.x + ((ev.clientX - r.left) / r.width) * v.w, py = v.y + ((ev.clientY - r.top) / r.height) * v.h;
+    apply({ x: px - (px - v.x) * k, y: py - (py - v.y) * k, w: nw, h: v.h * k });
+  }, { passive: false });
+  body.addEventListener("pointerdown", (ev) => {
+    const svg = body.querySelector("svg");
+    if (!svg || ev.button !== 0 || ev.target.closest(".marker")) return;
+    const v0 = view(), r = svg.getBoundingClientRect(), sx = ev.clientX, sy = ev.clientY;
+    const scale = Math.max(v0.w / r.width, v0.h / r.height);
+    body.setPointerCapture(ev.pointerId);
+    body.classList.add("panning");
+    const move = (m) => apply({ ...v0, x: v0.x - (m.clientX - sx) * scale, y: v0.y - (m.clientY - sy) * scale });
+    const up = () => {
+      body.classList.remove("panning");
+      body.removeEventListener("pointermove", move);
+      body.removeEventListener("pointerup", up);
+      body.removeEventListener("pointercancel", up);
+    };
+    body.addEventListener("pointermove", move);
+    body.addEventListener("pointerup", up);
+    body.addEventListener("pointercancel", up);
+  });
+}
+
+function closeMap(id) {
+  const w = maps.get(id);
+  if (!w) return;
+  maps.delete(id);
+  w.unfloat();
+  w.el.remove();
+}
+
+function closeAllMaps() { for (const id of [...maps.keys()]) closeMap(id); }
+
+function openRef(ref) {
+  const target = state.panels.get(ref.panel);
+  if (!target) return;
+  if (state.tab !== target.tab) { state.tab = target.tab; store.set("lessons_tab", target.tab); state.unseen.delete(target.tab); renderPanels(); }
+  const el = $("panels").querySelector(`[data-panel="${CSS.escape(ref.panel)}"]`);
+  if (!el) return;
+  el.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  flash(ref.panel);
+  if (!ref.item) return;
+  const li = [...el.querySelectorAll("li[data-key]")].find((n) => n.dataset.key === ref.item);
+  if (li) { li.classList.remove("picked"); void li.offsetWidth; li.classList.add("picked"); }
+}
 
 function characterPanel() {
   const wrap = document.createElement("div");

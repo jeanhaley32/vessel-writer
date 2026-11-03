@@ -28,10 +28,10 @@ type lessonPanelOp struct {
 	ID     string       `json:"id" jsonschema:"panel id: letters, digits, - or _"`
 	Title  string       `json:"title,omitempty" jsonschema:"heading on the panel"`
 	Tab    string       `json:"tab,omitempty" jsonschema:"which sheet tab it sits in, e.g. Gear, People, Map; default Info"`
-	Widget string       `json:"widget,omitempty" jsonschema:"list, kv, text, tree, gauge, timer, log, html, shell, or notes (a notebook the player writes in; lesson_state shows its text)"`
+	Widget string       `json:"widget,omitempty" jsonschema:"list, kv, text, tree, gauge, timer, log, html, shell, notes (a notebook the player writes in; lesson_state shows its text), or map"`
 	Badge  string       `json:"badge,omitempty" jsonschema:"short tag in the heading, e.g. 3/5"`
 	Order  *int         `json:"order,omitempty" jsonschema:"sort position within the tab"`
-	Data   any          `json:"data,omitempty" jsonschema:"list: [string | {label, sub?, icon?, state? (new, active, locked, spent)}]; kv: {key: value}; text: markdown string; tree: [{name, note?, children?}]; gauge: {value, max, label?}; timer: {ends_at (ISO time), label?}; log: [lines]; html: any JSON, given to the widget as lesson.data"`
+	Data   any          `json:"data,omitempty" jsonschema:"list: [string | {label, sub?, icon?, state? (new, active, locked, spent)}]; kv: {key: value}; text: markdown string; tree: [{name, note?, children?}]; gauge: {value, max, label?}; timer: {ends_at (ISO time), label?}; log: [lines]; map: {rooms: [{id, name, x, y (grid cells), visited?, seen?}], links?: [[room, room]], here?: room, markers?: [{room, label, note?, glyph?, kind? (person, danger, clue), ref?: {panel, item?}}]}, only what the player has reached or seen; html: any JSON, given to the widget as lesson.data"`
 	HTML   string       `json:"html,omitempty" jsonschema:"html widget only: a fragment run in a sandboxed iframe with no network. Script sees lesson.data, sets lesson.onData = fn for updates, and calls lesson.act(value) to send the player's action to you. Theme colours are CSS vars --paper --ink --ink-soft --accent --side --hair --ok --bad"`
 	Shell  *lessonShell `json:"shell,omitempty" jsonschema:"shell widget only: the sandbox this item opens"`
 	Items  []any        `json:"items,omitempty" jsonschema:"append only: items to add"`
@@ -42,15 +42,20 @@ type lessonStartArgs struct {
 	World     string          `json:"world,omitempty" jsonschema:"the setting, one line"`
 	Topic     string          `json:"topic,omitempty" jsonschema:"what is really being taught, e.g. Postgres RBAC"`
 	Objective string          `json:"objective,omitempty" jsonschema:"what the player is trying to do, shown in the header"`
-	Intro     string          `json:"intro,omitempty" jsonschema:"opening scene, markdown"`
+	Intro     string          `json:"intro,omitempty" jsonschema:"opening scene, in the lesson markup"`
+	Look      string          `json:"look,omitempty" jsonschema:"plain (default), book or terminal; see lesson_look"`
 	Panels    []lessonPanelOp `json:"panels,omitempty" jsonschema:"the starting sheet"`
 }
 
 type lessonNarrateArgs struct {
-	Text    string          `json:"text,omitempty" jsonschema:"what happens, markdown; may be empty when only panels change"`
+	Text    string          `json:"text,omitempty" jsonschema:"what happens, in the lesson markup: **bold**, *italic*, ~~struck~~, backticks for code, {effect:text} with effect jitter, wave, glow, flicker, fade, whisper, shout, ink, caps or redact; paragraphs '## ' chapter, '> ' read-aloud, '---' scene break. Style guide: docs/lessons-style.md. May be empty when only panels change"`
 	Style   string          `json:"style,omitempty" jsonschema:"narration (default), scene, dialogue, system, success or failure"`
 	Speaker string          `json:"speaker,omitempty" jsonschema:"dialogue: who is talking"`
 	Panels  []lessonPanelOp `json:"panels,omitempty" jsonschema:"panel changes applied with this narration, all or none"`
+}
+
+type lessonLookArgs struct {
+	Look string `json:"look" jsonschema:"plain, book (serif pages, drop caps, chapter ornaments) or terminal (monospace)"`
 }
 
 type lessonSayArgs struct {
@@ -94,7 +99,7 @@ type lessonRecallArgs struct {
 }
 
 var lessonWidgets = map[string]bool{"list": true, "kv": true, "text": true, "tree": true, "gauge": true,
-	"timer": true, "log": true, "html": true, "shell": true, "notes": true}
+	"timer": true, "log": true, "html": true, "shell": true, "notes": true, "map": true}
 
 // checkPanelOps refuses what is certainly wrong before the call goes out;
 // sizes, sandbox names and what exists are the writer's to judge.
@@ -182,9 +187,23 @@ func registerLessonTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Tool
 	})
 
 	mcp.AddTool(s, add(&mcp.Tool{
+		Name:        "lesson_look",
+		Description: "Change how the lessons page dresses the running lesson: plain, book or terminal. Pick the one that suits the world; the player chooses his own typeface on top.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in lessonLookArgs) (*mcp.CallToolResult, map[string]any, error) {
+		switch in.Look {
+		case "plain", "book", "terminal":
+		default:
+			return nil, nil, fmt.Errorf("look must be plain, book or terminal")
+		}
+		out, err := post(ctx, "/api/lessons/look", in)
+		return nil, out, err
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
 		Name: "lesson_panels",
 		Description: "Reshape the player's sheet without narrating: add, patch, append to or remove panels. " +
-			"Widgets: list, kv, text, tree, gauge, timer, log, shell (an item that opens a real terminal into " +
+			"Widgets: list, kv, text, tree, gauge, timer, log, map (rooms that fill in as he explores, with " +
+			"markers that open an entry on the sheet), shell (an item that opens a real terminal into " +
 			"a sandbox container), or html for anything else, written on the spot.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in lessonPanelsArgs) (*mcp.CallToolResult, map[string]any, error) {
 		if len(in.Ops) == 0 {

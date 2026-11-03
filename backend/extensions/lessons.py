@@ -67,8 +67,12 @@ RECENT_BODY_CAP = 1500
 SHELL_TAIL = 20
 NOTES_CAP = 20000
 
-WIDGETS = ("list", "kv", "text", "tree", "gauge", "timer", "log", "html", "shell", "notes")
+WIDGETS = ("list", "kv", "text", "tree", "gauge", "timer", "log", "html", "shell", "notes", "map")
+MAP_ROOMS = 200
+MAP_MARKERS = 400
+MAP_SPAN = 50
 STYLES = ("narration", "scene", "dialogue", "system", "success", "failure")
+LOOKS = ("plain", "book", "terminal")   # how the page dresses the lesson; see docs/lessons-style.md
 IDENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 SHELL_USER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:-]{0,31}")
 
@@ -109,8 +113,9 @@ def _owner_only(request: Request, doing: str) -> None:
 # --- the live session ---
 
 class Session:
-    def __init__(self, meta: dict, panels: list[dict], events: list[dict], seq: int):
+    def __init__(self, meta: dict, panels: list[dict], events: list[dict], seq: int, look: str = "plain"):
         self.meta = meta
+        self.look = look if look in LOOKS else "plain"
         self.panels: dict[str, dict] = {p["id"]: p for p in panels}
         events = [e for e in events if e["kind"] not in QUIET_KINDS][-RING:]
         self.ring: deque = deque(events, maxlen=RING)
@@ -134,7 +139,7 @@ class Session:
         return self.meta["status"] == "active"
 
     def record(self) -> dict:
-        return {**self.meta, "layout": {"panels": list(self.panels.values())}}
+        return {**self.meta, "layout": {"panels": list(self.panels.values()), "look": self.look}}
 
     def save_soon(self) -> None:
         if self._layout_timer is None:
@@ -181,7 +186,8 @@ async def _ensure_restored() -> None:
         if data and _session is None:
             meta = {k: data[k] for k in ("id", "character", "title", "world", "topic", "objective", "started_at")}
             meta.update(status="active", ended_at=None, summary="")
-            _session = Session(meta, data["layout"].get("panels", []), data["events"], data["seq"])
+            _session = Session(meta, data["layout"].get("panels", []), data["events"], data["seq"],
+                               data["layout"].get("look", "plain"))
             log.info("lessons: restored session %s at seq %d", _session.id, _session.seq)
         _restored = True
 
@@ -279,6 +285,8 @@ def _check_panel(op: dict, existing: dict | None) -> dict:
         if len(json.dumps(op["data"])) > DATA_CAP:
             raise HTTPException(400, f"panel {pid}: data is over {DATA_CAP} bytes")
         panel["data"] = op["data"]
+    if widget == "map":
+        _check_map(pid, panel.get("data") or {})
     if widget == "html":
         if "html" in op:
             panel["html"] = _text(op["html"], f"panel {pid} html", HTML_CAP, required=True)
@@ -307,6 +315,24 @@ def _check_panel(op: dict, existing: dict | None) -> dict:
     else:
         panel.pop("shell", None)
     return panel
+
+
+def _check_map(pid: str, data) -> None:
+    """A map is rooms on a grid, the links between them and markers in them.
+    Only the shape is checked; the page draws what it can of the rest."""
+    if not isinstance(data, dict):
+        raise HTTPException(400, f"panel {pid}: map data must be {{rooms, links?, markers?, here?}}")
+    rooms, markers = data.get("rooms", []), data.get("markers", [])
+    if not isinstance(rooms, list) or len(rooms) > MAP_ROOMS:
+        raise HTTPException(400, f"panel {pid}: rooms must be a list of at most {MAP_ROOMS}")
+    if not isinstance(markers, list) or len(markers) > MAP_MARKERS:
+        raise HTTPException(400, f"panel {pid}: markers must be a list of at most {MAP_MARKERS}")
+    for r in rooms:
+        if not (isinstance(r, dict) and isinstance(r.get("id"), str)
+                and all(isinstance(r.get(k), int) and -MAP_SPAN <= r[k] <= MAP_SPAN for k in ("x", "y"))):
+            raise HTTPException(400, f"panel {pid}: each room needs an id and whole-number x, y within ±{MAP_SPAN}")
+    if not isinstance(data.get("links", []), list):
+        raise HTTPException(400, f"panel {pid}: links must be a list of [room, room] pairs")
 
 
 def _stage_panels(current: dict[str, dict], ops) -> list[tuple]:
@@ -453,7 +479,7 @@ async def state(events: int = STATE_EVENTS):
     await _ensure_restored()
     s = _session
     events = max(0, min(events, RING))
-    return {"session": _meta_out(s),
+    return {"session": _meta_out(s), "look": "plain" if s is None else s.look,
             "panels": [] if s is None else sorted(s.panels.values(), key=lambda p: (p.get("order", 0), p["id"])),
             "events": [] if s is None else list(s.ring)[-events:] if events else [],
             "seq": 0 if s is None else s.last_broadcast,
@@ -552,6 +578,7 @@ async def start(body: dict):
     title = _text(body.get("title"), "title", 80, required=True)
     intro = _text(body.get("intro"), "intro", TEXT_CAP)
     plan = _stage_panels({}, body["panels"]) if body.get("panels") else []    # refuse before ending anything
+    look = _look(body.get("look") or "plain")
     meta = {"id": f"L{datetime.date.today():%Y%m%d}-{secrets.token_hex(3)}", "character": CHARACTER,
             "title": title, "world": _text(body.get("world"), "world", 200),
             "topic": _text(body.get("topic"), "topic", 200),
@@ -559,7 +586,7 @@ async def start(body: dict):
             "status": "active", "started_at": _now(), "ended_at": None, "summary": ""}
     if _session is not None:
         _pause(_session)
-    s = Session(meta, [], [], 0)
+    s = Session(meta, [], [], 0, look)
     lessonstore.enqueue("session", s.record())
     _session = s
     _publish({"type": "session", "session": dict(meta)})
@@ -601,7 +628,7 @@ async def resume(body: dict):
         raise HTTPException(404, f"no lesson {sid}")
     meta = {k: data[k] for k in ("id", "character", "title", "world", "topic", "objective", "started_at")}
     meta.update(status="active", ended_at=None, summary="")
-    s = Session(meta, data["layout"].get("panels", []), data["events"], data["seq"])
+    s = Session(meta, data["layout"].get("panels", []), data["events"], data["seq"], data["layout"].get("look", "plain"))
     _session = s
     s.save_now()
     _publish({"type": "session", "session": dict(meta)})
@@ -623,6 +650,23 @@ async def narrate(body: dict):
         _apply_panels(s, body["panels"])      # all checks above passed first
     if text:
         _emit(s, "narration", "assistant", text, {"style": style, "speaker": speaker} if speaker else {"style": style})
+    return {"ok": True, "seq": s.seq}
+
+
+def _look(value) -> str:
+    if value not in LOOKS:
+        raise HTTPException(400, f"look must be one of {', '.join(LOOKS)}")
+    return value
+
+
+@router.post("/api/lessons/look")
+async def look(body: dict):
+    """Change how the page dresses the lesson: plain, book or terminal."""
+    await _ensure_restored()
+    s = _live()
+    s.look = _look(body.get("look"))
+    _emit(s, "look", "assistant", "", {"look": s.look})
+    s.save_now()
     return {"ok": True, "seq": s.seq}
 
 

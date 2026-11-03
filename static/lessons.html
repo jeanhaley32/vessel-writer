@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lessons</title>
 <script>window.vesselConfig = /*{{config}}*/null;</script>
-<link rel="stylesheet" href="static/style.css?v=les6">
+<link rel="stylesheet" href="static/style.css?v=les7">
 <link rel="stylesheet" href="static/vendor/xterm/xterm.css?v=5.5.0">
-<link rel="stylesheet" href="static/lessons.css?v=les6">
+<link rel="stylesheet" href="static/lessons.css?v=les7">
 </head>
 <body class="lessons" data-conn="connecting">
   <header id="bar">
@@ -17,6 +17,8 @@
       <p id="subtitle"></p>
     </div>
     <span id="conn" title="Connection"></span>
+    <button id="type-btn" type="button" aria-haspopup="true" aria-expanded="false" title="Typeface and size">Aa</button>
+    <div id="type-menu" class="menu" role="menu" hidden></div>
     <button id="history-btn" type="button" aria-haspopup="true" aria-expanded="false">Past lessons</button>
     <button id="ooc-toggle" type="button" aria-pressed="true">Side chat</button>
   </header>
@@ -52,6 +54,18 @@
   </section>
 
   <div id="history" class="menu" hidden></div>
+  <template id="map-tpl">
+    <section class="float map-float" aria-label="Map" tabindex="-1">
+      <header class="float-head">
+        <span class="map-title">Map</span>
+        <button type="button" class="map-here">You</button>
+        <button type="button" class="map-fit">All</button>
+        <button type="button" class="float-close" aria-label="Close the map">&times;</button>
+      </header>
+      <div class="map-body"></div>
+      <span class="float-grip" aria-hidden="true"></span>
+    </section>
+  </template>
   <template id="term-tpl">
     <section class="float term" aria-label="Terminal">
       <header class="float-head">
@@ -66,6 +80,6 @@
 
   <script src="static/vendor/xterm/xterm.js?v=5.5.0"></script>
   <script src="static/vendor/xterm/addon-fit.js?v=0.10.0"></script>
-  <script type="module" src="static/lessons.js?v=les6"></script>
+  <script type="module" src="static/lessons.js?v=les7"></script>
 </body>
 </html>
