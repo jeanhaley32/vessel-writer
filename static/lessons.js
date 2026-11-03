@@ -684,7 +684,7 @@ function mapModel(p) {
   const at = new Map(rooms.map((r) => [r.id, r]));
   const markers = Array.isArray(d.markers) ? d.markers.filter((m) => m && at.has(m.room)) : [];
   const links = (Array.isArray(d.links) ? d.links : []).filter((l) => Array.isArray(l) && at.has(l[0]) && at.has(l[1]));
-  return { title: p.title, rooms, at, markers, links, here: at.get(d.here) };
+  return { title: p.title, rooms, at, markers, links, here: at.get(d.here), goal: at.get(d.goal) };
 }
 
 function mapExtent(m) {
@@ -697,7 +697,7 @@ function mapExtent(m) {
 // down), whole, so nothing is cut at the edge; the rest waits in the window.
 function nearView(m) {
   if (!m.here) return mapExtent(m);
-  const near = m.rooms.filter((r) => Math.abs(r.x - m.here.x) <= NEAR.dx && Math.abs(r.y - m.here.y) <= NEAR.dy);
+  const near = m.rooms.filter((r) => r === m.goal || (Math.abs(r.x - m.here.x) <= NEAR.dx && Math.abs(r.y - m.here.y) <= NEAR.dy));
   return mapExtent({ ...m, rooms: near });
 }
 
@@ -710,13 +710,14 @@ function mapSvg(m, v) {
   }).join("");
   const rooms = m.rooms.map((r) => {
     const cx = r.x * CELL, cy = r.y * CELL;
-    const cls = ["room", r === m.here && "here", r.seen && !r.visited && r !== m.here && "seen"].filter(Boolean).join(" ");
+    const cls = ["room", r === m.here && "here", r === m.goal && "goal", r.seen && !r.visited && r !== m.here && "seen"].filter(Boolean).join(" ");
     const dots = (byRoom.get(r.id) || []).slice(0, 6).map((i, k) => {
       const mk = m.markers[i], mx = cx - ROOM_W / 2 + 8 + (k % 3) * 15, my = cy - 4 + Math.floor(k / 3) * 11;
       return `<g class="marker${mk.kind ? ` m-${esc(String(mk.kind))}` : ""}" data-m="${i}" tabindex="0" role="button" aria-label="${esc(mk.label || "marker")}">`
         + `<circle cx="${mx}" cy="${my}" r="4.5"/>${mk.glyph ? `<text x="${mx}" y="${my + 2.2}" class="glyph">${esc(String(mk.glyph).slice(0, 2))}</text>` : ""}<title>${esc(mk.label || "")}</title></g>`;
     }).join("");
-    const you = r === m.here ? `<circle class="you" cx="${cx + ROOM_W / 2 - 6}" cy="${cy - ROOM_H / 2 + 6}" r="3"/>` : "";
+    const you = (r === m.here ? `<circle class="you" cx="${cx + ROOM_W / 2 - 6}" cy="${cy - ROOM_H / 2 + 6}" r="3"/>` : "")
+      + (r === m.goal ? `<rect class="goal-ring" x="${cx - ROOM_W / 2 - 4}" y="${cy - ROOM_H / 2 - 4}" width="${ROOM_W + 8}" height="${ROOM_H + 8}" rx="7"/>` : "");
     return `<g class="${cls}"><rect x="${cx - ROOM_W / 2}" y="${cy - ROOM_H / 2}" width="${ROOM_W}" height="${ROOM_H}" rx="4"/>`
       + `<text class="name" x="${cx}" y="${cy + ROOM_H / 2 + 12}">${esc(r.name || r.id)}</text>${you}${dots}</g>`;
   }).join("");
@@ -747,7 +748,8 @@ function mapNode(p) {
   if (!m.rooms.length) { wrap.innerHTML = `<p class="map-empty">Nothing charted yet.</p>`; return wrap; }
   const hidden = m.rooms.length - m.rooms.filter((r) => inView(r, nearView(m))).length;
   wrap.innerHTML = `<div class="map-frame" title="Expand the map">${mapSvg(m, nearView(m))}</div>`
-    + `<div class="map-foot"><p class="map-note" aria-live="polite">${m.here ? `You are at <strong>${esc(m.here.name || m.here.id)}</strong>.` : ""}</p>`
+    + `<div class="map-foot"><p class="map-note" aria-live="polite">${m.here ? `You are at <strong>${esc(m.here.name || m.here.id)}</strong>.` : ""}`
+    + `${m.goal && m.goal !== m.here ? ` Bound for <strong>${esc(m.goal.name || m.goal.id)}</strong>.` : ""}</p>`
     + `<button type="button" class="map-expand">${hidden > 0 ? `Expand (${hidden} more)` : "Expand"}</button></div>`;
   bindMarkers(wrap, m);
   wrap.querySelector(".map-expand").addEventListener("click", () => openMap(p.id));

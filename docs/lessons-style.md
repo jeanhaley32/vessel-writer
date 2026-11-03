@@ -111,6 +111,7 @@ The `map` widget is a grid of rooms that fills in as the player explores.
 - **`here`** is the room he is in. The small map in the panel shows only the area
   around it. The expanded window (Expand, or a click on the map) shows
   everything and can be panned and zoomed.
+- **`goal`** is where he is heading now: the place the story has pointed him at, or where he said he is going. It gets a pulsing ring and a line under the small map, and the small map always keeps it in frame. Move `here` with him on every trip, and change `goal` as soon as his aim changes.
 - **Markers** are things in a room: an item, a person, a clue. Give each a
   `label`, a one-line `note`, and a `kind` (`person`, `danger`, `clue`, or none
   for an item). Use a `glyph` of one character only when it helps. Point `ref`

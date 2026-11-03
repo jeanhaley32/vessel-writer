@@ -301,3 +301,7 @@ body[data-look="book"] .w-kv dd { font-family: var(--story-font, var(--look-font
 body[data-look="book"] .w-kv dt { font-style: italic; }
 body[data-look="book"] .panel .body { font-family: var(--story-font, var(--look-font)); font-size: .95rem; }
 body[data-look="book"] .panel .body code, body[data-look="book"] .w-log, body[data-look="book"] .w-notes, body[data-look="book"] .w-shell button { font-family: var(--mono); }
+.map-svg .goal-ring { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 4 3; transform-box: fill-box; transform-origin: center; animation: goal-pulse 2.4s ease-in-out infinite; }
+.map-svg .room.goal .name { fill: var(--accent); }
+@keyframes goal-pulse { 0%, 100% { opacity: .45; transform: scale(1); } 50% { opacity: 1; transform: scale(1.06); } }
+@media (prefers-reduced-motion: reduce) { .map-svg .goal-ring { animation: none; } }
