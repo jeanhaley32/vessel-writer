@@ -35,6 +35,7 @@ import textdiff
 from vfs import VFS, norm as _norm
 from extensions import registry
 from extensions import ingestion
+from extensions import hidden
 
 log = logging.getLogger("vessel-writer")
 ROOT = siteconfig.WRITER_ROOT
@@ -89,8 +90,8 @@ def tree():
 
 
 @app.get("/api/structure")
-def structure():
-    return vfs.structure()
+def structure(all: bool = False):
+    return vfs.structure() if all else hidden.visible(vfs.structure())
 
 
 @app.post("/api/mkdir")

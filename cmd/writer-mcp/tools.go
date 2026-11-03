@@ -171,7 +171,7 @@ func registerTools(s *mcp.Server, c *Client, snap *Snapshotter) []string {
 		Description: "List the documents in the vessel-writer, so a path never has to be guessed.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, map[string]any, error) {
 		var out map[string]any
-		err := c.do(ctx, "GET", "/api/structure", nil, &out)
+		err := c.do(ctx, "GET", "/api/structure?all=1", nil, &out) // hidden folders are hidden from the page, not from the assistant
 		return nil, out, err
 	})
 

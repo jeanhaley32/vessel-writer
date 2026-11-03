@@ -64,3 +64,4 @@ from . import listening  # noqa: E402,F401
 from . import uploads  # noqa: E402,F401
 from . import board  # noqa: E402,F401
 from . import lessons  # noqa: E402,F401
+from . import hidden  # noqa: E402,F401
