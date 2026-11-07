@@ -31,7 +31,7 @@ from pydantic import BaseModel
 
 import siteconfig
 
-COOKIE = "vw_session"
+COOKIE = os.environ.get("WRITER_COOKIE_NAME") or "vw_session"
 COOKIE_MAX_AGE_S = 90 * 86400
 LINK_TTL_S = 300
 FAILED_LOGIN_DELAY_S = 0.5
