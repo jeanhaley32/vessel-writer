@@ -147,6 +147,9 @@ here, goal}` in the same shape.
 - Give each list item an `id` when a map marker will point at it.
 - Prefer a real widget over `html`. Keep `html` for drawings and diagrams that no
   widget can do.
+- Before writing `html` by hand, look in `lesson-widgets/`: sorter, ranker, estimate, shift,
+  tuner, evidence and scrubber are tested interaction widgets, one command each to put in a
+  lesson (`lesson-widgets/README.md`). Pick the control the puzzle needs, not a text box.
 
 ## Pace
 

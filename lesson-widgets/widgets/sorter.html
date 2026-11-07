@@ -1,0 +1,43 @@
+<!-- sorter: put each card in one lane, with a few words of why.
+     data: {lanes:[{id,label}], cards:[{id,text}], why:true, button:"Hand it in"}
+     acts: {ask:cardId} any time; {submit:{cardId:{lane,why}}} once. -->
+<div class="w" id="b"></div>
+<div class="foot"><span class="muted" id="cnt"></span><button class="go" id="go"></button></div>
+<div class="muted" id="done"></div>
+<script>
+(function () {
+  var mine = {}, sent = false;
+  function d() { return lesson.data || {}; }
+  function lanes() { return d().lanes || [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }]; }
+  function cards() { return d().cards || []; }
+  function sorted() { return Object.keys(mine).filter(function (k) { return mine[k].lane; }).length; }
+  function render() {
+    var box = $("#b"); box.textContent = "";
+    cards().forEach(function (c, i) {
+      var m = mine[c.id] || {};
+      var row = h("div", { class: "row" });
+      lanes().forEach(function (l) {
+        row.append(h("button", { type: "button", class: m.lane === l.id ? "on" : "", disabled: sent, text: l.label,
+          onclick: function () { mine[c.id] = Object.assign({}, mine[c.id], { lane: l.id }); render(); } }));
+      });
+      if (d().why !== false) {
+        row.append(h("input", { maxlength: 80, placeholder: "why, in a few words", value: m.why || "", disabled: sent,
+          style: "flex:1 1 7rem;min-width:6rem",
+          oninput: function (e) { mine[c.id] = Object.assign({}, mine[c.id], { why: e.target.value }); } }));
+      }
+      row.append(h("button", { type: "button", class: "link sp", text: "ask", onclick: function () { lesson.act({ ask: c.id }); } }));
+      box.append(h("div", { class: "card" }, h("div", { text: (i + 1) + ". " + c.text }), row));
+    });
+    $("#cnt").textContent = sorted() + " of " + cards().length + " sorted";
+    $("#go").textContent = d().button || "Hand it in";
+    $("#go").disabled = sent || sorted() === 0;
+    $("#done").textContent = sent ? "Handed in." : "";
+  }
+  $("#go").onclick = function () {
+    var out = {};
+    cards().forEach(function (c) { var m = mine[c.id]; if (m && m.lane) out[c.id] = { lane: m.lane, why: clip(m.why, 80) }; });
+    if (send({ submit: out })) { sent = true; render(); } else $("#done").textContent = "Too long to send. Shorten the whys.";
+  };
+  bind(function () { mine = {}; sent = false; }, render);
+})();
+</script>

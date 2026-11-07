@@ -1,0 +1,58 @@
+<!-- shift: events arrive on a clock and each needs a decision before its window closes.
+     data: {events:[{id,at,text,options:[{id,label}]}], speed:1, window:25, button:"Start the shift"}
+     at and window are seconds of shift time; speed scales them against the wall clock.
+     acts: {submit:{shift:[{id,c,rt}]}} once, when every event has an answer or has been missed.
+     c is the option id, or "missed"; rt is the shift seconds taken. -->
+<div class="foot"><span class="muted" id="clock"></span><button class="go" id="go"></button></div>
+<div class="w" id="b"></div>
+<div class="muted" id="done"></div>
+<script>
+(function () {
+  var started = false, t0 = 0, timer = null, res = {}, sent = false, shown = "";
+  function d() { return lesson.data || {}; }
+  function evs() { return d().events || []; }
+  function speed() { return Number(d().speed) > 0 ? Number(d().speed) : 1; }
+  function win() { return Number(d().window) > 0 ? Number(d().window) : 25; }
+  function now() { return started ? (Date.now() - t0) / 1000 * speed() : 0; }
+  function visible(t) { return evs().filter(function (e) { return e.at <= t; }); }
+  function finish() {
+    clearInterval(timer); timer = null; sent = true;
+    var out = evs().map(function (e) { var r = res[e.id] || { c: "missed", rt: win() }; return { id: e.id, c: r.c, rt: r.rt }; });
+    send({ submit: { shift: out } });
+    render();
+  }
+  function tick() {
+    var t = now();
+    evs().forEach(function (e) { if (!res[e.id] && t - e.at >= win()) res[e.id] = { c: "missed", rt: win() }; });
+    var sig = visible(t).map(function (e) { return e.id + (res[e.id] ? "x" : ""); }).join(",");
+    if (sig !== shown) render();
+    visible(t).forEach(function (e) {
+      var bar = document.getElementById("bar-" + e.id);
+      if (bar) bar.style.width = Math.max(0, 100 - (t - e.at) / win() * 100) + "%";
+    });
+    $("#clock").textContent = "shift time " + Math.floor(t / 60) + ":" + ("0" + Math.floor(t % 60)).slice(-2);
+    if (evs().length && evs().every(function (e) { return res[e.id]; })) finish();
+  }
+  function render() {
+    var t = now(), box = $("#b"); box.textContent = "";
+    var vis = visible(t);
+    shown = vis.map(function (e) { return e.id + (res[e.id] ? "x" : ""); }).join(",");
+    vis.slice().reverse().forEach(function (e) {
+      var r = res[e.id];
+      var row = h("div", { class: "row" });
+      (e.options || []).forEach(function (o) {
+        row.append(h("button", { type: "button", class: r && r.c === o.id ? "on" : "", disabled: !!r || sent, text: o.label,
+          onclick: function () { res[e.id] = { c: o.id, rt: Math.round((now() - e.at) * 10) / 10 }; tick(); render(); } }));
+      });
+      var bar = h("div", { style: "height:3px;background:var(--hair);border-radius:2px;overflow:hidden" },
+        h("div", { id: "bar-" + e.id, style: "height:3px;background:var(--accent);width:" + Math.max(0, 100 - (t - e.at) / win() * 100) + "%" }));
+      box.append(h("div", { class: "card" }, h("div", { text: e.text }), r ? h("div", { class: "muted", text: r.c === "missed" ? "no answer in time" : "answered in " + r.rt + "s" }) : bar, row));
+    });
+    $("#go").textContent = started ? (sent ? "Shift over" : "Shift running") : (d().button || "Start the shift");
+    $("#go").disabled = started;
+    $("#done").textContent = sent ? "Shift over. Odile has your log." : "";
+  }
+  $("#go").onclick = function () { started = true; t0 = Date.now(); timer = setInterval(tick, 200); tick(); render(); };
+  bind(function () { clearInterval(timer); timer = null; started = false; res = {}; sent = false; shown = ""; $("#clock").textContent = ""; }, render);
+})();
+</script>

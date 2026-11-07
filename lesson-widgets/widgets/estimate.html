@@ -1,0 +1,37 @@
+<!-- estimate: give a number and how sure you are, before anything is revealed.
+     data: {questions:[{id,text,unit}], button:"Commit my estimates"}
+     acts: {submit:{qid:{value,conf}}} once. conf is 50, 70 or 90. -->
+<div class="w" id="b"></div>
+<div class="foot"><span class="muted" id="done"></span><button class="go" id="go"></button></div>
+<script>
+(function () {
+  var mine = {}, sent = false;
+  function qs() { return (lesson.data && lesson.data.questions) || []; }
+  function ready() { return qs().length > 0 && qs().every(function (q) { var m = mine[q.id]; return m && m.value !== "" && m.value != null && isFinite(Number(m.value)) && m.conf; }); }
+  function render() {
+    var box = $("#b"); box.textContent = "";
+    qs().forEach(function (q) {
+      var m = mine[q.id] || {};
+      var row = h("div", { class: "row" },
+        h("input", { type: "number", step: "any", value: m.value == null ? "" : m.value, disabled: sent, style: "width:6.5rem", placeholder: "your number",
+          oninput: function (e) { mine[q.id] = Object.assign({}, mine[q.id], { value: e.target.value }); $("#go").disabled = sent || !ready(); } }),
+        h("span", { class: "muted", text: q.unit || "" }),
+        h("span", { class: "muted sp", text: "sure:" }));
+      [50, 70, 90].forEach(function (c) {
+        row.append(h("button", { type: "button", class: m.conf === c ? "on" : "", disabled: sent, text: c + "%",
+          onclick: function () { mine[q.id] = Object.assign({}, mine[q.id], { conf: c }); render(); } }));
+      });
+      box.append(h("div", { class: "card" }, h("div", { text: q.text }), row));
+    });
+    $("#go").textContent = (lesson.data && lesson.data.button) || "Commit my estimates";
+    $("#go").disabled = sent || !ready();
+    $("#done").textContent = sent ? "Committed." : "";
+  }
+  $("#go").onclick = function () {
+    var out = {};
+    qs().forEach(function (q) { out[q.id] = { value: Number(mine[q.id].value), conf: mine[q.id].conf }; });
+    if (send({ submit: out })) { sent = true; render(); } else $("#done").textContent = "Too long to send.";
+  };
+  bind(function () { mine = {}; sent = false; }, render);
+})();
+</script>

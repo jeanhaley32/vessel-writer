@@ -1,0 +1,60 @@
+<style>
+*{box-sizing:border-box}
+.w{display:flex;flex-direction:column;gap:.5rem}
+.card{border:1px solid var(--hair);border-radius:6px;padding:.45rem .55rem;background:var(--side)}
+.row{display:flex;gap:.35rem;flex-wrap:wrap;align-items:center}
+.sp{margin-left:auto}
+button.on{background:var(--sel);border-color:var(--accent)}
+button.go{border-color:var(--accent)}
+button:disabled{opacity:.5;cursor:default}
+button.link{background:none;border:none;text-decoration:underline;color:var(--ink-soft);padding:0;font-size:12px}
+input,select,textarea{font:inherit;color:inherit;background:transparent;border:1px solid var(--hair);border-radius:4px;padding:.2rem .4rem;max-width:100%}
+input[type=range]{padding:0;width:100%}
+.muted{color:var(--ink-soft);font-size:12px}
+.foot{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+.ok{color:var(--ok)} .bad{color:var(--bad)}
+</style>
+<script>
+var $ = function (s, r) { return (r || document).querySelector(s); };
+function h(tag, attrs) {
+  var e = document.createElement(tag); attrs = attrs || {};
+  for (var k in attrs) {
+    var v = attrs[k];
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k.slice(0, 2) === "on") e[k] = v;
+    else if (v !== false && v != null) e.setAttribute(k, v === true ? "" : v);
+  }
+  for (var i = 2; i < arguments.length; i++) {
+    var c = arguments[i];
+    if (c == null || c === false) continue;
+    e.append(c.nodeType ? c : document.createTextNode(c));
+  }
+  return e;
+}
+function clip(s, n) { return String(s == null ? "" : s).slice(0, n); }
+function shrink(v, n) {
+  if (typeof v === "string") return v.slice(0, n);
+  if (Array.isArray(v)) return v.map(function (x) { return shrink(x, n); });
+  if (v && typeof v === "object") { var o = {}; for (var k in v) o[k] = shrink(v[k], n); return o; }
+  return v;
+}
+// The page refuses an action over 2000 bytes, so a submit is trimmed to fit rather than lost.
+function send(value) {
+  var s = JSON.stringify(value);
+  for (var n = 120; s.length > 1900 && n >= 10; n -= 20) s = JSON.stringify(shrink(value, n));
+  if (s.length > 1900) return false;
+  lesson.act(JSON.parse(s));
+  return true;
+}
+// data.nonce changing means the assistant wants the widget cleared; the first sight of a nonce does not.
+function bind(reset, render) {
+  var seen = lesson.data && lesson.data.nonce;
+  lesson.onData = function (d) {
+    var n = d && d.nonce;
+    if (n !== seen) { seen = n; reset(); }
+    render();
+  };
+  render();
+}
+</script>

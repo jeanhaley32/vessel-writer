@@ -1,0 +1,23 @@
+{
+ "items": [
+  {
+   "id": "p1",
+   "text": "Checkout errors at 4%"
+  },
+  {
+   "id": "p2",
+   "text": "Disk at 85% on a worker"
+  },
+  {
+   "id": "p3",
+   "text": "Cache hit rate down to 60%"
+  },
+  {
+   "id": "p4",
+   "text": "Tickets issued fell to zero"
+  }
+ ],
+ "top": "wake someone now",
+ "bottom": "look at it on Monday",
+ "button": "Lock the order"
+}

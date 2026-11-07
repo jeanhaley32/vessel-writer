@@ -1,0 +1,40 @@
+{
+ "prompt": "Every dashboard is green. Open them and mark what each one can and cannot tell you.",
+ "items": [
+  {
+   "id": "d1",
+   "title": "Request rate",
+   "body": "Steady at the usual Saturday level all night."
+  },
+  {
+   "id": "d2",
+   "title": "Error rate",
+   "body": "0.0% since 02:00."
+  },
+  {
+   "id": "d3",
+   "title": "Latency p99",
+   "body": "180 ms, flat."
+  },
+  {
+   "id": "d4",
+   "title": "Tickets issued per minute",
+   "body": "Not on any dashboard. The count dropped to zero at 02:00."
+  }
+ ],
+ "marks": [
+  {
+   "id": "clue",
+   "label": "clue"
+  },
+  {
+   "id": "blind",
+   "label": "blind spot"
+  },
+  {
+   "id": "noise",
+   "label": "noise"
+  }
+ ],
+ "button": "Hand in my conclusion"
+}

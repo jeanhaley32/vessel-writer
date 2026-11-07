@@ -1,0 +1,97 @@
+<!-- tuner: set a window, an aggregation and thresholds over a recorded series and see the pages it would have sent.
+     data: {series:[number per step], unit:"%", incidents:[[from,to],...], step:"min",
+            window:{min,max,value}, threshold:{min,max,step,value}, recovery:true, aggs:["avg","max","min"]}
+     The aggregate is evaluated once a full window of points exists. An episode starts when it rises above the threshold and ends when it falls to the recovery level
+     (the threshold itself if recovery is off). An incident is caught if an episode starts inside it.
+     acts: {submit:{window,agg,threshold,recovery,pages,caught,of,ttp,falsePages}} once. -->
+<canvas id="cv" width="320" height="150" style="width:100%;height:150px;border:1px solid var(--hair);border-radius:6px"></canvas>
+<div class="w" id="ctl"></div>
+<div class="card" id="out" style="font-variant-numeric:tabular-nums"></div>
+<div class="foot"><span class="muted" id="done"></span><button class="go" id="go">Submit these settings</button></div>
+<script>
+(function () {
+  var st = null, sent = false;
+  function d() { return lesson.data || {}; }
+  function series() { return d().series || []; }
+  function cfg(k, def) { return Object.assign({}, def, d()[k] || {}); }
+  function init() {
+    var W = cfg("window", { min: 1, max: 30, value: 5 }), T = cfg("threshold", { min: 0, max: 10, step: 0.1, value: 5 });
+    st = { w: W.value, thr: T.value, rec: T.value, agg: (d().aggs || ["avg"])[0] };
+  }
+  function agg(i) {
+    var s = series().slice(Math.max(0, i - st.w + 1), i + 1);
+    if (st.agg === "max") return Math.max.apply(null, s);
+    if (st.agg === "min") return Math.min.apply(null, s);
+    return s.reduce(function (a, b) { return a + b; }, 0) / s.length;
+  }
+  function run() {
+    var firing = false, eps = [], line = [];
+    var rec = d().recovery ? Math.min(st.rec, st.thr) : st.thr;
+    for (var i = 0; i < series().length; i++) {
+      var v = i < st.w - 1 ? null : agg(i); line.push(v);
+      if (v === null) continue;
+      if (!firing && v > st.thr) { firing = true; eps.push({ a: i, b: series().length }); }
+      else if (firing && v <= rec) { firing = false; eps[eps.length - 1].b = i; }
+    }
+    var inc = d().incidents || [], caught = 0, ttp = null, falsePages = 0;
+    inc.forEach(function (x) {
+      var e = eps.filter(function (p) { return p.a >= x[0] && p.a <= x[1]; })[0];
+      if (e) { caught++; var dt = e.a - x[0]; if (ttp === null || dt < ttp) ttp = dt; }
+    });
+    eps.forEach(function (p) { if (!inc.some(function (x) { return p.a >= x[0] && p.a <= x[1]; })) falsePages++; });
+    return { eps: eps, line: line, caught: caught, of: inc.length, ttp: ttp, falsePages: falsePages };
+  }
+  function color(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim() || "#888"; }
+  function draw(r) {
+    var cv = $("#cv"), c = cv.getContext("2d"), W = cv.width, H = cv.height, s = series(), n = Math.max(1, s.length);
+    c.clearRect(0, 0, W, H);
+    var T = cfg("threshold", { max: 10 }), top = Math.max.apply(null, s.concat([T.max || 1])) * 1.05 || 1;
+    function X(i) { return 4 + i / Math.max(1, n - 1) * (W - 8); }
+    function Y(v) { return H - 14 - v / top * (H - 22); }
+    c.globalAlpha = 0.18; c.fillStyle = color("--accent");
+    (d().incidents || []).forEach(function (x) { c.fillRect(X(x[0]), 0, Math.max(2, X(x[1]) - X(x[0])), H - 12); });
+    c.globalAlpha = 1;
+    c.strokeStyle = color("--ink-soft"); c.lineWidth = 1; c.beginPath();
+    s.forEach(function (v, i) { i ? c.lineTo(X(i), Y(v)) : c.moveTo(X(i), Y(v)); }); c.stroke();
+    c.strokeStyle = color("--accent"); c.lineWidth = 2; c.beginPath();
+    var pen = false;
+    r.line.forEach(function (v, i) { if (v === null) return; pen ? c.lineTo(X(i), Y(v)) : c.moveTo(X(i), Y(v)); pen = true; }); c.stroke();
+    c.setLineDash([4, 3]); c.strokeStyle = color("--ink"); c.lineWidth = 1; c.beginPath();
+    c.moveTo(0, Y(st.thr)); c.lineTo(W, Y(st.thr)); c.stroke(); c.setLineDash([]);
+    c.fillStyle = color("--bad");
+    r.eps.forEach(function (p) { c.fillRect(X(p.a), H - 8, Math.max(2, X(p.b) - X(p.a)), 6); });
+  }
+  function slider(label, min, max, step, val, on) {
+    var out = h("span", { class: "muted", text: String(val) });
+    var inp = h("input", { type: "range", min: min, max: max, step: step, value: val, disabled: sent,
+      oninput: function (e) { out.textContent = e.target.value; on(Number(e.target.value)); update(); } });
+    return h("div", null, h("div", { class: "row" }, h("span", { text: label }), out), inp);
+  }
+  function controls() {
+    var W = cfg("window", { min: 1, max: 30 }), T = cfg("threshold", { min: 0, max: 10, step: 0.1 }), box = $("#ctl");
+    box.textContent = "";
+    box.append(slider("window (" + (d().step || "min") + ")", W.min, W.max, 1, st.w, function (v) { st.w = v; }));
+    if ((d().aggs || ["avg"]).length > 1) {
+      var sel = h("select", { disabled: sent, onchange: function (e) { st.agg = e.target.value; update(); } });
+      d().aggs.forEach(function (a) { sel.append(h("option", { value: a, text: a, selected: a === st.agg })); });
+      box.append(h("div", { class: "row" }, h("span", { text: "aggregate" }), sel));
+    }
+    box.append(slider("threshold (" + (d().unit || "") + ")", T.min, T.max, T.step, st.thr, function (v) { st.thr = v; if (st.rec > v) st.rec = v; }));
+    if (d().recovery) box.append(slider("recovery level", T.min, T.max, T.step, st.rec, function (v) { st.rec = v; }));
+  }
+  var last = null;
+  function update() {
+    last = run(); draw(last);
+    $("#out").textContent = "pages sent: " + last.eps.length + "   caught: " + last.caught + " of " + last.of +
+      "   time to page: " + (last.ttp === null ? "never" : last.ttp + " " + (d().step || "min")) + "   false pages: " + last.falsePages;
+  }
+  function render() { if (!st) init(); controls(); update(); $("#go").disabled = sent; $("#done").textContent = sent ? "Submitted." : ""; }
+  $("#go").onclick = function () {
+    var r = last || run();
+    var ok = send({ submit: { window: st.w, agg: st.agg, threshold: st.thr, recovery: d().recovery ? Math.min(st.rec, st.thr) : null,
+      pages: r.eps.length, caught: r.caught, of: r.of, ttp: r.ttp, falsePages: r.falsePages } });
+    if (ok) { sent = true; render(); }
+  };
+  bind(function () { st = null; sent = false; }, render);
+})();
+</script>

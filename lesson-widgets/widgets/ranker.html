@@ -1,0 +1,42 @@
+<!-- ranker: put items in order, top to bottom, with up and down buttons.
+     data: {items:[{id,text}], top:"most urgent", bottom:"least urgent", button:"Lock the order"}
+     acts: {submit:{order:[id,...], why}} once. -->
+<div class="muted" id="top"></div>
+<div class="w" id="b"></div>
+<div class="muted" id="bottom"></div>
+<input id="why" maxlength="120" placeholder="why that order, in a line">
+<div class="foot"><span class="muted" id="done"></span><button class="go" id="go"></button></div>
+<script>
+(function () {
+  var order = null, sent = false;
+  function items() { return (lesson.data && lesson.data.items) || []; }
+  function byId(id) { return items().filter(function (x) { return x.id === id; })[0]; }
+  function sync() {
+    var ids = items().map(function (x) { return x.id; });
+    if (!order || order.length !== ids.length || ids.some(function (i) { return order.indexOf(i) < 0; })) order = ids.slice();
+  }
+  function move(i, by) { var j = i + by; if (j < 0 || j >= order.length) return; var t = order[i]; order[i] = order[j]; order[j] = t; render(); }
+  function render() {
+    sync();
+    var dd = lesson.data || {};
+    $("#top").textContent = dd.top ? "top: " + dd.top : "";
+    $("#bottom").textContent = dd.bottom ? "bottom: " + dd.bottom : "";
+    var box = $("#b"); box.textContent = "";
+    order.forEach(function (id, i) {
+      box.append(h("div", { class: "card row" },
+        h("span", { class: "muted", text: (i + 1) + "." }), h("span", { text: byId(id).text, style: "flex:1" }),
+        h("button", { type: "button", text: "▲", disabled: sent || i === 0, onclick: function () { move(i, -1); } }),
+        h("button", { type: "button", text: "▼", disabled: sent || i === order.length - 1, onclick: function () { move(i, 1); } })));
+    });
+    $("#why").disabled = sent;
+    $("#go").textContent = dd.button || "Lock the order";
+    $("#go").disabled = sent;
+    $("#done").textContent = sent ? "Locked in." : "";
+  }
+  $("#go").onclick = function () {
+    if (send({ submit: { order: order.slice(), why: clip($("#why").value, 120) } })) { sent = true; render(); }
+    else $("#done").textContent = "Too long to send.";
+  };
+  bind(function () { order = null; sent = false; $("#why").value = ""; }, render);
+})();
+</script>

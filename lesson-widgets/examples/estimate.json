@@ -1,0 +1,15 @@
+{
+ "questions": [
+  {
+   "id": "q1",
+   "text": "How many minutes of full outage does a 99.5% target allow over 28 days?",
+   "unit": "minutes"
+  },
+  {
+   "id": "q2",
+   "text": "At a 99.5% target, what error rate burns the whole 28-day budget in 2 days?",
+   "unit": "%"
+  }
+ ],
+ "button": "Commit my estimates"
+}

@@ -1,0 +1,42 @@
+<!-- scrubber: replay an incident minute by minute and mark the moments you would have acted.
+     data: {steps:N, label:"min", events:[{at,text}], metrics:[{name,unit,values:[...]}], marks:[{id,label}], button:"Hand in my marks"}
+     acts: {submit:{marks:{markId:step}}} once. -->
+<input type="range" id="t" min="0" max="0" value="0">
+<div class="foot"><span id="when" style="font-variant-numeric:tabular-nums"></span><span class="muted" id="mk"></span></div>
+<div class="w" id="m"></div>
+<div class="w" id="log"></div>
+<div class="row" id="marks"></div>
+<div class="foot"><span class="muted" id="done"></span><button class="go" id="go"></button></div>
+<script>
+(function () {
+  var t = 0, mine = {}, sent = false;
+  function d() { return lesson.data || {}; }
+  function steps() { return Math.max(1, Number(d().steps) || 1); }
+  function render() {
+    var dd = d(), tt = $("#t");
+    tt.max = steps() - 1; tt.value = t; tt.disabled = sent;
+    $("#when").textContent = "t = " + t + " " + (dd.label || "min");
+    var m = $("#m"); m.textContent = "";
+    (dd.metrics || []).forEach(function (x) {
+      var v = x.values[Math.min(t, x.values.length - 1)];
+      m.append(h("div", { class: "card row" }, h("span", { text: x.name, style: "flex:1" }), h("b", { text: v + (x.unit || "") })));
+    });
+    var log = $("#log"); log.textContent = "";
+    (dd.events || []).filter(function (e) { return e.at <= t; }).reverse().forEach(function (e) {
+      log.append(h("div", { class: "muted", text: "t=" + e.at + "  " + e.text }));
+    });
+    var mr = $("#marks"); mr.textContent = "";
+    (dd.marks || []).forEach(function (k) {
+      mr.append(h("button", { type: "button", class: mine[k.id] != null ? "on" : "", disabled: sent,
+        text: k.label + (mine[k.id] != null ? " (t=" + mine[k.id] + ")" : ""), onclick: function () { mine[k.id] = t; render(); } }));
+    });
+    $("#mk").textContent = Object.keys(mine).length + " of " + (dd.marks || []).length + " marked";
+    $("#go").textContent = dd.button || "Hand in my marks";
+    $("#go").disabled = sent || Object.keys(mine).length === 0;
+    $("#done").textContent = sent ? "Handed in." : "";
+  }
+  $("#t").oninput = function (e) { t = Number(e.target.value); render(); };
+  $("#go").onclick = function () { if (send({ submit: { marks: Object.assign({}, mine) } })) { sent = true; render(); } };
+  bind(function () { t = 0; mine = {}; sent = false; }, render);
+})();
+</script>

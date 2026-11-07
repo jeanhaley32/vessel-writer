@@ -1,0 +1,178 @@
+// Headless check of every toolkit widget in a stub of the lesson page's widget frame: same
+// content-security-policy, a `lesson` object whose act() records instead of posting.
+// Prints one JSON report; "failures" lists every expectation that did not hold.
+//
+//   node lesson-widgets/test.mjs <playwright-core dir> <chromium>
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const [pwDir, chromiumPath] = process.argv.slice(2);
+const { chromium } = createRequire(pwDir + "/")("playwright-core");
+const HERE = dirname(fileURLToPath(import.meta.url));
+const load = (n) => readFileSync(join(HERE, "widgets", `${n}.html`), "utf8");
+const example = (n) => JSON.parse(readFileSync(join(HERE, "examples", `${n}.json`), "utf8"));
+const failures = [];
+const expect = (what, got, want) => {
+  if (JSON.stringify(got) !== JSON.stringify(want)) failures.push({ what, got, want });
+};
+const truthy = (what, got) => { if (!got) failures.push({ what, got, want: "truthy" }); };
+
+const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+const doc = (name, data) => `<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${CSP}">
+<style>:root{--paper:#111;--ink:#eee;--ink-soft:#999;--hair:#333;--accent:#e9a23b;--side:#1a1a1a;--sel:#2a2a2a;--ok:#4a4;--bad:#d44}
+html,body{margin:0;background:transparent;color:var(--ink);font:13px/1.4 system-ui,sans-serif}
+button{font:inherit;color:inherit;background:var(--side);border:1px solid var(--hair);border-radius:4px;padding:.25rem .5rem;cursor:pointer}</style>
+<script>window.__acts=[];window.lesson={data:${JSON.stringify(data).replace(/</g, "\\u003c")},onData:null,act:function(v){__acts.push(v)}};</script>
+</head><body>${load("_base")}${load(name)}</body></html>`;
+
+const browser = await chromium.launch({ executablePath: chromiumPath, args: ["--no-sandbox"] });
+async function open(name, data, width = 320) {
+  const ctx = await browser.newContext({ viewport: { width, height: 700 } });
+  const p = await ctx.newPage();
+  p.errors = [];
+  p.on("pageerror", (e) => p.errors.push(String(e)));
+  p.on("console", (m) => { if (m.type() === "error") p.errors.push(m.text()); });
+  await p.setContent(doc(name, data));
+  p.acts = () => p.evaluate(() => window.__acts);
+  p.push = (d) => p.evaluate((d) => { lesson.data = d; lesson.onData(d); }, d);
+  return p;
+}
+const noErrors = (what, p) => expect(`${what}: no page errors`, p.errors, []);
+
+// sorter
+{
+  const data = example("sorter");
+  const p = await open("sorter", data);
+  expect("sorter: submit starts disabled", await p.locator("#go").isDisabled(), true);
+  await p.locator(".card").nth(0).getByRole("button", { name: "Symptom" }).click();
+  await p.locator(".card").nth(1).getByRole("button", { name: "Cause" }).click();
+  await p.locator(".card").nth(1).locator("input").fill("a machine fault");
+  expect("sorter: count text", await p.locator("#cnt").textContent(), "2 of 3 sorted");
+  await p.locator(".card").nth(2).getByRole("button", { name: "ask" }).click();
+  await p.locator("#go").click();
+  expect("sorter: acts", await p.acts(), [{ ask: "a3" }, { submit: { a1: { lane: "symptom", why: "" }, a2: { lane: "cause", why: "a machine fault" } } }]);
+  expect("sorter: locked after submit", await p.locator(".card button").first().isDisabled(), true);
+  await p.push({ ...data, nonce: 1 });
+  expect("sorter: nonce resets", await p.locator("#cnt").textContent(), "0 of 3 sorted");
+  await p.locator(".card").nth(0).locator("input").fill("x".repeat(80));
+  const big = { ...data, nonce: 2, cards: Array.from({ length: 12 }, (_, i) => ({ id: "c" + i, text: "t" + i })) };
+  await p.push(big);
+  for (let i = 0; i < 12; i++) {
+    await p.locator(".card").nth(i).getByRole("button", { name: "Symptom" }).click();
+    await p.locator(".card").nth(i).locator("input").fill("w".repeat(80));
+  }
+  await p.locator("#go").click();
+  const acts = await p.acts();
+  const last = acts[acts.length - 1];
+  truthy("sorter: oversize submit still sent, trimmed under 2000 bytes", last.submit && JSON.stringify(last).length <= 1900);
+  noErrors("sorter", p);
+}
+
+// ranker
+{
+  const p = await open("ranker", example("ranker"));
+  await p.locator(".card").nth(0).getByRole("button", { name: "\u25BC" }).click();
+  await p.locator("#why").fill("money first");
+  await p.locator("#go").click();
+  expect("ranker: order and why", await p.acts(), [{ submit: { order: ["p2", "p1", "p3", "p4"], why: "money first" } }]);
+  expect("ranker: top label", await p.locator("#top").textContent(), "top: wake someone now");
+  noErrors("ranker", p);
+}
+
+// estimate
+{
+  const p = await open("estimate", example("estimate"));
+  expect("estimate: disabled until complete", await p.locator("#go").isDisabled(), true);
+  const cards = p.locator(".card");
+  await cards.nth(0).locator("input").fill("201.6");
+  await cards.nth(0).getByRole("button", { name: "70%" }).click();
+  await cards.nth(1).locator("input").fill("25");
+  await cards.nth(1).getByRole("button", { name: "50%" }).click();
+  expect("estimate: enabled when complete", await p.locator("#go").isDisabled(), false);
+  await p.locator("#go").click();
+  expect("estimate: submit", await p.acts(), [{ submit: { q1: { value: 201.6, conf: 70 }, q2: { value: 25, conf: 50 } } }]);
+  noErrors("estimate", p);
+}
+
+// shift (sped up 100x so the whole shift runs in seconds)
+{
+  const data = { ...example("shift"), speed: 100, window: 25 };
+  const p = await open("shift", data);
+  await p.locator("#go").click();
+  await p.waitForFunction(() => document.querySelectorAll(".card").length >= 1, null, { timeout: 4000 });
+  await p.locator(".card").first().getByRole("button", { name: "Page" }).click();
+  await p.waitForFunction(() => window.__acts.length === 1, null, { timeout: 15000 });
+  const [a] = await p.acts();
+  const rows = a.submit.shift;
+  expect("shift: three results", rows.map((r) => r.id), ["e1", "e2", "e3"]);
+  truthy("shift: first answer recorded as page", rows.some((r) => r.c === "page"));
+  truthy("shift: unanswered events are missed", rows.filter((r) => r.c === "missed").length >= 2);
+  truthy("shift: response time is a number", rows.every((r) => typeof r.rt === "number"));
+  expect("shift: ends", await p.locator("#go").textContent(), "Shift over");
+  noErrors("shift", p);
+}
+
+// tuner (known series, so pages, catches and time to page can be worked out by hand)
+{
+  const series = Array(40).fill(1);
+  for (let i = 0; i < 40; i += 10) series[i] = 8;       // one-minute spikes at 0, 10, 20, 30
+  for (let i = 25; i < 33; i++) series[i] = 9;           // the incident, 25..32
+  series[10] = 8; series[20] = 8;
+  const data = { series, unit: "%", step: "min", incidents: [[25, 32]], window: { min: 1, max: 10, value: 1 },
+                 threshold: { min: 0, max: 10, step: 0.5, value: 5 }, recovery: false, aggs: ["avg", "max", "min"] };
+  const p = await open("tuner", data);
+  const out = () => p.locator("#out").textContent();
+  // window 1, avg, threshold 5: false pages at 0, 10 and 20, then the incident at 25 (the spike at 30 is inside it)
+  const ranges = await p.locator("input[type=range]").count();
+  expect("tuner: two sliders without recovery", ranges, 2);
+  expect("tuner: window 1 pages", (await out()).replace(/\s+/g, " "), "pages sent: 4   caught: 1 of 1   time to page: 0 min   false pages: 3".replace(/\s+/g, " "));
+  // widen to 5-minute average: a lone 8 averages to 2.4, below 5, so false pages go; the incident still crosses
+  await p.evaluate(() => { const e = document.querySelectorAll("input[type=range]")[0]; e.value = 5; e.dispatchEvent(new Event("input", { bubbles: true })); });
+  const t5 = (await out()).replace(/\s+/g, " ");
+  truthy("tuner: a 5-minute average removes the false pages", /false pages: 0/.test(t5));
+  truthy("tuner: and still catches the incident, two minutes in", /caught: 1 of 1/.test(t5) && /time to page: 2 min/.test(t5));
+  await p.selectOption("select", "min");
+  await p.evaluate(() => { const e = document.querySelectorAll("input[type=range]")[0]; e.value = 8; e.dispatchEvent(new Event("input", { bubbles: true })); });
+  truthy("tuner: min over 8 minutes needs a full run of bad minutes, so it is slower or never", /time to page: (never|[3-9]) /.test((await out()).replace(/\s+/g, " ")));
+  await p.locator("#go").click();
+  const [a] = await p.acts();
+  truthy("tuner: submit carries settings and results", a.submit && a.submit.agg === "min" && a.submit.window === 8 && typeof a.submit.pages === "number");
+  noErrors("tuner", p);
+  const p2 = await open("tuner", { ...data, recovery: true });
+  expect("tuner: recovery adds a slider", await p2.locator("input[type=range]").count(), 3);
+  noErrors("tuner recovery", p2);
+}
+
+// evidence
+{
+  const p = await open("evidence", example("evidence"));
+  expect("evidence: disabled before opening", await p.locator("#go").isDisabled(), true);
+  await p.getByRole("button", { name: /Tickets issued per minute/ }).click();
+  await p.getByRole("button", { name: "blind spot" }).click();
+  await p.getByRole("button", { name: /Error rate/ }).click();
+  await p.locator("#concl").fill("tickets were never measured");
+  await p.locator("#go").click();
+  expect("evidence: submit", await p.acts(), [{ submit: { opened: ["d4", "d2"], marks: { d4: "blind" }, conclusion: "tickets were never measured" } }]);
+  noErrors("evidence", p);
+}
+
+// scrubber
+{
+  const p = await open("scrubber", example("scrubber"));
+  await p.evaluate(() => { const e = document.querySelector("#t"); e.value = 11; e.dispatchEvent(new Event("input", { bubbles: true })); });
+  expect("scrubber: time", await p.locator("#when").textContent(), "t = 11 min");
+  truthy("scrubber: only events up to now show", (await p.locator("#log").textContent()).includes("Error rate starts climbing") && !(await p.locator("#log").textContent()).includes("customer complaint"));
+  await p.getByRole("button", { name: /my fast monitor fires/ }).click();
+  await p.evaluate(() => { const e = document.querySelector("#t"); e.value = 25; e.dispatchEvent(new Event("input", { bubbles: true })); });
+  await p.getByRole("button", { name: /my slow monitor fires/ }).click();
+  await p.locator("#go").click();
+  expect("scrubber: marks", await p.acts(), [{ submit: { marks: { fast: 11, slow: 25 } } }]);
+  noErrors("scrubber", p);
+}
+
+await browser.close();
+console.log(JSON.stringify({ ok: failures.length === 0, failures }, null, 1));
+process.exit(failures.length ? 1 : 0);

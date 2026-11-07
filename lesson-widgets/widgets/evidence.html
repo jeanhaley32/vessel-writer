@@ -1,0 +1,45 @@
+<!-- evidence: open pieces of evidence, mark what each one is, and write a conclusion.
+     data: {items:[{id,title,body}], marks:[{id,label}], prompt, button:"Hand in my conclusion"}
+     acts: {submit:{opened:[id,...], marks:{id:markId}, conclusion}} once. -->
+<div class="muted" id="prompt"></div>
+<div class="w" id="b"></div>
+<textarea id="concl" rows="3" maxlength="400" placeholder="what did you find?" style="width:100%"></textarea>
+<div class="foot"><span class="muted" id="done"></span><button class="go" id="go"></button></div>
+<script>
+(function () {
+  var open = {}, order = [], marks = {}, sent = false;
+  function d() { return lesson.data || {}; }
+  function items() { return d().items || []; }
+  function mk() { return d().marks || [{ id: "clue", label: "clue" }, { id: "noise", label: "noise" }]; }
+  function render() {
+    $("#prompt").textContent = d().prompt || "";
+    var box = $("#b"); box.textContent = "";
+    items().forEach(function (it) {
+      var card = h("div", { class: "card" });
+      card.append(h("div", { class: "row" },
+        h("button", { type: "button", class: "link", text: (open[it.id] ? "▾ " : "▸ ") + it.title, style: "font-size:13px;color:var(--ink)",
+          onclick: function () { open[it.id] = !open[it.id]; if (order.indexOf(it.id) < 0) order.push(it.id); render(); } })));
+      if (open[it.id]) {
+        card.append(h("div", { text: it.body, style: "margin:.4rem 0;white-space:pre-wrap" }));
+        var row = h("div", { class: "row" });
+        mk().forEach(function (m) {
+          row.append(h("button", { type: "button", class: marks[it.id] === m.id ? "on" : "", disabled: sent, text: m.label,
+            onclick: function () { marks[it.id] = marks[it.id] === m.id ? undefined : m.id; render(); } }));
+        });
+        card.append(row);
+      }
+      box.append(card);
+    });
+    $("#go").textContent = d().button || "Hand in my conclusion";
+    $("#go").disabled = sent || order.length === 0;
+    $("#concl").disabled = sent;
+    $("#done").textContent = sent ? "Handed in." : order.length + " of " + items().length + " opened";
+  }
+  $("#go").onclick = function () {
+    var m = {}; Object.keys(marks).forEach(function (k) { if (marks[k]) m[k] = marks[k]; });
+    if (send({ submit: { opened: order.slice(), marks: m, conclusion: clip($("#concl").value, 400) } })) { sent = true; render(); }
+    else $("#done").textContent = "Too long to send. Shorten the conclusion.";
+  };
+  bind(function () { open = {}; order = []; marks = {}; sent = false; $("#concl").value = ""; }, render);
+})();
+</script>

@@ -1,0 +1,67 @@
+{
+ "steps": 30,
+ "label": "min",
+ "events": [
+  {
+   "at": 2,
+   "text": "Release 41 rolled out"
+  },
+  {
+   "at": 9,
+   "text": "Error rate starts climbing"
+  },
+  {
+   "at": 18,
+   "text": "First customer complaint reaches support"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "error rate",
+   "unit": "%",
+   "values": [
+    0.2,
+    0.2,
+    0.3,
+    0.3,
+    0.3,
+    0.4,
+    0.4,
+    0.4,
+    0.5,
+    2,
+    4,
+    6,
+    8,
+    8,
+    9,
+    9,
+    9,
+    9,
+    9,
+    9,
+    9,
+    9,
+    9,
+    9,
+    9,
+    9,
+    9,
+    9,
+    9,
+    9
+   ]
+  }
+ ],
+ "marks": [
+  {
+   "id": "fast",
+   "label": "my fast monitor fires"
+  },
+  {
+   "id": "slow",
+   "label": "my slow monitor fires"
+  }
+ ],
+ "button": "Hand in my marks"
+}

@@ -1,0 +1,64 @@
+{
+ "speed": 1,
+ "window": 25,
+ "button": "Start the shift",
+ "events": [
+  {
+   "id": "e1",
+   "at": 3,
+   "text": "Checkout error rate 4% for 10 minutes",
+   "options": [
+    {
+     "id": "page",
+     "label": "Page"
+    },
+    {
+     "id": "ticket",
+     "label": "Ticket"
+    },
+    {
+     "id": "ignore",
+     "label": "Ignore"
+    }
+   ]
+  },
+  {
+   "id": "e2",
+   "at": 14,
+   "text": "Disk at 85% on a booking worker",
+   "options": [
+    {
+     "id": "page",
+     "label": "Page"
+    },
+    {
+     "id": "ticket",
+     "label": "Ticket"
+    },
+    {
+     "id": "ignore",
+     "label": "Ignore"
+    }
+   ]
+  },
+  {
+   "id": "e3",
+   "at": 30,
+   "text": "Tickets issued dropped to 0 for 5 minutes",
+   "options": [
+    {
+     "id": "page",
+     "label": "Page"
+    },
+    {
+     "id": "ticket",
+     "label": "Ticket"
+    },
+    {
+     "id": "ignore",
+     "label": "Ignore"
+    }
+   ]
+  }
+ ]
+}

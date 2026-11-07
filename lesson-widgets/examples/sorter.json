@@ -1,0 +1,28 @@
+{
+ "lanes": [
+  {
+   "id": "symptom",
+   "label": "Symptom"
+  },
+  {
+   "id": "cause",
+   "label": "Cause"
+  }
+ ],
+ "cards": [
+  {
+   "id": "a1",
+   "text": "Checkout fails for 4% of bookings"
+  },
+  {
+   "id": "a2",
+   "text": "Database primary CPU at 92%"
+  },
+  {
+   "id": "a3",
+   "text": "Seat-search p99 latency over 3 seconds"
+  }
+ ],
+ "why": true,
+ "button": "Hand it to Odile"
+}
