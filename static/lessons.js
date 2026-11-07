@@ -1187,23 +1187,24 @@ $("history-btn").addEventListener("click", async (ev) => {
   menu.innerHTML = `<div class="empty">Loading…</div>`;
   try {
     const { sessions } = await api("api/lessons/sessions");
+    const current = state.session && state.session.id;
     menu.replaceChildren(...(sessions.length ? sessions.map((s) => {
-      const d = document.createElement("div");
+      const jumpable = s.status === "active" || s.status === "paused";
+      const d = document.createElement(jumpable ? "button" : "div");
       d.className = "item";
+      if (jumpable) d.type = "button";
+      if (s.id === current) d.classList.add("current");
       const when = new Date(s.started_at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-      const status = { active: "running", paused: "paused" }[s.status] || s.summary.slice(0, 120);
+      const status = s.id === current ? "here now" : { active: "running", paused: "paused" }[s.status] || s.summary.slice(0, 120);
       d.innerHTML = `<b>${esc(s.title)}</b><span>${esc([when, s.world, status].filter(Boolean).join(" · "))}</span>`;
-      if (s.status === "paused") {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "resume";
-        b.textContent = "Resume";
-        b.addEventListener("click", async () => {
-          b.disabled = true;
+      if (jumpable && s.id !== current) {
+        d.addEventListener("click", async () => {
+          d.disabled = true;
           try { await api("api/lessons/resume", { session: s.id }); menu.hidden = true; await reload(); }
-          catch (err) { b.textContent = err.message; }
+          catch (err) { d.disabled = false; d.querySelector("span").textContent = err.message; }
         });
-        d.append(b);
+      } else if (s.id === current) {
+        d.addEventListener("click", () => { menu.hidden = true; $("history-btn").setAttribute("aria-expanded", "false"); });
       }
       return d;
     }) : [Object.assign(document.createElement("div"), { className: "empty", textContent: "No lessons yet." })]));

@@ -188,9 +188,17 @@ body[data-conn="down"] #conn { background: var(--bad); }
 .menu .item:last-child { border-bottom: 0; }
 .menu .item b { display: block; font-weight: 600; }
 .menu .item span { color: var(--ink-soft); font-size: .74rem; }
-.menu .item .resume { margin-top: .35rem; font-size: .74rem; padding: .2rem .6rem; border-radius: 4px; cursor: pointer;
-  border: 1px solid var(--accent); background: none; color: var(--accent); }
+.menu button.item { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--hair);
+  background: none; color: inherit; font: inherit; font-size: .82rem; cursor: pointer; }
+.menu button.item:last-child { border-bottom: 0; }
+.menu button.item:hover:not(:disabled), .menu button.item:focus-visible { background: var(--hair); outline: none; }
+.menu button.item:disabled { opacity: .55; cursor: progress; }
+.menu .item.current { border-left: 3px solid var(--accent); padding-left: calc(.8rem - 3px); }
+.menu .item.current span { color: var(--accent); }
 .menu .empty { padding: .8rem; color: var(--ink-soft); font-size: .82rem; }
+/* style.css gives the writer's own #history popover absolute placement and padding, which an id beats .menu on */
+body.lessons #history { position: fixed; top: 3.2rem; left: auto; right: 1rem; padding: 0; z-index: 60;
+  width: min(22rem, calc(100vw - 2rem)); border-radius: 8px; box-shadow: 0 10px 30px var(--shadow); background: var(--paper); }
 
 @media (max-width: 760px) {
   body.lessons { grid-template: "bar" auto "sheet" minmax(0, 34vh) "story" 1fr / 1fr; }
