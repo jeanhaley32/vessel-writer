@@ -244,6 +244,7 @@ function onEvent(e, live) {
       addEntry(renderHistoric(e), live); return;
     case "action": {
       const p = state.panels.get(e.data.panel);
+      if (p && p.widget === "html") return;   // a widget's own moves (steps, bumps, hand-ins) are not story
       addEntry(entryNode(e, "note", esc(`You used ${p ? p.title : e.data.panel}`)), live); return;
     }
     case "summary":
