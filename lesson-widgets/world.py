@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""world: author and grow the tile world the `explorer` widget walks.
+
+The world lives in one JSON file (default ~/vessel-log/notes/writer-mud/school-world/world.json).
+Rooms are placed from templates; the compiler draws walls, floors and furniture into the tile
+grid and hands the widget its data. Every command edits the file; `push` shows it to the player.
+
+  world.py init
+  world.py room lobby --tpl lobby --at 10,8 --size 21x9 --name "The lobby" --desc "..." [--notify]
+  world.py door 20,8                              cut a door through a wall
+  world.py npc dean --at 20,12 --ch H --name "Dean Holloway" --note "keeps the ledger"
+  world.py gate c101 --at 5,6 --name "101 Reliability Arithmetic"   course door: stepping on it reports {enter}
+  world.py frontier west --at 10,12 --name "A door nobody has opened"   a ? tile; stepping on it reports {frontier}
+  world.py open west [--ch +]                     the room behind a frontier now exists: frontier becomes a plain door
+  world.py rm npc dean | rm room lobby | rm thing id
+  world.py pos 20,10                               where the player stands when the widget resets
+  world.py show                                    print the grid
+  world.py push [--panel campus] [--reset] [--title Campus]
+
+Templates: classroom, lobby, corridor, courtyard, library, lab, office, hall, empty. Size is the outer box
+including walls (so interior is two smaller each way); neighbouring rooms may share a wall by overlapping one tile.
+"""
+import argparse
+import json
+import pathlib
+import sys
+import time
+import urllib.request
+
+HERE = pathlib.Path(__file__).resolve().parent
+DEFAULT_FILE = pathlib.Path.home() / "vessel-log/notes/writer-mud/school-world/world.json"
+URL = "http://127.0.0.1:8791"
+
+
+def load(path):
+    if not path.exists():
+        sys.exit(f"{path} does not exist; run `world.py init`")
+    return json.loads(path.read_text())
+
+
+def save(path, w):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(w, indent=1, ensure_ascii=False) + "\n")
+
+
+def decorate(tpl, iw, ih):
+    """Tiles inside a room's interior, as {(ix, iy): char}, plus the floor char."""
+    d, floor = {}, "."
+    if tpl == "classroom":
+        for ix in range(1, iw - 1):
+            d[(ix, 0)] = "]"
+        for iy in (ih - 2,):
+            for ix in list(range(1, 3)) + list(range(iw - 3, iw - 1)):
+                d[(ix, iy)] = "="
+    elif tpl == "lobby":
+        floor = ":"
+        cx = iw // 2
+        for ix in range(cx - 2, cx + 3):
+            d[(ix, 2)] = "o"
+    elif tpl == "library":
+        for iy in range(1, ih - 1, 2):
+            for ix in range(1, iw - 1):
+                if ix % 4:
+                    d[(ix, iy)] = "]"
+    elif tpl == "lab":
+        for iy in range(1, ih - 1, 2):
+            for ix in range(1, iw - 1, 3):
+                d[(ix, iy)] = "o"
+    elif tpl == "office":
+        for ix in range(iw - 4, iw - 1):
+            d[(ix, 0)] = "="
+        d[(1, 0)] = "]"
+    elif tpl == "courtyard":
+        floor = ","
+        for ix, iy in ((0, 0), (iw - 1, 0), (0, ih - 1), (iw - 1, ih - 1)):
+            d[(ix, iy)] = "T"
+        cx, cy = iw // 2, ih // 2
+        for ix in range(cx - 1, cx + 2):
+            d[(ix, cy)] = "~"
+    elif tpl == "hall":
+        floor = ":"
+    elif tpl in ("corridor", "empty"):
+        pass
+    else:
+        sys.exit(f"unknown template {tpl!r}")
+    return d, floor
+
+
+def compile_world(w):
+    rooms = w.get("rooms", [])
+    W = max([r["x"] + r["w"] for r in rooms] + [w["player"]["x"] + 2]) + 1
+    H = max([r["y"] + r["h"] for r in rooms] + [w["player"]["y"] + 2]) + 1
+    g = [[" "] * W for _ in range(H)]
+    for r in rooms:
+        walled = r.get("walls", True)
+        iw, ih = r["w"] - 2, r["h"] - 2
+        deco, floor = decorate(r["tpl"], iw, ih)
+        for y in range(r["y"], r["y"] + r["h"]):
+            for x in range(r["x"], r["x"] + r["w"]):
+                edge = x in (r["x"], r["x"] + r["w"] - 1) or y in (r["y"], r["y"] + r["h"] - 1)
+                if edge:
+                    if walled:
+                        g[y][x] = "#"
+                else:
+                    g[y][x] = deco.get((x - r["x"] - 1, y - r["y"] - 1), floor)
+    for p in w.get("paint", []):
+        g[p["y"]][p["x"]] = p["ch"]
+    for d in w.get("doors", []):
+        g[d["y"]][d["x"]] = d.get("ch", "+")
+    things = []
+    for t in w.get("things", []):
+        if t["kind"] in ("frontier", "door"):
+            g[t["y"]][t["x"]] = "+"
+        things.append(t)
+    rooms_out = [{"id": r["id"], "name": r["name"], "x": r["x"] + 1, "y": r["y"] + 1, "w": r["w"] - 2, "h": r["h"] - 2,
+                  "desc": r.get("desc", ""), **({"notify": True} if r.get("notify") else {})} for r in rooms]
+    return {"nonce": w.get("nonce", 1), "name": w.get("name", "Jean"), "glyph": w.get("glyph", "@"),
+            "hud": w.get("hud", ""), "player": w["player"], "map": ["".join(row) for row in g],
+            "rooms": rooms_out, "things": things}
+
+
+def call(path, body=None):
+    req = urllib.request.Request(URL + path, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.load(r)
+
+
+def xy(s):
+    x, y = s.split(",")
+    return int(x), int(y)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--file", type=pathlib.Path, default=DEFAULT_FILE)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("init")
+    r = sub.add_parser("room"); r.add_argument("id"); r.add_argument("--tpl", default="empty")
+    r.add_argument("--at", required=True); r.add_argument("--size", required=True)
+    r.add_argument("--name"); r.add_argument("--desc", default=""); r.add_argument("--notify", action="store_true")
+    r.add_argument("--open", action="store_true", help="no walls (a courtyard or yard)")
+    s = sub.add_parser("door"); s.add_argument("at"); s.add_argument("--ch", default="+")
+    n = sub.add_parser("npc"); n.add_argument("id"); n.add_argument("--at", required=True); n.add_argument("--ch", required=True)
+    n.add_argument("--name", required=True); n.add_argument("--note", default="")
+    g = sub.add_parser("gate"); g.add_argument("id"); g.add_argument("--at", required=True); g.add_argument("--name", required=True)
+    g.add_argument("--note", default=""); g.add_argument("--ch", default="+")
+    f = sub.add_parser("frontier"); f.add_argument("id"); f.add_argument("--at", required=True); f.add_argument("--name", required=True)
+    o = sub.add_parser("open"); o.add_argument("id"); o.add_argument("--ch", default="+")
+    rm = sub.add_parser("rm"); rm.add_argument("kind", choices=["room", "npc", "thing", "door"]); rm.add_argument("id")
+    p = sub.add_parser("pos"); p.add_argument("at")
+    h = sub.add_parser("hud"); h.add_argument("text")
+    sub.add_parser("show")
+    ps = sub.add_parser("push"); ps.add_argument("--panel", default="campus"); ps.add_argument("--title", default="Campus")
+    ps.add_argument("--tab", default="Campus"); ps.add_argument("--reset", action="store_true"); ps.add_argument("--order", type=int, default=0)
+    a = ap.parse_args()
+
+    if a.cmd == "init":
+        if a.file.exists():
+            sys.exit(f"{a.file} exists; edit it with the other commands")
+        save(a.file, {"name": "Jean", "glyph": "@", "hud": "", "nonce": 1, "player": {"x": 1, "y": 1}, "rooms": [], "doors": [], "things": [], "paint": []})
+        print(f"wrote {a.file}")
+        return
+    w = load(a.file)
+    if a.cmd == "room":
+        x, y = xy(a.at); ww, hh = (int(v) for v in a.size.split("x"))
+        w["rooms"] = [q for q in w["rooms"] if q["id"] != a.id]
+        w["rooms"].append({"id": a.id, "tpl": a.tpl, "x": x, "y": y, "w": ww, "h": hh, "name": a.name or a.id, "desc": a.desc,
+                           **({"notify": True} if a.notify else {}), **({"walls": False} if a.open else {})})
+    elif a.cmd == "door":
+        x, y = xy(a.at); w["doors"] = [d for d in w["doors"] if (d["x"], d["y"]) != (x, y)] + [{"x": x, "y": y, "ch": a.ch}]
+    elif a.cmd in ("npc", "gate", "frontier"):
+        x, y = xy(a.at); kind = {"npc": "npc", "gate": "door", "frontier": "frontier"}[a.cmd]
+        t = {"id": a.id, "kind": kind, "x": x, "y": y, "name": a.name}
+        if a.cmd == "npc":
+            t["ch"] = a.ch
+        if a.cmd == "frontier":
+            t["ch"] = "?"
+        if a.cmd == "gate":
+            t["ch"] = a.ch
+        if getattr(a, "note", ""):
+            t["note"] = a.note
+        w["things"] = [q for q in w["things"] if q["id"] != a.id] + [t]
+    elif a.cmd == "open":
+        t = next((q for q in w["things"] if q["id"] == a.id and q["kind"] == "frontier"), None)
+        if not t:
+            sys.exit(f"no frontier {a.id}")
+        w["things"] = [q for q in w["things"] if q["id"] != a.id]
+        w["doors"] = [d for d in w["doors"] if (d["x"], d["y"]) != (t["x"], t["y"])] + [{"x": t["x"], "y": t["y"], "ch": a.ch}]
+    elif a.cmd == "rm":
+        key = {"room": "rooms", "npc": "things", "thing": "things", "door": "doors"}[a.kind]
+        if a.kind == "door":
+            x, y = xy(a.id); w["doors"] = [d for d in w["doors"] if (d["x"], d["y"]) != (x, y)]
+        else:
+            w[key] = [q for q in w[key] if q["id"] != a.id]
+    elif a.cmd == "pos":
+        x, y = xy(a.at); w["player"] = {"x": x, "y": y}
+    elif a.cmd == "hud":
+        w["hud"] = a.text
+    elif a.cmd == "show":
+        data = compile_world(w)
+        marks = {(t["x"], t["y"]): t.get("ch", "&") for t in data["things"]}
+        marks[(data["player"]["x"], data["player"]["y"])] = "@"
+        for y, row in enumerate(data["map"]):
+            print("".join(marks.get((x, y), c) for x, c in enumerate(row)).rstrip())
+        print(f"\n{len(data['map'][0])}x{len(data['map'])} tiles, {len(data['rooms'])} rooms, {len(data['things'])} things")
+        return
+    elif a.cmd == "push":
+        if a.reset:
+            w["nonce"] = int(time.time() * 1000)
+        data = compile_world(w)
+        raw = json.dumps(data, ensure_ascii=False)
+        if len(raw.encode()) > 60000:
+            sys.exit(f"world is {len(raw.encode())} bytes, too big for one panel")
+        have = {q["id"] for q in call("/api/lessons/state")["panels"]}
+        if a.panel in have:
+            print(call("/api/lessons/panels", {"panels": [{"op": "patch", "id": a.panel, "data": data}]}))
+        else:
+            sys.path.insert(0, str(HERE))
+            import lw
+            op = {"op": "set", "id": a.panel, "tab": a.tab, "title": a.title, "widget": "html", "order": a.order,
+                  "html": lw.build("explorer"), "data": data}
+            print(call("/api/lessons/narrate", {"panels": [op]}))
+        save(a.file, w)
+        return
+    save(a.file, w)
+    print("ok")
+
+
+if __name__ == "__main__":
+    main()

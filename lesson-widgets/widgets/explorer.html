@@ -1,0 +1,229 @@
+<!-- explorer: a Dwarf Fortress style tile map the player walks with arrow keys, WASD, a D-pad or by tapping a tile.
+     data: {nonce, name, glyph, player:{x,y}, hud,
+            map:["#####","#...#",...],                      equal-length rows; ' ' is void
+            legend:{"c":{name,solid,opaque,cls}},            optional; merged over the defaults below
+            rooms:[{id,name,x,y,w,h,desc,notify}],          interior rectangles; entering one lights it whole
+            things:[{id,ch,x,y,name,kind,note,cls}]}        kind: npc (bump to talk), door (step on to enter),
+                                                            item (step on to take), frontier (step on to ask for the room beyond)
+     acts (once per event, always with at:[x,y]): {talk:id} {enter:id} {take:id} {frontier:id} {entered:roomId}
+     Patching data without a new nonce grows the map and keeps the player where they stand; a new nonce resets. -->
+<style>
+#vp{font:15px/1.15 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre;background:var(--side);border:1px solid var(--hair);border-radius:6px;padding:.3rem .4rem;overflow:hidden;outline:none;cursor:pointer;user-select:none}
+#vp:focus{border-color:var(--accent)}
+#vp div{height:1.15em}
+.t-wall{color:var(--ink-soft)} .t-floor{color:var(--hair)} .t-door{color:var(--accent)} .t-grass{color:var(--ok);opacity:.7}
+.t-water{color:#5b8fd6} .t-solid{color:var(--ink-soft)} .t-carpet{color:#a8704a} .t-npc{color:var(--accent);font-weight:700}
+.t-item{color:var(--ok);font-weight:700} .t-frontier{color:var(--bad);font-weight:700} .t-me{color:var(--ink);font-weight:700;background:var(--sel)}
+.mem{opacity:.38}
+#pad{display:grid;grid-template-columns:repeat(3,2.4rem);grid-template-rows:repeat(2,2rem);gap:.2rem;justify-content:center}
+#pad button{padding:0}
+#look{min-height:2.6em}
+</style>
+<div class="w">
+  <div class="foot"><span class="muted" id="loc"></span><span class="muted" id="hud"></span></div>
+  <div id="vp" tabindex="0" role="application" aria-label="Campus map. Arrow keys or WASD to walk."></div>
+  <div class="foot">
+    <div id="pad">
+      <span></span><button data-d="0,-1" aria-label="up">&#9650;</button><span></span>
+      <button data-d="-1,0" aria-label="left">&#9664;</button><button data-d="0,1" aria-label="down">&#9660;</button><button data-d="1,0" aria-label="right">&#9654;</button>
+    </div>
+    <div class="muted sp" id="hint" style="text-align:right;max-width:60%">Click the map, then arrows or WASD. Or tap a tile to walk there.</div>
+  </div>
+  <div class="muted" id="look"></div>
+</div>
+<script>
+(function () {
+  var DEFAULTS = {
+    "#": {name: "wall", solid: true, opaque: true, cls: "t-wall"},
+    ".": {name: "floor", cls: "t-floor"},
+    ",": {name: "grass", cls: "t-grass"},
+    '"': {name: "garden", cls: "t-grass"},
+    "+": {name: "door", cls: "t-door"},
+    ":": {name: "carpet", cls: "t-carpet"},
+    "~": {name: "water", solid: true, cls: "t-water"},
+    "T": {name: "tree", solid: true, opaque: true, cls: "t-grass"},
+    "=": {name: "desk", solid: true, cls: "t-solid"},
+    "]": {name: "shelf", solid: true, cls: "t-solid"},
+    "o": {name: "table", solid: true, cls: "t-solid"},
+    "^": {name: "stairs", cls: "t-door"},
+    " ": {name: "void", solid: true, opaque: true, cls: "t-floor"}
+  };
+  var R = 7, ROWS = 13, STEP_MS = 85, ACT_GAP = 1100;
+  var pos = null, seen = {}, pending = {}, taken = {}, entered = {}, walk = null, steps = 0, lastAct = 0, cell = null, nonce = null;
+
+  function d() { return lesson.data || {}; }
+  function legend() { var l = {}, k, u = d().legend || {}; for (k in DEFAULTS) l[k] = DEFAULTS[k]; for (k in u) l[k] = Object.assign({}, l[k] || {}, u[k]); return l; }
+  function tile(x, y) { var m = d().map || []; return y >= 0 && y < m.length && x >= 0 && x < m[y].length ? m[y][x] : " "; }
+  function def(x, y) { return legend()[tile(x, y)] || {name: "?", cls: "t-floor"}; }
+  function thingAt(x, y) { var t = d().things || []; for (var i = 0; i < t.length; i++) if (t[i].x === x && t[i].y === y && !taken[t[i].id]) return t[i]; return null; }
+  function blocked(x, y) { var t = thingAt(x, y); return !!def(x, y).solid || (!!t && t.kind === "npc"); }
+  function roomAt(x, y) { var r = d().rooms || []; for (var i = 0; i < r.length; i++) if (x >= r[i].x && x < r[i].x + r[i].w && y >= r[i].y && y < r[i].y + r[i].h) return r[i]; return null; }
+
+  function measure() {
+    var vp = $("#vp"), s = h("span", {text: "MMMMMMMMMM"});
+    s.style.cssText = "position:absolute;visibility:hidden;font:inherit";
+    vp.append(s); var r = s.getBoundingClientRect(); s.remove();
+    cell = {w: (r.width / 10) || 9, h: r.height || 17};
+  }
+  function cols() {
+    var w = $("#vp").clientWidth - 14, n = Math.floor(w / cell.w);
+    n = Math.max(15, Math.min(41, n)); return n % 2 ? n : n - 1;
+  }
+
+  function opaque(x, y) { return !!def(x, y).opaque; }
+  function los(x0, y0, x1, y1) {
+    var dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx - dy, x = x0, y = y0;
+    while (x !== x1 || y !== y1) {
+      var e2 = 2 * err;
+      if (e2 > -dy) { err -= dy; x += sx; }
+      if (e2 < dx) { err += dx; y += sy; }
+      if ((x !== x1 || y !== y1) && opaque(x, y)) return false;
+    }
+    return true;
+  }
+  var vis = {};
+  function look() {
+    vis = {};
+    var x, y;
+    for (y = pos.y - R; y <= pos.y + R; y++) for (x = pos.x - R; x <= pos.x + R; x++) {
+      if ((x - pos.x) * (x - pos.x) + (y - pos.y) * (y - pos.y) > R * R + 1) continue;
+      if (los(pos.x, pos.y, x, y)) vis[x + "," + y] = 1;
+    }
+    var r = roomAt(pos.x, pos.y);
+    if (r) for (y = r.y - 1; y <= r.y + r.h; y++) for (x = r.x - 1; x <= r.x + r.w; x++) vis[x + "," + y] = 1;
+    for (var k in vis) seen[k] = 1;
+  }
+
+  function render() {
+    var data = d(); if (!data.map || !pos) return;
+    if (!cell) measure();
+    var C = cols(), vp = $("#vp"), x0 = pos.x - (C - 1) / 2, y0 = pos.y - (ROWS - 1) / 2, L = legend();
+    var things = {}; (data.things || []).forEach(function (t) { if (!taken[t.id]) things[t.x + "," + t.y] = t; });
+    vp.textContent = "";
+    for (var j = 0; j < ROWS; j++) {
+      var row = h("div"), run = null, runCls = null;
+      for (var i = 0; i < C; i++) {
+        var x = x0 + i, y = y0 + j, key = x + "," + y, ch = " ", cls = "t-floor", vv = vis[key], sn = seen[key];
+        if (x === pos.x && y === pos.y) { ch = data.glyph || "@"; cls = "t-me"; }
+        else if (sn) {
+          var t = things[key], tl = L[tile(x, y)] || {};
+          if (t && (vv || t.kind === "door")) { ch = t.ch || (t.kind === "frontier" ? "?" : "&"); cls = t.cls || "t-" + (t.kind || "item"); }
+          else { ch = tile(x, y); cls = tl.cls || "t-floor"; }
+          if (!vv) cls += " mem";
+        }
+        if (cls !== runCls) { run = h("span", {class: cls}); row.append(run); runCls = cls; }
+        run.textContent += ch;
+      }
+      vp.append(row);
+    }
+    var r = roomAt(pos.x, pos.y);
+    $("#loc").textContent = (r ? r.name : "Outside") + "  (" + pos.x + "," + pos.y + ")";
+    $("#hud").textContent = data.hud || "";
+    describe(r);
+  }
+
+  function describe(r) {
+    var lines = [], adj = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+    if (r && r.desc) lines.push(r.desc);
+    adj.forEach(function (a) {
+      var t = thingAt(pos.x + a[0], pos.y + a[1]);
+      if (t && t.kind === "npc") lines.push(t.name + (t.note ? ": " + t.note : "") + " (bump to talk)");
+    });
+    var here = thingAt(pos.x, pos.y);
+    if (here) {
+      if (here.kind === "frontier" && pending[here.id]) lines.push("The door sticks. Something is being built on the other side.");
+      else if (here.name) lines.push(here.name + (here.note ? ": " + here.note : ""));
+    }
+    $("#look").textContent = lines.join("  ");
+  }
+
+  function act(v) {
+    var go = function () { lastAct = Date.now(); send(v); };
+    var wait = ACT_GAP - (Date.now() - lastAct);
+    if (wait <= 0) go(); else setTimeout(go, wait);
+  }
+
+  function trigger(x, y) {
+    var t = thingAt(x, y), r = roomAt(x, y), at = [x, y];
+    if (r && r.notify && !entered[r.id]) { entered[r.id] = 1; act({entered: r.id, at: at}); }
+    if (!t) return;
+    if (t.kind === "door") act({enter: t.id, at: at});
+    else if (t.kind === "item") { taken[t.id] = 1; act({take: t.id, at: at}); }
+    else if (t.kind === "frontier" && !pending[t.id]) { pending[t.id] = 1; act({frontier: t.id, at: at}); }
+  }
+
+  function step(dx, dy) {
+    var nx = pos.x + dx, ny = pos.y + dy, t = thingAt(nx, ny);
+    if (t && t.kind === "npc") { act({talk: t.id, at: [pos.x, pos.y]}); describe(roomAt(pos.x, pos.y)); return false; }
+    if (blocked(nx, ny)) return false;
+    pos = {x: nx, y: ny}; steps++;
+    look(); trigger(nx, ny); render();
+    return true;
+  }
+
+  function path(tx, ty) {
+    var key = function (x, y) { return x + "," + y; }, q = [[pos.x, pos.y]], prev = {}, n = 0;
+    prev[key(pos.x, pos.y)] = null;
+    while (q.length && n++ < 4000) {
+      var c = q.shift();
+      if (c[0] === tx && c[1] === ty) break;
+      [[0, -1], [0, 1], [-1, 0], [1, 0]].forEach(function (a) {
+        var x = c[0] + a[0], y = c[1] + a[1], k = key(x, y);
+        if (k in prev || !seen[k]) return;
+        if (blocked(x, y) && !(x === tx && y === ty)) return;
+        prev[k] = c; q.push([x, y]);
+      });
+    }
+    var k = key(tx, ty); if (!(k in prev)) return null;
+    var out = []; for (var c2 = [tx, ty]; c2 && key(c2[0], c2[1]) !== key(pos.x, pos.y); c2 = prev[key(c2[0], c2[1])]) out.unshift(c2);
+    return out;
+  }
+  function walkTo(tx, ty) {
+    var p = path(tx, ty); if (!p || !p.length) return;
+    clearInterval(walk);
+    walk = setInterval(function () {
+      var nx = p.shift();
+      if (!nx || !step(nx[0] - pos.x, nx[1] - pos.y) || !p.length) { clearInterval(walk); walk = null; }
+    }, STEP_MS);
+  }
+
+  function reset() {
+    var s = d().player || {x: 1, y: 1};
+    pos = {x: s.x, y: s.y}; seen = {}; pending = {}; taken = {}; entered = {}; steps = 0;
+    clearInterval(walk); walk = null; look();
+    var r0 = roomAt(pos.x, pos.y); if (r0) entered[r0.id] = 1;
+  }
+  function onData() {
+    var n = d().nonce;
+    if (nonce === null || n !== nonce) { nonce = n; reset(); }
+    else {
+      var live = {};
+      (d().things || []).forEach(function (t) { live[t.id] = 1; });
+      Object.keys(pending).forEach(function (id) { if (!live[id]) delete pending[id]; });
+      look();
+    }
+    render();
+  }
+
+  var vp = $("#vp");
+  vp.addEventListener("click", function (e) {
+    vp.focus(); if (!cell) measure();
+    var rect = vp.getBoundingClientRect(), C = cols();
+    var cx = Math.floor((e.clientX - rect.left - 6) / cell.w), cy = Math.floor((e.clientY - rect.top - 5) / cell.h);
+    if (cx < 0 || cy < 0 || cx >= C || cy >= ROWS) return;
+    walkTo(pos.x - (C - 1) / 2 + cx, pos.y - (ROWS - 1) / 2 + cy);
+  });
+  var KEYS = {ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0], k: [0, -1], j: [0, 1], h: [-1, 0], l: [1, 0]};
+  addEventListener("keydown", function (e) {
+    var m = KEYS[e.key]; if (!m || e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault(); clearInterval(walk); step(m[0], m[1]);
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("#pad button"), function (b) {
+    b.addEventListener("click", function () { var m = b.dataset.d.split(",").map(Number); clearInterval(walk); step(m[0], m[1]); });
+  });
+  addEventListener("resize", render);
+  lesson.onData = onData;
+  onData();
+  try { window.focus(); } catch (e) {}
+})();
+</script>

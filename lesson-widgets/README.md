@@ -13,6 +13,7 @@ mid-lesson; it picks one, supplies the data, and reads the result.
 | `shift` | decides on events that arrive on a clock, before their window closes | on-call, triage under pressure, incident response |
 | `tuner` | sets window, aggregate and thresholds over a recorded series and sees pages sent | alert tuning, rate limits, anything with a threshold |
 | `evidence` | opens evidence cards, marks each one, and writes a conclusion | investigations, audits, what is missing |
+| `explorer` | walks an ASCII tile map (arrows, WASD, D-pad or tap), bumps people to talk, steps on `?` doors to ask for the room beyond | exploring a world that grows as the player moves; the school campus |
 | `scrubber` | replays an incident minute by minute and marks moments | timelines, detection time, postmortems |
 
 ## Use
@@ -52,3 +53,18 @@ send `{ask: id}` or open events only when the player asks.
 Runs every widget in a stub of the widget frame with the same CSP and checks what each one
 sends. Playwright's own Chromium works (`~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome`);
 the snap Chromium cannot start from a sandboxed shell.
+
+## The explorer and its world
+
+`explorer` draws a map; `world.py` authors it. The world is one JSON file
+(`~/vessel-log/notes/writer-mud/school-world/world.json`), edited with commands, then `push`ed:
+
+    python3 lesson-widgets/world.py room lib --tpl library --at 12,24 --size 17x8 --name "Library" --desc "..."
+    python3 lesson-widgets/world.py frontier west --at 10,12 --name "A door nobody has opened"
+    python3 lesson-widgets/world.py open west          # the room behind it now exists
+    python3 lesson-widgets/world.py show               # ASCII dump
+    python3 lesson-widgets/world.py push               # patches the campus panel; the player keeps their place
+
+A `push` without `--reset` keeps the nonce, so the map grows under the player. `--reset` puts them back at `pos`.
+The widget reports `{talk}`, `{enter}`, `{take}`, `{frontier}` and (for rooms made with `--notify`) `{entered}`,
+each with `at:[x,y]`, at most one a second. Tiles: `# . , " + : ~ T = ] o ^`; `legend` in the data overrides them.

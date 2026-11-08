@@ -1,0 +1,175 @@
+{
+"nonce": 1,
+"name": "Jean",
+"glyph": "@",
+"hud": "Term 1 · week 1",
+"player": {
+"x": 20,
+"y": 10
+},
+"map": [
+"#####################                     ",
+"#.]]]]]]].#.]]]]]]].#                     ",
+"#.........#.........#                     ",
+"#.........#.........#                     ",
+"#.==...==.#.==...==.#                     ",
+"#.........#.........#                     ",
+"#####+#########+#########+#########+##### ",
+"#.......................................# ",
+"####################+#################### ",
+"          #:::::::::::::::::::#           ",
+"          #:::::::::::::::::::#           ",
+"          #:::::::ooooo:::::::#           ",
+"          +:::::::::::::::::::+           ",
+"          #:::::::::::::::::::#           ",
+"          #:::::::::::::::::::#           ",
+"          #:::::::::::::::::::#           ",
+"          ##########+##########           ",
+"            #T,,,,,,,,,,,,,T#             ",
+"            #,,,,,,,,,,,,,,,#             ",
+"            #,,,,,,,,,,,,,,,#             ",
+"            #,,,,,,~~~,,,,,,#             ",
+"            #,,,,,,,,,,,,,,,#             ",
+"            #T,,,,,,,,,,,,,T#             ",
+"            ########+########             ",
+"                                          "
+],
+"rooms": [
+{
+"id": "corridor",
+"name": "North corridor",
+"x": 1,
+"y": 7,
+"w": 39,
+"h": 1,
+"desc": "A long corridor of worn floorboards. Brass plates beside each door name a course."
+},
+{
+"id": "c101",
+"name": "Classroom 101",
+"x": 1,
+"y": 1,
+"w": 9,
+"h": 5,
+"desc": "Chalk dust and a wall of reference books. A neat row of desks faces the board.",
+"notify": true
+},
+{
+"id": "c102",
+"name": "Classroom 102",
+"x": 11,
+"y": 1,
+"w": 9,
+"h": 5,
+"desc": "A ship's clock above the board, and a kettle on the window sill. The desks face a tide chart.",
+"notify": true
+},
+{
+"id": "lobby",
+"name": "The Institute lobby",
+"x": 11,
+"y": 9,
+"w": 19,
+"h": 7,
+"desc": "A converted bakery. The ovens are cold but the brickwork still smells of bread. The Registrar's counter stands across the room.",
+"notify": true
+},
+{
+"id": "courtyard",
+"name": "The courtyard",
+"x": 13,
+"y": 17,
+"w": 15,
+"h": 6,
+"desc": "A walled yard with a fountain and four trees. The sound of water covers the sound of your steps.",
+"notify": true
+}
+],
+"things": [
+{
+"id": "c101",
+"kind": "door",
+"x": 5,
+"y": 6,
+"name": "Door to 101",
+"ch": "+",
+"note": "Reliability Arithmetic, Professor Kessler"
+},
+{
+"id": "c102",
+"kind": "door",
+"x": 15,
+"y": 6,
+"name": "Door to 102",
+"ch": "+",
+"note": "Monitoring and Alerting, Professor Marr"
+},
+{
+"id": "dean",
+"kind": "npc",
+"x": 20,
+"y": 12,
+"name": "Dean Holloway",
+"ch": "H",
+"note": "keeps the ledger and the keys"
+},
+{
+"id": "kessler",
+"kind": "npc",
+"x": 5,
+"y": 2,
+"name": "Professor Kessler",
+"ch": "K",
+"note": "reliability arithmetic"
+},
+{
+"id": "marr",
+"kind": "npc",
+"x": 15,
+"y": 2,
+"name": "Professor Marr",
+"ch": "M",
+"note": "monitoring and alerting"
+},
+{
+"id": "west",
+"kind": "frontier",
+"x": 10,
+"y": 12,
+"name": "A door nobody has opened",
+"ch": "?"
+},
+{
+"id": "east",
+"kind": "frontier",
+"x": 30,
+"y": 12,
+"name": "A door nobody has opened",
+"ch": "?"
+},
+{
+"id": "c103",
+"kind": "frontier",
+"x": 25,
+"y": 6,
+"name": "A door with no plate",
+"ch": "?"
+},
+{
+"id": "c104",
+"kind": "frontier",
+"x": 35,
+"y": 6,
+"name": "A door with no plate",
+"ch": "?"
+},
+{
+"id": "south",
+"kind": "frontier",
+"x": 20,
+"y": 23,
+"name": "A gate in the courtyard wall",
+"ch": "?"
+}
+]
+}

@@ -173,6 +173,38 @@ const noErrors = (what, p) => expect(`${what}: no page errors`, p.errors, []);
   noErrors("scrubber", p);
 }
 
+// explorer
+{
+  const data = example("explorer");
+  const p = await open("explorer", data, 360);
+  const loc = () => p.locator("#loc").textContent();
+  const press = async (k, n = 1) => { for (let i = 0; i < n; i++) await p.keyboard.press(k); };
+  truthy("explorer: starts in the lobby", (await loc()).includes("The Institute lobby") && (await loc()).includes("(20,10)"));
+  await press("ArrowDown");
+  truthy("explorer: the counter blocks", (await loc()).includes("(20,10)"));
+  await press("ArrowLeft", 3); await press("ArrowDown", 2); await press("ArrowRight", 2);
+  truthy("explorer: walks around the counter", (await loc()).includes("(19,12)"));
+  truthy("explorer: describes the person beside you", (await p.locator("#look").textContent()).includes("Dean Holloway"));
+  await press("ArrowRight");
+  expect("explorer: bumping a person talks", await p.acts(), [{ talk: "dean", at: [19, 12] }]);
+  expect("explorer: a bump does not move", (await loc()).includes("(19,12)"), true);
+  await p.waitForTimeout(1200);
+  await press("ArrowLeft", 9);
+  truthy("explorer: stands on the frontier", (await loc()).includes("(10,12)"));
+  await p.waitForTimeout(1300);
+  expect("explorer: frontier asked once", (await p.acts()).slice(1), [{ frontier: "west", at: [10, 12] }]);
+  truthy("explorer: says the door sticks", (await p.locator("#look").textContent()).includes("sticks"));
+  const grown = { ...data, map: [...data.map, "#".repeat(data.map[0].length)], things: data.things.filter((t) => t.id !== "west") };
+  await p.push(grown);
+  truthy("explorer: growth keeps the player", (await loc()).includes("(10,12)"));
+  await p.push({ ...grown, nonce: 9, player: { x: 15, y: 7 } });
+  truthy("explorer: a new nonce resets", (await loc()).includes("(15,7)"));
+  await press("ArrowUp");
+  await p.waitForTimeout(1300);
+  expect("explorer: a course door reports enter", (await p.acts()).slice(2), [{ enter: "c102", at: [15, 6] }]);
+  noErrors("explorer", p);
+}
+
 await browser.close();
 console.log(JSON.stringify({ ok: failures.length === 0, failures }, null, 1));
 process.exit(failures.length ? 1 : 0);
