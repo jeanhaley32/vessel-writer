@@ -84,9 +84,9 @@ def main() -> None:
     elif a.cmd == "reset":
         data = panel_data(a.url, a.panel)
         data["nonce"] = int(time.time() * 1000)
-        print(call(a.url, "/api/lessons/panels", {"panels": [{"op": "patch", "id": a.panel, "data": data}]}))
+        print(call(a.url, "/api/lessons/panels", {"ops": [{"op": "patch", "id": a.panel, "data": data}]}))
     elif a.cmd == "remove":
-        print(call(a.url, "/api/lessons/panels", {"panels": [{"op": "remove", "id": a.panel}]}))
+        print(call(a.url, "/api/lessons/panels", {"ops": [{"op": "remove", "id": a.panel}]}))
 
 
 if __name__ == "__main__":

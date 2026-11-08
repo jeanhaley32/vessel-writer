@@ -214,7 +214,7 @@ def main():
             sys.exit(f"world is {len(raw.encode())} bytes, too big for one panel")
         have = {q["id"] for q in call("/api/lessons/state")["panels"]}
         if a.panel in have:
-            print(call("/api/lessons/panels", {"panels": [{"op": "patch", "id": a.panel, "data": data}]}))
+            print(call("/api/lessons/panels", {"ops": [{"op": "patch", "id": a.panel, "data": data}]}))
         else:
             sys.path.insert(0, str(HERE))
             import lw
