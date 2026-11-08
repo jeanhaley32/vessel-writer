@@ -3,7 +3,8 @@
             map:["#####","#...#",...],                      equal-length rows; ' ' is void
             legend:{"c":{name,solid,opaque,cls}},            optional; merged over the defaults below
             rooms:[{id,name,x,y,w,h,desc,notify}],          interior rectangles; entering one lights it whole
-            things:[{id,ch,x,y,name,kind,note,cls}]}        kind: npc (bump to talk), door (step on to enter),
+            met:[id,...],                                   people already met; others show their alias, not their name
+            things:[{id,ch,x,y,name,alias,kind,note,cls}]}  kind: npc (bump to talk), door (step on to enter),
                                                             item (step on to take), frontier (step on to ask for the room beyond)
      acts (once per event, always with at:[x,y]): {talk:id} {enter:id} {take:id} {frontier:id} {entered:roomId}
      Patching data without a new nonce grows the map and keeps the player where they stand; a new nonce resets. -->
@@ -49,9 +50,11 @@
     " ": {name: "void", solid: true, opaque: true, cls: "t-floor"}
   };
   var R = 7, ROWS = 13, STEP_MS = 85, ACT_GAP = 1100;
-  var pos = null, seen = {}, pending = {}, taken = {}, entered = {}, walk = null, steps = 0, lastAct = 0, cell = null, nonce = null;
+  var pos = null, seen = {}, met = {}, pending = {}, taken = {}, entered = {}, walk = null, steps = 0, lastAct = 0, cell = null, nonce = null;
 
   function d() { return lesson.data || {}; }
+  function known(t) { return !!met[t.id] || (d().met || []).indexOf(t.id) >= 0 || t.kind !== "npc"; }
+  function label(t) { return known(t) ? t.name : (t.alias || "someone"); }
   function legend() { var l = {}, k, u = d().legend || {}; for (k in DEFAULTS) l[k] = DEFAULTS[k]; for (k in u) l[k] = Object.assign({}, l[k] || {}, u[k]); return l; }
   function tile(x, y) { var m = d().map || []; return y >= 0 && y < m.length && x >= 0 && x < m[y].length ? m[y][x] : " "; }
   function def(x, y) { return legend()[tile(x, y)] || {name: "?", cls: "t-floor"}; }
@@ -127,12 +130,12 @@
     if (r && r.desc) lines.push(r.desc);
     adj.forEach(function (a) {
       var t = thingAt(pos.x + a[0], pos.y + a[1]);
-      if (t && t.kind === "npc") lines.push(t.name + (t.note ? ": " + t.note : "") + " (bump to talk)");
+      if (t && t.kind === "npc") lines.push(label(t) + (known(t) && t.note ? ": " + t.note : "") + " (bump to talk)");
     });
     var here = thingAt(pos.x, pos.y);
     if (here) {
       if (here.kind === "frontier" && pending[here.id]) lines.push("The door sticks. Something is being built on the other side.");
-      else if (here.name) lines.push(here.name + (here.note ? ": " + here.note : ""));
+      else if (here.name) lines.push(label(here) + (known(here) && here.note ? ": " + here.note : ""));
     }
     $("#look").textContent = lines.join("  ");
   }
@@ -154,7 +157,7 @@
 
   function step(dx, dy) {
     var nx = pos.x + dx, ny = pos.y + dy, t = thingAt(nx, ny);
-    if (t && t.kind === "npc") { act({talk: t.id, at: [pos.x, pos.y]}); describe(roomAt(pos.x, pos.y)); return false; }
+    if (t && t.kind === "npc") { met[t.id] = 1; act({talk: t.id, at: [pos.x, pos.y]}); describe(roomAt(pos.x, pos.y)); return false; }
     if (blocked(nx, ny)) return false;
     pos = {x: nx, y: ny}; steps++;
     look(); trigger(nx, ny); render();
@@ -189,7 +192,7 @@
 
   function reset() {
     var s = d().player || {x: 1, y: 1};
-    pos = {x: s.x, y: s.y}; seen = {}; pending = {}; taken = {}; entered = {}; steps = 0;
+    pos = {x: s.x, y: s.y}; seen = {}; met = {}; pending = {}; taken = {}; entered = {}; steps = 0;
     clearInterval(walk); walk = null; look();
     var r0 = roomAt(pos.x, pos.y); if (r0) entered[r0.id] = 1;
   }

@@ -175,7 +175,8 @@ const noErrors = (what, p) => expect(`${what}: no page errors`, p.errors, []);
 
 // explorer
 {
-  const data = example("explorer");
+  const ex = example("explorer");
+  const data = { ...ex, things: [...ex.things, { id: "west", ch: "?", x: 10, y: 12, kind: "frontier", name: "A door nobody has opened" }] };
   const p = await open("explorer", data, 360);
   const loc = () => p.locator("#loc").textContent();
   const press = async (k, n = 1) => { for (let i = 0; i < n; i++) await p.keyboard.press(k); };
@@ -184,10 +185,11 @@ const noErrors = (what, p) => expect(`${what}: no page errors`, p.errors, []);
   truthy("explorer: the counter blocks", (await loc()).includes("(20,10)"));
   await press("ArrowLeft", 3); await press("ArrowDown", 2); await press("ArrowRight", 2);
   truthy("explorer: walks around the counter", (await loc()).includes("(19,12)"));
-  truthy("explorer: describes the person beside you", (await p.locator("#look").textContent()).includes("Dean Holloway"));
+  truthy("explorer: a stranger shows by description, not name", (await p.locator("#look").textContent()).includes("grey cardigan") && !(await p.locator("#look").textContent()).includes("Dean"));
   await press("ArrowRight");
   expect("explorer: bumping a person talks", await p.acts(), [{ talk: "dean", at: [19, 12] }]);
   expect("explorer: a bump does not move", (await loc()).includes("(19,12)"), true);
+  truthy("explorer: after the bump the name is known", (await p.locator("#look").textContent()).includes("Dean Holloway"));
   await p.waitForTimeout(1200);
   await press("ArrowLeft", 9);
   truthy("explorer: stands on the frontier", (await loc()).includes("(10,12)"));

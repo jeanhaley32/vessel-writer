@@ -13,9 +13,10 @@ grid and hands the widget its data. Every command edits the file; `push` shows i
   world.py frontier west --at 10,12 --name "A door nobody has opened"   a ? tile; stepping on it reports {frontier}
   world.py open west [--ch +]                     the room behind a frontier now exists: frontier becomes a plain door
   world.py rm npc dean | rm room lobby | rm thing id
+  world.py meet dean                               this person now shows by name (the widget also learns it when the player bumps them)
   world.py pos 20,10                               where the player stands when the widget resets
   world.py show                                    print the grid
-  world.py push [--panel campus] [--reset] [--title Campus]
+  world.py push [--panel campus] [--reset] [--reinstall] [--title Campus]
 
 Templates: classroom, lobby, corridor, courtyard, library, lab, office, hall, empty. Size is the outer box
 including walls (so interior is two smaller each way); neighbouring rooms may share a wall by overlapping one tile.
@@ -116,7 +117,7 @@ def compile_world(w):
                   "desc": r.get("desc", ""), **({"notify": True} if r.get("notify") else {})} for r in rooms]
     return {"nonce": w.get("nonce", 1), "name": w.get("name", "Jean"), "glyph": w.get("glyph", "@"),
             "hud": w.get("hud", ""), "player": w["player"], "map": ["".join(row) for row in g],
-            "rooms": rooms_out, "things": things}
+            "rooms": rooms_out, "things": things, "met": w.get("met", [])}
 
 
 def call(path, body=None):
@@ -142,17 +143,18 @@ def main():
     r.add_argument("--open", action="store_true", help="no walls (a courtyard or yard)")
     s = sub.add_parser("door"); s.add_argument("at"); s.add_argument("--ch", default="+")
     n = sub.add_parser("npc"); n.add_argument("id"); n.add_argument("--at", required=True); n.add_argument("--ch", required=True)
-    n.add_argument("--name", required=True); n.add_argument("--note", default="")
+    n.add_argument("--name", required=True); n.add_argument("--note", default=""); n.add_argument("--alias", default="")
     g = sub.add_parser("gate"); g.add_argument("id"); g.add_argument("--at", required=True); g.add_argument("--name", required=True)
     g.add_argument("--note", default=""); g.add_argument("--ch", default="+")
     f = sub.add_parser("frontier"); f.add_argument("id"); f.add_argument("--at", required=True); f.add_argument("--name", required=True)
     o = sub.add_parser("open"); o.add_argument("id"); o.add_argument("--ch", default="+")
     rm = sub.add_parser("rm"); rm.add_argument("kind", choices=["room", "npc", "thing", "door"]); rm.add_argument("id")
     p = sub.add_parser("pos"); p.add_argument("at")
+    m = sub.add_parser("meet"); m.add_argument("id")
     h = sub.add_parser("hud"); h.add_argument("text")
     sub.add_parser("show")
     ps = sub.add_parser("push"); ps.add_argument("--panel", default="campus"); ps.add_argument("--title", default="Campus")
-    ps.add_argument("--tab", default="Campus"); ps.add_argument("--reset", action="store_true"); ps.add_argument("--order", type=int, default=0)
+    ps.add_argument("--tab", default="Campus"); ps.add_argument("--reset", action="store_true"); ps.add_argument("--reinstall", action="store_true", help="send the widget html again (after editing explorer.html); the player's place is lost"); ps.add_argument("--order", type=int, default=0)
     a = ap.parse_args()
 
     if a.cmd == "init":
@@ -174,6 +176,8 @@ def main():
         t = {"id": a.id, "kind": kind, "x": x, "y": y, "name": a.name}
         if a.cmd == "npc":
             t["ch"] = a.ch
+            if a.alias:
+                t["alias"] = a.alias
         if a.cmd == "frontier":
             t["ch"] = "?"
         if a.cmd == "gate":
@@ -193,6 +197,8 @@ def main():
             x, y = xy(a.id); w["doors"] = [d for d in w["doors"] if (d["x"], d["y"]) != (x, y)]
         else:
             w[key] = [q for q in w[key] if q["id"] != a.id]
+    elif a.cmd == "meet":
+        w["met"] = sorted(set(w.get("met", [])) | {a.id})
     elif a.cmd == "pos":
         x, y = xy(a.at); w["player"] = {"x": x, "y": y}
     elif a.cmd == "hud":
@@ -213,7 +219,7 @@ def main():
         if len(raw.encode()) > 60000:
             sys.exit(f"world is {len(raw.encode())} bytes, too big for one panel")
         have = {q["id"] for q in call("/api/lessons/state")["panels"]}
-        if a.panel in have:
+        if a.panel in have and not a.reinstall:
             print(call("/api/lessons/panels", {"ops": [{"op": "patch", "id": a.panel, "data": data}]}))
         else:
             sys.path.insert(0, str(HERE))

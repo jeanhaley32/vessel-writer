@@ -1,5 +1,5 @@
 {
-"nonce": 1,
+"nonce": 1794148358956,
 "name": "Jean",
 "glyph": "@",
 "hud": "Term 1 · week 1",
@@ -8,23 +8,23 @@
 "y": 10
 },
 "map": [
-"#####################                     ",
-"#.]]]]]]].#.]]]]]]].#                     ",
-"#.........#.........#                     ",
-"#.........#.........#                     ",
-"#.==...==.#.==...==.#                     ",
-"#.........#.........#                     ",
+"######################################### ",
+"#.]]]]]]].#.]]]]]]].#.]]]]]]].#.]]]]]]].# ",
+"#.........#.........#.........#.........# ",
+"#.........#.........#.........#.........# ",
+"#.==...==.#.==...==.#.==...==.#.==...==.# ",
+"#.........#.........#.........#.........# ",
 "#####+#########+#########+#########+##### ",
 "#.......................................# ",
 "####################+#################### ",
-"          #:::::::::::::::::::#           ",
-"          #:::::::::::::::::::#           ",
-"          #:::::::ooooo:::::::#           ",
-"          +:::::::::::::::::::+           ",
-"          #:::::::::::::::::::#           ",
-"          #:::::::::::::::::::#           ",
-"          #:::::::::::::::::::#           ",
-"          ##########+##########           ",
+"#:::::::::#:::::::::::::::::::#:::::::::# ",
+"#:::::::::#:::::::::::::::::::#:::::::::# ",
+"#:::::::::#:::::::ooooo:::::::#:::::::::# ",
+"#:::::::::+:::::::::::::::::::+:::::::::# ",
+"#:::::::::#:::::::::::::::::::#:::::::::# ",
+"#:::::::::#:::::::::::::::::::#:::::::::# ",
+"#:::::::::#:::::::::::::::::::#:::::::::# ",
+"#####+##############+##############+##### ",
 "            #T,,,,,,,,,,,,,T#             ",
 "            #,,,,,,,,,,,,,,,#             ",
 "            #,,,,,,,,,,,,,,,#             ",
@@ -83,6 +83,46 @@
 "h": 6,
 "desc": "A walled yard with a fountain and four trees. The sound of water covers the sound of your steps.",
 "notify": true
+},
+{
+"id": "west",
+"name": "The Term 2 hall",
+"x": 1,
+"y": 9,
+"w": 9,
+"h": 7,
+"desc": "Carpet worn thin down the middle, a coat rail with nothing on it, and a notice board that is somehow already dusty. It smells of cold radiators and new paper.",
+"notify": true
+},
+{
+"id": "east",
+"name": "The Term 3 hall",
+"x": 31,
+"y": 9,
+"w": 9,
+"h": 7,
+"desc": "The same worn carpet as the west hall, but the radiators here are warm. Someone has been airing the room.",
+"notify": true
+},
+{
+"id": "c103",
+"name": "Classroom 103",
+"x": 21,
+"y": 1,
+"w": 9,
+"h": 5,
+"desc": "Radiator pipes along the wall, a whiteboard crowded with half-erased diagrams of cables and routes. The desks face a window that looks onto a brick wall.",
+"notify": true
+},
+{
+"id": "c104",
+"name": "Classroom 104",
+"x": 31,
+"y": 1,
+"w": 9,
+"h": 5,
+"desc": "A bare room with a red phone on the teacher's desk, a wall clock, and a whiteboard headed INCIDENT in block capitals. Everything has been placed to be reached quickly.",
+"notify": true
 }
 ],
 "things": [
@@ -111,7 +151,8 @@
 "y": 12,
 "name": "Dean Holloway",
 "ch": "H",
-"note": "keeps the ledger and the keys"
+"note": "keeps the ledger and the keys",
+"alias": "a woman in a grey cardigan behind the counter"
 },
 {
 "id": "kessler",
@@ -120,7 +161,8 @@
 "y": 2,
 "name": "Professor Kessler",
 "ch": "K",
-"note": "reliability arithmetic"
+"note": "reliability arithmetic",
+"alias": "a woman at the board with chalk on her sleeve"
 },
 {
 "id": "marr",
@@ -129,39 +171,8 @@
 "y": 2,
 "name": "Professor Marr",
 "ch": "M",
-"note": "monitoring and alerting"
-},
-{
-"id": "west",
-"kind": "frontier",
-"x": 10,
-"y": 12,
-"name": "A door nobody has opened",
-"ch": "?"
-},
-{
-"id": "east",
-"kind": "frontier",
-"x": 30,
-"y": 12,
-"name": "A door nobody has opened",
-"ch": "?"
-},
-{
-"id": "c103",
-"kind": "frontier",
-"x": 25,
-"y": 6,
-"name": "A door with no plate",
-"ch": "?"
-},
-{
-"id": "c104",
-"kind": "frontier",
-"x": 35,
-"y": 6,
-"name": "A door with no plate",
-"ch": "?"
+"note": "monitoring and alerting",
+"alias": "a woman with a kettle at her elbow"
 },
 {
 "id": "south",
@@ -170,6 +181,79 @@
 "y": 23,
 "name": "A gate in the courtyard wall",
 "ch": "?"
+},
+{
+"id": "board",
+"kind": "npc",
+"x": 2,
+"y": 10,
+"name": "The Term 2 board",
+"ch": "B",
+"note": "pinned papers, a few of them very old"
+},
+{
+"id": "c201",
+"kind": "frontier",
+"x": 5,
+"y": 16,
+"name": "A door with no plate",
+"ch": "?"
+},
+{
+"id": "board3",
+"kind": "npc",
+"x": 38,
+"y": 10,
+"name": "The Term 3 board",
+"ch": "B",
+"note": "practice, audits and a thesis"
+},
+{
+"id": "c301",
+"kind": "frontier",
+"x": 35,
+"y": 16,
+"name": "A door with no plate",
+"ch": "?"
+},
+{
+"id": "c103",
+"kind": "door",
+"x": 25,
+"y": 6,
+"name": "Door to 103",
+"ch": "+",
+"note": "Linux and Networking, Dr. Okafor"
+},
+{
+"id": "c104",
+"kind": "door",
+"x": 35,
+"y": 6,
+"name": "Door to 104",
+"ch": "+",
+"note": "Incident Response, Commander Valdez"
+},
+{
+"id": "okafor",
+"kind": "npc",
+"x": 25,
+"y": 2,
+"name": "Dr. Okafor",
+"ch": "O",
+"note": "linux and networking",
+"alias": "a woman by the window with her hands folded"
+},
+{
+"id": "valdez",
+"kind": "npc",
+"x": 35,
+"y": 2,
+"name": "Commander Valdez",
+"ch": "V",
+"note": "incident response",
+"alias": "a person beside a red telephone, very still"
 }
-]
+],
+"met": []
 }
