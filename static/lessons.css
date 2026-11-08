@@ -16,7 +16,7 @@
 :root[data-theme="gruvbox"], :root[data-theme="forest"] { --ok: #7fbf8c; --bad: #e08a78; }
 
 body.lessons {
-  display: grid; height: 100vh; overflow: hidden;
+  display: grid; height: 100vh; height: 100dvh; overflow: hidden;
   grid-template: "bar bar" auto "sheet story" 1fr / minmax(15rem, 19rem) 1fr;
   background: var(--paper); color: var(--ink);
 }
@@ -202,6 +202,7 @@ body.lessons #history { position: fixed; top: 3.2rem; left: auto; right: 1rem; p
 
 @media (max-width: 760px) {
   body.lessons { grid-template: "bar" auto "sheet" minmax(0, 34vh) "story" 1fr / 1fr; }
+  #act { padding-bottom: calc(.8rem + env(safe-area-inset-bottom)); }
   #sheet { border-right: 0; border-bottom: 1px solid var(--hair); }
   #scroll { padding: 1rem; }
   #act { padding: .6rem 1rem .8rem; }
