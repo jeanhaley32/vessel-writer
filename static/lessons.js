@@ -743,6 +743,9 @@ function nearView(m) {
   return mapExtent({ ...m, rooms: near });
 }
 
+// Neighbouring rooms sit one CELL apart, so a long name would run into the next one's.
+const roomLabel = (name) => (name.length > 12 ? name.slice(0, 11).trimEnd() + "…" : name);
+
 function mapSvg(m, v) {
   const byRoom = new Map();
   m.markers.forEach((mk, i) => { if (!byRoom.has(mk.room)) byRoom.set(mk.room, []); byRoom.get(mk.room).push(i); });
@@ -761,7 +764,7 @@ function mapSvg(m, v) {
     const you = (r === m.here ? `<circle class="you" cx="${cx + ROOM_W / 2 - 6}" cy="${cy - ROOM_H / 2 + 6}" r="3"/>` : "")
       + (r === m.goal ? `<rect class="goal-ring" x="${cx - ROOM_W / 2 - 4}" y="${cy - ROOM_H / 2 - 4}" width="${ROOM_W + 8}" height="${ROOM_H + 8}" rx="7"/>` : "");
     return `<g class="${cls}"><rect x="${cx - ROOM_W / 2}" y="${cy - ROOM_H / 2}" width="${ROOM_W}" height="${ROOM_H}" rx="4"/>`
-      + `<text class="name" x="${cx}" y="${cy + ROOM_H / 2 + 12}">${esc(r.name || r.id)}</text>${you}${dots}</g>`;
+      + `<text class="name" x="${cx}" y="${cy + ROOM_H / 2 + 12}">${esc(roomLabel(r.name || r.id))}<title>${esc(r.name || r.id)}</title></text>${you}${dots}</g>`;
   }).join("");
   return `<svg class="map-svg" viewBox="${v.x} ${v.y} ${v.w} ${v.h}" role="img" aria-label="${esc(m.title)}">${links}${rooms}</svg>`;
 }

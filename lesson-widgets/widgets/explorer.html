@@ -30,8 +30,8 @@
 }
 #look{min-height:2.6em}
 .fit #hint{display:none}
-.fit #vp{font-size:17px}
-.fit #look{height:4.1em;overflow:auto;min-height:0;font-size:12px;line-height:1.35}
+.fit #vp{font-size:clamp(20px,calc((100vw - 1.6rem) / 11.4),30px)}
+.fit #look{height:4.1em;overflow:auto;min-height:0;font-size:13px;line-height:1.35}
 .fit #pad2 button{height:3.4rem}
 .fit .foot{margin:.15rem 0}
 </style>
@@ -91,6 +91,7 @@
   var fitPx = 0, keepTimer = null;
   function rows() {
     if (fitPx > 0 && cell) {
+      $("#look").style.height = "";
       var vpEl = $("#vp"), chrome = document.body.getBoundingClientRect().height - vpEl.offsetHeight;
       var r = Math.floor((fitPx - chrome - 26) / cell.h);
       r = Math.max(5, Math.min(25, r));
@@ -191,7 +192,11 @@
       if (here.kind === "frontier" && pending[here.id]) lines.push("The door sticks. Something is being built on the other side.");
       else if (here.name) lines.push(label(here) + (known(here) && here.note ? ": " + here.note : ""));
     }
-    $("#look").textContent = lines.join("  ");
+    var lk = $("#look"); lk.textContent = lines.join("  "); lk.style.height = "";
+    if (fitPx > 0) {      // the description takes whatever height the rows left over
+      var slack = fitPx - Math.ceil(document.documentElement.getBoundingClientRect().height);
+      if (slack > 0) lk.style.height = (lk.offsetHeight + slack - 2) + "px";
+    }
   }
 
   function act(v) {
@@ -287,7 +292,7 @@
     ["pointerup", "pointercancel", "pointerleave"].forEach(function (ev) { b.addEventListener(ev, release); });
     b.addEventListener("click", function (e) { if (e.detail === 0) go(); });
   });
-  addEventListener("resize", render);
+  addEventListener("resize", function () { cell = null; render(); });
   lesson.onData = onData;
   onData();
   try { window.focus(); } catch (e) {}
