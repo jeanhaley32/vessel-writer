@@ -43,7 +43,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 
 import siteconfig
 
-from . import lessonatlas, lessonshell, lessonstore, listening, registry
+from . import lessonatlas, lessonscript, lessonshell, lessonstore, listening, registry
 from .lessontext import ident as _ident, text as _text
 
 log = logging.getLogger("vessel-writer.lessons")
@@ -241,6 +241,21 @@ def _tell_assistant(s: Session, where: str, text: str, player: bool = True) -> N
         _inbox.put_nowait(message)
     except queue.Full:
         log.warning("lessons: inbox full, a message to the assistant was dropped")
+
+
+UNSCRIPTED = ("\nThis is not in the lesson script yet. After you answer, add the answer to the script "
+              "file (see backend/extensions/lessonscript.py) so it plays back without you next time.")
+
+
+async def _play_script(s: Session, beats: list[dict]) -> bool:
+    """Narrate scripted beats in order. False if one was refused, so the assistant can step in."""
+    try:
+        for beat in beats:
+            await narrate(beat)
+    except HTTPException as exc:
+        log.warning("lesson script: a beat was refused (%s)", exc.detail)
+        return False
+    return True
 
 
 # --- panels ---
@@ -804,7 +819,10 @@ async def player_input(body: dict, request: Request):
         raise HTTPException(400, "channel is world or ooc")
     if channel == "world":
         _emit(s, "input", "jean", text)
-        _tell_assistant(s, "world", f"{CHARACTER}: > {text}")
+        beats = lessonscript.on_typed(text)
+        if beats is not None and await _play_script(s, beats):
+            return {"ok": True, "seq": s.seq, "scripted": True}
+        _tell_assistant(s, "world", f"{CHARACTER}: > {text}{UNSCRIPTED}")
     else:
         _emit(s, "ooc_in", "jean", text)
         _tell_assistant(s, "side chat", f"{CHARACTER}: {text}")
@@ -828,7 +846,11 @@ async def widget_action(body: dict, request: Request):
         raise HTTPException(429, "actions are coming too fast")
     s.last_action = now
     _emit(s, "action", "jean", encoded, {"panel": pid})
-    _tell_assistant(s, f"panel {pid}", f"{CHARACTER} used the {s.panels[pid]['title']!r} panel: {encoded}", player=False)
+    beats = lessonscript.on_action(s.id, value)
+    if beats is not None and await _play_script(s, beats):
+        return {"ok": True, "seq": s.seq, "scripted": True}
+    note = UNSCRIPTED if lessonscript.action_key(value) else ""
+    _tell_assistant(s, f"panel {pid}", f"{CHARACTER} used the {s.panels[pid]['title']!r} panel: {encoded}{note}", player=False)
     return {"ok": True, "seq": s.seq}
 
 
