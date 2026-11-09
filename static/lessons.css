@@ -201,7 +201,7 @@ body.lessons #history { position: fixed; top: 3.2rem; left: auto; right: 1rem; p
   width: min(22rem, calc(100vw - 2rem)); border-radius: 8px; box-shadow: 0 10px 30px var(--shadow); background: var(--paper); }
 
 @media (max-width: 760px) {
-  body.lessons { grid-template: "bar" auto "sheet" minmax(0, 34vh) "story" 1fr / 1fr; }
+  body.lessons { grid-template: "bar" auto "sheet" minmax(0, 42vh) "story" minmax(0, 1fr) / minmax(0, 1fr); }
   #act { padding-bottom: calc(.8rem + env(safe-area-inset-bottom)); }
   #sheet { border-right: 0; border-bottom: 1px solid var(--hair); }
   #scroll { padding: 1rem; }

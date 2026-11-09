@@ -16,19 +16,33 @@
 .t-water{color:#5b8fd6} .t-solid{color:var(--ink-soft)} .t-carpet{color:#a8704a} .t-npc{color:var(--accent);font-weight:700}
 .t-item{color:var(--ok);font-weight:700} .t-frontier{color:var(--bad);font-weight:700} .t-me{color:var(--ink);font-weight:700;background:var(--sel)}
 .mem{opacity:.38}
-#pad{display:grid;grid-template-columns:repeat(3,2.4rem);grid-template-rows:repeat(2,2rem);gap:.2rem;justify-content:center}
-#pad button{padding:0}
-#look{min-height:2.6em}
+#pad,#pad2{display:grid;grid-template-columns:repeat(3,2.4rem);grid-template-rows:repeat(2,2rem);gap:.2rem;justify-content:center}
+#pad button,#pad2 button{padding:0;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+#stage{position:relative}
+#pad2{display:none}
+@media (pointer:coarse){
+  #pad{display:none}
+  #pad2{display:flex;gap:.4rem;margin-top:.4rem}
+  #pad2 span{display:none}
+  #pad2 button{flex:1;height:3.1rem;font-size:1.2rem;border-radius:8px}
+  #pad2 button:active{background:var(--sel);border-color:var(--accent)}
+  #hint{max-width:100%!important;text-align:left!important}
+}
 </style>
 <div class="w">
   <div class="foot"><span class="muted" id="loc"></span><span class="muted" id="hud"></span></div>
-  <div id="vp" tabindex="0" role="application" aria-label="Campus map. Arrow keys or WASD to walk."></div>
+  <div id="stage">
+    <div id="vp" tabindex="0" role="application" aria-label="Campus map. Arrow keys or WASD to walk."></div>
+    <div id="pad2">
+      <button data-d="-1,0" aria-label="move left">&#9664;</button><button data-d="0,-1" aria-label="move up">&#9650;</button><button data-d="0,1" aria-label="move down">&#9660;</button><button data-d="1,0" aria-label="move right">&#9654;</button>
+    </div>
+  </div>
   <div class="foot">
     <div id="pad">
       <span></span><button data-d="0,-1" aria-label="up">&#9650;</button><span></span>
       <button data-d="-1,0" aria-label="left">&#9664;</button><button data-d="0,1" aria-label="down">&#9660;</button><button data-d="1,0" aria-label="right">&#9654;</button>
     </div>
-    <div class="muted sp" id="hint" style="text-align:right;max-width:60%">Click the map, then arrows or WASD. Or tap a tile to walk there.</div>
+    <div class="muted sp" id="hint" style="text-align:right;max-width:60%">Tap a tile to walk there, or use the arrows (hold to keep walking). On a keyboard: arrows or WASD.</div>
   </div>
   <div class="muted" id="look"></div>
 </div>
@@ -221,8 +235,17 @@
     var m = KEYS[e.key]; if (!m || e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault(); clearInterval(walk); step(m[0], m[1]);
   });
-  Array.prototype.forEach.call(document.querySelectorAll("#pad button"), function (b) {
-    b.addEventListener("click", function () { var m = b.dataset.d.split(",").map(Number); clearInterval(walk); step(m[0], m[1]); });
+  var held = null;
+  function release() { clearTimeout(held); clearInterval(held); held = null; }
+  Array.prototype.forEach.call(document.querySelectorAll("#pad button, #pad2 button"), function (b) {
+    var m = b.dataset.d.split(",").map(Number);
+    function go() { clearInterval(walk); step(m[0], m[1]); }
+    b.addEventListener("pointerdown", function (e) {
+      e.preventDefault(); release(); go();
+      held = setTimeout(function () { held = setInterval(go, 110); }, 300);
+    });
+    ["pointerup", "pointercancel", "pointerleave"].forEach(function (ev) { b.addEventListener(ev, release); });
+    b.addEventListener("click", function (e) { if (e.detail === 0) go(); });
   });
   addEventListener("resize", render);
   lesson.onData = onData;

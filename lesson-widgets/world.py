@@ -18,7 +18,8 @@ grid and hands the widget its data. Every command edits the file; `push` shows i
   world.py show                                    print the grid
   world.py push [--panel campus] [--reset] [--reinstall] [--title Campus]
 
-Templates: classroom, lobby, corridor, courtyard, library, lab, office, hall, empty. Size is the outer box
+Templates: classroom, lobby, corridor, courtyard, library, lab, office, hall, empty; outdoors: street, river, meadow, quad (use --flat for
+open ground with no walls). `legend CH NAME [--solid] [--opaque] [--cls t-water]` adds a tile type. Size is the outer box
 including walls (so interior is two smaller each way); neighbouring rooms may share a wall by overlapping one tile.
 """
 import argparse
@@ -80,6 +81,20 @@ def decorate(tpl, iw, ih):
             d[(ix, cy)] = "~"
     elif tpl == "hall":
         floor = ":"
+    elif tpl == "market":
+        for iy in (2, 3, ih - 5, ih - 4):
+            for ix in range(2, iw - 2):
+                if ix % 7 not in (0, 6):
+                    d[(ix, iy)] = "o"
+    elif tpl == "street":
+        floor = "'"
+    elif tpl == "river":
+        floor = "~"
+    elif tpl in ("meadow", "quad"):
+        floor = ","
+        if tpl == "quad":
+            for ix, iy in ((0, 0), (iw - 1, 0), (0, ih - 1), (iw - 1, ih - 1)):
+                d[(ix, iy)] = "T"
     elif tpl in ("corridor", "empty"):
         pass
     else:
@@ -92,18 +107,21 @@ def compile_world(w):
     W = max([r["x"] + r["w"] for r in rooms] + [w["player"]["x"] + 2]) + 1
     H = max([r["y"] + r["h"] for r in rooms] + [w["player"]["y"] + 2]) + 1
     g = [[" "] * W for _ in range(H)]
-    for r in rooms:
-        walled = r.get("walls", True)
-        iw, ih = r["w"] - 2, r["h"] - 2
+    flat = lambda r: bool(r.get("flat"))
+    for r in [q for q in rooms if flat(q)] + [q for q in rooms if not flat(q)]:
+        walled = r.get("walls", True) and not flat(r)
+        pad = 0 if flat(r) else 1
+        iw, ih = r["w"] - 2 * pad, r["h"] - 2 * pad
         deco, floor = decorate(r["tpl"], iw, ih)
+        floor = r.get("floor", floor)
         for y in range(r["y"], r["y"] + r["h"]):
             for x in range(r["x"], r["x"] + r["w"]):
                 edge = x in (r["x"], r["x"] + r["w"] - 1) or y in (r["y"], r["y"] + r["h"] - 1)
-                if edge:
+                if edge and not flat(r):
                     if walled:
                         g[y][x] = "#"
                 else:
-                    g[y][x] = deco.get((x - r["x"] - 1, y - r["y"] - 1), floor)
+                    g[y][x] = deco.get((x - r["x"] - pad, y - r["y"] - pad), floor)
     for p in w.get("paint", []):
         g[p["y"]][p["x"]] = p["ch"]
     for d in w.get("doors", []):
@@ -113,11 +131,17 @@ def compile_world(w):
         if t["kind"] in ("frontier", "door"):
             g[t["y"]][t["x"]] = "+"
         things.append(t)
-    rooms_out = [{"id": r["id"], "name": r["name"], "x": r["x"] + 1, "y": r["y"] + 1, "w": r["w"] - 2, "h": r["h"] - 2,
-                  "desc": r.get("desc", ""), **({"notify": True} if r.get("notify") else {})} for r in rooms]
-    return {"nonce": w.get("nonce", 1), "name": w.get("name", "Jean"), "glyph": w.get("glyph", "@"),
-            "hud": w.get("hud", ""), "player": w["player"], "map": ["".join(row) for row in g],
-            "rooms": rooms_out, "things": things, "met": w.get("met", [])}
+    def box(r):
+        pad = 0 if flat(r) else 1
+        return {"id": r["id"], "name": r["name"], "x": r["x"] + pad, "y": r["y"] + pad, "w": r["w"] - 2 * pad, "h": r["h"] - 2 * pad,
+                "desc": r.get("desc", ""), **({"notify": True} if r.get("notify") else {})}
+    rooms_out = [box(r) for r in rooms if not flat(r)] + [box(r) for r in rooms if flat(r)]
+    out = {"nonce": w.get("nonce", 1), "name": w.get("name", "Jean"), "glyph": w.get("glyph", "@"),
+           "hud": w.get("hud", ""), "player": w["player"], "map": ["".join(row) for row in g],
+           "rooms": rooms_out, "things": things, "met": w.get("met", [])}
+    if w.get("legend"):
+        out["legend"] = w["legend"]
+    return out
 
 
 def call(path, body=None):
@@ -141,6 +165,10 @@ def main():
     r.add_argument("--at", required=True); r.add_argument("--size", required=True)
     r.add_argument("--name"); r.add_argument("--desc", default=""); r.add_argument("--notify", action="store_true")
     r.add_argument("--open", action="store_true", help="no walls (a courtyard or yard)")
+    r.add_argument("--flat", action="store_true", help="outdoor area: the whole rectangle is floor, no walls (a street, a meadow, a river)")
+    r.add_argument("--floor", help="floor character, overriding the template")
+    lg = sub.add_parser("legend"); lg.add_argument("ch"); lg.add_argument("name"); lg.add_argument("--solid", action="store_true")
+    lg.add_argument("--opaque", action="store_true"); lg.add_argument("--cls", default="t-floor")
     s = sub.add_parser("door"); s.add_argument("at"); s.add_argument("--ch", default="+")
     n = sub.add_parser("npc"); n.add_argument("id"); n.add_argument("--at", required=True); n.add_argument("--ch", required=True)
     n.add_argument("--name", required=True); n.add_argument("--note", default=""); n.add_argument("--alias", default="")
@@ -168,7 +196,10 @@ def main():
         x, y = xy(a.at); ww, hh = (int(v) for v in a.size.split("x"))
         w["rooms"] = [q for q in w["rooms"] if q["id"] != a.id]
         w["rooms"].append({"id": a.id, "tpl": a.tpl, "x": x, "y": y, "w": ww, "h": hh, "name": a.name or a.id, "desc": a.desc,
-                           **({"notify": True} if a.notify else {}), **({"walls": False} if a.open else {})})
+                           **({"notify": True} if a.notify else {}), **({"walls": False} if a.open else {}),
+                           **({"flat": True} if a.flat else {}), **({"floor": a.floor} if a.floor else {})})
+    elif a.cmd == "legend":
+        w.setdefault("legend", {})[a.ch] = {"name": a.name, "cls": a.cls, **({"solid": True} if a.solid else {}), **({"opaque": True} if a.opaque else {})}
     elif a.cmd == "door":
         x, y = xy(a.at); w["doors"] = [d for d in w["doors"] if (d["x"], d["y"]) != (x, y)] + [{"x": x, "y": y, "ch": a.ch}]
     elif a.cmd in ("npc", "gate", "frontier"):
