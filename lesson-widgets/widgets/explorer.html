@@ -63,7 +63,7 @@
     "^": {name: "stairs", cls: "t-door"},
     " ": {name: "void", solid: true, opaque: true, cls: "t-floor"}
   };
-  var R = 7, ROWS = 13, STEP_MS = 85, ACT_GAP = 1100;
+  var R = 7, STEP_MS = 85, ACT_GAP = 1100;
   var pos = null, seen = {}, met = {}, pending = {}, taken = {}, entered = {}, walk = null, steps = 0, lastAct = 0, cell = null, nonce = null;
 
   function d() { return lesson.data || {}; }
@@ -82,6 +82,7 @@
     vp.append(s); var r = s.getBoundingClientRect(); s.remove();
     cell = {w: (r.width / 10) || 9, h: r.height || 17};
   }
+  function rows() { return (window.matchMedia && matchMedia("(pointer:coarse)").matches) ? 7 : 13; }
   function cols() {
     var w = $("#vp").clientWidth - 14, n = Math.floor(w / cell.w);
     n = Math.max(15, Math.min(41, n)); return n % 2 ? n : n - 1;
@@ -114,7 +115,7 @@
   function render() {
     var data = d(); if (!data.map || !pos) return;
     if (!cell) measure();
-    var C = cols(), vp = $("#vp"), x0 = pos.x - (C - 1) / 2, y0 = pos.y - (ROWS - 1) / 2, L = legend();
+    var C = cols(), vp = $("#vp"), x0 = pos.x - (C - 1) / 2, ROWS = rows(), y0 = pos.y - (ROWS - 1) / 2, L = legend();
     var things = {}; (data.things || []).forEach(function (t) { if (!taken[t.id]) things[t.x + "," + t.y] = t; });
     vp.textContent = "";
     for (var j = 0; j < ROWS; j++) {
@@ -227,8 +228,8 @@
     vp.focus(); if (!cell) measure();
     var rect = vp.getBoundingClientRect(), C = cols();
     var cx = Math.floor((e.clientX - rect.left - 6) / cell.w), cy = Math.floor((e.clientY - rect.top - 5) / cell.h);
-    if (cx < 0 || cy < 0 || cx >= C || cy >= ROWS) return;
-    walkTo(pos.x - (C - 1) / 2 + cx, pos.y - (ROWS - 1) / 2 + cy);
+    if (cx < 0 || cy < 0 || cx >= C || cy >= rows()) return;
+    walkTo(pos.x - (C - 1) / 2 + cx, pos.y - (rows() - 1) / 2 + cy);
   });
   var KEYS = {ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0], k: [0, -1], j: [0, 1], h: [-1, 0], l: [1, 0]};
   addEventListener("keydown", function (e) {
