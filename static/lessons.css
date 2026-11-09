@@ -338,3 +338,58 @@ body[data-look="book"] .panel .body code, body[data-look="book"] .w-log, body[da
 #where .where-name::before { content: "\25C9  "; }
 #where .choices { flex: 1; }
 body[data-look="book"] .choice, body[data-look="book"] #where .where-name { font-family: var(--story-font, var(--look-font)); font-size: .85rem; letter-spacing: .02em; text-transform: none; }
+
+/* --- phone mode: one screen at a time behind a bottom bar, the map filling the screen --- */
+#phone-nav { display: none; grid-area: nav; }
+body.phone { height: 100dvh; overflow: hidden; grid-template-columns: minmax(0, 1fr); }
+body.phone[data-screen="map"]   { grid-template-areas: "bar" "sheet" "story" "nav"; grid-template-rows: auto minmax(0, 1fr) minmax(7.5rem, 30dvh) auto; }
+body.phone[data-screen="story"] { grid-template-areas: "bar" "story" "nav"; grid-template-rows: auto minmax(0, 1fr) auto; }
+body.phone[data-screen="info"]  { grid-template-areas: "bar" "sheet" "nav"; grid-template-rows: auto minmax(0, 1fr) auto; }
+body.phone[data-screen="chat"]  { grid-template-areas: "bar" "." "nav"; grid-template-rows: auto minmax(0, 1fr) auto; }
+body.phone[data-screen="story"] #sheet, body.phone[data-screen="chat"] #sheet,
+body.phone[data-screen="info"] #story, body.phone[data-screen="chat"] #story { display: none; }
+
+body.phone #subtitle, body.phone #ooc-toggle { display: none; }
+body.phone #bar { padding: .4rem .6rem; gap: .4rem; }
+body.phone #bar h1 { font-size: .85rem; }
+body.phone #bar button { padding: .35rem .55rem; font-size: .74rem; }
+body.phone #bar .back { padding: .3rem .45rem; }
+#phone-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+
+body.phone #phone-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--side);
+  border-top: 1px solid var(--hair); padding-bottom: env(safe-area-inset-bottom); }
+body.phone:not([data-screen="chat"]):has(input:focus) #phone-nav { display: none; }
+#phone-nav button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .1rem;
+  min-height: 3.4rem; border: 0; background: none; color: var(--ink-soft); cursor: pointer;
+  font: 600 .64rem var(--ui-font); letter-spacing: .06em; text-transform: uppercase;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+#phone-nav .ico { font-size: 1.3rem; line-height: 1; }
+#phone-nav button[aria-current="true"] { color: var(--accent); box-shadow: inset 0 2px 0 var(--accent); }
+#phone-nav .dot { position: absolute; top: .55rem; left: calc(50% + .75rem); width: .5rem; height: .5rem; border-radius: 50%; background: var(--accent); }
+
+body.phone #sheet { border: 0; }
+body.phone[data-screen="map"][data-maptab="1"] #tabs { display: none; }
+body.phone #tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: .4rem .5rem 0; }
+body.phone #tabs button { flex: none; padding: .55rem .8rem; font-size: .74rem; }
+body.phone[data-screen="map"] #panels { padding: .25rem .4rem 0; gap: 0; overflow: hidden; }
+body.phone[data-screen="map"] .panel { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 0; background: none; }
+body.phone[data-screen="map"] .panel > h2 { display: none; }
+body.phone[data-screen="map"] .panel .body { flex: 1; min-height: 0; padding: 0; display: flex; flex-direction: column; }
+body.phone[data-screen="map"] iframe.w-html { flex: 1; min-height: 0; height: auto !important; }
+body.phone[data-screen="info"] #panels { padding: .6rem .6rem 1rem; }
+
+body.phone #scroll { padding: 1rem .9rem .5rem; }
+body.phone[data-screen="map"] #scroll { padding: .5rem .8rem .3rem; }
+body.phone .e-narration, body.phone .e-scene, body.phone .e-dialogue, body.phone .e-success, body.phone .e-failure { font-size: calc(1.02rem * var(--story-scale, 1)); }
+body.phone #where { padding: .3rem .8rem; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+body.phone #where > * { flex: none; }
+body.phone #act { padding: .45rem .8rem calc(.45rem + env(safe-area-inset-bottom)); }
+body.phone #act-input { font-size: 16px; min-height: 2.7rem; }
+
+body.phone:not([data-screen="chat"]) #ooc { display: none !important; }
+body.phone[data-screen="chat"] #ooc { display: flex !important; position: fixed !important; z-index: 10;
+  top: var(--bar-h, 3rem) !important; bottom: var(--nav-h, 3.4rem) !important; left: 0 !important; right: 0 !important;
+  width: auto !important; height: auto !important; min-width: 0; min-height: 0; border: 0; border-radius: 0; box-shadow: none; }
+body.phone[data-screen="chat"] #ooc .float-head { cursor: default; border-radius: 0; }
+body.phone[data-screen="chat"] #ooc .float-fold, body.phone[data-screen="chat"] #ooc .float-close, body.phone[data-screen="chat"] #ooc .float-grip { display: none; }
+body.phone #ooc-input { font-size: 16px; min-height: 2.6rem; }

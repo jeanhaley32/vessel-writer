@@ -28,6 +28,12 @@
   #pad2 button:active{background:var(--sel);border-color:var(--accent)}
   #hint{max-width:100%!important;text-align:left!important}
 }
+#look{min-height:2.6em}
+.fit #hint{display:none}
+.fit #vp{font-size:17px}
+.fit #look{height:4.1em;overflow:auto;min-height:0;font-size:12px;line-height:1.35}
+.fit #pad2 button{height:3.4rem}
+.fit .foot{margin:.15rem 0}
 </style>
 <div class="w">
   <div class="foot"><span class="muted" id="loc"></span><span class="muted" id="hud"></span></div>
@@ -82,7 +88,39 @@
     vp.append(s); var r = s.getBoundingClientRect(); s.remove();
     cell = {w: (r.width / 10) || 9, h: r.height || 17};
   }
-  function rows() { return (window.matchMedia && matchMedia("(pointer:coarse)").matches) ? 7 : 13; }
+  var fitPx = 0, keepTimer = null;
+  function rows() {
+    if (fitPx > 0 && cell) {
+      var vpEl = $("#vp"), chrome = document.body.getBoundingClientRect().height - vpEl.offsetHeight;
+      var r = Math.floor((fitPx - chrome - 26) / cell.h);
+      r = Math.max(5, Math.min(25, r));
+      return r % 2 ? r : r - 1;
+    }
+    return (window.matchMedia && matchMedia("(pointer:coarse)").matches) ? 7 : 13;
+  }
+  function keep() {
+    clearTimeout(keepTimer);
+    keepTimer = setTimeout(function () {
+      if (!pos || nonce === null) return;
+      parent.postMessage({lesson: "keep", state: {nonce: nonce, pos: pos, seen: Object.keys(seen), met: met, entered: entered, taken: taken, steps: steps}}, "*");
+    }, 500);
+  }
+  addEventListener("message", function (e) {
+    var m = e.data;
+    if (e.source !== parent || !m) return;
+    if (m.lesson === "fit") {
+      var was = fitPx > 0;
+      fitPx = Number(m.px) || 0;
+      document.body.classList.toggle("fit", fitPx > 0);
+      if ((fitPx > 0) !== was) cell = null;
+      if (pos) render();
+    } else if (m.lesson === "restore" && m.state && m.state.nonce === nonce && nonce !== null) {
+      var st = m.state; pos = {x: st.pos.x, y: st.pos.y}; seen = {};
+      (st.seen || []).forEach(function (k) { seen[k] = 1; });
+      met = st.met || {}; entered = st.entered || {}; taken = st.taken || {}; steps = st.steps || 0;
+      look(); render();
+    }
+  });
   function cols() {
     var w = $("#vp").clientWidth - 14, n = Math.floor(w / cell.w);
     n = Math.max(15, Math.min(41, n)); return n % 2 ? n : n - 1;
@@ -138,6 +176,7 @@
     $("#loc").textContent = (r ? r.name : "Outside") + "  (" + pos.x + "," + pos.y + ")";
     $("#hud").textContent = data.hud || "";
     describe(r);
+    keep();
   }
 
   function describe(r) {

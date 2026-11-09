@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>Lessons</title>
 <script>window.vesselConfig = /*{{config}}*/null;</script>
-<link rel="stylesheet" href="static/style.css?v=les21">
+<link rel="stylesheet" href="static/style.css?v=les23">
 <link rel="stylesheet" href="static/vendor/xterm/xterm.css?v=5.5.0">
-<link rel="stylesheet" href="static/lessons.css?v=les21">
+<link rel="stylesheet" href="static/lessons.css?v=les23">
 </head>
 <body class="lessons" data-conn="connecting">
   <header id="bar">
@@ -21,6 +21,7 @@
     <div id="type-menu" class="menu" role="menu" hidden></div>
     <button id="history-btn" type="button" aria-haspopup="true" aria-expanded="false">Lessons</button>
     <button id="ooc-toggle" type="button" aria-pressed="true">Side chat</button>
+    <button id="phone-toggle" type="button" aria-pressed="false" title="Phone layout: one screen at a time, built for thumbs">Phone</button>
   </header>
 
   <aside id="sheet" aria-label="Character sheet">
@@ -54,6 +55,8 @@
     <span class="float-grip" aria-hidden="true"></span>
   </section>
 
+  <nav id="phone-nav" aria-label="Screens"></nav>
+
   <div id="history" class="menu" hidden></div>
   <template id="map-tpl">
     <section class="float map-float" aria-label="Map" tabindex="-1">
@@ -81,6 +84,7 @@
 
   <script src="static/vendor/xterm/xterm.js?v=5.5.0"></script>
   <script src="static/vendor/xterm/addon-fit.js?v=0.10.0"></script>
-  <script type="module" src="static/lessons.js?v=les21"></script>
+  <script type="module" src="static/lessons.js?v=les23"></script>
+  <script type="module" src="static/lessons-phone.js?v=ph3"></script>
 </body>
 </html>
