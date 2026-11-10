@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>Lessons</title>
 <script>window.vesselConfig = /*{{config}}*/null;</script>
-<link rel="stylesheet" href="static/style.css?v=les27">
+<link rel="stylesheet" href="static/style.css?v=les28">
 <link rel="stylesheet" href="static/vendor/xterm/xterm.css?v=5.5.0">
 <link rel="stylesheet" href="static/vendor/mathlive/mathlive-static.css?v=0.111.4">
-<link rel="stylesheet" href="static/lessons.css?v=les27">
+<link rel="stylesheet" href="static/lessons.css?v=les28">
 </head>
 <body class="lessons" data-conn="connecting">
   <header id="bar">
@@ -38,8 +38,8 @@
     <nav id="where" aria-label="Where you are and what you can do" hidden></nav>
     <form id="act" autocomplete="off">
       <label for="act-input" class="prompt">&gt;</label>
-      <input id="act-input" name="text" maxlength="2000" spellcheck="false"
-             placeholder="What do you do?" disabled>
+      <textarea id="act-input" name="text" rows="1" maxlength="2000" spellcheck="false"
+             placeholder="What do you do?" enterkeyhint="send" disabled></textarea>
     </form>
   </main>
 
@@ -51,7 +51,7 @@
     </header>
     <div id="ooc-log" role="log" aria-live="polite"></div>
     <form id="ooc-form" autocomplete="off">
-      <input id="ooc-input" maxlength="2000" placeholder="Ask, or say hint" disabled>
+      <textarea id="ooc-input" rows="1" maxlength="2000" placeholder="Ask, or say hint" enterkeyhint="send" disabled></textarea>
     </form>
     <span class="float-grip" aria-hidden="true"></span>
   </section>
@@ -85,7 +85,7 @@
 
   <script src="static/vendor/xterm/xterm.js?v=5.5.0"></script>
   <script src="static/vendor/xterm/addon-fit.js?v=0.10.0"></script>
-  <script type="module" src="static/lessons.js?v=les27"></script>
+  <script type="module" src="static/lessons.js?v=les28"></script>
   <script type="module" src="static/lessons-phone.js?v=ph3"></script>
 </body>
 </html>

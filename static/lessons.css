@@ -131,9 +131,9 @@ body[data-conn="down"] #conn { background: var(--bad); }
 .e-summary::before { content: "Lesson complete"; display: block; font: 600 .7rem var(--ui-font);
   text-transform: uppercase; letter-spacing: .06em; color: var(--accent); margin-bottom: .3rem; }
 
-#act { display: flex; align-items: center; gap: .5rem; padding: .7rem 1.6rem 1rem; border-top: 1px solid var(--hair); }
-#act .prompt { font: 700 1rem var(--mono); color: var(--accent); }
-#act-input { flex: 1; font: .95rem var(--mono); padding: .55rem .7rem; border-radius: 5px;
+#act { display: flex; align-items: flex-start; gap: .5rem; padding: .7rem 1.6rem 1rem; border-top: 1px solid var(--hair); }
+#act .prompt { font: 700 1rem var(--mono); color: var(--accent); padding-top: .6rem; }
+#act-input { flex: 1; resize: none; line-height: 1.35; min-height: 2.4rem; box-sizing: border-box; font: .95rem var(--mono); padding: .55rem .7rem; border-radius: 5px;
   border: 1px solid var(--hair); background: var(--side); color: var(--ink); }
 #act-input:focus { outline: none; border-color: var(--accent); }
 
@@ -172,7 +172,7 @@ body[data-conn="down"] #conn { background: var(--bad); }
 .ooc-msg p { margin: 0 0 .35rem; } .ooc-msg p:last-child { margin: 0; }
 .ooc-msg code { font: .85em var(--mono); }
 #ooc-form { padding: .5rem; border-top: 1px solid var(--hair); }
-#ooc-input { width: 100%; box-sizing: border-box; font: .85rem var(--ui-font); padding: .45rem .55rem; border-radius: 5px;
+#ooc-input { width: 100%; resize: none; line-height: 1.35; min-height: 2.3rem; box-sizing: border-box; font: .85rem var(--ui-font); padding: .45rem .55rem; border-radius: 5px;
   border: 1px solid var(--hair); background: var(--side); color: var(--ink); }
 #ooc-input:focus { outline: none; border-color: var(--accent); }
 
@@ -416,3 +416,5 @@ body.phone #ooc-input { font-size: 16px; min-height: 2.6rem; }
 .tex { font-size: 1.1em; white-space: nowrap; }
 .tex-display { display: block; text-align: center; font-size: 1.4em; margin: .5rem 0; overflow-x: auto; padding: .2rem 0; }
 .tex .ML__latex { user-select: text; -webkit-user-select: text; }
+
+.e-input { white-space: pre-wrap; }

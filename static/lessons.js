@@ -4,7 +4,7 @@
 // resource it opens (the event stream, terminals, widget iframes, the timer
 // tick) has exactly one owner that closes it.
 
-import { slateNode } from "./lessons-slate.js?v=les27";
+import { slateNode } from "./lessons-slate.js?v=les28";
 
 const cfg = window.vesselConfig || {};
 const $ = (id) => document.getElementById(id);
@@ -376,8 +376,22 @@ async function sendLine(text) {
   try { await api("api/lessons/input", { text, channel: "world" }); } catch (err) { input.value = text; flashError(input, err); }
 }
 
+// Enter sends; Shift+Enter makes a new line. The boxes grow with what is typed.
+function multiline(input, form) {
+  const grow = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight + 2, 160)}px`; };
+  input.addEventListener("input", grow);
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }
+  });
+  form.addEventListener("submit", () => requestAnimationFrame(grow));
+  return grow;
+}
+multiline($("act-input"), $("act"));
+multiline($("ooc-input"), $("ooc-form"));
+
 $("act-input").addEventListener("keydown", (ev) => {
   if (ev.key !== "ArrowUp" && ev.key !== "ArrowDown") return;
+  if (ev.target.value.includes("\n")) return;      // inside a multi-line draft the arrows move the caret
   ev.preventDefault();
   recallAt = Math.max(0, Math.min(recallLines.length, recallAt + (ev.key === "ArrowUp" ? -1 : 1)));
   ev.target.value = recallLines[recallAt] || "";

@@ -71,6 +71,12 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual([b["text"] for b in self.s.on_typed(" Help ")], ["how to play"])
         self.assertIsNone(self.s.on_typed("flirt with the dean"))
 
+    def test_a_line_typed_over_several_rows_matches_like_one(self):
+        self.assertEqual([b["text"] for b in self.s.on_typed("  help\n")], ["how to play"])
+        Path(os.environ["LESSON_SCRIPT"]).write_text(json.dumps({"typed": [{"match": "show.{0,10}again", "beats": [{"text": "ok"}]}]}))
+        os.utime(os.environ["LESSON_SCRIPT"], (1, 99999998))
+        self.assertEqual([b["text"] for b in self.s.on_typed("show it\nto me again")], ["ok"])
+
     def test_a_broken_script_keeps_the_last_good_copy(self):
         self.texts("a", {"talk": "dean"})
         Path(os.environ["LESSON_SCRIPT"]).write_text("{not json")

@@ -179,9 +179,10 @@ def _play(act: dict, key: str, mine: dict, flags: set) -> list[dict]:
 
 def on_typed(text: str) -> list[dict] | None:
     """The beats for a line the player typed, or None if no pattern matches."""
+    text = " ".join(text.split())       # a line typed over several rows matches like one
     for rule in _load().get("typed") or []:
         try:
-            if re.search(rule["match"], text.strip(), re.IGNORECASE):
+            if re.search(rule["match"], text, re.IGNORECASE):
                 return list(rule.get("beats") or [])
         except (KeyError, re.error) as exc:
             log.warning("lesson script: bad typed rule (%s)", exc)
