@@ -77,6 +77,44 @@ class ScriptTest(unittest.TestCase):
         os.utime(os.environ["LESSON_SCRIPT"], (1, 99999999999))
         self.assertEqual(self.texts("a", {"talk": "dean"}), ["again"])
 
+    QUESTS = {"quests": [{"id": "gate", "title": "Reach the gates", "giver": "Pell", "text": "Stand at both.",
+                          "given": "talk:dean", "needs": ["frontier:south", "frontier:west"]},
+                         {"id": "answer", "title": "Answer the Provost", "given": "talk:dean", "needs": ["answered"]},
+                         {"id": "hidden", "title": "Not yet asked", "given": "talk:stranger", "needs": ["x"]}],
+              "log": {"talk:dean": "You spoke to the Dean.", "frontier:south": "You reached the south gate."}}
+
+    def test_quests_appear_when_given_and_show_progress(self):
+        Path(os.environ["LESSON_SCRIPT"]).write_text(json.dumps({**SCRIPT, **self.QUESTS}))
+        self.load()
+        self.assertEqual(self.s.quest_panels("a"), [])
+        self.s.on_action("a", {"talk": "dean"})
+        quests = self.s.quest_panels("a")[0]["data"]
+        self.assertEqual([q["label"] for q in quests], ["Reach the gates", "Answer the Provost"])
+        self.assertIn("0 of 2", quests[0]["sub"])
+        self.s.on_action("a", {"frontier": "south"})
+        self.assertEqual(self.s.quest_panels("a")[0]["data"][0]["icon"], "◐")
+        self.assertIn("1 of 2", self.s.quest_panels("a")[0]["data"][0]["sub"])
+
+    def test_a_quest_finishes_when_every_need_is_set_and_moves_down_the_list(self):
+        Path(os.environ["LESSON_SCRIPT"]).write_text(json.dumps({**SCRIPT, **self.QUESTS}))
+        self.load()
+        for value in ({"talk": "dean"}, {"frontier": "south"}, {"frontier": "west"}):
+            self.s.on_action("a", value)
+        quests = self.s.quest_panels("a")[0]["data"]
+        self.assertEqual([(q["label"], q["icon"]) for q in quests], [("Answer the Provost", "○"), ("Reach the gates", "✓")])
+        self.s.set_flag("a", "answered")
+        self.assertEqual({q["icon"] for q in self.s.quest_panels("a")[0]["data"]}, {"✓"})
+
+    def test_the_logbook_records_each_flag_once_with_its_line(self):
+        Path(os.environ["LESSON_SCRIPT"]).write_text(json.dumps({**SCRIPT, **self.QUESTS}))
+        self.load()
+        self.s.on_action("a", {"talk": "dean"})
+        self.s.on_action("a", {"talk": "dean"})
+        self.s.on_action("a", {"frontier": "south"})
+        self.s.on_action("a", {"talk": "marr"})
+        logbook = [p for p in self.s.quest_panels("a") if p["id"] == "logbook"][0]["data"]
+        self.assertEqual([e["label"] for e in logbook], ["You reached the south gate.", "You spoke to the Dean."])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -258,6 +258,23 @@ async def _play_script(s: Session, beats: list[dict]) -> bool:
     return True
 
 
+_quest_sig: dict[str, str] = {}
+
+
+def _refresh_quests(s: Session) -> None:
+    """Keep the Quests and Log panels in step with the script's progress; only a change reaches the page."""
+    ops = lessonscript.quest_panels(s.id)
+    sig = json.dumps(ops, sort_keys=True)
+    if not ops or _quest_sig.get(s.id) == sig:
+        return
+    try:
+        _apply_panels(s, ops)
+    except HTTPException as exc:
+        log.warning("quest panels refused (%s)", exc.detail)
+        return
+    _quest_sig[s.id] = sig
+
+
 # --- panels ---
 
 def _check_panel(op: dict, existing: dict | None) -> dict:
@@ -820,6 +837,7 @@ async def player_input(body: dict, request: Request):
     if channel == "world":
         _emit(s, "input", "jean", text)
         beats = lessonscript.on_typed(text)
+        _refresh_quests(s)
         if beats is not None and await _play_script(s, beats):
             return {"ok": True, "seq": s.seq, "scripted": True}
         _tell_assistant(s, "world", f"{CHARACTER}: > {text}{UNSCRIPTED}")
@@ -847,11 +865,21 @@ async def widget_action(body: dict, request: Request):
     s.last_action = now
     _emit(s, "action", "jean", encoded, {"panel": pid})
     beats = lessonscript.on_action(s.id, value)
+    _refresh_quests(s)
     if beats is not None and await _play_script(s, beats):
         return {"ok": True, "seq": s.seq, "scripted": True}
     note = UNSCRIPTED if lessonscript.action_key(value) else ""
     _tell_assistant(s, f"panel {pid}", f"{CHARACTER} used the {s.panels[pid]['title']!r} panel: {encoded}{note}", player=False)
     return {"ok": True, "seq": s.seq}
+
+
+@router.post("/api/lessons/quests/refresh")
+async def refresh_quests(request: Request):
+    """After the assistant marks a quest step done by hand (see lessonscript.set_flag)."""
+    _owner_only(request, "refreshing the quest log")
+    await _ensure_restored()
+    _refresh_quests(_live())
+    return {"ok": True}
 
 
 @router.post("/api/lessons/notes")

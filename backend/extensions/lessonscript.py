@@ -9,7 +9,9 @@ the script covers are answered from the file, in order, with no assistant in
 the loop. Anything it does not cover goes to the assistant as before, and the
 assistant adds the answer to the file so it plays back next time.
 
-    {"acts":  {"talk:dean": {"steps": [{"beats": [...], "when": ["frontier:south"], "set": ["x"]}],
+    {"quests": [{"id": "gates", "title": "...", "giver": "Pell", "text": "...", "given": "talk:bedel", "needs": ["frontier:u_sys"]}],
+     "log":    {"frontier:u_sys": "You reached the Systems gate."},
+     "acts":  {"talk:dean": {"steps": [{"beats": [...], "when": ["frontier:south"], "set": ["x"]}],
                               "repeat": [...beats]}},
      "typed": [{"match": "^help$", "beats": [...]}]}
 
@@ -18,7 +20,9 @@ and atlas. `steps` run once each, in order; a step waits while its `when`
 flags are not all set. After the steps (or while one waits) `repeat` plays,
 and an act with nothing to say is answered with silence. Flags are set by the
 actions themselves ("talk:dean", "frontier:south", "entered:carfax") and by a
-step's `set`. State is per session and survives a restart.
+step's `set`. State is per session and survives a restart. A quest shows once its `given` flag is
+set and is done when all its `needs` flags are; `log` gives the logbook line for a flag,
+written the first time that flag is set.
 """
 from __future__ import annotations
 
@@ -27,7 +31,9 @@ import logging
 import os
 import re
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 log = logging.getLogger("vessel-writer.lessonscript")
 
@@ -103,9 +109,61 @@ def on_action(session: str, value) -> list[dict] | None:
         elif kind in SILENT:
             beats = []
         flags.add(key)
-        mine["flags"] = sorted(flags)
+        _record(mine, flags)
         _write_state(state)
     return beats
+
+
+def _record(mine: dict, flags: set) -> None:
+    """Store the flags, and put each new one in the logbook with the time it first happened."""
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    mine.setdefault("log", []).extend({"t": stamp, "flag": f} for f in sorted(flags - set(mine["flags"])))
+    mine["flags"] = sorted(flags)
+
+
+def set_flag(session: str, flag: str) -> None:
+    """Mark something done that no widget action can show, such as an answer given in the side chat."""
+    with _lock:
+        state = _read_state()
+        mine = state.setdefault(session, {"flags": [], "used": {}})
+        _record(mine, set(mine["flags"]) | {flag})
+        _write_state(state)
+
+
+def quest_panels(session: str) -> list[dict]:
+    """The Quests and Log panels for this session's progress. Quests appear when
+    someone gives them (their `given` flag), so the page shows nothing he has not been asked."""
+    with _lock:
+        script, mine = _load(), _read_state().get(session) or {}
+    flags = set(mine.get("flags") or [])
+    quests = []
+    for q in script.get("quests") or []:
+        if q.get("given") not in flags:
+            continue
+        needs = q.get("needs") or []
+        have = sum(1 for n in needs if n in flags)
+        done = have == len(needs)
+        progress = "done" if done else (f"{have} of {len(needs)}" if len(needs) > 1 else "open")
+        quests.append({"id": q["id"], "label": q["title"], "icon": "✓" if done else ("◐" if have else "○"),
+                       "sub": f'{q.get("giver", "")} · {progress}. {q.get("text", "")}'.strip(),
+                       "_done": done})
+    quests.sort(key=lambda i: i["_done"])
+    for i in quests:
+        del i["_done"]
+    texts = script.get("log") or {}
+    zone = ZoneInfo("Europe/London")
+    entries = [{"id": f"l{n}", "label": texts[e["flag"]], "icon": "·",
+                "sub": (datetime.fromisoformat(e["t"]).astimezone(zone).strftime("%a %d %b, %H:%M")
+                        if e["t"] else "earlier")}
+               for n, e in enumerate(mine.get("log") or []) if e["flag"] in texts]
+    ops = []
+    if quests:
+        ops.append({"op": "set", "id": "quests", "tab": "Quests", "title": "Quest log", "widget": "list",
+                    "order": 1, "data": quests})
+    if entries:
+        ops.append({"op": "set", "id": "logbook", "tab": "Log", "title": "Logbook", "widget": "list",
+                    "order": 2, "data": entries[::-1]})
+    return ops
 
 
 def _play(act: dict, key: str, mine: dict, flags: set) -> list[dict]:
