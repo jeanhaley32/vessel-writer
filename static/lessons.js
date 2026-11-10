@@ -4,7 +4,7 @@
 // resource it opens (the event stream, terminals, widget iframes, the timer
 // tick) has exactly one owner that closes it.
 
-import { slateNode } from "./lessons-slate.js?v=les26";
+import { slateNode } from "./lessons-slate.js?v=les27";
 
 const cfg = window.vesselConfig || {};
 const $ = (id) => document.getElementById(id);
@@ -68,13 +68,42 @@ function block(p) {
   return `<p>${inline(p).replace(/\n/g, "<br>")}</p>`;
 }
 
+// Equations: $$...$$ is a display line, $...$ is inline (no space inside the dollars, so prices
+// survive). They are lifted out before escaping and typeset afterwards by typeset().
+const MATH = /\$\$([^$]+?)\$\$|\$(?![\s$])([^$\n]*?[^\s$])\$/g;
+const MARK = /\uE000(\d+)\uE001/g;
+const texNode = ({ tex, display }) => `<span class="tex${display ? " tex-display" : ""}" data-tex="${esc(tex.trim())}">${esc(tex.trim())}</span>`;
+
 function md(text) {
-  const parts = esc(text).split(/```[a-z0-9]*\n?/i);
+  const maths = [];
+  const parts = text.split(/```[a-z0-9]*\n?/i);
   return parts.map((part, i) => {
-    if (i % 2) return `<pre>${part.replace(/\n$/, "")}</pre>`;
-    return part.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean).map(block).join("");
+    if (i % 2) return `<pre>${esc(part).replace(/\n$/, "")}</pre>`;
+    const bare = part.replace(MATH, (m, d, inl) => { maths.push({ tex: d ?? inl, display: d != null }); return `\uE000${maths.length - 1}\uE001`; });
+    return esc(bare).split(/\n{2,}/).map((p) => p.trim()).filter(Boolean).map(block).join("")
+      .replace(MARK, (m, n) => texNode(maths[n]));
   }).join("");
 }
+
+let mathlib = null;
+function typeset() {
+  const todo = [...document.querySelectorAll(".tex:not([data-done])")];
+  if (!todo.length) return;
+  mathlib ??= import("./vendor/mathlive/mathlive.min.mjs");
+  mathlib.then((m) => {
+    for (const el of todo) {
+      el.dataset.done = "1";
+      try { el.innerHTML = m.convertLatexToMarkup(el.dataset.tex, { defaultMode: "math" }); }
+      catch { el.textContent = el.dataset.tex; }
+    }
+  }).catch(() => { mathlib = null; });
+}
+let typesetting = false;
+new MutationObserver(() => {
+  if (typesetting) return;
+  typesetting = true;
+  requestAnimationFrame(() => { typesetting = false; typeset(); });
+}).observe(document.body, { childList: true, subtree: true });
 
 // --- network ---
 

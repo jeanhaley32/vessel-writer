@@ -411,3 +411,8 @@ body.phone #ooc-input { font-size: 16px; min-height: 2.6rem; }
   background: var(--side); color: var(--ink); border: 1px solid var(--hair); cursor: pointer;
 }
 .slate-del:hover, .slate-bar button:hover { border-color: var(--accent); }
+
+/* equations in the story and chat: textbook typesetting from $...$ and $$...$$ */
+.tex { font-size: 1.1em; white-space: nowrap; }
+.tex-display { display: block; text-align: center; font-size: 1.4em; margin: .5rem 0; overflow-x: auto; padding: .2rem 0; }
+.tex .ML__latex { user-select: text; -webkit-user-select: text; }
