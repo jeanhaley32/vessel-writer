@@ -4,12 +4,15 @@
 // resource it opens (the event stream, terminals, widget iframes, the timer
 // tick) has exactly one owner that closes it.
 
+import { slateNode } from "./lessons-slate.js?v=les26";
+
 const cfg = window.vesselConfig || {};
 const $ = (id) => document.getElementById(id);
 const MAX_ENTRIES = 400;
 const HISTORY_PAGE = 100;
 const CHARACTER_TAB = "Character";
 const HERE_TAB = "Here";
+const SLATE_TAB = "Slate";
 const ATLAS_MAP = "_atlas";
 
 const store = {
@@ -479,7 +482,7 @@ function tabsInUse() {
   const tabs = [];
   if (state.atlas.places.length) tabs.push(HERE_TAB);
   for (const p of sortedPanels()) if (!tabs.includes(p.tab)) tabs.push(p.tab);
-  tabs.push(CHARACTER_TAB);
+  tabs.push(SLATE_TAB, CHARACTER_TAB);
   return tabs;
 }
 
@@ -507,6 +510,12 @@ function renderPanels() {
   const keep = new Set();
   if (state.tab === HERE_TAB) {
     box.replaceChildren(...hereNodes());
+    dropFrames(keep);
+    restartTicker();
+    return;
+  }
+  if (state.tab === SLATE_TAB) {
+    box.replaceChildren(slateNode(state.session.id));
     dropFrames(keep);
     restartTicker();
     return;

@@ -393,3 +393,21 @@ body.phone[data-screen="chat"] #ooc { display: flex !important; position: fixed 
 body.phone[data-screen="chat"] #ooc .float-head { cursor: default; border-radius: 0; }
 body.phone[data-screen="chat"] #ooc .float-fold, body.phone[data-screen="chat"] #ooc .float-close, body.phone[data-screen="chat"] #ooc .float-grip { display: none; }
 body.phone #ooc-input { font-size: 16px; min-height: 2.6rem; }
+
+/* --- the Slate: MathLive lines for working arithmetic by hand --- */
+.slate-lines { display: flex; flex-direction: column; gap: .5rem; }
+.slate-row { display: flex; gap: .4rem; align-items: stretch; }
+.slate-row math-field {
+  flex: 1; min-width: 0; font-size: 1.5rem; padding: .35rem .6rem;
+  background: var(--side); color: var(--ink); border: 1px solid var(--hair); border-radius: 6px;
+  --hue: 215; --caret-color: var(--accent); --selection-background-color: var(--sel);
+  --keyboard-zindex: 2000;
+}
+.slate-row math-field:focus-within { border-color: var(--accent); outline: none; }
+.slate-del { width: 2.4rem; padding: 0; border-radius: 6px; font-size: 1.2rem; }
+.slate-bar { display: flex; gap: .5rem; margin-top: .6rem; }
+.slate-hint { color: var(--ink-soft); font-size: .85rem; margin-top: .6rem; max-width: 60ch; }
+.slate-del, .slate-bar button {
+  background: var(--side); color: var(--ink); border: 1px solid var(--hair); cursor: pointer;
+}
+.slate-del:hover, .slate-bar button:hover { border-color: var(--accent); }
