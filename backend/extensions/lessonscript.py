@@ -13,7 +13,9 @@ assistant adds the answer to the file so it plays back next time.
      "log":    {"frontier:u_sys": "You reached the Systems gate."},
      "acts":  {"talk:dean": {"steps": [{"beats": [...], "when": ["frontier:south"], "set": ["x"]}],
                               "repeat": [...beats]}},
-     "typed": [{"match": "^help$", "beats": [...]}]}
+     "typed": [{"match": "^help$", "beats": [...], "repeat": true}]}
+
+A typed rule answers once per lesson unless it has "repeat": true.
 
 A beat is the body of a narrate call: text, style, speaker, optionally panels
 and atlas. `steps` run once each, in order; a step waits while its `when`
@@ -177,13 +179,25 @@ def _play(act: dict, key: str, mine: dict, flags: set) -> list[dict]:
     return list(act.get("repeat") or [])
 
 
-def on_typed(text: str) -> list[dict] | None:
-    """The beats for a line the player typed, or None if no pattern matches."""
+def on_typed(session: str, text: str) -> list[dict] | None:
+    """The beats for a line the player typed, or None if no pattern matches. A rule answers
+    once per lesson unless it says "repeat": true, so the same reply never comes back
+    twice for different lines; the second match goes to the assistant instead."""
     text = " ".join(text.split())       # a line typed over several rows matches like one
-    for rule in _load().get("typed") or []:
-        try:
-            if re.search(rule["match"], text, re.IGNORECASE):
-                return list(rule.get("beats") or [])
-        except (KeyError, re.error) as exc:
-            log.warning("lesson script: bad typed rule (%s)", exc)
+    with _lock:
+        state = _read_state()
+        mine = state.setdefault(session, {"flags": [], "used": {}})
+        for rule in _load().get("typed") or []:
+            try:
+                if not re.search(rule["match"], text, re.IGNORECASE):
+                    continue
+            except (KeyError, re.error) as exc:
+                log.warning("lesson script: bad typed rule (%s)", exc)
+                continue
+            key = f"typed:{rule['match']}"
+            if mine["used"].get(key) and not rule.get("repeat"):
+                continue
+            mine["used"][key] = mine["used"].get(key, 0) + 1
+            _write_state(state)
+            return list(rule.get("beats") or [])
     return None

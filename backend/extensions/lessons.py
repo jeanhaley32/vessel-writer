@@ -836,7 +836,7 @@ async def player_input(body: dict, request: Request):
         raise HTTPException(400, "channel is world or ooc")
     if channel == "world":
         _emit(s, "input", "jean", text)
-        beats = lessonscript.on_typed(text)
+        beats = lessonscript.on_typed(s.id, text)
         _refresh_quests(s)
         if beats is not None and await _play_script(s, beats):
             return {"ok": True, "seq": s.seq, "scripted": True}

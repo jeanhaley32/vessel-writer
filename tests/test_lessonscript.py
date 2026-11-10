@@ -18,7 +18,8 @@ SCRIPT = {
                       "repeat": [{"text": "again"}]},
         "frontier:south": {"steps": [{"beats": [{"text": "gate"}]}]},
     },
-    "typed": [{"match": "^help$", "beats": [{"text": "how to play"}]}],
+    "typed": [{"match": "^help$", "beats": [{"text": "how to play"}], "repeat": True},
+              {"match": "^once$", "beats": [{"text": "only once"}]}],
 }
 
 
@@ -68,14 +69,21 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(self.texts("a", {"frontier": "south"}), [])
 
     def test_typed_lines_match_by_pattern(self):
-        self.assertEqual([b["text"] for b in self.s.on_typed(" Help ")], ["how to play"])
-        self.assertIsNone(self.s.on_typed("flirt with the dean"))
+        self.assertEqual([b["text"] for b in self.s.on_typed("a", " Help ")], ["how to play"])
+        self.assertIsNone(self.s.on_typed("a", "flirt with the dean"))
 
     def test_a_line_typed_over_several_rows_matches_like_one(self):
-        self.assertEqual([b["text"] for b in self.s.on_typed("  help\n")], ["how to play"])
+        self.assertEqual([b["text"] for b in self.s.on_typed("a", "  help\n")], ["how to play"])
         Path(os.environ["LESSON_SCRIPT"]).write_text(json.dumps({"typed": [{"match": "show.{0,10}again", "beats": [{"text": "ok"}]}]}))
         os.utime(os.environ["LESSON_SCRIPT"], (1, 99999998))
-        self.assertEqual([b["text"] for b in self.s.on_typed("show it\nto me again")], ["ok"])
+        self.assertEqual([b["text"] for b in self.s.on_typed("a", "show it\nto me again")], ["ok"])
+
+    def test_a_typed_rule_answers_once_unless_it_repeats(self):
+        self.assertEqual([b["text"] for b in self.s.on_typed("a", "once")], ["only once"])
+        self.assertIsNone(self.s.on_typed("a", "once"))
+        self.assertEqual([b["text"] for b in self.s.on_typed("b", "once")], ["only once"])
+        self.s.on_typed("a", "help")
+        self.assertEqual([b["text"] for b in self.s.on_typed("a", "help")], ["how to play"])
 
     def test_a_broken_script_keeps_the_last_good_copy(self):
         self.texts("a", {"talk": "dean"})
