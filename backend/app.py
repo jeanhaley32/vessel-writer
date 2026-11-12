@@ -28,6 +28,7 @@ from pydantic import BaseModel
 from pycrdt import Doc, Text
 
 import auth
+import school
 import mergework
 import pycrdt
 import siteconfig
@@ -42,8 +43,11 @@ ROOT = siteconfig.WRITER_ROOT
 STATIC = Path(__file__).resolve().parent.parent / "static"
 
 auth.check_bind(os.environ.get("WRITER_HOST", "127.0.0.1"))
+if school.enabled() and not auth.enabled():
+    raise SystemExit("vessel-writer: SCHOOL_MODE needs WRITER_TOKEN, which is how the assistant reaches the lessons")
 vfs = VFS(ROOT)
 app = FastAPI(title="vessel-writer")
+app.add_middleware(school.SchoolGate)
 app.add_middleware(auth.AuthMiddleware)
 app.include_router(auth.router)
 

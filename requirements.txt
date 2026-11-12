@@ -3,3 +3,4 @@ uvicorn[standard]
 pydantic
 psycopg[binary]
 pycrdt==0.14.8
+PyJWT[crypto]

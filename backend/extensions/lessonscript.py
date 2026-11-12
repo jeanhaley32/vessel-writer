@@ -66,6 +66,27 @@ def _load() -> dict:
     return _script
 
 
+def script() -> dict:
+    """The script as last loaded; {} when there is none."""
+    with _lock:
+        return _load()
+
+
+def flags(session: str) -> set[str]:
+    with _lock:
+        return set((_read_state().get(session) or {}).get("flags") or [])
+
+
+def bump(session: str, key: str) -> int:
+    """Count one more try under `key` for this session and return the new total."""
+    with _lock:
+        state = _read_state()
+        used = state.setdefault(session, {"flags": [], "used": {}})["used"]
+        used[key] = used.get(key, 0) + 1
+        _write_state(state)
+        return used[key]
+
+
 def _read_state() -> dict:
     try:
         return json.loads(STATE.read_text())

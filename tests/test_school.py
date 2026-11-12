@@ -1,0 +1,249 @@
+"""School mode: Access identity, the student's reach, the proctor, lesson requests.
+
+    .venv/bin/python -m unittest discover -s tests
+"""
+import asyncio
+import http.server
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "backend"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+try:
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    import accessjwt
+    from test_auth import Server
+except ImportError:
+    jwt = None
+
+TEAM, AUD, EMAIL = "testteam", "aud-1", "student@example.test"
+ENV = {"ACCESS_TEAM": TEAM, "ACCESS_AUD": AUD, "ACCESS_EMAILS": EMAIL}
+TOKEN = "writer-token-for-tests"
+
+
+def make_key():
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def jwk(key, kid):
+    data = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
+    return {**data, "kid": kid, "alg": "RS256", "use": "sig"}
+
+
+def sign(key, kid="k1", aud=AUD, iss=f"https://{TEAM}.cloudflareaccess.com", email=EMAIL, exp=3600):
+    now = int(time.time())
+    claims = {"aud": [aud], "iss": iss, "email": email, "iat": now, "exp": now + exp}
+    return jwt.encode(claims, key, algorithm="RS256", headers={"kid": kid})
+
+
+@unittest.skipIf(jwt is None, "needs PyJWT and the app's dependencies (run with .venv/bin/python)")
+class AccessJwtTest(unittest.TestCase):
+    def setUp(self):
+        self.key = make_key()
+        accessjwt._keys, accessjwt._fetched, accessjwt._attempted = {}, 0.0, 0.0
+        patch = mock.patch.dict(os.environ, ENV)
+        patch.start()
+        self.addCleanup(patch.stop)
+        fetch = mock.patch.object(accessjwt, "_fetch_certs", lambda: {"keys": [jwk(self.key, "k1")]})
+        fetch.start()
+        self.addCleanup(fetch.stop)
+
+    def who(self, token):
+        return asyncio.run(accessjwt.identity(token))
+
+    def test_a_good_token_names_the_student(self):
+        self.assertEqual(self.who(sign(self.key)), EMAIL)
+
+    def test_the_wrong_audience_issuer_email_or_age_is_nobody(self):
+        for bad in (sign(self.key, aud="other"), sign(self.key, iss="https://evil.test"),
+                    sign(self.key, email="intruder@example.test"), sign(self.key, exp=-10)):
+            self.assertIsNone(self.who(bad))
+
+    def test_a_token_signed_by_another_key_is_nobody(self):
+        self.assertIsNone(self.who(sign(make_key())))
+
+    def test_an_unknown_key_id_is_nobody(self):
+        self.assertIsNone(self.who(sign(self.key, kid="nope")))
+
+    def test_a_failed_key_fetch_fails_closed(self):
+        with mock.patch.object(accessjwt, "_fetch_certs", side_effect=OSError("down")):
+            self.assertIsNone(self.who(sign(self.key)))
+
+    def test_garbage_and_empty_are_nobody(self):
+        self.assertIsNone(self.who("not.a.jwt"))
+        self.assertIsNone(self.who(""))
+
+    def test_it_is_off_unless_all_three_settings_exist(self):
+        with mock.patch.dict(os.environ, {"ACCESS_AUD": ""}):
+            self.assertIsNone(self.who(sign(self.key)))
+
+
+class Keys(http.server.BaseHTTPRequestHandler):
+    body = b"{}"
+
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(self.body)
+
+    def log_message(self, *args):
+        pass
+
+
+@unittest.skipIf(jwt is None, "needs PyJWT and the app's dependencies (run with .venv/bin/python)")
+class StudentReachTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.key = make_key()
+        Keys.body = json.dumps({"keys": [jwk(cls.key, "k1")]}).encode()
+        cls.keys = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Keys)
+        threading.Thread(target=cls.keys.serve_forever, daemon=True).start()
+        cls.server = Server(token=TOKEN, env_extra={
+            **ENV, "SCHOOL_MODE": "1",
+            "ACCESS_CERTS_URL": f"http://127.0.0.1:{cls.keys.server_port}/certs"})
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.stop()
+        cls.keys.shutdown()
+
+    def student(self, method, path, body=None):
+        return self.server.request(method, path, body, headers={"Cf-Access-Jwt-Assertion": sign(self.key)})
+
+    def test_the_student_gets_the_lessons_page_and_its_assets(self):
+        self.assertEqual(self.student("GET", "/lessons")[0], 200)
+        self.assertEqual(self.student("GET", "/static/lessons.js")[0], 200)
+        self.assertEqual(self.student("GET", "/api/lessons/status")[0], 200)
+
+    def test_the_root_sends_the_student_to_the_lessons(self):
+        status, _, headers = self.student("GET", "/")
+        self.assertIn(status, (200, 307))     # urllib follows the redirect to the page
+
+    def test_everything_else_answers_404(self):
+        for method, path in (("GET", "/api/structure"), ("GET", "/api/doc?path=a.md"), ("GET", "/api/comments/stream"),
+                             ("GET", "/openapi.json"), ("GET", "/docs"), ("POST", "/api/lessons/narrate"),
+                             ("POST", "/api/lessons/say"), ("POST", "/api/lessons/start"),
+                             ("POST", "/api/lessons/panels"), ("POST", "/api/lessons/resume"),
+                             ("POST", "/api/lessons/shell/input"), ("POST", "/api/login"), ("GET", "/login?code=x")):
+            status, _, _ = self.student(method, path, {} if method == "POST" else None)
+            self.assertEqual(status, 404, f"{method} {path}")
+
+    def test_no_token_and_no_identity_is_refused(self):
+        self.assertEqual(self.server.request("GET", "/lessons")[0], 401)
+        status, _, _ = self.server.request("GET", "/lessons", headers={"Cf-Access-Jwt-Assertion": sign(make_key())})
+        self.assertEqual(status, 401)
+
+    def test_a_login_path_through_cloudflare_is_closed(self):
+        status, _, _ = self.server.request("POST", "/api/login", {"token": TOKEN}, headers={"Cf-Ray": "abc"})
+        self.assertEqual(status, 404)
+
+    def test_the_assistants_bearer_still_reaches_the_lesson_api(self):
+        status, _, _ = self.server.request("POST", "/api/lessons/narrate", {"text": "x"},
+                                           headers={"Authorization": f"Bearer {TOKEN}"})
+        self.assertNotEqual(status, 404)       # 409: no lesson is running
+
+    def test_a_student_cannot_use_the_bearer_routes_even_with_a_forged_header_value(self):
+        status, _, _ = self.server.request("POST", "/api/lessons/narrate", {"text": "x"},
+                                           headers={"Authorization": "Bearer guess"})
+        self.assertEqual(status, 401)
+
+
+@unittest.skipIf(jwt is None, "needs PyJWT and the app's dependencies (run with .venv/bin/python)")
+class ProctorTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        root = Path(self.dir.name)
+        os.environ["LESSON_SCRIPT"] = str(root / "script.json")
+        os.environ["LESSON_SCRIPT_STATE"] = str(root / "state.json")
+        from extensions import lessonproctor, lessonrequests, lessonscript
+        self.p, self.r, self.s = lessonproctor, lessonrequests, lessonscript
+        patches = [mock.patch.object(lessonscript, "SCRIPT", root / "script.json"),
+                   mock.patch.object(lessonscript, "STATE", root / "state.json"),
+                   mock.patch.object(lessonscript, "_mtime", 0.0)]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        (root / "checks").mkdir()
+        (root / "checks" / "one.py").write_text("print('ok')")
+        (root / "checks" / "two.py").write_text("print('ok')")
+        (root / "script.json").write_text(json.dumps({"exercises": {
+            "one": {"order": 1, "dir": "campus/one", "check": "one.py", "pass": {"set": ["passed:one"], "beats": [{"text": "well done"}]},
+                    "fail": {"beats": [{"text": "not yet: {output} ({attempts})"}]}},
+            "two": {"order": 2, "requires": ["passed:one"], "dir": "campus/two", "check": "two.py",
+                    "pass": {"set": ["passed:two"], "beats": [{"text": "two done"}]}},
+            "bad": {"order": 3, "dir": "../escape", "check": "one.py", "pass": {"set": ["passed:bad"]}},
+            "worse": {"order": 4, "dir": "campus/x", "check": "../one.py", "pass": {"set": ["passed:worse"]}}}}))
+        self.addCleanup(self.dir.cleanup)
+        self.addCleanup(lambda: self.p._last.clear())
+
+    def run_submit(self, session, wanted, code=0, output="ok"):
+        async def fake(directory, check, timeout):
+            self.ran = (directory, check.name, timeout)
+            return code, output
+        with mock.patch.object(self.p, "_exec", fake):
+            return asyncio.run(self.p.submit(session, wanted))
+
+    def test_it_recognises_hand_in_lines(self):
+        self.assertEqual(self.p.parse("submit"), "")
+        self.assertEqual(self.p.parse("  Check my work  "), "")
+        self.assertEqual(self.p.parse("submit one"), "one")
+        self.assertIsNone(self.p.parse("I will submit later"))
+
+    def test_a_pass_sets_the_flag_and_opens_the_next(self):
+        out = self.run_submit("s", "")
+        self.assertEqual((out.exercise, out.verdict), ("one", "pass"))
+        self.assertIn("passed:one", self.s.flags("s"))
+        self.assertEqual(self.ran[0], "campus/one")
+        self.assertEqual(self.run_submit("s", "").exercise, "two")
+
+    def test_a_fail_fills_in_the_output_and_attempts_with_braces_intact(self):
+        self.p._last.clear()
+        out = self.run_submit("s", "", code=1, output="got {'a': 1}")
+        self.assertEqual(out.verdict, "fail")
+        self.assertEqual(out.beats[0]["text"], "not yet: got {'a': 1} (1)")
+        self.assertNotIn("passed:one", self.s.flags("s"))
+
+    def test_a_timeout_is_an_error_not_a_fail(self):
+        self.assertEqual(self.run_submit("s", "", code=124, output="").verdict, "error")
+
+    def test_a_second_hand_in_within_seconds_is_asked_to_wait(self):
+        self.run_submit("s", "")
+        self.assertEqual(self.run_submit("s", "one").verdict, "slow")
+
+    def test_a_closed_exercise_cannot_be_forced_by_name(self):
+        self.assertEqual(self.run_submit("s", "two").verdict, "closed")
+
+    def test_an_unknown_name_has_nothing_to_mark(self):
+        self.assertEqual(self.run_submit("s", "nope").verdict, "none")
+
+    def test_an_escaping_dir_or_check_path_is_never_run(self):
+        self.ran = None
+        self.assertEqual(self.run_submit("s", "bad").verdict, "error")
+        self.assertEqual(self.run_submit("s", "worse").verdict, "error")
+        self.assertIsNone(self.ran)
+
+    def test_requests_are_written_down_and_limited_per_day(self):
+        file = Path(self.dir.name) / "requests.jsonl"
+        with mock.patch.dict(os.environ, {"SCHOOL_REQUESTS_FILE": str(file)}):
+            self.assertEqual(self.r.parse("Request: a lesson on dicts"), "a lesson on dicts")
+            self.assertEqual(self.r.parse("request"), "")
+            self.assertIsNone(self.r.parse("requesting more"))
+            self.assertEqual(self.r.record("s", ""), "empty")
+            results = [self.r.record("s", f"topic {n}") for n in range(self.r.PER_DAY + 1)]
+            self.assertEqual(results[:-1], ["ok"] * self.r.PER_DAY)
+            self.assertEqual(results[-1], "limit")
+            self.assertEqual(len(file.read_text().splitlines()), self.r.PER_DAY)
+
+
+if __name__ == "__main__":
+    unittest.main()

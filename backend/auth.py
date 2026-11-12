@@ -29,6 +29,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
+import accessjwt
 import siteconfig
 
 COOKIE = os.environ.get("WRITER_COOKIE_NAME") or "vw_session"
@@ -74,6 +75,17 @@ def _authorised(request: Request, tok: str) -> bool:
     return bool(cookie) and hmac.compare_digest(cookie, _session_value(tok))
 
 
+def _role(request: Request, tok: str) -> str | None:
+    """"assistant" for the bearer token, "owner" for a signed-in browser, else None."""
+    bearer = request.headers.get("authorization", "")
+    if bearer.lower().startswith("bearer ") and hmac.compare_digest(bearer[7:].strip(), tok):
+        return "assistant"
+    cookie = request.cookies.get(COOKIE, "")
+    if cookie and hmac.compare_digest(cookie, _session_value(tok)):
+        return "owner"
+    return None
+
+
 def check_bind(host: str) -> None:
     """Refuse to serve beyond loopback with no token."""
     if enabled():
@@ -100,7 +112,16 @@ class AuthMiddleware:
             return await self.app(scope, receive, send)
         tok = token()
         request = Request(scope)
-        if not tok or (request.method, request.url.path) in OPEN_PATHS or _authorised(request, tok):
+        state = scope.setdefault("state", {})
+        if not tok:
+            return await self.app(scope, receive, send)
+        role = _role(request, tok)
+        if role is None:
+            email = await accessjwt.identity(request.headers.get(accessjwt.HEADER, ""))
+            role = "student" if email else None
+        if role is not None:
+            state["role"] = role
+        if role is not None or (request.method, request.url.path) in OPEN_PATHS:
             return await self.app(scope, receive, send)
         if request.method == "GET" and request.url.path in LOGIN_PAGES:
             response = HTMLResponse(LOGIN_PAGE, status_code=401)

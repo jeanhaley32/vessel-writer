@@ -43,14 +43,17 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 
 import siteconfig
 
-from . import lessonatlas, lessonscript, lessonshell, lessonstore, listening, registry
+from . import lessonatlas, lessonproctor, lessonrequests, lessonscript, lessonshell, lessonstore, listening, registry
 from .lessontext import ident as _ident, text as _text
 
 log = logging.getLogger("vessel-writer.lessons")
 
 STATIC = Path(__file__).resolve().parent.parent.parent / "static"
 CHARACTER = os.environ.get("LESSONS_CHARACTER") or siteconfig.OWNER_NAME
-SOURCE = "vessel-writer lessons"
+SOURCE = os.environ.get("LESSONS_SOURCE") or "vessel-writer lessons"
+ACTOR = os.environ.get("LESSONS_ACTOR") or "jean"
+PLAYER_NOTE = os.environ.get("LESSONS_PLAYER_NOTE", "").strip()
+ANSWER_URL = os.environ.get("LESSONS_ANSWER_URL", "").strip().rstrip("/")
 
 RING = 600
 PANEL_CAP = 40
@@ -231,9 +234,17 @@ INBOX_RESERVE = 100     # the last slots are kept for the player's own lines
 
 
 def _tell_assistant(s: Session, where: str, text: str, player: bool = True) -> None:
-    message = (f"[lesson {s.id} · {where}] {text}\n"
-               "(Answer in the lesson: lesson_narrate for the world, lesson_say for the side chat. "
+    if ANSWER_URL:
+        how = (f"(Answer in the lesson by POST to {ANSWER_URL}/api/lessons/narrate for the world or "
+               f"{ANSWER_URL}/api/lessons/say for the side chat, with the bearer token. Not the relay reply.)")
+    else:
+        how = ("(Answer in the lesson: lesson_narrate for the world, lesson_say for the side chat. "
                "Not the relay reply.)")
+    if PLAYER_NOTE:
+        # The note leads, and the player's text is one line, so nothing he types can pass as a second header.
+        message = f"[lesson {s.id} · {where}] {PLAYER_NOTE}\n{' '.join(text.split())}\n{how}"
+    else:
+        message = f"[lesson {s.id} · {where}] {text}\n{how}"
     if not player and _inbox.qsize() >= _inbox.maxsize - INBOX_RESERVE:
         log.warning("lessons: inbox nearly full, a %s message was dropped", where)
         return
@@ -255,6 +266,49 @@ async def _play_script(s: Session, beats: list[dict]) -> bool:
     except HTTPException as exc:
         log.warning("lesson script: a beat was refused (%s)", exc.detail)
         return False
+    return True
+
+
+PROCTOR_SAYS = {
+    "none": "There is nothing open to hand in right now.",
+    "closed": "That one is not open to you yet.",
+    "slow": "Give the proctor a few seconds between hand-ins.",
+    "error": "The proctor could not run your check just now. Try again in a moment.",
+}
+REQUEST_SAYS = {
+    "ok": "The Registrar writes it down. A new course will be posted when it is ready.",
+    "empty": "Tell the Registrar what you want to learn, like this: request: a lesson on dictionaries.",
+    "limit": "The Registrar has taken enough requests from you today. Come back tomorrow.",
+    "full": "The Registrar's book is full for now. Try again later.",
+}
+FAILS_BEFORE_ASKING = 3
+
+
+async def _say_system(s: Session, text: str) -> None:
+    await _play_script(s, [{"text": text, "style": "system"}])
+
+
+async def _school_command(s: Session, text: str) -> bool:
+    """Hand-ins and lesson requests, answered here and never played as ordinary moves. True if handled."""
+    topic = lessonrequests.parse(text) if os.environ.get("SCHOOL_MODE") == "1" else None
+    if topic is not None:
+        outcome = lessonrequests.record(s.id, topic)
+        beats = (lessonscript.script().get("request") or {}).get("beats") if outcome == "ok" else None
+        await _play_script(s, beats or [{"text": REQUEST_SAYS[outcome], "style": "system"}])
+        if outcome == "ok":
+            _tell_assistant(s, "lesson request", f"[LESSON REQUEST] {topic}", player=False)
+        return True
+    wanted = lessonproctor.parse(text)
+    if wanted is None or not lessonscript.script().get("exercises"):
+        return False
+    outcome = await lessonproctor.submit(s.id, wanted)
+    _emit(s, "proctor", ACTOR, outcome.exercise,
+          {"verdict": outcome.verdict, "attempts": outcome.attempts, "output": outcome.output[-400:]}, broadcast=False)
+    _refresh_quests(s)
+    await _play_script(s, outcome.beats or [{"text": PROCTOR_SAYS.get(outcome.verdict, PROCTOR_SAYS["error"]), "style": "system"}])
+    if outcome.verdict == "pass" or (outcome.verdict == "fail" and outcome.attempts % FAILS_BEFORE_ASKING == 0):
+        _tell_assistant(s, "proctor", f"{outcome.exercise}: {outcome.verdict} after {outcome.attempts} "
+                        f"attempt(s). Last output: {outcome.output[-400:]}", player=False)
     return True
 
 
@@ -468,6 +522,8 @@ async def page():
     text = (STATIC / "lessons.html").read_text()
     text = text.replace("/*{{config}}*/null", config)
     text = text.replace("{{assistant}}", html.escape(siteconfig.ASSISTANT_NAME))
+    if os.environ.get("SCHOOL_MODE") == "1":
+        text = text.replace('<a class="back" href="./" title="Back to the writer">Write</a>', "")
     return HTMLResponse(text)
 
 
@@ -835,14 +891,18 @@ async def player_input(body: dict, request: Request):
     if channel not in ("world", "ooc"):
         raise HTTPException(400, "channel is world or ooc")
     if channel == "world":
-        _emit(s, "input", "jean", text)
+        _emit(s, "input", ACTOR, text)
+        if await _school_command(s, text):
+            return {"ok": True, "seq": s.seq, "scripted": True}
         beats = lessonscript.on_typed(s.id, text)
         _refresh_quests(s)
         if beats is not None and await _play_script(s, beats):
             return {"ok": True, "seq": s.seq, "scripted": True}
         _tell_assistant(s, "world", f"{CHARACTER}: > {text}{UNSCRIPTED}")
     else:
-        _emit(s, "ooc_in", "jean", text)
+        _emit(s, "ooc_in", ACTOR, text)
+        if os.environ.get("SCHOOL_MODE") == "1" and lessonrequests.parse(text) is not None and await _school_command(s, text):
+            return {"ok": True, "seq": s.seq, "scripted": True}
         _tell_assistant(s, "side chat", f"{CHARACTER}: {text}")
     return {"ok": True, "seq": s.seq}
 
@@ -863,7 +923,7 @@ async def widget_action(body: dict, request: Request):
     if now - s.last_action < ACTION_MIN_INTERVAL_S:
         raise HTTPException(429, "actions are coming too fast")
     s.last_action = now
-    _emit(s, "action", "jean", encoded, {"panel": pid})
+    _emit(s, "action", ACTOR, encoded, {"panel": pid})
     beats = lessonscript.on_action(s.id, value)
     _refresh_quests(s)
     if beats is not None and await _play_script(s, beats):
@@ -897,7 +957,7 @@ async def save_notes(body: dict, request: Request):
     text = _text(body.get("text"), "text", NOTES_CAP)
     if text != panel.get("data"):
         panel["data"] = text
-        _emit(s, "notes", "jean", text, {"panel": pid}, broadcast=False)
+        _emit(s, "notes", ACTOR, text, {"panel": pid}, broadcast=False)
         s.save_soon()
     return {"ok": True}
 

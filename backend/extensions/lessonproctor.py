@@ -1,0 +1,136 @@
+"""The proctor: marks a student's work against a check the student cannot edit.
+
+The script's "exercises" (see lessonscript.py) name a folder in the student's
+workspace and a check script kept on this side. The check is piped into the
+student's sandbox container and run there with the exercise folder as its
+working directory; exit 0 is a pass. Nothing runs on the host, and the student
+cannot reach the check, so the verdict cannot be argued with by editing it.
+
+Config: SCHOOL_SANDBOX (container name, default bartleby-ide), SCHOOL_CHECKS_DIR
+(default a `checks` folder beside the script).
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import posixpath
+import re
+import signal
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import lessonscript
+
+SANDBOX = os.environ.get("SCHOOL_SANDBOX") or "bartleby-ide"
+PROJECT = "/home/coder/project"
+OUTPUT_CAP = 1200
+MIN_INTERVAL_S = 5.0
+DEFAULT_TIMEOUT_S = 20
+MAX_TIMEOUT_S = 60
+COMMAND = re.compile(r"^(?:submit|check(?: my work)?|hand it in)(?:\s+(\S+))?$", re.IGNORECASE)
+
+_lock = asyncio.Lock()
+_last: dict[str, float] = {}
+
+
+@dataclass
+class Outcome:
+    exercise: str
+    verdict: str          # pass, fail, error, closed, none, slow
+    attempts: int = 0
+    output: str = ""
+    beats: list[dict] | None = None
+
+
+def checks_dir() -> Path:
+    return Path(os.environ.get("SCHOOL_CHECKS_DIR") or lessonscript.SCRIPT.parent / "checks")
+
+
+def parse(text: str) -> str | None:
+    """"" for a bare submit, the exercise id when one is named, None for any other line."""
+    match = COMMAND.match(" ".join(text.split()))
+    return None if match is None else (match.group(1) or "")
+
+
+def _safe_dir(raw) -> str | None:
+    if not isinstance(raw, str) or not raw or raw.startswith("/"):
+        return None
+    clean = posixpath.normpath(raw)
+    return None if clean.startswith("..") or clean == "." else clean
+
+
+def _safe_check(raw) -> Path | None:
+    if not isinstance(raw, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+\.py", raw) or ".." in raw:
+        return None
+    path = checks_dir() / raw
+    return path if path.is_file() else None
+
+
+def pick(exercises: dict, flags: set[str], wanted: str) -> str | None:
+    """The exercise to mark: the one named, else the lowest-order one that is open and not yet passed."""
+    def passed(ex):
+        return bool((ex.get("pass") or {}).get("set")) and ex["pass"]["set"][0] in flags
+    if wanted:
+        return wanted if wanted in exercises else None
+    open_ones = [(ex.get("order", 0), name) for name, ex in exercises.items()
+                 if set(ex.get("requires") or []) <= flags and not passed(ex)]
+    return min(open_ones)[1] if open_ones else None
+
+
+def _fill(beats, output: str, attempts: int) -> list[dict]:
+    filled = []
+    for beat in beats or []:
+        beat = dict(beat)
+        if isinstance(beat.get("text"), str):
+            beat["text"] = beat["text"].replace("{output}", output).replace("{attempts}", str(attempts))
+        filled.append(beat)
+    return filled
+
+
+async def _exec(directory: str, check: Path, timeout: int) -> tuple[int, str]:
+    # `timeout` inside the container, because killing the podman client would leave the check running there.
+    proc = await asyncio.create_subprocess_exec(
+        "podman", "exec", "-i", "-w", f"{PROJECT}/{directory}", SANDBOX,
+        "timeout", "-k", "2", str(timeout), "python3", "-",
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        start_new_session=True)
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(check.read_bytes()), timeout + 10)
+    except asyncio.TimeoutError:
+        os.killpg(proc.pid, signal.SIGKILL)
+        await proc.wait()
+        return 124, ""
+    return proc.returncode, out.decode("utf-8", "replace")[-OUTPUT_CAP:]
+
+
+async def submit(session: str, wanted: str) -> Outcome:
+    """Mark the student's work. The verdict's beats come back filled in, ready to play."""
+    script = lessonscript.script()
+    exercises = script.get("exercises") or {}
+    flags = lessonscript.flags(session)
+    name = pick(exercises, flags, wanted)
+    if name is None:
+        return Outcome(wanted, "none")
+    ex = exercises[name]
+    if not set(ex.get("requires") or []) <= flags:
+        return Outcome(name, "closed")
+    directory, check = _safe_dir(ex.get("dir")), _safe_check(ex.get("check"))
+    if directory is None or check is None:
+        return Outcome(name, "error", beats=ex.get("error", {}).get("beats"))
+    if _lock.locked() or time.monotonic() - _last.get(session, 0) < MIN_INTERVAL_S:
+        return Outcome(name, "slow")
+    async with _lock:
+        _last[session] = time.monotonic()
+        timeout = min(int(ex.get("timeout") or DEFAULT_TIMEOUT_S), MAX_TIMEOUT_S)
+        try:
+            code, output = await _exec(directory, check, timeout)
+        except OSError:
+            return Outcome(name, "error", beats=_fill((ex.get("error") or {}).get("beats"), "", 0))
+    attempts = lessonscript.bump(session, f"submit:{name}")
+    if code == 0:
+        for flag in (ex.get("pass") or {}).get("set") or []:
+            lessonscript.set_flag(session, flag)
+        return Outcome(name, "pass", attempts, output, _fill((ex.get("pass") or {}).get("beats"), output, attempts))
+    verdict = "error" if code in (124, 125, 126, 127, 137) else "fail"
+    return Outcome(name, verdict, attempts, output, _fill((ex.get(verdict) or ex.get("fail") or {}).get("beats"), output, attempts))
