@@ -18,13 +18,20 @@ from pathlib import Path
 from . import lessonscript
 
 WIDGETS = Path(__file__).resolve().parent.parent.parent / "lesson-widgets"
-sys.path.insert(0, str(WIDGETS))
-import world as worldmod          # noqa: E402  (the compiler the command-line tool uses)
 
 BACKUPS_KEPT = 30
 SOURCE_CAP = 200 * 1024
 PANEL_CAP = 60000
 HTML_CAP = 64 * 1024
+
+
+def _compiler():
+    """The compiler the command-line tool uses. Imported when first needed, so a checkout without the
+    widgets folder still runs everything but the editor."""
+    if str(WIDGETS) not in sys.path:
+        sys.path.insert(0, str(WIDGETS))
+    import world
+    return world
 
 
 def path() -> Path:
@@ -53,18 +60,18 @@ def check(source) -> list[str]:
     if len(json.dumps(source)) > SOURCE_CAP:
         return [f"the world is over {SOURCE_CAP // 1024} KB"]
     try:
-        problems = worldmod.validate(source)
+        problems = _compiler().validate(source)
         if not problems:
-            raw = json.dumps(worldmod.compile_world(source), ensure_ascii=False)
+            raw = json.dumps(_compiler().compile_world(source), ensure_ascii=False)
             if len(raw.encode()) > PANEL_CAP:
                 problems.append(f"the compiled world is {len(raw.encode())} bytes, over the page's {PANEL_CAP}; make a floor smaller")
         return problems
-    except (KeyError, TypeError, ValueError, IndexError, SystemExit) as exc:
+    except (KeyError, TypeError, ValueError, IndexError, ImportError, SystemExit) as exc:
         return [f"the world could not be compiled ({exc})"]
 
 
 def compiled(source: dict) -> dict:
-    return worldmod.compile_world(source)
+    return _compiler().compile_world(source)
 
 
 def save(source: dict) -> None:
