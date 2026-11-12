@@ -17,18 +17,18 @@ from fastapi.responses import JSONResponse, RedirectResponse
 # comments is on the list.
 STUDENT_GET = {"/lessons", "/api/lessons/state", "/api/lessons/status", "/api/lessons/stream",
                "/api/lessons/history", "/api/lessons/sessions",
-               "/write", "/api/tree", "/api/structure", "/api/doc", "/api/history", "/api/version",
-               "/api/ystate", "/api/ysync", "/api/hidden"}
+               "/write", "/api/structure", "/api/doc", "/api/history", "/api/version", "/api/ysync", "/api/hidden"}
 STUDENT_POST = {"/api/lessons/input", "/api/lessons/action", "/api/lessons/notes",
                 "/api/lessons/presence", "/api/lessons/commons",
-                "/api/mkdir", "/api/rmdir", "/api/doc/edit", "/api/reconcile", "/api/move", "/api/delete",
-                "/api/undelete", "/api/restore", "/api/yupdate", "/api/awareness", "/api/hidden"}
+                "/api/mkdir", "/api/rmdir", "/api/move", "/api/delete", "/api/undelete", "/api/yupdate",
+                "/api/awareness"}
 STUDENT_PUT = {"/api/doc"}
 BODY_CAP = 1024 * 1024
 STATIC_PREFIX = "/static/"
 VIA_CLOUDFLARE = b"cf-ray"
 
 
+REFUSED_IF_SET = ("INGEST_PG_DSN",)      # would write his documents into the owner's recall index
 REQUIRED = ("LESSONS_PLAYER_NOTE", "LESSONS_CHARACTER", "LESSONS_ACTOR", "LESSONS_SOURCE", "LESSON_SCRIPT",
             "LESSON_SCRIPT_STATE", "SCHOOL_WORKSPACE", "SCHOOL_CHECKS_DIR", "WRITER_OWNER_NAME")
 
@@ -40,7 +40,8 @@ def enabled() -> bool:
 def missing_settings() -> list[str]:
     """Settings school mode cannot run without. Each default elsewhere falls back to the owner, so a
     missing one would put the student's words in the owner's name; better to refuse to start."""
-    return [name for name in REQUIRED if not os.environ.get(name, "").strip()]
+    return ([name for name in REQUIRED if not os.environ.get(name, "").strip()]
+            + [f"{name} unset" for name in REFUSED_IF_SET if os.environ.get(name, "").strip()])
 
 
 def _same_origin(headers: dict) -> bool:
@@ -71,6 +72,10 @@ class SchoolGate:
             return await send({"type": "websocket.close", "code": 1008})
         role = scope.get("state", {}).get("role")
         path, method = scope["path"], scope["method"]
+        # Owner, assistant and peer never arrive through Cloudflare, so whatever comes that way is the student
+        # or nobody, however it got its role.
+        if role != "student" and any(name == VIA_CLOUDFLARE for name, _ in scope["headers"]):
+            return await JSONResponse({"detail": "not found"}, status_code=404)(scope, receive, send)
         if role is None:
             # The login paths stay open for the owner on this machine, never through Cloudflare.
             via_cloudflare = any(name == VIA_CLOUDFLARE for name, _ in scope["headers"])

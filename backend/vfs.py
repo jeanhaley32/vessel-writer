@@ -53,11 +53,24 @@ VERSION_CADENCE_S = 30
 RETENTION_VERSIONS = 12 * 3600 // VERSION_CADENCE_S   # 12h work / 30s = 1440
 
 
+MAX_PATH_CHARS = 512
+MAX_PATH_SEGMENTS = 24
+MAX_SEGMENT_CHARS = 128
+
+
+class BadPath(ValueError):
+    """A virtual path longer or deeper than any real document needs."""
+
+
 def norm(path: str) -> str:
     """Normalize a virtual path: strip surrounding slashes, drop empty, '.' and
-    '..' segments. A path can never name anything outside the virtual tree."""
+    '..' segments. A path can never name anything outside the virtual tree, and
+    is bounded, since every folder along it is a row."""
     parts = [p for p in path.strip().strip("/").split("/") if p not in ("", ".", "..")]
-    return "/".join(parts)
+    joined = "/".join(parts)
+    if len(joined) > MAX_PATH_CHARS or len(parts) > MAX_PATH_SEGMENTS or any(len(p) > MAX_SEGMENT_CHARS for p in parts):
+        raise BadPath("that path is too long or too deep")
+    return joined
 
 
 def _under(folder: str) -> tuple[str, str]:
