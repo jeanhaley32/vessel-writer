@@ -1338,8 +1338,14 @@ function addCommons(m, live) {
 function shareSpot(x, y, f) {
   if (!peer.on || !Number.isInteger(x) || !Number.isInteger(y)) return;
   peer.spot = { x, y, ...(typeof f === "string" ? { f } : {}) };
-  if (peer.timer) return;
-  peer.timer = setTimeout(() => { peer.timer = null; sendSpot(); }, 400);
+  // The first move goes out at once; moves in the next 100 ms collapse into one more send, so the other
+  // player sees each step within a network round trip and a held key sends about ten a second.
+  if (peer.timer) { peer.dirty = true; return; }
+  sendSpot();
+  peer.timer = setTimeout(() => {
+    peer.timer = null;
+    if (peer.dirty) { peer.dirty = false; shareSpot(peer.spot.x, peer.spot.y, peer.spot.f); }
+  }, 100);
 }
 
 function sendSpot() {

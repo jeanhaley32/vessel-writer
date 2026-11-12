@@ -565,7 +565,7 @@ def _shell_for(s: Session, pid: str) -> lessonshell.Shell:
 # --- the other player: where they stand and what we say to each other ---
 
 PRESENCE_TTL_S = 30
-PRESENCE_MIN_INTERVAL_S = 0.2
+PRESENCE_MIN_INTERVAL_S = 0.05
 COMMONS_CAP = 100
 COMMONS_TEXT_CAP = 300
 COMMONS_MIN_INTERVAL_S = 0.5
