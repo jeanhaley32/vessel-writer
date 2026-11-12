@@ -1,15 +1,16 @@
 """The proctor: marks a student's work against a check the student cannot edit.
 
 The script's "exercises" (see lessonscript.py) name a folder in the student's
-workspace and a check script kept on this side. The check is piped into the
-student's sandbox container and run there with the exercise folder as its
-working directory; exit 0 is a pass. Nothing runs on the host, and the student
-cannot reach the check, so the verdict cannot be argued with by editing it.
+workspace and a check script kept on this side. The check is piped into a
+throwaway container with no network, which has the exercise folder mounted
+read-only as its working directory; exit 0 is a pass. Nothing of the student's
+runs on the host, and he cannot reach the check, so the verdict cannot be
+argued with by editing it.
 
-Config: SCHOOL_SANDBOX (container name, default bartleby-ide), SCHOOL_CHECKS_DIR
-(default a `checks` folder beside the script), SCHOOL_WORKSPACE (the student's
-workspace on this machine; when set, an exercise's folder is copied there from
-`workspace/<dir>` beside the script the moment its `requires` flags are met).
+Config: SCHOOL_WORKSPACE (the student's workspace on this machine; required, and
+an exercise's folder is copied there from `workspace/<dir>` beside the script the
+moment its `requires` flags are met), SCHOOL_IMAGE (default python:3.13-alpine),
+SCHOOL_CHECKS_DIR (default a `checks` folder beside the script).
 """
 from __future__ import annotations
 
@@ -25,8 +26,7 @@ from pathlib import Path
 
 from . import lessonscript
 
-SANDBOX = os.environ.get("SCHOOL_SANDBOX") or "bartleby-ide"
-PROJECT = "/home/coder/project"
+IMAGE = os.environ.get("SCHOOL_IMAGE") or "docker.io/library/python:3.13-alpine"
 OUTPUT_CAP = 1200
 MIN_INTERVAL_S = 5.0
 DEFAULT_TIMEOUT_S = 20
@@ -91,18 +91,29 @@ def _fill(beats, output: str, attempts: int) -> list[dict]:
     return filled
 
 
+def _workspace() -> Path:
+    return Path(os.path.expanduser(os.environ.get("SCHOOL_WORKSPACE", ""))).resolve()
+
+
 async def _exec(directory: str, check: Path, timeout: int) -> tuple[int, str]:
-    # `timeout` inside the container, because killing the podman client would leave the check running there.
+    """Run the check in a throwaway container with no network, the exercise folder mounted read-only.
+    `timeout` runs inside, because killing the podman client alone would leave the check running."""
+    name = f"school-check-{os.getpid()}-{time.monotonic_ns()}"
     proc = await asyncio.create_subprocess_exec(
-        "podman", "exec", "-i", "-w", f"{PROJECT}/{directory}", SANDBOX,
+        "podman", "run", "--rm", "-i", "--name", name, "--network", "none", "--memory", "256m", "--pids-limit", "64",
+        "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp",
+        "-e", "PYTHONDONTWRITEBYTECODE=1", "-v", f"{_workspace() / directory}:/work:ro", "-w", "/work", IMAGE,
         "timeout", "-k", "2", str(timeout), "python3", "-",
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         start_new_session=True)
     try:
-        out, _ = await asyncio.wait_for(proc.communicate(check.read_bytes()), timeout + 10)
+        out, _ = await asyncio.wait_for(proc.communicate(check.read_bytes()), timeout + 15)
     except asyncio.TimeoutError:
         os.killpg(proc.pid, signal.SIGKILL)
         await proc.wait()
+        remove = await asyncio.create_subprocess_exec("podman", "rm", "-f", name, stdout=asyncio.subprocess.DEVNULL,
+                                                      stderr=asyncio.subprocess.DEVNULL)
+        await remove.wait()
         return 124, ""
     return proc.returncode, out.decode("utf-8", "replace")[-OUTPUT_CAP:]
 
