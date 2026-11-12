@@ -95,6 +95,23 @@ class AccessJwtTest(unittest.TestCase):
 
 @unittest.skipIf(jwt is None, "needs PyJWT and the app's dependencies (run with .venv/bin/python)")
 class SchoolConfigTest(unittest.TestCase):
+    def test_school_mode_refuses_to_start_with_recall_ingestion_configured(self):
+        with self.assertRaises(RuntimeError):
+            Server(token=TOKEN, env_extra={**SCHOOL_ENV, "INGEST_PG_DSN": "postgresql://x@127.0.0.1:1/x"})
+
+    def test_an_unreadable_token_file_never_turns_auth_off(self):
+        tmp = tempfile.mkdtemp()
+        Path(f"{tmp}/token").write_text("file-token")
+        server = Server(token=None, env_extra={"WRITER_TOKEN_FILE": f"{tmp}/token"})
+        try:
+            self.assertEqual(server.request("GET", "/api/structure")[0], 401)
+            self.assertEqual(server.request("GET", "/api/structure", headers={"Authorization": "Bearer file-token"})[0], 200)
+            (Path(tmp) / "token").unlink()
+            self.assertEqual(server.request("GET", "/api/structure")[0], 401)       # still closed with the file gone
+            self.assertEqual(server.request("GET", "/api/structure", headers={"Authorization": "Bearer file-token"})[0], 200)
+        finally:
+            server.stop()
+
     def test_school_mode_refuses_to_start_with_a_setting_missing(self):
         with self.assertRaises(RuntimeError):
             Server(token=TOKEN, env_extra={**SCHOOL_ENV, "LESSONS_PLAYER_NOTE": ""})
@@ -146,6 +163,23 @@ class StudentReachTest(unittest.TestCase):
         self.assertEqual((status, json.loads(body)["content"]), (200, "hello\n"))
         self.assertEqual(self.student("GET", "/api/structure")[0], 200)
 
+    def test_a_student_cannot_save_as_the_assistant_or_externally(self):
+        headers = {"Cf-Access-Jwt-Assertion": sign(self.key)}
+        for extra in ({"author": "assistant"}, {"external": True}):
+            status, _, _ = self.server.request("PUT", "/api/doc", {"path": "x.md", "content": "y", **extra}, headers=headers)
+            self.assertEqual(status, 400, extra)
+
+    def test_a_path_that_is_far_too_long_or_deep_is_refused(self):
+        headers = {"Cf-Access-Jwt-Assertion": sign(self.key)}
+        deep = "/".join(["a"] * 5000)
+        self.assertEqual(self.server.request("POST", "/api/mkdir", {"path": deep}, headers=headers)[0], 400)
+        self.assertEqual(self.server.request("PUT", "/api/doc", {"path": "x" * 600, "content": "y"}, headers=headers)[0], 400)
+        self.assertEqual(self.server.request("PUT", "/api/doc", {"path": "ok/fine.md", "content": "y"}, headers=headers)[0], 200)
+
+    def test_anything_arriving_through_cloudflare_that_is_not_the_student_is_nobody(self):
+        status, _, _ = self.server.request("GET", "/api/lessons/state", headers={"Authorization": f"Bearer {TOKEN}", "Cf-Ray": "abc"})
+        self.assertEqual(status, 404)
+
     def test_a_student_write_is_capped_and_must_have_a_length(self):
         headers = {"Cf-Access-Jwt-Assertion": sign(self.key)}
         big = {"path": "big.md", "content": "x" * (1024 * 1024 + 10)}
@@ -161,7 +195,9 @@ class StudentReachTest(unittest.TestCase):
                              ("GET", "/launcher"), ("GET", "/api/upload/x"), ("GET", "/openapi.json"), ("GET", "/docs"),
                              ("POST", "/api/reap"), ("POST", "/api/clientlog"), ("POST", "/api/upload"), ("POST", "/api/board/append"),
                              ("POST", "/api/comments"), ("GET", "/lessons/editor"), ("GET", "/api/lessons/world"), ("PUT", "/api/listening"),
-                             ("PUT", "/api/lessons/world"), ("POST", "/api/lessons/narrate"),
+                             ("PUT", "/api/lessons/world"), ("GET", "/api/tree"), ("GET", "/api/ystate?path=a"),
+                             ("POST", "/api/doc/edit"), ("POST", "/api/restore"), ("POST", "/api/reconcile"),
+                             ("POST", "/api/hidden"), ("POST", "/api/lessons/narrate"),
                              ("POST", "/api/lessons/say"), ("POST", "/api/lessons/start"),
                              ("POST", "/api/lessons/panels"), ("POST", "/api/lessons/resume"),
                              ("POST", "/api/lessons/shell/input"), ("POST", "/api/login"), ("GET", "/login?code=x")):

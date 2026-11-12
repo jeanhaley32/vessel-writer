@@ -44,19 +44,24 @@ OPEN_PATHS = {("POST", "/api/login"), ("GET", "/login")}
 LOGIN_PAGES = {"/", "/launcher"}
 
 router = APIRouter()
+_last_token = ""                   # the last token read from the file; see token()
 _links: dict[str, float] = {}      # one-time login code -> expiry (monotonic)
 
 
 def token() -> str:
     """The configured token, or "" when auth is off. Read per call so a token
     file written while the app runs takes effect without a restart."""
+    global _last_token
     value = os.environ.get("WRITER_TOKEN", "").strip()
     if value:
         return value
     try:
-        return TOKEN_FILE.read_text().strip()
+        value = TOKEN_FILE.read_text().strip()
     except OSError:
-        return ""
+        return _last_token      # an unreadable file (out of file handles, mid-rewrite) must not switch auth off
+    if value:
+        _last_token = value
+    return value or _last_token
 
 
 def enabled() -> bool:

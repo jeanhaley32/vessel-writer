@@ -24,7 +24,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Match
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pycrdt import Doc, Text
 
 import auth
@@ -33,7 +33,7 @@ import mergework
 import pycrdt
 import siteconfig
 import textdiff
-from vfs import VFS, norm as _norm
+from vfs import VFS, BadPath, norm as _norm
 from extensions import registry
 from extensions import ingestion
 from extensions import hidden
@@ -49,6 +49,12 @@ if school.enabled() and school.missing_settings():
     raise SystemExit("vessel-writer: SCHOOL_MODE needs " + ", ".join(school.missing_settings()))
 vfs = VFS(ROOT)
 app = FastAPI(title="vessel-writer")
+
+
+@app.exception_handler(BadPath)
+async def bad_path(request: Request, exc: BadPath):
+    return JSONResponse({"detail": str(exc)}, status_code=400)
+
 app.add_middleware(school.SchoolGate)
 app.add_middleware(auth.AuthMiddleware)
 app.include_router(auth.router)
@@ -63,7 +69,7 @@ app.include_router(auth.router)
 class SaveBody(BaseModel):
     path: str
     content: str
-    title: str | None = None
+    title: str | None = Field(default=None, max_length=200)
     # An editor tab in a live session sets collab + session: the server's copy of
     # the shared document is then the truth and `content` is not applied. Any
     # other writer (Rodin, scripts) sets external: its content is merged into the
@@ -136,9 +142,11 @@ async def get_doc(path: str, collab: bool = False):
 
 
 @app.put("/api/doc")
-async def put_doc(body: SaveBody):
+async def put_doc(body: SaveBody, request: Request):
     if body.author not in (None, "assistant"):
         raise HTTPException(400, "author must be \"assistant\" or absent")
+    if getattr(request.state, "role", None) == "student" and (body.author or body.external):
+        raise HTTPException(400, "a student saves as himself")
     session = _ysessions.get(_norm(body.path))
     before = _session_text(session) if session is not None else (vfs.read(body.path) or {}).get("content", "")
     content = body.content
@@ -464,10 +472,17 @@ _ysubs: dict[str, set[asyncio.Queue]] = {}         # path -> set of subscriber q
 SYNC_PROTOCOL = 2
 
 
+MAX_SESSIONS = 200          # live editing sessions; each holds a whole document in memory
+MAX_SUBSCRIBERS = 256       # open sync streams across all documents
+MAX_AWARENESS_BYTES = 8 * 1024
+
+
 def _session(path: str, content: str) -> dict:
     session = _ysessions.get(path)
     if session is not None:
         return session
+    if len(_ysessions) >= MAX_SESSIONS:
+        raise HTTPException(429, "too many documents are open for live editing right now")
     seeder = Doc(client_id=secrets.randbits(30) + 1)
     if content:
         seeder.get("content", type=Text).insert(0, content)
@@ -591,11 +606,14 @@ def _is_pending(doc: Doc, update: bytes) -> bool:
     return False
 
 
+PENDING_CAP = 256      # updates held back until what they depend on arrives
+
+
 def _track_pending(session: dict, update: bytes) -> None:
     """After `update` has been applied: keep it if it is waiting, and let go
     of any it has unblocked."""
     doc = session["doc"]
-    session["pending"] = [u for u in session["pending"] + [update] if _is_pending(doc, u)]
+    session["pending"] = [u for u in session["pending"] + [update] if _is_pending(doc, u)][-PENDING_CAP:]
 
 
 async def _merge_external(path: str, session: dict, new: str, max_chars: int | None = textdiff.MAX_CHARS) -> None:
@@ -769,6 +787,10 @@ async def yupdate(body: YUpdateBody):
 async def awareness(body: YUpdateBody):
     """Relay an ephemeral awareness (cursor/selection/presence) update to peers.
     Tagged 'a:' on the shared sync stream and never stored."""
+    if len(body.update) > MAX_AWARENESS_BYTES:
+        raise HTTPException(413, "an awareness update is a few hundred bytes")
+    if _norm(body.path) not in _ysessions:
+        return {"ok": False, "reason": "no live session"}
     try:
         base64.b64decode(body.update, validate=True)
     except Exception:
@@ -790,6 +812,8 @@ async def ysync(path: str, request: Request, v: int = 1):
     """SSE: announce the session id, send the full current state, then stream
     every new update. 's:'-tagged events carry the session id, 'a:' awareness."""
     path = _norm(path)
+    if sum(len(subs) for subs in _ysubs.values()) >= MAX_SUBSCRIBERS:
+        raise HTTPException(429, "too many open sync streams")
     q: asyncio.Queue = asyncio.Queue(maxsize=1024)
     _ysubs.setdefault(path, set()).add(q)
     session = _ysessions.get(path)

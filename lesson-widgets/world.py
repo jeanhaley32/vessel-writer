@@ -181,6 +181,8 @@ def validate(w):
     problems = []
     if not isinstance(w.get("player"), dict) or not all(isinstance(w["player"].get(k), int) for k in ("x", "y")):
         return ["the player start needs whole-number x and y"]
+    if not all(0 <= w["player"][k] < MAX_SIZE for k in ("x", "y")):
+        return [f"the player start must be inside the {MAX_SIZE} by {MAX_SIZE} grid"]
     floors = floor_defs(w)
     ids = [f.get("id") for f in floors]
     if not floors or any(not isinstance(i, str) or not FLOOR_ID.fullmatch(i) for i in ids) or len(set(ids)) != len(ids):
@@ -207,8 +209,8 @@ def validate(w):
             if t.get("id") in seen_ids:
                 problems.append(f"thing id {t.get('id')!r} is used twice")
             seen_ids[t.get("id")] = f["id"]
-            if not all(isinstance(t.get(k), int) for k in ("x", "y")):
-                problems.append(f"thing {t.get('id')!r} needs a position")
+            if not all(isinstance(t.get(k), int) and 0 <= t[k] < MAX_SIZE for k in ("x", "y")):
+                problems.append(f"thing {t.get('id')!r} needs a position inside the grid")
         for p in f.get("paint", []):
             if not isinstance(p.get("ch"), str) or len(p["ch"]) != 1:
                 problems.append("paint tiles need one character each")
@@ -217,7 +219,8 @@ def validate(w):
         for t in f.get("things", []):
             if t.get("kind") == "stairs":
                 to = t.get("to") or {}
-                if to.get("floor") not in ids or not all(isinstance(to.get(k), int) for k in ("x", "y")):
+                if (to.get("floor") not in ids or not all(isinstance(to.get(k), int) for k in ("x", "y"))
+                        or not all(0 <= to[k] < MAX_SIZE for k in ("x", "y"))):
                     problems.append(f"stairs {t.get('id')!r} must lead to a floor and a position that exist")
     return problems[:20]
 

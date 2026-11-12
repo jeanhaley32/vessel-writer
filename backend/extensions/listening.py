@@ -140,6 +140,8 @@ def _previous_version_content(vfs, path: str) -> str:
 
 
 def _on_save(vfs=None, path=None, **_):
+    if os.environ.get("SCHOOL_MODE") == "1":     # a student's notes never reach the assistant
+        return
     global _timer, _vfs
     if not path:
         return
