@@ -137,13 +137,31 @@ class StudentReachTest(unittest.TestCase):
         self.assertEqual(self.student("GET", "/static/lessons.js")[0], 200)
         self.assertEqual(self.student("GET", "/api/lessons/status")[0], 200)
 
+    def test_the_student_has_a_writer_of_his_own(self):
+        self.assertEqual(self.student("GET", "/write")[0], 200)
+        status, _, _ = self.server.request("PUT", "/api/doc", {"path": "notes.md", "content": "hello\n"},
+                                           headers={"Cf-Access-Jwt-Assertion": sign(self.key)})
+        self.assertEqual(status, 200)
+        status, body, _ = self.student("GET", "/api/doc?path=notes.md")
+        self.assertEqual((status, json.loads(body)["content"]), (200, "hello\n"))
+        self.assertEqual(self.student("GET", "/api/structure")[0], 200)
+
+    def test_a_student_write_is_capped_and_must_have_a_length(self):
+        headers = {"Cf-Access-Jwt-Assertion": sign(self.key)}
+        big = {"path": "big.md", "content": "x" * (1024 * 1024 + 10)}
+        self.assertEqual(self.server.request("PUT", "/api/doc", big, headers=headers)[0], 413)
+
     def test_the_root_sends_the_student_to_the_lessons(self):
         status, _, headers = self.student("GET", "/")
         self.assertIn(status, (200, 307))     # urllib follows the redirect to the page
 
     def test_everything_else_answers_404(self):
-        for method, path in (("GET", "/api/structure"), ("GET", "/api/doc?path=a.md"), ("GET", "/api/comments/stream"),
-                             ("GET", "/openapi.json"), ("GET", "/docs"), ("POST", "/api/lessons/narrate"),
+        for method, path in (("GET", "/api/comments/stream"), ("GET", "/api/comments"), ("GET", "/api/listening"),
+                             ("GET", "/api/activity/stream"), ("GET", "/api/board"), ("GET", "/api/resources"),
+                             ("GET", "/launcher"), ("GET", "/api/upload/x"), ("GET", "/openapi.json"), ("GET", "/docs"),
+                             ("POST", "/api/reap"), ("POST", "/api/clientlog"), ("POST", "/api/upload"), ("POST", "/api/board/append"),
+                             ("POST", "/api/comments"), ("GET", "/lessons/editor"), ("GET", "/api/lessons/world"), ("PUT", "/api/listening"),
+                             ("PUT", "/api/lessons/world"), ("POST", "/api/lessons/narrate"),
                              ("POST", "/api/lessons/say"), ("POST", "/api/lessons/start"),
                              ("POST", "/api/lessons/panels"), ("POST", "/api/lessons/resume"),
                              ("POST", "/api/lessons/shell/input"), ("POST", "/api/login"), ("GET", "/login?code=x")):
@@ -387,6 +405,19 @@ class PeerTest(unittest.TestCase):
         self.assertEqual(self.a.request("POST", "/api/lessons/narrate", {"text": "x"}, headers=secret)[0], 401)
         status, _, _ = self.a.request("POST", "/api/lessons/peer", {"kind": "commons", "name": "Ann", "text": "x"}, headers=secret)
         self.assertEqual(status, 400)     # a peer cannot speak as this instance's own player
+
+    def test_an_instance_with_no_token_is_the_owners_but_the_peer_route_still_wants_its_secret(self):
+        tmp = tempfile.mkdtemp()
+        Path(f"{tmp}/secret").write_text("the-secret")
+        server = Server(token=None, env_extra={"PEER_SECRET_FILE": f"{tmp}/secret", "LESSONS_CHARACTER": "Open",
+                                                  "LESSON_SCRIPT": f"{tmp}/script.json", "LESSON_SCRIPT_STATE": f"{tmp}/ls.json"})
+        try:
+            self.assertEqual(server.request("GET", "/api/lessons/world")[0], 404)     # no world file, but the owner reached it
+            body = {"kind": "commons", "name": "Other", "text": "hi"}
+            self.assertEqual(server.request("POST", "/api/lessons/peer", body)[0], 403)
+            self.assertEqual(server.request("POST", "/api/lessons/peer", body, headers={"Authorization": "Bearer the-secret"})[0], 200)
+        finally:
+            server.stop()
 
     def test_bad_coordinates_and_empty_words_are_refused(self):
         auth = {"Authorization": "Bearer token-a"}

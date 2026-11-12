@@ -86,15 +86,20 @@ def _peer_secret() -> str:
         return ""
 
 
+def _is_peer(request: Request) -> bool:
+    bearer = request.headers.get("authorization", "")
+    secret = _peer_secret()
+    return bool(secret and request.url.path == PEER_ROUTE and bearer.lower().startswith("bearer ")
+                and hmac.compare_digest(bearer[7:].strip().encode(), secret.encode()))
+
+
 def _role(request: Request, tok: str) -> str | None:
     """"assistant" for the bearer token, "peer" for the other instance's secret on its one route,
     "owner" for a signed-in browser, else None."""
     bearer = request.headers.get("authorization", "")
     if bearer.lower().startswith("bearer ") and hmac.compare_digest(bearer[7:].strip().encode(), tok.encode()):
         return "assistant"
-    secret = _peer_secret()
-    if (secret and request.url.path == PEER_ROUTE and bearer.lower().startswith("bearer ")
-            and hmac.compare_digest(bearer[7:].strip().encode(), secret.encode())):
+    if _is_peer(request):
         return "peer"
     cookie = request.cookies.get(COOKIE, "")
     if cookie and hmac.compare_digest(cookie.encode(), _session_value(tok).encode()):
@@ -130,6 +135,9 @@ class AuthMiddleware:
         request = Request(scope)
         state = scope.setdefault("state", {})
         if not tok:
+            # No token: an instance reached only over the tailnet. Everyone who gets this far is the owner,
+            # except the peer instance, which still has to show its secret on its one route.
+            state["role"] = "peer" if _is_peer(request) else "owner"
             return await self.app(scope, receive, send)
         role = _role(request, tok)
         if role is None:
