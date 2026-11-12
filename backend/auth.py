@@ -75,11 +75,27 @@ def _authorised(request: Request, tok: str) -> bool:
     return bool(cookie) and hmac.compare_digest(cookie, _session_value(tok))
 
 
+PEER_ROUTE = "/api/lessons/peer"
+PEER_SECRET_FILE = os.environ.get("PEER_SECRET_FILE", "").strip()
+
+
+def _peer_secret() -> str:
+    try:
+        return Path(os.path.expanduser(PEER_SECRET_FILE)).read_text().strip() if PEER_SECRET_FILE else ""
+    except OSError:
+        return ""
+
+
 def _role(request: Request, tok: str) -> str | None:
-    """"assistant" for the bearer token, "owner" for a signed-in browser, else None."""
+    """"assistant" for the bearer token, "peer" for the other instance's secret on its one route,
+    "owner" for a signed-in browser, else None."""
     bearer = request.headers.get("authorization", "")
     if bearer.lower().startswith("bearer ") and hmac.compare_digest(bearer[7:].strip(), tok):
         return "assistant"
+    secret = _peer_secret()
+    if (secret and request.url.path == PEER_ROUTE and bearer.lower().startswith("bearer ")
+            and hmac.compare_digest(bearer[7:].strip(), secret)):
+        return "peer"
     cookie = request.cookies.get(COOKIE, "")
     if cookie and hmac.compare_digest(cookie, _session_value(tok)):
         return "owner"

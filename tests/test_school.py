@@ -253,13 +253,15 @@ class PeerTest(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
         for name in ("a", "b"):
-            Path(f"{cls.tmp}/{name}-token").write_text(f"token-{name}")
+            Path(f"{cls.tmp}/{name}-secret").write_text(f"peer-secret-{name}")
         from test_auth import free_port
         port_a, port_b = free_port(), free_port()
         cls.a = Server(token="token-a", port=port_a, env_extra={
-            "LESSONS_CHARACTER": "Ann", "PEER_URL": f"http://127.0.0.1:{port_b}", "PEER_TOKEN_FILE": f"{cls.tmp}/b-token"})
+            "LESSONS_CHARACTER": "Ann", "PEER_URL": f"http://127.0.0.1:{port_b}", "PEER_TOKEN_FILE": f"{cls.tmp}/b-secret",
+            "PEER_SECRET_FILE": f"{cls.tmp}/a-secret"})
         cls.b = Server(token="token-b", port=port_b, env_extra={
-            "LESSONS_CHARACTER": "Bo", "PEER_URL": f"http://127.0.0.1:{port_a}", "PEER_TOKEN_FILE": f"{cls.tmp}/a-token"})
+            "LESSONS_CHARACTER": "Bo", "PEER_URL": f"http://127.0.0.1:{port_a}", "PEER_TOKEN_FILE": f"{cls.tmp}/a-secret",
+            "PEER_SECRET_FILE": f"{cls.tmp}/b-secret"})
 
     @classmethod
     def tearDownClass(cls):
@@ -290,12 +292,16 @@ class PeerTest(unittest.TestCase):
         self.assertEqual((message["name"], message["text"]), ("Ann", "hello there"))
         self.assertEqual(self.state(self.a, "token-a")["commons"][-1]["text"], "hello there")
 
-    def test_only_the_peers_bearer_may_post_to_the_peer_route(self):
-        status, _, _ = self.a.request("POST", "/api/lessons/peer", {"kind": "commons", "name": "Bo", "text": "x"},
-                                      headers={"Authorization": "Bearer wrong"})
-        self.assertEqual(status, 401)
-        status, _, _ = self.a.request("POST", "/api/lessons/peer", {"kind": "commons", "name": "Ann", "text": "x"},
-                                      headers={"Authorization": "Bearer token-a"})
+    def test_only_the_peer_secret_may_post_to_the_peer_route(self):
+        body = {"kind": "commons", "name": "Bo", "text": "x"}
+        self.assertEqual(self.a.request("POST", "/api/lessons/peer", body, headers={"Authorization": "Bearer wrong"})[0], 401)
+        # the instance's own bearer token is not the peer secret
+        self.assertEqual(self.a.request("POST", "/api/lessons/peer", body, headers={"Authorization": "Bearer token-a"})[0], 403)
+        # the peer secret opens that route and no other
+        secret = {"Authorization": "Bearer peer-secret-a"}
+        self.assertEqual(self.a.request("POST", "/api/lessons/peer", body, headers=secret)[0], 200)
+        self.assertEqual(self.a.request("POST", "/api/lessons/narrate", {"text": "x"}, headers=secret)[0], 401)
+        status, _, _ = self.a.request("POST", "/api/lessons/peer", {"kind": "commons", "name": "Ann", "text": "x"}, headers=secret)
         self.assertEqual(status, 400)     # a peer cannot speak as this instance's own player
 
     def test_bad_coordinates_and_empty_words_are_refused(self):

@@ -588,8 +588,8 @@ async def my_words(body: dict):
 
 @router.post("/api/lessons/peer")
 async def from_peer(body: dict, request: Request):
-    """The other instance's player moved or spoke. Only the other instance's bearer token reaches this."""
-    if getattr(request.state, "role", None) != "assistant":
+    """The other instance's player moved or spoke. Only the peer secret, good for this route alone, gets in."""
+    if getattr(request.state, "role", None) != "peer":
         raise HTTPException(403, "only the peer instance may post here")
     name = _text(body.get("name"), "name", 40, required=True)
     if name == CHARACTER:
