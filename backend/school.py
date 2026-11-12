@@ -1,4 +1,4 @@
-"""School mode: one student gets the lessons room and nothing else.
+"""School mode: one student gets the lessons room and a writer of his own, and nothing else.
 
 On with SCHOOL_MODE=1. The student arrives through Cloudflare Access (see
 accessjwt.py) and has the role "student". This gate sits behind the auth
@@ -12,10 +12,19 @@ import os
 
 from fastapi.responses import JSONResponse, RedirectResponse
 
+# The lessons room, and the writer for his own notes. The writer here is a separate folder of his own;
+# nothing that reaches the assistant (listening), the owner's terminal (activity), the shared board or
+# comments is on the list.
 STUDENT_GET = {"/lessons", "/api/lessons/state", "/api/lessons/status", "/api/lessons/stream",
-               "/api/lessons/history", "/api/lessons/sessions"}
+               "/api/lessons/history", "/api/lessons/sessions",
+               "/write", "/api/tree", "/api/structure", "/api/doc", "/api/history", "/api/version",
+               "/api/ystate", "/api/ysync", "/api/hidden"}
 STUDENT_POST = {"/api/lessons/input", "/api/lessons/action", "/api/lessons/notes",
-                "/api/lessons/presence", "/api/lessons/commons"}
+                "/api/lessons/presence", "/api/lessons/commons",
+                "/api/mkdir", "/api/rmdir", "/api/doc/edit", "/api/reconcile", "/api/move", "/api/delete",
+                "/api/undelete", "/api/restore", "/api/yupdate", "/api/awareness", "/api/hidden"}
+STUDENT_PUT = {"/api/doc"}
+BODY_CAP = 1024 * 1024
 STATIC_PREFIX = "/static/"
 VIA_CLOUDFLARE = b"cf-ray"
 
@@ -48,7 +57,7 @@ def _same_origin(headers: dict) -> bool:
 def student_may(method: str, path: str) -> bool:
     if method == "GET":
         return path in STUDENT_GET or path.startswith(STATIC_PREFIX) and ".." not in path
-    return method == "POST" and path in STUDENT_POST
+    return (method == "POST" and path in STUDENT_POST) or (method == "PUT" and path in STUDENT_PUT)
 
 
 class SchoolGate:
@@ -69,10 +78,15 @@ class SchoolGate:
                 return await JSONResponse({"detail": "not found"}, status_code=404)(scope, receive, send)
         elif role == "student":
             if method == "GET" and path == "/":
-                return await RedirectResponse("/lessons")(scope, receive, send)
+                return await RedirectResponse("lessons")(scope, receive, send)
             if not student_may(method, path):
                 return await JSONResponse({"detail": "not found"}, status_code=404)(scope, receive, send)
             headers = {k.decode().lower(): v.decode("latin-1") for k, v in scope["headers"]}
-            if method == "POST" and not _same_origin(headers):
-                return await JSONResponse({"detail": "not from this page"}, status_code=403)(scope, receive, send)
+            if method in ("POST", "PUT"):
+                if not _same_origin(headers):
+                    return await JSONResponse({"detail": "not from this page"}, status_code=403)(scope, receive, send)
+                if "transfer-encoding" in headers:       # a streamed body has no length to check
+                    return await JSONResponse({"detail": "send a whole request"}, status_code=411)(scope, receive, send)
+                if int(headers.get("content-length") or 0) > BODY_CAP:
+                    return await JSONResponse({"detail": "that is too large"}, status_code=413)(scope, receive, send)
         return await self.app(scope, receive, send)

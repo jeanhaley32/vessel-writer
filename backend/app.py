@@ -21,7 +21,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Match
 from pydantic import BaseModel
@@ -860,12 +860,21 @@ async def clientlog(body: ClientLogBody):
 
 
 @app.get("/")
-def index():
-    """The app page, with this installation's names and relay filled in."""
-    config = json.dumps(siteconfig.browser_config()).replace("</", "<\\/")
+@app.get("/write")
+def index(request: Request):
+    """The app page, with this installation's names and relay filled in. An instance that opens on its
+    lessons (LESSONS_HOME=1) sends "/" there, and keeps the writer one tap away at /write."""
+    if request.url.path == "/" and os.environ.get("LESSONS_HOME") == "1":
+        return RedirectResponse("lessons")
+    shown = siteconfig.browser_config()
+    if school.enabled():
+        shown["relay"] = ""         # the student has no business with the owner's chat relay
+    config = json.dumps(shown).replace("</", "<\\/")
     page = (STATIC / "index.html").read_text()
     page = page.replace("{{assistant}}", html.escape(siteconfig.ASSISTANT_NAME))
     page = page.replace("/*{{config}}*/null", config)
+    if school.enabled():     # the owner's activity feed and boards are not his to see
+        page = page.replace("</head>", "<style>#rail, #board-btn, #board-pane { display: none !important; }</style></head>", 1)
     return HTMLResponse(page)
 
 

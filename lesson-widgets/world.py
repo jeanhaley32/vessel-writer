@@ -224,8 +224,9 @@ def validate(w):
 
 def call(path, body=None):
     headers = {"Content-Type": "application/json"}
-    if os.environ.get("LESSON_TOKEN_FILE"):
-        headers["Authorization"] = "Bearer " + pathlib.Path(os.path.expanduser(os.environ["LESSON_TOKEN_FILE"])).read_text().strip()
+    token_file = pathlib.Path(os.path.expanduser(os.environ.get("LESSON_TOKEN_FILE", "")))
+    if os.environ.get("LESSON_TOKEN_FILE") and token_file.is_file():       # a writer with no token needs none
+        headers["Authorization"] = "Bearer " + token_file.read_text().strip()
     req = urllib.request.Request(URL + path, data=None if body is None else json.dumps(body).encode(), headers=headers)
     with urllib.request.urlopen(req, timeout=15) as r:
         return json.load(r)

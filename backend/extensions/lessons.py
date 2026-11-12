@@ -754,7 +754,8 @@ async def page(request: Request):
     text = text.replace("/*{{config}}*/null", config)
     text = text.replace("{{assistant}}", html.escape(siteconfig.ASSISTANT_NAME))
     if os.environ.get("SCHOOL_MODE") == "1":
-        text = text.replace('<a class="back" href="./" title="Back to the writer">Write</a>', "")
+        text = text.replace('<a class="back" href="./" title="Back to the writer">Write</a>',
+                            '<a class="back" href="write" title="Your own writer">Write</a>')
     return HTMLResponse(text)
 
 
