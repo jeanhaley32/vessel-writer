@@ -6,7 +6,9 @@
             met:[id,...],                                   people already met; others show their alias, not their name
             things:[{id,ch,x,y,name,alias,kind,note,cls}]}  kind: npc (bump to talk), door (step on to enter),
                                                             item (step on to take), frontier (step on to ask for the room beyond)
-     acts (once per event, always with at:[x,y]): {talk:id} {enter:id} {take:id} {frontier:id} {entered:roomId}
+     floors (optional, replaces map/rooms/things): floors:[{id,name,map,rooms,things}], floor: id the player starts on.
+       A thing of kind stairs has to:{floor,x,y}; stepping on it moves the player there. Thing and room ids are unique across floors.
+     acts (once per event, always with at:[x,y]): {talk:id} {enter:id} {take:id} {frontier:id} {entered:roomId} {stairs:id}
      Patching data without a new nonce grows the map and keeps the player where they stand; a new nonce resets. -->
 <style>
 #vp{font:15px/1.15 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre;background:var(--side);border:1px solid var(--hair);border-radius:6px;padding:.3rem .4rem;overflow:hidden;outline:none;cursor:pointer;user-select:none}
@@ -70,17 +72,23 @@
     " ": {name: "void", solid: true, opaque: true, cls: "t-floor"}
   };
   var R = 7, STEP_MS = 85, ACT_GAP = 1100;
-  var others = [], pos = null, seen = {}, met = {}, pending = {}, taken = {}, entered = {}, walk = null, steps = 0, lastAct = 0, cell = null, nonce = null;
+  var others = [], floorId = null, seenF = {}, pos = null, seen = {}, met = {}, pending = {}, taken = {}, entered = {}, walk = null, steps = 0, lastAct = 0, cell = null, nonce = null;
 
   function d() { return lesson.data || {}; }
   function known(t) { return !!met[t.id] || (d().met || []).indexOf(t.id) >= 0 || t.kind !== "npc"; }
   function label(t) { return known(t) ? t.name : (t.alias || "someone"); }
   function legend() { var l = {}, k, u = d().legend || {}; for (k in DEFAULTS) l[k] = DEFAULTS[k]; for (k in u) l[k] = Object.assign({}, l[k] || {}, u[k]); return l; }
-  function tile(x, y) { var m = d().map || []; return y >= 0 && y < m.length && x >= 0 && x < m[y].length ? m[y][x] : " "; }
+  function fl() {
+    var D = d(); if (!D.floors) return D;
+    for (var i = 0; i < D.floors.length; i++) if (D.floors[i].id === floorId) return D.floors[i];
+    return D.floors[0];
+  }
+  function setFloor(id) { floorId = id; seen = seenF[id] = seenF[id] || {}; }
+  function tile(x, y) { var m = fl().map || []; return y >= 0 && y < m.length && x >= 0 && x < m[y].length ? m[y][x] : " "; }
   function def(x, y) { return legend()[tile(x, y)] || {name: "?", cls: "t-floor"}; }
-  function thingAt(x, y) { var t = d().things || []; for (var i = 0; i < t.length; i++) if (t[i].x === x && t[i].y === y && !taken[t[i].id]) return t[i]; return null; }
+  function thingAt(x, y) { var t = fl().things || []; for (var i = 0; i < t.length; i++) if (t[i].x === x && t[i].y === y && !taken[t[i].id]) return t[i]; return null; }
   function blocked(x, y) { var t = thingAt(x, y); return !!def(x, y).solid || (!!t && t.kind === "npc"); }
-  function roomAt(x, y) { var r = d().rooms || []; for (var i = 0; i < r.length; i++) if (x >= r[i].x && x < r[i].x + r[i].w && y >= r[i].y && y < r[i].y + r[i].h) return r[i]; return null; }
+  function roomAt(x, y) { var r = fl().rooms || []; for (var i = 0; i < r.length; i++) if (x >= r[i].x && x < r[i].x + r[i].w && y >= r[i].y && y < r[i].y + r[i].h) return r[i]; return null; }
 
   function measure() {
     var vp = $("#vp"), s = h("span", {text: "MMMMMMMMMM"});
@@ -103,7 +111,7 @@
     clearTimeout(keepTimer);
     keepTimer = setTimeout(function () {
       if (!pos || nonce === null) return;
-      parent.postMessage({lesson: "keep", state: {nonce: nonce, pos: pos, seen: Object.keys(seen), met: met, entered: entered, taken: taken, steps: steps}}, "*");
+      parent.postMessage({lesson: "keep", state: {nonce: nonce, pos: pos, floor: floorId, seen: Object.keys(seen), met: met, entered: entered, taken: taken, steps: steps}}, "*");
     }, 500);
   }
   addEventListener("message", function (e) {
@@ -119,7 +127,7 @@
       others = Array.isArray(m.others) ? m.others.slice(0, 8) : [];
       if (pos) render();
     } else if (m.lesson === "restore" && m.state && m.state.nonce === nonce && nonce !== null) {
-      var st = m.state; pos = {x: st.pos.x, y: st.pos.y}; seen = {};
+      var st = m.state; pos = {x: st.pos.x, y: st.pos.y}; setFloor(st.floor || floorId); seen = seenF[floorId] = {};
       (st.seen || []).forEach(function (k) { seen[k] = 1; });
       met = st.met || {}; entered = st.entered || {}; taken = st.taken || {}; steps = st.steps || 0;
       look(); render();
@@ -155,22 +163,22 @@
   }
 
   function render() {
-    var data = d(); if (!data.map || !pos) return;
+    var data = d(); if (!fl().map || !pos) return;
     if (!cell) measure();
     var C = cols(), vp = $("#vp"), x0 = pos.x - (C - 1) / 2, ROWS = rows(), y0 = pos.y - (ROWS - 1) / 2, L = legend();
-    var things = {}; (data.things || []).forEach(function (t) { if (!taken[t.id]) things[t.x + "," + t.y] = t; });
+    var things = {}; (fl().things || []).forEach(function (t) { if (!taken[t.id]) things[t.x + "," + t.y] = t; });
     vp.textContent = "";
     for (var j = 0; j < ROWS; j++) {
       var row = h("div"), run = null, runCls = null;
       for (var i = 0; i < C; i++) {
         var x = x0 + i, y = y0 + j, key = x + "," + y, ch = " ", cls = "t-floor", vv = vis[key], sn = seen[key];
         var who = null;
-        for (var o = 0; o < others.length; o++) if (others[o].x === x && others[o].y === y) who = others[o];
+        for (var o = 0; o < others.length; o++) if (others[o].x === x && others[o].y === y && (others[o].f || "") === (floorId || "")) who = others[o];
         if (x === pos.x && y === pos.y) { ch = data.glyph || "@"; cls = "t-me"; }
         else if (who && vv) { ch = String(who.name || "?").charAt(0).toUpperCase(); cls = "t-other"; }
         else if (sn) {
           var t = things[key], tl = L[tile(x, y)] || {};
-          if (t && (vv || t.kind === "door")) { ch = t.ch || (t.kind === "frontier" ? "?" : "&"); cls = t.cls || "t-" + (t.kind || "item"); }
+          if (t && (vv || t.kind === "door" || t.kind === "stairs")) { ch = t.ch || (t.kind === "frontier" ? "?" : "&"); cls = t.cls || "t-" + (t.kind || "item"); }
           else { ch = tile(x, y); cls = tl.cls || "t-floor"; }
           if (!vv) cls += " mem";
         }
@@ -180,11 +188,11 @@
       vp.append(row);
     }
     var r = roomAt(pos.x, pos.y);
-    $("#loc").textContent = (r ? r.name : "Outside") + "  (" + pos.x + "," + pos.y + ")";
+    $("#loc").textContent = (r ? r.name : "Outside") + (d().floors && fl().name ? " · " + fl().name : "") + "  (" + pos.x + "," + pos.y + ")";
     $("#hud").textContent = data.hud || "";
     describe(r);
     keep();
-    parent.postMessage({lesson: "pos", x: pos.x, y: pos.y}, "*");
+    parent.postMessage({lesson: "pos", x: pos.x, y: pos.y, f: floorId || undefined}, "*");
   }
 
   function describe(r) {
@@ -219,6 +227,11 @@
     if (t.kind === "door") act({enter: t.id, at: at});
     else if (t.kind === "item") { taken[t.id] = 1; act({take: t.id, at: at}); }
     else if (t.kind === "frontier" && !pending[t.id]) { pending[t.id] = 1; act({frontier: t.id, at: at}); }
+    else if (t.kind === "stairs" && t.to && d().floors) {
+      act({stairs: t.id, at: at});
+      setFloor(t.to.floor); pos = {x: t.to.x, y: t.to.y}; look();
+      var r2 = roomAt(pos.x, pos.y); if (r2 && !entered[r2.id]) entered[r2.id] = 1;
+    }
   }
 
   function step(dx, dy) {
@@ -258,7 +271,8 @@
 
   function reset() {
     var s = d().player || {x: 1, y: 1};
-    pos = {x: s.x, y: s.y}; seen = {}; met = {}; pending = {}; taken = {}; entered = {}; steps = 0;
+    seenF = {}; setFloor(d().floors ? (d().floor || d().floors[0].id) : null);
+    pos = {x: s.x, y: s.y}; seen = {}; seenF[floorId] = seen; met = {}; pending = {}; taken = {}; entered = {}; steps = 0;
     clearInterval(walk); walk = null; look();
     var r0 = roomAt(pos.x, pos.y); if (r0) entered[r0.id] = 1;
   }
@@ -267,7 +281,7 @@
     if (nonce === null || n !== nonce) { nonce = n; reset(); }
     else {
       var live = {};
-      (d().things || []).forEach(function (t) { live[t.id] = 1; });
+      (d().floors ? [].concat.apply([], d().floors.map(function (f) { return f.things || []; })) : (d().things || [])).forEach(function (t) { live[t.id] = 1; });
       Object.keys(pending).forEach(function (id) { if (!live[id]) delete pending[id]; });
       look();
     }
