@@ -69,10 +69,10 @@ def _session_value(tok: str) -> str:
 
 def _authorised(request: Request, tok: str) -> bool:
     bearer = request.headers.get("authorization", "")
-    if bearer.lower().startswith("bearer ") and hmac.compare_digest(bearer[7:].strip(), tok):
+    if bearer.lower().startswith("bearer ") and hmac.compare_digest(bearer[7:].strip().encode(), tok.encode()):
         return True
     cookie = request.cookies.get(COOKIE, "")
-    return bool(cookie) and hmac.compare_digest(cookie, _session_value(tok))
+    return bool(cookie) and hmac.compare_digest(cookie.encode(), _session_value(tok).encode())
 
 
 PEER_ROUTE = "/api/lessons/peer"
@@ -90,14 +90,14 @@ def _role(request: Request, tok: str) -> str | None:
     """"assistant" for the bearer token, "peer" for the other instance's secret on its one route,
     "owner" for a signed-in browser, else None."""
     bearer = request.headers.get("authorization", "")
-    if bearer.lower().startswith("bearer ") and hmac.compare_digest(bearer[7:].strip(), tok):
+    if bearer.lower().startswith("bearer ") and hmac.compare_digest(bearer[7:].strip().encode(), tok.encode()):
         return "assistant"
     secret = _peer_secret()
     if (secret and request.url.path == PEER_ROUTE and bearer.lower().startswith("bearer ")
-            and hmac.compare_digest(bearer[7:].strip(), secret)):
+            and hmac.compare_digest(bearer[7:].strip().encode(), secret.encode())):
         return "peer"
     cookie = request.cookies.get(COOKIE, "")
-    if cookie and hmac.compare_digest(cookie, _session_value(tok)):
+    if cookie and hmac.compare_digest(cookie.encode(), _session_value(tok).encode()):
         return "owner"
     return None
 
@@ -169,7 +169,7 @@ async def login(body: LoginBody, request: Request):
     tok = token()
     if not tok:
         return {"ok": True}
-    if not hmac.compare_digest(body.token.strip(), tok):
+    if not hmac.compare_digest(body.token.strip().encode(), tok.encode()):
         await asyncio.sleep(FAILED_LOGIN_DELAY_S)
         raise HTTPException(401, "that is not the token")
     return _set_session(JSONResponse({"ok": True}), request, tok)

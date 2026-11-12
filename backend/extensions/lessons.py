@@ -53,6 +53,9 @@ CHARACTER = os.environ.get("LESSONS_CHARACTER") or siteconfig.OWNER_NAME
 SOURCE = os.environ.get("LESSONS_SOURCE") or "vessel-writer lessons"
 ACTOR = os.environ.get("LESSONS_ACTOR") or "jean"
 PLAYER_NOTE = os.environ.get("LESSONS_PLAYER_NOTE", "").strip()
+INPUT_MIN_INTERVAL_S = 1.5      # school mode: one line at a time, so a stuck key cannot flood the assistant
+INPUT_PER_HOUR = 200
+NOTES_MIN_INTERVAL_S = 1.0
 ANSWER_URL = os.environ.get("LESSONS_ANSWER_URL", "").strip().rstrip("/")
 
 RING = 600
@@ -85,6 +88,22 @@ router = APIRouter()
 
 def _now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
+
+
+_input_times: deque = deque(maxlen=INPUT_PER_HOUR)
+_last_notes = 0.0
+
+
+def _school_throttle() -> None:
+    """In school mode the player's lines each cost an assistant turn, so they are rationed."""
+    if os.environ.get("SCHOOL_MODE") != "1":
+        return
+    now = time.monotonic()
+    if _input_times and now - _input_times[-1] < INPUT_MIN_INTERVAL_S:
+        raise HTTPException(429, "one line at a time, please")
+    if len(_input_times) == INPUT_PER_HOUR and now - _input_times[0] < 3600:
+        raise HTTPException(429, "that is enough for this hour; take a break and come back")
+    _input_times.append(now)
 
 
 def _owner_only(request: Request, doing: str) -> None:
@@ -241,8 +260,9 @@ def _tell_assistant(s: Session, where: str, text: str, player: bool = True) -> N
         how = ("(Answer in the lesson: lesson_narrate for the world, lesson_say for the side chat. "
                "Not the relay reply.)")
     if PLAYER_NOTE:
-        # The note leads, and the player's text is one line, so nothing he types can pass as a second header.
-        message = f"[lesson {s.id} · {where}] {PLAYER_NOTE}\n{' '.join(text.split())}\n{how}"
+        # The note leads, and what the player typed is one JSON string labelled as data, so nothing in it
+        # can pass as a header or an instruction.
+        message = f"[lesson {s.id} · {where}] {PLAYER_NOTE}\nWhat he typed, as data: {json.dumps(text)}\n{how}"
     else:
         message = f"[lesson {s.id} · {where}] {text}\n{how}"
     if not player and _inbox.qsize() >= _inbox.maxsize - INBOX_RESERVE:
@@ -300,7 +320,7 @@ async def _school_command(s: Session, text: str) -> bool:
             _tell_assistant(s, "lesson request", f"[LESSON REQUEST] {topic}", player=False)
         return True
     wanted = lessonproctor.parse(text)
-    if wanted is None or os.environ.get("SCHOOL_PROCTOR") == "0" or not lessonscript.script().get("exercises"):
+    if wanted is None or not os.environ.get("SCHOOL_WORKSPACE") or not lessonscript.script().get("exercises"):
         return False
     outcome = await lessonproctor.submit(s.id, wanted)
     _emit(s, "proctor", ACTOR, f"{outcome.exercise}: {outcome.verdict} (attempt {outcome.attempts})",
@@ -321,14 +341,14 @@ def _record_progress(session: str, flags: list[str], all_flags: set[str]) -> Non
         for flag in flags:
             _emit(_session, "progress", ACTOR, flag, {"flag": flag}, broadcast=False)
         try:    # after the script's lock is released, since delivering reads the script
-            asyncio.get_running_loop().call_soon(_deliver, session, set(all_flags))
+            asyncio.get_running_loop().create_task(_deliver(session, set(all_flags)))
         except RuntimeError:
             pass
 
 
-def _deliver(session: str, flags: set[str]) -> None:
+async def _deliver(session: str, flags: set[str]) -> None:
     try:
-        folders = lessonproctor.deliver(flags)
+        folders = await lessonproctor.deliver(flags)
     except OSError:
         log.exception("lessons: could not deliver a lesson folder")
         return
@@ -550,6 +570,8 @@ COMMONS_CAP = 100
 COMMONS_TEXT_CAP = 300
 COMMONS_MIN_INTERVAL_S = 0.5
 COORD_LIMIT = 10000
+PEER_NAME = re.compile(r"[A-Za-z0-9_-]{1,40}")
+PRESENCE_CAP = 8
 
 _commons: deque = deque(maxlen=COMMONS_CAP)
 _presence: dict[str, dict] = {}      # player name -> {x, y, seen (monotonic)}
@@ -566,6 +588,8 @@ def _players() -> list[dict]:
 
 
 def _set_presence(name: str, x: int, y: int) -> None:
+    if name not in _presence and len(_presence) >= PRESENCE_CAP:
+        return
     _presence[name] = {"x": x, "y": y, "seen": time.monotonic()}
     _publish({"type": "presence", "players": _players()})
 
@@ -620,6 +644,8 @@ async def from_peer(body: dict, request: Request):
     if getattr(request.state, "role", None) != "peer":
         raise HTTPException(403, "only the peer instance may post here")
     name = _text(body.get("name"), "name", 40, required=True)
+    if not PEER_NAME.fullmatch(name):
+        raise HTTPException(400, "name is letters, digits, dashes and underscores")
     if name == CHARACTER:
         raise HTTPException(400, "a peer cannot speak as this instance's player")
     if body.get("kind") == "presence":
@@ -635,8 +661,10 @@ async def from_peer(body: dict, request: Request):
 
 @router.get("/lessons")
 async def page():
-    config = json.dumps({**siteconfig.browser_config(), "character": CHARACTER,
-                         "peer": lessonpeer.enabled()}).replace("</", "<\\/")
+    shown = siteconfig.browser_config()
+    if os.environ.get("SCHOOL_MODE") == "1":
+        shown["relay"] = ""         # the student has no business with the owner's chat relay
+    config = json.dumps({**shown, "character": CHARACTER, "peer": lessonpeer.enabled()}).replace("</", "<\\/")
     text = (STATIC / "lessons.html").read_text()
     text = text.replace("/*{{config}}*/null", config)
     text = text.replace("{{assistant}}", html.escape(siteconfig.ASSISTANT_NAME))
@@ -1005,6 +1033,7 @@ async def player_input(body: dict, request: Request):
     text = _text(body.get("text"), "text", INPUT_CAP, required=True).strip()
     if not text:
         raise HTTPException(400, "text is empty")
+    _school_throttle()
     channel = body.get("channel", "world")
     if channel not in ("world", "ooc"):
         raise HTTPException(400, "channel is world or ooc")
@@ -1065,7 +1094,12 @@ async def save_notes(body: dict, request: Request):
     """The player's notebook. Saved as he types (the page debounces), kept in
     the panel and in the record, and never sent to the assistant or other tabs:
     it is his scratchpad, read only when he asks or the assistant catches up."""
+    global _last_notes
     _owner_only(request, "writing in the player's notebook")
+    if os.environ.get("SCHOOL_MODE") == "1":
+        if time.monotonic() - _last_notes < NOTES_MIN_INTERVAL_S:
+            raise HTTPException(429, "saving too fast")
+        _last_notes = time.monotonic()
     await _ensure_restored()
     s = _live()
     pid = _ident(body.get("panel"), "panel")

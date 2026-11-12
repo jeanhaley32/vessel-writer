@@ -6,6 +6,7 @@ import asyncio
 import http.server
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -29,6 +30,10 @@ except ImportError:
 TEAM, AUD, EMAIL = "testteam", "aud-1", "student@example.test"
 ENV = {"ACCESS_TEAM": TEAM, "ACCESS_AUD": AUD, "ACCESS_EMAILS": EMAIL}
 TOKEN = "writer-token-for-tests"
+SCHOOL_ENV = {"SCHOOL_MODE": "1", "LESSONS_PLAYER_NOTE": "[STUDENT]", "LESSONS_CHARACTER": "Stu", "LESSONS_ACTOR": "stu",
+              "LESSONS_SOURCE": "school test", "LESSON_SCRIPT": "/nonexistent/script.json",
+              "LESSON_SCRIPT_STATE": "/tmp/school-test-state.json", "SCHOOL_WORKSPACE": "/tmp",
+              "SCHOOL_CHECKS_DIR": "/tmp", "WRITER_OWNER_NAME": "Stu"}
 
 
 def make_key():
@@ -88,6 +93,13 @@ class AccessJwtTest(unittest.TestCase):
             self.assertIsNone(self.who(sign(self.key)))
 
 
+@unittest.skipIf(jwt is None, "needs PyJWT and the app's dependencies (run with .venv/bin/python)")
+class SchoolConfigTest(unittest.TestCase):
+    def test_school_mode_refuses_to_start_with_a_setting_missing(self):
+        with self.assertRaises(RuntimeError):
+            Server(token=TOKEN, env_extra={**SCHOOL_ENV, "LESSONS_PLAYER_NOTE": ""})
+
+
 class Keys(http.server.BaseHTTPRequestHandler):
     body = b"{}"
 
@@ -109,7 +121,7 @@ class StudentReachTest(unittest.TestCase):
         cls.keys = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Keys)
         threading.Thread(target=cls.keys.serve_forever, daemon=True).start()
         cls.server = Server(token=TOKEN, env_extra={
-            **ENV, "SCHOOL_MODE": "1",
+            **ENV, **SCHOOL_ENV, "LISTEN_INJECT_URL": "http://127.0.0.1:1/never",
             "ACCESS_CERTS_URL": f"http://127.0.0.1:{cls.keys.server_port}/certs"})
 
     @classmethod
@@ -147,6 +159,40 @@ class StudentReachTest(unittest.TestCase):
         status, _, _ = self.server.request("POST", "/api/login", {"token": TOKEN}, headers={"Cf-Ray": "abc"})
         self.assertEqual(status, 404)
 
+    def test_head_trailing_slash_and_websocket_are_not_reachable(self):
+        for method, path in (("HEAD", "/api/lessons/state"), ("GET", "/lessons/"), ("GET", "/api/lessons/state/"),
+                             ("GET", "/static/../backend/app.py"), ("GET", "/api/lessons/peer")):
+            self.assertEqual(self.student(method, path)[0], 404, f"{method} {path}")
+
+    def test_a_student_post_must_be_json_from_the_pages_own_origin(self):
+        headers = {"Cf-Access-Jwt-Assertion": sign(self.key)}
+        status, _, _ = self.server.request("POST", "/api/lessons/commons", {"text": "x"},
+                                           headers={**headers, "Content-Type": "text/plain"})
+        self.assertEqual(status, 403)
+        status, _, _ = self.server.request("POST", "/api/lessons/commons", {"text": "x"},
+                                           headers={**headers, "Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(status, 403)
+        status, _, _ = self.server.request("POST", "/api/lessons/commons", {"text": "x"},
+                                           headers={**headers, "Origin": "https://evil.example"})
+        self.assertEqual(status, 403)
+
+    def test_a_students_lines_are_rationed(self):
+        bearer = {"Authorization": f"Bearer {TOKEN}"}
+        status, _, _ = self.server.request("POST", "/api/lessons/start", {"title": "t", "world": "w", "topic": "t",
+                                                                         "objective": "o"}, headers=bearer)
+        self.assertEqual(status, 200)
+        first = self.student("POST", "/api/lessons/input", {"text": "hello", "channel": "ooc"})[0]
+        second = self.student("POST", "/api/lessons/input", {"text": "hello again", "channel": "ooc"})[0]
+        self.assertEqual((first, second), (200, 429))
+
+    def test_the_student_cannot_post_as_a_peer(self):
+        self.assertEqual(self.student("POST", "/api/lessons/peer", {"kind": "commons", "name": "X", "text": "y"})[0], 404)
+
+    def test_the_page_does_not_show_the_student_the_owners_chat_relay(self):
+        status, body, _ = self.student("GET", "/lessons")
+        self.assertEqual(status, 200)
+        self.assertNotIn("relaychat", body)
+
     def test_the_assistants_bearer_still_reaches_the_lesson_api(self):
         status, _, _ = self.server.request("POST", "/api/lessons/narrate", {"text": "x"},
                                            headers={"Authorization": f"Bearer {TOKEN}"})
@@ -167,7 +213,8 @@ class ProctorTest(unittest.TestCase):
         os.environ["LESSON_SCRIPT_STATE"] = str(root / "state.json")
         from extensions import lessonproctor, lessonrequests, lessonscript
         self.p, self.r, self.s = lessonproctor, lessonrequests, lessonscript
-        patches = [mock.patch.object(lessonscript, "SCRIPT", root / "script.json"),
+        patches = [mock.patch.dict(os.environ, {"SCHOOL_WORKSPACE": str(root / "ws")}),
+                   mock.patch.object(lessonscript, "SCRIPT", root / "script.json"),
                    mock.patch.object(lessonscript, "STATE", root / "state.json"),
                    mock.patch.object(lessonscript, "_mtime", 0.0)]
         for patch in patches:
@@ -232,16 +279,42 @@ class ProctorTest(unittest.TestCase):
         self.assertEqual(self.run_submit("s", "worse").verdict, "error")
         self.assertIsNone(self.ran)
 
+    @unittest.skipUnless(shutil.which("podman"), "needs podman")
     def test_an_opened_lesson_is_copied_into_the_workspace_once(self):
         root = Path(self.dir.name)
         (root / "workspace/campus/one").mkdir(parents=True)
         (root / "workspace/campus/one/work.py").write_text("stub")
-        with mock.patch.dict(os.environ, {"SCHOOL_WORKSPACE": str(root / "ws")}):
-            self.assertEqual(self.p.deliver(set()), ["campus/one"])      # `one` requires nothing
-            (root / "ws/campus/one/work.py").write_text("his work")
-            self.assertEqual(self.p.deliver({"passed:one"}), [])         # never overwritten
-            self.assertEqual((root / "ws/campus/one/work.py").read_text(), "his work")
-        self.assertEqual(self.p.deliver(set()), [])                      # no workspace set: nothing happens
+        (root / "ws").mkdir()
+        self.assertEqual(asyncio.run(self.p.deliver(set())), ["campus/one"])      # `one` requires nothing
+        (root / "ws/campus/one/work.py").write_text("his work")
+        self.assertEqual(asyncio.run(self.p.deliver({"passed:one"})), [])         # never overwritten
+        self.assertEqual((root / "ws/campus/one/work.py").read_text(), "his work")
+
+    @unittest.skipUnless(shutil.which("podman"), "needs podman")
+    def test_a_planted_symlink_never_makes_delivery_write_outside_the_workspace(self):
+        root = Path(self.dir.name)
+        (root / "workspace/campus/one").mkdir(parents=True)
+        (root / "workspace/campus/one/work.py").write_text("stub")
+        (root / "ws").mkdir()
+        outside = root / "outside"
+        outside.mkdir()
+        (root / "ws/campus").symlink_to(outside)           # what the student could do from his sandbox
+        asyncio.run(self.p.deliver(set()))
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_no_workspace_means_nothing_is_delivered_or_marked(self):
+        with mock.patch.dict(os.environ, {"SCHOOL_WORKSPACE": ""}):
+            self.assertEqual(asyncio.run(self.p.deliver(set())), [])
+            self.assertEqual(self.run_submit("s", "").verdict, "error")
+
+    def test_a_flood_of_output_keeps_only_the_tail(self):
+        async def run():
+            proc = await asyncio.create_subprocess_exec("python3", "-c", "print('x' * 3_000_000); print('end')",
+                                                       stdout=asyncio.subprocess.PIPE)
+            return await self.p._tail(proc.stdout, 100)
+        tail = asyncio.run(run())
+        self.assertLessEqual(len(tail), 100)
+        self.assertTrue(tail.endswith(b"end\n"))
 
     def test_requests_are_written_down_and_limited_per_day(self):
         file = Path(self.dir.name) / "requests.jsonl"

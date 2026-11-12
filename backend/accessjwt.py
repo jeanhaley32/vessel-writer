@@ -86,7 +86,8 @@ async def identity(token: str) -> str | None:
         kid = jwt.get_unverified_header(token).get("kid")
     except jwt.PyJWTError:
         return None
-    if kid not in _keys or time.monotonic() - _fetched > KEY_TTL_S:
+    now = time.monotonic()
+    if (kid not in _keys or now - _fetched > KEY_TTL_S) and now - _attempted >= REFRESH_MIN_INTERVAL_S:
         await asyncio.to_thread(_refresh)
     key = _keys.get(kid)
     if key is None:

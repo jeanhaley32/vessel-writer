@@ -2,10 +2,11 @@
 
 The script's "exercises" (see lessonscript.py) name a folder in the student's
 workspace and a check script kept on this side. The check is piped into a
-throwaway container with no network, which has the exercise folder mounted
-read-only as its working directory; exit 0 is a pass. Nothing of the student's
-runs on the host, and he cannot reach the check, so the verdict cannot be
-argued with by editing it.
+throwaway container with no network, which has the workspace mounted
+read-only and the exercise folder as its working directory; exit 0 is a pass. Nothing of the student's
+runs on the host, and he cannot reach the check or edit it. His own code runs in the
+same process as the check, so a determined student could fake a pass; this marks
+practice work, it is not an exam.
 
 Config: SCHOOL_WORKSPACE (the student's workspace on this machine; required, and
 an exercise's folder is copied there from `workspace/<dir>` beside the script the
@@ -16,7 +17,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import shutil
 import posixpath
 import re
 import signal
@@ -95,27 +95,42 @@ def _workspace() -> Path:
     return Path(os.path.expanduser(os.environ.get("SCHOOL_WORKSPACE", ""))).resolve()
 
 
+async def _tail(stream, cap: int) -> bytes:
+    """Read a stream to its end, keeping only the last `cap` bytes, so output cannot fill memory."""
+    kept = b""
+    while chunk := await stream.read(65536):
+        kept = (kept + chunk)[-cap:]
+    return kept
+
+
 async def _exec(directory: str, check: Path, timeout: int) -> tuple[int, str]:
-    """Run the check in a throwaway container with no network, the exercise folder mounted read-only.
+    """Run the check in a throwaway container with no network and the workspace mounted read-only. The whole
+    workspace is mounted, not the folder, so a symlink the student planted resolves inside the container.
     `timeout` runs inside, because killing the podman client alone would leave the check running."""
     name = f"school-check-{os.getpid()}-{time.monotonic_ns()}"
     proc = await asyncio.create_subprocess_exec(
         "podman", "run", "--rm", "-i", "--name", name, "--network", "none", "--memory", "256m", "--pids-limit", "64",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp",
-        "-e", "PYTHONDONTWRITEBYTECODE=1", "-v", f"{_workspace() / directory}:/work:ro", "-w", "/work", IMAGE,
+        "-e", "PYTHONDONTWRITEBYTECODE=1", "-v", f"{_workspace()}:/ws:ro", "-w", f"/ws/{directory}", IMAGE,
         "timeout", "-k", "2", str(timeout), "python3", "-",
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         start_new_session=True)
     try:
-        out, _ = await asyncio.wait_for(proc.communicate(check.read_bytes()), timeout + 15)
-    except asyncio.TimeoutError:
-        os.killpg(proc.pid, signal.SIGKILL)
+        proc.stdin.write(check.read_bytes())
+        await proc.stdin.drain()
+        proc.stdin.close()
+        out, _ = await asyncio.wait_for(asyncio.gather(_tail(proc.stdout, OUTPUT_CAP), proc.wait()), timeout + 15)
+    except (asyncio.TimeoutError, BrokenPipeError, ConnectionResetError):
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         await proc.wait()
         remove = await asyncio.create_subprocess_exec("podman", "rm", "-f", name, stdout=asyncio.subprocess.DEVNULL,
                                                       stderr=asyncio.subprocess.DEVNULL)
         await remove.wait()
         return 124, ""
-    return proc.returncode, out.decode("utf-8", "replace")[-OUTPUT_CAP:]
+    return proc.returncode, out.decode("utf-8", "replace")
 
 
 async def submit(session: str, wanted: str) -> Outcome:
@@ -130,7 +145,7 @@ async def submit(session: str, wanted: str) -> Outcome:
     if not set(ex.get("requires") or []) <= flags:
         return Outcome(name, "closed")
     directory, check = _safe_dir(ex.get("dir")), _safe_check(ex.get("check"))
-    if directory is None or check is None:
+    if directory is None or check is None or not os.environ.get("SCHOOL_WORKSPACE", "").strip():
         return Outcome(name, "error", beats=ex.get("error", {}).get("beats"))
     if _lock.locked() or time.monotonic() - _last.get(session, 0) < MIN_INTERVAL_S:
         return Outcome(name, "slow")
@@ -150,9 +165,11 @@ async def submit(session: str, wanted: str) -> Outcome:
     return Outcome(name, verdict, attempts, output, _fill((ex.get(verdict) or ex.get("fail") or {}).get("beats"), output, attempts))
 
 
-def deliver(flags: set[str]) -> list[str]:
+async def deliver(flags: set[str]) -> list[str]:
     """Copy the folder of each exercise that has just opened into the student's workspace, once.
-    Returns the folders delivered. Nothing is overwritten, so work already there is safe."""
+    Returns the folders delivered. Nothing is overwritten, so work already there is safe.
+    The copy runs in a throwaway container that sees only the workspace, so a symlink the student
+    planted there leads nowhere on this machine."""
     target = os.environ.get("SCHOOL_WORKSPACE", "").strip()
     if not target:
         return []
@@ -161,8 +178,14 @@ def deliver(flags: set[str]) -> list[str]:
         directory = _safe_dir(ex.get("dir"))
         if directory is None or not set(ex.get("requires") or []) <= flags:
             continue
-        source, dest = lessonscript.SCRIPT.parent / "workspace" / directory, Path(os.path.expanduser(target)) / directory
-        if source.is_dir() and not dest.exists():
-            shutil.copytree(source, dest)
+        source = lessonscript.SCRIPT.parent / "workspace" / directory
+        if not source.is_dir():
+            continue
+        proc = await asyncio.create_subprocess_exec(
+            "podman", "run", "--rm", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "-v", f"{_workspace()}:/ws", "-v", f"{source.resolve()}:/src:ro", IMAGE,
+            "sh", "-c", 'mkdir -p "$(dirname "$1")" && if [ -e "$1" ]; then exit 3; fi && cp -r /src "$1"', "sh",
+            f"/ws/{directory}", stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        if await proc.wait() == 0:
             delivered.append(directory)
     return delivered

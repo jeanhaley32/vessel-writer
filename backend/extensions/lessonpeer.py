@@ -26,6 +26,14 @@ TOKEN_FILE = os.environ.get("PEER_TOKEN_FILE", "").strip()
 TIMEOUT_S = 2
 WARN_EVERY_S = 300
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The peer secret goes only where it was sent, never to a redirect target."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
 _outbox: queue.Queue = queue.Queue(maxsize=200)
 _last_warn = 0.0
 
@@ -48,7 +56,7 @@ def _post(payload: dict) -> None:
     token = Path(os.path.expanduser(TOKEN_FILE)).read_text().strip()
     request = urllib.request.Request(f"{URL}/api/lessons/peer", data=json.dumps(payload).encode(), method="POST",
                                      headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
-    with urllib.request.urlopen(request, timeout=TIMEOUT_S):
+    with _opener.open(request, timeout=TIMEOUT_S):
         pass
 
 

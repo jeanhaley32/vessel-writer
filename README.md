@@ -284,8 +284,9 @@ Threat model:
 
 - The student reaches the writer only through Cloudflare Access. Every request must carry the Access JWT, verified against the team's keys, our audience, the issuer, the expiry and the email list. Anything else is 401.
 - The student role may fetch the lessons page and its static assets, read lesson state, and post input, widget actions and notes. Every other route, websocket included, is 404.
-- Login paths are closed to anything that came through Cloudflare, so the writer token cannot be guessed there.
-- The proctor pipes a check script that lives outside the student's workspace into a throwaway container with no network, his exercise folder mounted read-only, a memory and process cap, and a timeout inside. Nothing the student wrote runs on the host.
+- The login POST is closed to anything that came through Cloudflare, so the writer token cannot be guessed there. School mode refuses to start unless every setting that would otherwise fall back to the owner is set.
+- Student posts must be JSON from the page's own origin, and are rationed (a line every 1.5 s, 200 an hour).
+- The proctor pipes a check script that lives outside the student's workspace into a throwaway container with no network, his workspace mounted read-only, a memory and process cap, and a timeout inside. Nothing the student wrote runs on the host.
 - The student's lines reach the assistant flattened to one line under a note that he is a student, so nothing he types can pass as another header.
 
 `script.json` gains `exercises` (a folder, a check, pass and fail beats), `request` (the acknowledgement beats) and the student types `submit` to hand in work or `request: a topic` to ask for a lesson. See `docs/school.md`.

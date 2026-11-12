@@ -20,8 +20,29 @@ STATIC_PREFIX = "/static/"
 VIA_CLOUDFLARE = b"cf-ray"
 
 
+REQUIRED = ("LESSONS_PLAYER_NOTE", "LESSONS_CHARACTER", "LESSONS_ACTOR", "LESSONS_SOURCE", "LESSON_SCRIPT",
+            "LESSON_SCRIPT_STATE", "SCHOOL_WORKSPACE", "SCHOOL_CHECKS_DIR", "WRITER_OWNER_NAME")
+
+
 def enabled() -> bool:
     return os.environ.get("SCHOOL_MODE", "") == "1"
+
+
+def missing_settings() -> list[str]:
+    """Settings school mode cannot run without. Each default elsewhere falls back to the owner, so a
+    missing one would put the student's words in the owner's name; better to refuse to start."""
+    return [name for name in REQUIRED if not os.environ.get(name, "").strip()]
+
+
+def _same_origin(headers: dict) -> bool:
+    """A student's browser posts from the page itself. A post from another site, or one that is not JSON
+    (which skips the browser's preflight), is refused."""
+    if not headers.get("content-type", "").lower().startswith("application/json"):
+        return False
+    if headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
+        return False
+    origin = headers.get("origin")
+    return origin is None or origin.split("://", 1)[-1] == headers.get("host", "")
 
 
 def student_may(method: str, path: str) -> bool:
@@ -51,4 +72,7 @@ class SchoolGate:
                 return await RedirectResponse("/lessons")(scope, receive, send)
             if not student_may(method, path):
                 return await JSONResponse({"detail": "not found"}, status_code=404)(scope, receive, send)
+            headers = {k.decode().lower(): v.decode("latin-1") for k, v in scope["headers"]}
+            if method == "POST" and not _same_origin(headers):
+                return await JSONResponse({"detail": "not from this page"}, status_code=403)(scope, receive, send)
         return await self.app(scope, receive, send)
