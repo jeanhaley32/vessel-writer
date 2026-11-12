@@ -136,6 +136,10 @@ function connect() {
     } else if (msg.type === "sheet") {
       state.sheet = msg.sheet;
       if (state.tab === CHARACTER_TAB) renderPanels();
+    } else if (msg.type === "presence") {
+      setPresence(msg.players);
+    } else if (msg.type === "commons") {
+      addCommons(msg.message, true);
     }
   };
 }
@@ -159,6 +163,9 @@ async function load() {
   state.unseen.clear();
   $("entries").replaceChildren();
   $("ooc-log").replaceChildren();
+  $("commons-log").replaceChildren();
+  for (const m of s.commons || []) addCommons(m, false);
+  setPresence(s.presence || []);
   state.firstSeq = s.events.length ? s.events[0].seq : null;
   $("earlier").hidden = !(state.firstSeq > 1);
   for (const e of s.events) onEvent(e, false);
@@ -1147,6 +1154,9 @@ addEventListener("message", (e) => {
   if (e.data.lesson === "ready") {
     // A frame (re)loads whenever its card is redrawn; hand it the data as it is now.
     updateFrameData(state.panels.get(panel) || {});
+    pushOthers();
+  } else if (e.data.lesson === "pos") {
+    shareSpot(e.data.x, e.data.y);
   } else if (e.data.lesson === "height") {
     f.style.height = `${clampN(Number(e.data.px) || 0, 40, 600)}px`;
   } else if (e.data.lesson === "action") {
@@ -1280,5 +1290,96 @@ document.addEventListener("pointerdown", (ev) => {
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && state.es && state.es.readyState === EventSource.CLOSED) connect();
 });
+
+// --- the common room: where the other player stands, and what we say to each other ---
+
+const PRESENCE_STALE_MS = 35000;
+const peer = { on: Boolean(cfg.peer), here: new Map(), spot: null, timer: null };
+
+function peerOthers() {
+  const now = Date.now();
+  return [...peer.here].filter(([name, p]) => name !== cfg.character && now - p.at < PRESENCE_STALE_MS)
+    .map(([name, p]) => ({ name, x: p.x, y: p.y }));
+}
+
+function pushOthers() {
+  const others = peerOthers();
+  for (const f of frames.values()) if (f.contentWindow) f.contentWindow.postMessage({ lesson: "others", others }, "*");
+}
+
+function setPresence(players) {
+  const now = Date.now();
+  peer.here = new Map(players.map((p) => [p.name, { x: p.x, y: p.y, at: now - (p.age || 0) * 1000 }]));
+  pushOthers();
+  const names = peerOthers().map((o) => o.name);
+  const who = $("commons-who");
+  who.textContent = names.length ? `${names.join(", ")} here` : "nobody else here";
+  who.classList.toggle("here", names.length > 0);
+}
+
+function addCommons(m, live) {
+  const el = document.createElement("div");
+  el.className = `commons-msg${m.name === cfg.character ? " me" : ""}`;
+  const who = document.createElement("b");
+  who.textContent = m.name;
+  el.append(who, document.createTextNode(m.text));
+  const log = $("commons-log");
+  const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+  log.append(el);
+  while (log.childElementCount > 100) log.firstElementChild.remove();
+  if (stick) log.scrollTop = log.scrollHeight;
+  if (live && m.name !== cfg.character && ($("commons").hidden || $("commons").classList.contains("folded"))) {
+    $("commons").querySelector(".unread").hidden = false;
+    $("commons-toggle").textContent = "Common room •";
+  }
+}
+
+function shareSpot(x, y) {
+  if (!peer.on || !Number.isInteger(x) || !Number.isInteger(y)) return;
+  peer.spot = { x, y };
+  if (peer.timer) return;
+  peer.timer = setTimeout(() => { peer.timer = null; sendSpot(); }, 400);
+}
+
+function sendSpot() {
+  if (peer.spot && !document.hidden) api("api/lessons/presence", peer.spot).catch(() => {});
+}
+
+function showCommons(show) {
+  $("commons").hidden = !show;
+  $("commons-toggle").setAttribute("aria-pressed", String(show));
+  store.set("lessons_commons", show);
+  if (show) {
+    $("commons").querySelector(".unread").hidden = true;
+    $("commons-toggle").textContent = "Common room";
+    const log = $("commons-log");
+    log.scrollTop = log.scrollHeight;
+  }
+}
+
+if (peer.on) {
+  $("commons-toggle").hidden = false;
+  makeFloating($("commons"), "commons");
+  showCommons(store.get("lessons_commons", true));
+  $("commons").querySelector(".float-fold").addEventListener("click", () => {
+    const folded = $("commons").classList.toggle("folded");
+    $("commons").querySelector(".float-fold").innerHTML = folded ? "&#43;" : "&minus;";
+    if (!folded) { $("commons").querySelector(".unread").hidden = true; $("commons-toggle").textContent = "Common room"; }
+  });
+  $("commons-toggle").addEventListener("click", () => showCommons($("commons").hidden));
+  $("commons").querySelector(".float-close").addEventListener("click", () => showCommons(false));
+  $("commons-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const input = $("commons-input");
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    try { await api("api/lessons/commons", { text }); } catch (err) { input.value = text; flashError(input, err); }
+  });
+  $("commons-input").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); $("commons-form").requestSubmit(); }
+  });
+  setInterval(() => { sendSpot(); pushOthers(); }, 10000);
+}
 
 reload().catch((err) => { $("title").textContent = `Could not load lessons: ${err.message}`; document.body.dataset.conn = "down"; });

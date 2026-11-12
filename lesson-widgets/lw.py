@@ -12,6 +12,7 @@ own file, joined here, so a fix to widgets/_base.html reaches every widget on it
 """
 import argparse
 import json
+import os
 import pathlib
 import sys
 import time
@@ -19,7 +20,7 @@ import urllib.error
 import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
-DEFAULT_URL = "http://127.0.0.1:8791"
+DEFAULT_URL = os.environ.get("LESSON_URL", "http://127.0.0.1:8791")
 HTML_CAP = 64 * 1024
 
 
@@ -37,8 +38,10 @@ def build(name: str) -> str:
 
 
 def call(url: str, path: str, body: dict | None = None) -> dict:
-    req = urllib.request.Request(url + path, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
+    headers = {"Content-Type": "application/json"}
+    if os.environ.get("LESSON_TOKEN_FILE"):
+        headers["Authorization"] = "Bearer " + pathlib.Path(os.path.expanduser(os.environ["LESSON_TOKEN_FILE"])).read_text().strip()
+    req = urllib.request.Request(url + path, data=None if body is None else json.dumps(body).encode(), headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=15) as r:
             return json.load(r)

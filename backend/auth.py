@@ -29,6 +29,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
+import accessjwt
 import siteconfig
 
 COOKIE = os.environ.get("WRITER_COOKIE_NAME") or "vw_session"
@@ -68,10 +69,37 @@ def _session_value(tok: str) -> str:
 
 def _authorised(request: Request, tok: str) -> bool:
     bearer = request.headers.get("authorization", "")
-    if bearer.lower().startswith("bearer ") and hmac.compare_digest(bearer[7:].strip(), tok):
+    if bearer.lower().startswith("bearer ") and hmac.compare_digest(bearer[7:].strip().encode(), tok.encode()):
         return True
     cookie = request.cookies.get(COOKIE, "")
-    return bool(cookie) and hmac.compare_digest(cookie, _session_value(tok))
+    return bool(cookie) and hmac.compare_digest(cookie.encode(), _session_value(tok).encode())
+
+
+PEER_ROUTE = "/api/lessons/peer"
+PEER_SECRET_FILE = os.environ.get("PEER_SECRET_FILE", "").strip()
+
+
+def _peer_secret() -> str:
+    try:
+        return Path(os.path.expanduser(PEER_SECRET_FILE)).read_text().strip() if PEER_SECRET_FILE else ""
+    except OSError:
+        return ""
+
+
+def _role(request: Request, tok: str) -> str | None:
+    """"assistant" for the bearer token, "peer" for the other instance's secret on its one route,
+    "owner" for a signed-in browser, else None."""
+    bearer = request.headers.get("authorization", "")
+    if bearer.lower().startswith("bearer ") and hmac.compare_digest(bearer[7:].strip().encode(), tok.encode()):
+        return "assistant"
+    secret = _peer_secret()
+    if (secret and request.url.path == PEER_ROUTE and bearer.lower().startswith("bearer ")
+            and hmac.compare_digest(bearer[7:].strip().encode(), secret.encode())):
+        return "peer"
+    cookie = request.cookies.get(COOKIE, "")
+    if cookie and hmac.compare_digest(cookie.encode(), _session_value(tok).encode()):
+        return "owner"
+    return None
 
 
 def check_bind(host: str) -> None:
@@ -100,7 +128,16 @@ class AuthMiddleware:
             return await self.app(scope, receive, send)
         tok = token()
         request = Request(scope)
-        if not tok or (request.method, request.url.path) in OPEN_PATHS or _authorised(request, tok):
+        state = scope.setdefault("state", {})
+        if not tok:
+            return await self.app(scope, receive, send)
+        role = _role(request, tok)
+        if role is None:
+            email = await accessjwt.identity(request.headers.get(accessjwt.HEADER, ""))
+            role = "student" if email else None
+        if role is not None:
+            state["role"] = role
+        if role is not None or (request.method, request.url.path) in OPEN_PATHS:
             return await self.app(scope, receive, send)
         if request.method == "GET" and request.url.path in LOGIN_PAGES:
             response = HTMLResponse(LOGIN_PAGE, status_code=401)
@@ -132,7 +169,7 @@ async def login(body: LoginBody, request: Request):
     tok = token()
     if not tok:
         return {"ok": True}
-    if not hmac.compare_digest(body.token.strip(), tok):
+    if not hmac.compare_digest(body.token.strip().encode(), tok.encode()):
         await asyncio.sleep(FAILED_LOGIN_DELAY_S)
         raise HTTPException(401, "that is not the token")
     return _set_session(JSONResponse({"ok": True}), request, tok)

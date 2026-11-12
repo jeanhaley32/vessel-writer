@@ -14,7 +14,7 @@
 #vp div{height:1.15em}
 .t-wall{color:var(--ink-soft)} .t-floor{color:var(--hair)} .t-door{color:var(--accent)} .t-grass{color:var(--ok);opacity:.7}
 .t-water{color:#5b8fd6} .t-solid{color:var(--ink-soft)} .t-carpet{color:#a8704a} .t-npc{color:var(--accent);font-weight:700}
-.t-item{color:var(--ok);font-weight:700} .t-frontier{color:var(--bad);font-weight:700} .t-me{color:var(--ink);font-weight:700;background:var(--sel)}
+.t-item{color:var(--ok);font-weight:700} .t-frontier{color:var(--bad);font-weight:700} .t-other{color:var(--accent);font-weight:700;background:var(--sel)} .t-me{color:var(--ink);font-weight:700;background:var(--sel)}
 .mem{opacity:.38}
 #pad,#pad2{display:grid;grid-template-columns:repeat(3,2.4rem);grid-template-rows:repeat(2,2rem);gap:.2rem;justify-content:center}
 #pad button,#pad2 button{padding:0;touch-action:manipulation;user-select:none;-webkit-user-select:none}
@@ -70,7 +70,7 @@
     " ": {name: "void", solid: true, opaque: true, cls: "t-floor"}
   };
   var R = 7, STEP_MS = 85, ACT_GAP = 1100;
-  var pos = null, seen = {}, met = {}, pending = {}, taken = {}, entered = {}, walk = null, steps = 0, lastAct = 0, cell = null, nonce = null;
+  var others = [], pos = null, seen = {}, met = {}, pending = {}, taken = {}, entered = {}, walk = null, steps = 0, lastAct = 0, cell = null, nonce = null;
 
   function d() { return lesson.data || {}; }
   function known(t) { return !!met[t.id] || (d().met || []).indexOf(t.id) >= 0 || t.kind !== "npc"; }
@@ -114,6 +114,9 @@
       fitPx = Number(m.px) || 0;
       document.body.classList.toggle("fit", fitPx > 0);
       if ((fitPx > 0) !== was) cell = null;
+      if (pos) render();
+    } else if (m.lesson === "others") {
+      others = Array.isArray(m.others) ? m.others.slice(0, 8) : [];
       if (pos) render();
     } else if (m.lesson === "restore" && m.state && m.state.nonce === nonce && nonce !== null) {
       var st = m.state; pos = {x: st.pos.x, y: st.pos.y}; seen = {};
@@ -161,7 +164,10 @@
       var row = h("div"), run = null, runCls = null;
       for (var i = 0; i < C; i++) {
         var x = x0 + i, y = y0 + j, key = x + "," + y, ch = " ", cls = "t-floor", vv = vis[key], sn = seen[key];
+        var who = null;
+        for (var o = 0; o < others.length; o++) if (others[o].x === x && others[o].y === y) who = others[o];
         if (x === pos.x && y === pos.y) { ch = data.glyph || "@"; cls = "t-me"; }
+        else if (who && vv) { ch = String(who.name || "?").charAt(0).toUpperCase(); cls = "t-other"; }
         else if (sn) {
           var t = things[key], tl = L[tile(x, y)] || {};
           if (t && (vv || t.kind === "door")) { ch = t.ch || (t.kind === "frontier" ? "?" : "&"); cls = t.cls || "t-" + (t.kind || "item"); }
@@ -178,6 +184,7 @@
     $("#hud").textContent = data.hud || "";
     describe(r);
     keep();
+    parent.postMessage({lesson: "pos", x: pos.x, y: pos.y}, "*");
   }
 
   function describe(r) {

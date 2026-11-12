@@ -66,6 +66,27 @@ def _load() -> dict:
     return _script
 
 
+def script() -> dict:
+    """The script as last loaded; {} when there is none."""
+    with _lock:
+        return _load()
+
+
+def flags(session: str) -> set[str]:
+    with _lock:
+        return set((_read_state().get(session) or {}).get("flags") or [])
+
+
+def bump(session: str, key: str) -> int:
+    """Count one more try under `key` for this session and return the new total."""
+    with _lock:
+        state = _read_state()
+        used = state.setdefault(session, {"flags": [], "used": {}})["used"]
+        used[key] = used.get(key, 0) + 1
+        _write_state(state)
+        return used[key]
+
+
 def _read_state() -> dict:
     try:
         return json.loads(STATE.read_text())
@@ -111,16 +132,22 @@ def on_action(session: str, value) -> list[dict] | None:
         elif kind in SILENT:
             beats = []
         flags.add(key)
-        _record(mine, flags)
+        _record(mine, flags, session)
         _write_state(state)
     return beats
 
 
-def _record(mine: dict, flags: set) -> None:
+listener = None     # called with (session, new flags, all flags) when progress is made; must not block or call back in
+
+
+def _record(mine: dict, flags: set, session: str = "") -> None:
     """Store the flags, and put each new one in the logbook with the time it first happened."""
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    mine.setdefault("log", []).extend({"t": stamp, "flag": f} for f in sorted(flags - set(mine["flags"])))
+    fresh = sorted(flags - set(mine["flags"]))
+    mine.setdefault("log", []).extend({"t": stamp, "flag": f} for f in fresh)
     mine["flags"] = sorted(flags)
+    if fresh and listener is not None:
+        listener(session, fresh, flags)
 
 
 def set_flag(session: str, flag: str) -> None:
@@ -128,7 +155,7 @@ def set_flag(session: str, flag: str) -> None:
     with _lock:
         state = _read_state()
         mine = state.setdefault(session, {"flags": [], "used": {}})
-        _record(mine, set(mine["flags"]) | {flag})
+        _record(mine, set(mine["flags"]) | {flag}, session)
         _write_state(state)
 
 

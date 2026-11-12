@@ -43,14 +43,20 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 
 import siteconfig
 
-from . import lessonatlas, lessonscript, lessonshell, lessonstore, listening, registry
+from . import lessonatlas, lessonpeer, lessonproctor, lessonrequests, lessonscript, lessonshell, lessonstore, listening, registry
 from .lessontext import ident as _ident, text as _text
 
 log = logging.getLogger("vessel-writer.lessons")
 
 STATIC = Path(__file__).resolve().parent.parent.parent / "static"
 CHARACTER = os.environ.get("LESSONS_CHARACTER") or siteconfig.OWNER_NAME
-SOURCE = "vessel-writer lessons"
+SOURCE = os.environ.get("LESSONS_SOURCE") or "vessel-writer lessons"
+ACTOR = os.environ.get("LESSONS_ACTOR") or "jean"
+PLAYER_NOTE = os.environ.get("LESSONS_PLAYER_NOTE", "").strip()
+INPUT_MIN_INTERVAL_S = 1.5      # school mode: one line at a time, so a stuck key cannot flood the assistant
+INPUT_PER_HOUR = 200
+NOTES_MIN_INTERVAL_S = 1.0
+ANSWER_URL = os.environ.get("LESSONS_ANSWER_URL", "").strip().rstrip("/")
 
 RING = 600
 PANEL_CAP = 40
@@ -82,6 +88,22 @@ router = APIRouter()
 
 def _now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
+
+
+_input_times: deque = deque(maxlen=INPUT_PER_HOUR)
+_last_notes = 0.0
+
+
+def _school_throttle() -> None:
+    """In school mode the player's lines each cost an assistant turn, so they are rationed."""
+    if os.environ.get("SCHOOL_MODE") != "1":
+        return
+    now = time.monotonic()
+    if _input_times and now - _input_times[-1] < INPUT_MIN_INTERVAL_S:
+        raise HTTPException(429, "one line at a time, please")
+    if len(_input_times) == INPUT_PER_HOUR and now - _input_times[0] < 3600:
+        raise HTTPException(429, "that is enough for this hour; take a break and come back")
+    _input_times.append(now)
 
 
 def _owner_only(request: Request, doing: str) -> None:
@@ -231,9 +253,18 @@ INBOX_RESERVE = 100     # the last slots are kept for the player's own lines
 
 
 def _tell_assistant(s: Session, where: str, text: str, player: bool = True) -> None:
-    message = (f"[lesson {s.id} · {where}] {text}\n"
-               "(Answer in the lesson: lesson_narrate for the world, lesson_say for the side chat. "
+    if ANSWER_URL:
+        how = (f"(Answer in the lesson by POST to {ANSWER_URL}/api/lessons/narrate for the world or "
+               f"{ANSWER_URL}/api/lessons/say for the side chat, with the bearer token. Not the relay reply.)")
+    else:
+        how = ("(Answer in the lesson: lesson_narrate for the world, lesson_say for the side chat. "
                "Not the relay reply.)")
+    if PLAYER_NOTE:
+        # The note leads, and what the player typed is one JSON string labelled as data, so nothing in it
+        # can pass as a header or an instruction.
+        message = f"[lesson {s.id} · {where}] {PLAYER_NOTE}\nWhat he typed, as data: {json.dumps(text)}\n{how}"
+    else:
+        message = f"[lesson {s.id} · {where}] {text}\n{how}"
     if not player and _inbox.qsize() >= _inbox.maxsize - INBOX_RESERVE:
         log.warning("lessons: inbox nearly full, a %s message was dropped", where)
         return
@@ -256,6 +287,77 @@ async def _play_script(s: Session, beats: list[dict]) -> bool:
         log.warning("lesson script: a beat was refused (%s)", exc.detail)
         return False
     return True
+
+
+PROCTOR_SAYS = {
+    "none": "There is nothing open to hand in right now.",
+    "closed": "That one is not open to you yet.",
+    "slow": "Give the proctor a few seconds between hand-ins.",
+    "error": "The proctor could not run your check just now. Try again in a moment.",
+}
+REQUEST_SAYS = {
+    "ok": "The Registrar writes it down. A new course will be posted when it is ready.",
+    "empty": "Tell the Registrar what you want to learn, like this: request: a lesson on dictionaries.",
+    "limit": "The Registrar has taken enough requests from you today. Come back tomorrow.",
+    "full": "The Registrar's book is full for now. Try again later.",
+}
+FAILS_BEFORE_ASKING = 3
+
+
+async def _say_system(s: Session, text: str) -> None:
+    await _play_script(s, [{"text": text, "style": "system"}])
+
+
+async def _school_command(s: Session, text: str) -> bool:
+    """Hand-ins and lesson requests, answered here and never played as ordinary moves. True if handled."""
+    topic = lessonrequests.parse(text) if os.environ.get("SCHOOL_MODE") == "1" else None
+    if topic is not None:
+        outcome = lessonrequests.record(s.id, topic)
+        beats = [{**b, "text": str(b.get("text", "")).replace("{topic}", topic)}
+                 for b in (lessonscript.script().get("request") or {}).get("beats") or []] if outcome == "ok" else None
+        await _play_script(s, beats or [{"text": REQUEST_SAYS[outcome], "style": "system"}])
+        if outcome == "ok":
+            _tell_assistant(s, "lesson request", f"[LESSON REQUEST] {topic}", player=False)
+        return True
+    wanted = lessonproctor.parse(text)
+    if wanted is None or not os.environ.get("SCHOOL_WORKSPACE") or not lessonscript.script().get("exercises"):
+        return False
+    outcome = await lessonproctor.submit(s.id, wanted)
+    _emit(s, "proctor", ACTOR, f"{outcome.exercise}: {outcome.verdict} (attempt {outcome.attempts})",
+          {"exercise": outcome.exercise, "verdict": outcome.verdict, "attempts": outcome.attempts,
+           "output": outcome.output[-400:]}, broadcast=False)
+    _refresh_quests(s)
+    await _play_script(s, outcome.beats or [{"text": PROCTOR_SAYS.get(outcome.verdict, PROCTOR_SAYS["error"]), "style": "system"}])
+    if outcome.verdict == "pass" or (outcome.verdict == "fail" and outcome.attempts % FAILS_BEFORE_ASKING == 0):
+        _tell_assistant(s, "proctor", f"{outcome.exercise}: {outcome.verdict} after {outcome.attempts} "
+                        f"attempt(s). Last output: {outcome.output[-400:]}", player=False)
+    return True
+
+
+def _record_progress(session: str, flags: list[str], all_flags: set[str]) -> None:
+    """Every flag the script sets is a step in the player's progress, so it goes into the record,
+    and a lesson that the new flags open lands in his workspace."""
+    if _session is not None and _session.live and _session.id == session:
+        for flag in flags:
+            _emit(_session, "progress", ACTOR, flag, {"flag": flag}, broadcast=False)
+        try:    # after the script's lock is released, since delivering reads the script
+            asyncio.get_running_loop().create_task(_deliver(session, set(all_flags)))
+        except RuntimeError:
+            pass
+
+
+async def _deliver(session: str, flags: set[str]) -> None:
+    try:
+        folders = await lessonproctor.deliver(flags)
+    except OSError:
+        log.exception("lessons: could not deliver a lesson folder")
+        return
+    if _session is not None and _session.live and _session.id == session:
+        for folder in folders:
+            _emit(_session, "progress", ACTOR, f"delivered: {folder}", {"delivered": folder}, broadcast=False)
+
+
+lessonscript.listener = _record_progress
 
 
 _quest_sig: dict[str, str] = {}
@@ -460,14 +562,114 @@ def _shell_for(s: Session, pid: str) -> lessonshell.Shell:
     return shell
 
 
+# --- the other player: where they stand and what we say to each other ---
+
+PRESENCE_TTL_S = 30
+PRESENCE_MIN_INTERVAL_S = 0.2
+COMMONS_CAP = 100
+COMMONS_TEXT_CAP = 300
+COMMONS_MIN_INTERVAL_S = 0.5
+COORD_LIMIT = 10000
+PEER_NAME = re.compile(r"[A-Za-z0-9_-]{1,40}")
+PRESENCE_CAP = 8
+
+_commons: deque = deque(maxlen=COMMONS_CAP)
+_presence: dict[str, dict] = {}      # player name -> {x, y, seen (monotonic)}
+_last_presence = 0.0
+_last_commons = 0.0
+
+
+def _players() -> list[dict]:
+    """Who is here and where, for those seen lately."""
+    now = time.monotonic()
+    for name in [n for n, p in _presence.items() if now - p["seen"] > PRESENCE_TTL_S]:
+        del _presence[name]
+    return [{"name": n, "x": p["x"], "y": p["y"], "age": round(now - p["seen"], 1)} for n, p in sorted(_presence.items())]
+
+
+def _set_presence(name: str, x: int, y: int) -> None:
+    if name not in _presence and len(_presence) >= PRESENCE_CAP:
+        return
+    _presence[name] = {"x": x, "y": y, "seen": time.monotonic()}
+    _publish({"type": "presence", "players": _players()})
+
+
+def _add_commons(name: str, text: str) -> dict:
+    message = {"name": name, "text": text, "at": _now()}
+    _commons.append(message)
+    _publish({"type": "commons", "message": message})
+    if _session is not None and _session.live:
+        _emit(_session, "commons", name, text, broadcast=False)
+    return message
+
+
+def _coord(body: dict, key: str) -> int:
+    value = body.get(key)
+    if isinstance(value, bool) or not isinstance(value, int) or abs(value) > COORD_LIMIT:
+        raise HTTPException(400, f"{key} is a whole number")
+    return value
+
+
+@router.post("/api/lessons/presence")
+async def my_position(body: dict):
+    global _last_presence
+    x, y = _coord(body, "x"), _coord(body, "y")
+    now = time.monotonic()
+    if now - _last_presence < PRESENCE_MIN_INTERVAL_S:
+        return {"ok": True}
+    _last_presence = now
+    _set_presence(CHARACTER, x, y)
+    lessonpeer.send({"kind": "presence", "name": CHARACTER, "x": x, "y": y})
+    return {"ok": True}
+
+
+@router.post("/api/lessons/commons")
+async def my_words(body: dict):
+    global _last_commons
+    text = " ".join(_text(body.get("text"), "text", COMMONS_TEXT_CAP, required=True).split())
+    if not text:
+        raise HTTPException(400, "text is empty")
+    now = time.monotonic()
+    if now - _last_commons < COMMONS_MIN_INTERVAL_S:
+        raise HTTPException(429, "you are talking too fast")
+    _last_commons = now
+    message = _add_commons(CHARACTER, text)
+    lessonpeer.send({"kind": "commons", "name": CHARACTER, "text": text})
+    return {"ok": True, "at": message["at"]}
+
+
+@router.post("/api/lessons/peer")
+async def from_peer(body: dict, request: Request):
+    """The other instance's player moved or spoke. Only the peer secret, good for this route alone, gets in."""
+    if getattr(request.state, "role", None) != "peer":
+        raise HTTPException(403, "only the peer instance may post here")
+    name = _text(body.get("name"), "name", 40, required=True)
+    if not PEER_NAME.fullmatch(name):
+        raise HTTPException(400, "name is letters, digits, dashes and underscores")
+    if name == CHARACTER:
+        raise HTTPException(400, "a peer cannot speak as this instance's player")
+    if body.get("kind") == "presence":
+        _set_presence(name, _coord(body, "x"), _coord(body, "y"))
+    elif body.get("kind") == "commons":
+        _add_commons(name, " ".join(_text(body.get("text"), "text", COMMONS_TEXT_CAP, required=True).split()))
+    else:
+        raise HTTPException(400, "kind is presence or commons")
+    return {"ok": True}
+
+
 # --- the page ---
 
 @router.get("/lessons")
 async def page():
-    config = json.dumps({**siteconfig.browser_config(), "character": CHARACTER}).replace("</", "<\\/")
+    shown = siteconfig.browser_config()
+    if os.environ.get("SCHOOL_MODE") == "1":
+        shown["relay"] = ""         # the student has no business with the owner's chat relay
+    config = json.dumps({**shown, "character": CHARACTER, "peer": lessonpeer.enabled()}).replace("</", "<\\/")
     text = (STATIC / "lessons.html").read_text()
     text = text.replace("/*{{config}}*/null", config)
     text = text.replace("{{assistant}}", html.escape(siteconfig.ASSISTANT_NAME))
+    if os.environ.get("SCHOOL_MODE") == "1":
+        text = text.replace('<a class="back" href="./" title="Back to the writer">Write</a>', "")
     return HTMLResponse(text)
 
 
@@ -501,7 +703,7 @@ async def state(events: int = STATE_EVENTS):
             "events": [] if s is None else list(s.ring)[-events:] if events else [],
             "seq": 0 if s is None else s.last_broadcast,
             "character": CHARACTER, "sheet": await _sheet() or {"sheet": {}, "skills": [], "unavailable": True},
-            "persistent": lessonstore.enabled()}
+            "persistent": lessonstore.enabled(), "commons": list(_commons), "presence": _players()}
 
 
 @router.get("/api/lessons/status")
@@ -831,18 +1033,23 @@ async def player_input(body: dict, request: Request):
     text = _text(body.get("text"), "text", INPUT_CAP, required=True).strip()
     if not text:
         raise HTTPException(400, "text is empty")
+    _school_throttle()
     channel = body.get("channel", "world")
     if channel not in ("world", "ooc"):
         raise HTTPException(400, "channel is world or ooc")
     if channel == "world":
-        _emit(s, "input", "jean", text)
+        _emit(s, "input", ACTOR, text)
+        if await _school_command(s, text):
+            return {"ok": True, "seq": s.seq, "scripted": True}
         beats = lessonscript.on_typed(s.id, text)
         _refresh_quests(s)
         if beats is not None and await _play_script(s, beats):
             return {"ok": True, "seq": s.seq, "scripted": True}
         _tell_assistant(s, "world", f"{CHARACTER}: > {text}{UNSCRIPTED}")
     else:
-        _emit(s, "ooc_in", "jean", text)
+        _emit(s, "ooc_in", ACTOR, text)
+        if os.environ.get("SCHOOL_MODE") == "1" and lessonrequests.parse(text) is not None and await _school_command(s, text):
+            return {"ok": True, "seq": s.seq, "scripted": True}
         _tell_assistant(s, "side chat", f"{CHARACTER}: {text}")
     return {"ok": True, "seq": s.seq}
 
@@ -863,7 +1070,7 @@ async def widget_action(body: dict, request: Request):
     if now - s.last_action < ACTION_MIN_INTERVAL_S:
         raise HTTPException(429, "actions are coming too fast")
     s.last_action = now
-    _emit(s, "action", "jean", encoded, {"panel": pid})
+    _emit(s, "action", ACTOR, encoded, {"panel": pid})
     beats = lessonscript.on_action(s.id, value)
     _refresh_quests(s)
     if beats is not None and await _play_script(s, beats):
@@ -887,7 +1094,12 @@ async def save_notes(body: dict, request: Request):
     """The player's notebook. Saved as he types (the page debounces), kept in
     the panel and in the record, and never sent to the assistant or other tabs:
     it is his scratchpad, read only when he asks or the assistant catches up."""
+    global _last_notes
     _owner_only(request, "writing in the player's notebook")
+    if os.environ.get("SCHOOL_MODE") == "1":
+        if time.monotonic() - _last_notes < NOTES_MIN_INTERVAL_S:
+            raise HTTPException(429, "saving too fast")
+        _last_notes = time.monotonic()
     await _ensure_restored()
     s = _live()
     pid = _ident(body.get("panel"), "panel")
@@ -897,7 +1109,7 @@ async def save_notes(body: dict, request: Request):
     text = _text(body.get("text"), "text", NOTES_CAP)
     if text != panel.get("data"):
         panel["data"] = text
-        _emit(s, "notes", "jean", text, {"panel": pid}, broadcast=False)
+        _emit(s, "notes", ACTOR, text, {"panel": pid}, broadcast=False)
         s.save_soon()
     return {"ok": True}
 
