@@ -14,7 +14,8 @@ from fastapi.responses import JSONResponse, RedirectResponse
 
 STUDENT_GET = {"/lessons", "/api/lessons/state", "/api/lessons/status", "/api/lessons/stream",
                "/api/lessons/history", "/api/lessons/sessions"}
-STUDENT_POST = {"/api/lessons/input", "/api/lessons/action", "/api/lessons/notes"}
+STUDENT_POST = {"/api/lessons/input", "/api/lessons/action", "/api/lessons/notes",
+                "/api/lessons/presence", "/api/lessons/commons"}
 STATIC_PREFIX = "/static/"
 VIA_CLOUDFLARE = b"cf-ray"
 

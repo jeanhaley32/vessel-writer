@@ -22,6 +22,7 @@
     <div id="type-menu" class="menu" role="menu" hidden></div>
     <button id="history-btn" type="button" aria-haspopup="true" aria-expanded="false">Lessons</button>
     <button id="ooc-toggle" type="button" aria-pressed="true">Side chat</button>
+    <button id="commons-toggle" type="button" aria-pressed="false" hidden>Common room</button>
     <button id="phone-toggle" type="button" aria-pressed="false" title="Phone layout: one screen at a time, built for thumbs">Phone</button>
   </header>
 
@@ -52,6 +53,19 @@
     <div id="ooc-log" role="log" aria-live="polite"></div>
     <form id="ooc-form" autocomplete="off">
       <textarea id="ooc-input" rows="1" maxlength="2000" placeholder="Ask, or say hint" enterkeyhint="send" disabled></textarea>
+    </form>
+    <span class="float-grip" aria-hidden="true"></span>
+  </section>
+
+  <section id="commons" class="float" aria-label="Common room" hidden>
+    <header class="float-head">
+      <span>Common room <span id="commons-who" class="commons-who"></span> <span class="unread" hidden>new</span></span>
+      <button type="button" class="float-fold" aria-label="Fold the common room" aria-expanded="true">&minus;</button>
+      <button type="button" class="float-close" aria-label="Hide the common room">&times;</button>
+    </header>
+    <div id="commons-log" role="log" aria-live="polite"></div>
+    <form id="commons-form" autocomplete="off">
+      <textarea id="commons-input" rows="1" maxlength="300" placeholder="Say something to the other player" enterkeyhint="send"></textarea>
     </form>
     <span class="float-grip" aria-hidden="true"></span>
   </section>

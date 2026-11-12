@@ -35,9 +35,9 @@ def free_port():
 
 
 class Server:
-    def __init__(self, token=None, env_extra=None, state=None, app_dir=None):
+    def __init__(self, token=None, env_extra=None, state=None, app_dir=None, port=None):
         self.tmp = tempfile.mkdtemp()
-        self.port = free_port()
+        self.port = port or free_port()
         for name, value in (state or {}).items():    # state files already there at start-up
             Path(f"{self.tmp}/state").mkdir(parents=True, exist_ok=True)
             Path(f"{self.tmp}/state/{name}.json").write_text(json.dumps(value))

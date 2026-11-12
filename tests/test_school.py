@@ -245,5 +245,65 @@ class ProctorTest(unittest.TestCase):
             self.assertEqual(len(file.read_text().splitlines()), self.r.PER_DAY)
 
 
+@unittest.skipIf(jwt is None, "needs PyJWT and the app's dependencies (run with .venv/bin/python)")
+class PeerTest(unittest.TestCase):
+    """Two instances of the same world: each player sees the other's position and words."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        for name in ("a", "b"):
+            Path(f"{cls.tmp}/{name}-token").write_text(f"token-{name}")
+        from test_auth import free_port
+        port_a, port_b = free_port(), free_port()
+        cls.a = Server(token="token-a", port=port_a, env_extra={
+            "LESSONS_CHARACTER": "Ann", "PEER_URL": f"http://127.0.0.1:{port_b}", "PEER_TOKEN_FILE": f"{cls.tmp}/b-token"})
+        cls.b = Server(token="token-b", port=port_b, env_extra={
+            "LESSONS_CHARACTER": "Bo", "PEER_URL": f"http://127.0.0.1:{port_a}", "PEER_TOKEN_FILE": f"{cls.tmp}/a-token"})
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.a.stop()
+        cls.b.stop()
+
+    def state(self, server, token):
+        return json.loads(server.request("GET", "/api/lessons/state", headers={"Authorization": f"Bearer {token}"})[1])
+
+    def wait_for(self, check):
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            if check():
+                return True
+            time.sleep(0.1)
+        return False
+
+    def test_a_players_position_and_words_reach_the_other(self):
+        auth_a = {"Authorization": "Bearer token-a"}
+        self.assertEqual(self.a.request("POST", "/api/lessons/presence", {"x": 4, "y": 7}, headers=auth_a)[0], 200)
+        self.assertTrue(self.wait_for(lambda: [p["name"] for p in self.state(self.b, "token-b")["presence"]
+                                               if p["name"] == "Ann"]))
+        seen = [p for p in self.state(self.b, "token-b")["presence"] if p["name"] == "Ann"][0]
+        self.assertEqual((seen["x"], seen["y"]), (4, 7))
+        self.assertEqual(self.a.request("POST", "/api/lessons/commons", {"text": "  hello   there "}, headers=auth_a)[0], 200)
+        self.assertTrue(self.wait_for(lambda: self.state(self.b, "token-b")["commons"]))
+        message = self.state(self.b, "token-b")["commons"][-1]
+        self.assertEqual((message["name"], message["text"]), ("Ann", "hello there"))
+        self.assertEqual(self.state(self.a, "token-a")["commons"][-1]["text"], "hello there")
+
+    def test_only_the_peers_bearer_may_post_to_the_peer_route(self):
+        status, _, _ = self.a.request("POST", "/api/lessons/peer", {"kind": "commons", "name": "Bo", "text": "x"},
+                                      headers={"Authorization": "Bearer wrong"})
+        self.assertEqual(status, 401)
+        status, _, _ = self.a.request("POST", "/api/lessons/peer", {"kind": "commons", "name": "Ann", "text": "x"},
+                                      headers={"Authorization": "Bearer token-a"})
+        self.assertEqual(status, 400)     # a peer cannot speak as this instance's own player
+
+    def test_bad_coordinates_and_empty_words_are_refused(self):
+        auth = {"Authorization": "Bearer token-a"}
+        self.assertEqual(self.a.request("POST", "/api/lessons/presence", {"x": "1", "y": 2}, headers=auth)[0], 400)
+        self.assertEqual(self.a.request("POST", "/api/lessons/presence", {"x": 10 ** 9, "y": 2}, headers=auth)[0], 400)
+        self.assertEqual(self.a.request("POST", "/api/lessons/commons", {"text": "   "}, headers=auth)[0], 400)
+
+
 if __name__ == "__main__":
     unittest.main()

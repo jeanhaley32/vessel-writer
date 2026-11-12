@@ -43,7 +43,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 
 import siteconfig
 
-from . import lessonatlas, lessonproctor, lessonrequests, lessonscript, lessonshell, lessonstore, listening, registry
+from . import lessonatlas, lessonpeer, lessonproctor, lessonrequests, lessonscript, lessonshell, lessonstore, listening, registry
 from .lessontext import ident as _ident, text as _text
 
 log = logging.getLogger("vessel-writer.lessons")
@@ -299,7 +299,7 @@ async def _school_command(s: Session, text: str) -> bool:
             _tell_assistant(s, "lesson request", f"[LESSON REQUEST] {topic}", player=False)
         return True
     wanted = lessonproctor.parse(text)
-    if wanted is None or not lessonscript.script().get("exercises"):
+    if wanted is None or os.environ.get("SCHOOL_PROCTOR") == "0" or not lessonscript.script().get("exercises"):
         return False
     outcome = await lessonproctor.submit(s.id, wanted)
     _emit(s, "proctor", ACTOR, outcome.exercise,
@@ -514,11 +514,101 @@ def _shell_for(s: Session, pid: str) -> lessonshell.Shell:
     return shell
 
 
+# --- the other player: where they stand and what we say to each other ---
+
+PRESENCE_TTL_S = 30
+PRESENCE_MIN_INTERVAL_S = 0.2
+COMMONS_CAP = 100
+COMMONS_TEXT_CAP = 300
+COMMONS_MIN_INTERVAL_S = 0.5
+COORD_LIMIT = 10000
+
+_commons: deque = deque(maxlen=COMMONS_CAP)
+_presence: dict[str, dict] = {}      # player name -> {x, y, seen (monotonic)}
+_last_presence = 0.0
+_last_commons = 0.0
+
+
+def _players() -> list[dict]:
+    """Who is here and where, for those seen lately."""
+    now = time.monotonic()
+    for name in [n for n, p in _presence.items() if now - p["seen"] > PRESENCE_TTL_S]:
+        del _presence[name]
+    return [{"name": n, "x": p["x"], "y": p["y"], "age": round(now - p["seen"], 1)} for n, p in sorted(_presence.items())]
+
+
+def _set_presence(name: str, x: int, y: int) -> None:
+    _presence[name] = {"x": x, "y": y, "seen": time.monotonic()}
+    _publish({"type": "presence", "players": _players()})
+
+
+def _add_commons(name: str, text: str) -> dict:
+    message = {"name": name, "text": text, "at": _now()}
+    _commons.append(message)
+    _publish({"type": "commons", "message": message})
+    if _session is not None and _session.live:
+        _emit(_session, "commons", name, text, broadcast=False)
+    return message
+
+
+def _coord(body: dict, key: str) -> int:
+    value = body.get(key)
+    if isinstance(value, bool) or not isinstance(value, int) or abs(value) > COORD_LIMIT:
+        raise HTTPException(400, f"{key} is a whole number")
+    return value
+
+
+@router.post("/api/lessons/presence")
+async def my_position(body: dict):
+    global _last_presence
+    x, y = _coord(body, "x"), _coord(body, "y")
+    now = time.monotonic()
+    if now - _last_presence < PRESENCE_MIN_INTERVAL_S:
+        return {"ok": True}
+    _last_presence = now
+    _set_presence(CHARACTER, x, y)
+    lessonpeer.send({"kind": "presence", "name": CHARACTER, "x": x, "y": y})
+    return {"ok": True}
+
+
+@router.post("/api/lessons/commons")
+async def my_words(body: dict):
+    global _last_commons
+    text = " ".join(_text(body.get("text"), "text", COMMONS_TEXT_CAP, required=True).split())
+    if not text:
+        raise HTTPException(400, "text is empty")
+    now = time.monotonic()
+    if now - _last_commons < COMMONS_MIN_INTERVAL_S:
+        raise HTTPException(429, "you are talking too fast")
+    _last_commons = now
+    message = _add_commons(CHARACTER, text)
+    lessonpeer.send({"kind": "commons", "name": CHARACTER, "text": text})
+    return {"ok": True, "at": message["at"]}
+
+
+@router.post("/api/lessons/peer")
+async def from_peer(body: dict, request: Request):
+    """The other instance's player moved or spoke. Only the other instance's bearer token reaches this."""
+    if getattr(request.state, "role", None) != "assistant":
+        raise HTTPException(403, "only the peer instance may post here")
+    name = _text(body.get("name"), "name", 40, required=True)
+    if name == CHARACTER:
+        raise HTTPException(400, "a peer cannot speak as this instance's player")
+    if body.get("kind") == "presence":
+        _set_presence(name, _coord(body, "x"), _coord(body, "y"))
+    elif body.get("kind") == "commons":
+        _add_commons(name, " ".join(_text(body.get("text"), "text", COMMONS_TEXT_CAP, required=True).split()))
+    else:
+        raise HTTPException(400, "kind is presence or commons")
+    return {"ok": True}
+
+
 # --- the page ---
 
 @router.get("/lessons")
 async def page():
-    config = json.dumps({**siteconfig.browser_config(), "character": CHARACTER}).replace("</", "<\\/")
+    config = json.dumps({**siteconfig.browser_config(), "character": CHARACTER,
+                         "peer": lessonpeer.enabled()}).replace("</", "<\\/")
     text = (STATIC / "lessons.html").read_text()
     text = text.replace("/*{{config}}*/null", config)
     text = text.replace("{{assistant}}", html.escape(siteconfig.ASSISTANT_NAME))
@@ -557,7 +647,7 @@ async def state(events: int = STATE_EVENTS):
             "events": [] if s is None else list(s.ring)[-events:] if events else [],
             "seq": 0 if s is None else s.last_broadcast,
             "character": CHARACTER, "sheet": await _sheet() or {"sheet": {}, "skills": [], "unavailable": True},
-            "persistent": lessonstore.enabled()}
+            "persistent": lessonstore.enabled(), "commons": list(_commons), "presence": _players()}
 
 
 @router.get("/api/lessons/status")
