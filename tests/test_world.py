@@ -1,0 +1,121 @@
+"""The world compiler's floors, and the map editor's API.
+
+    .venv/bin/python -m unittest discover -s tests
+"""
+import copy
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "lesson-widgets"))
+sys.path.insert(0, str(REPO / "tests"))
+
+import world
+
+try:
+    from test_auth import Server
+except ImportError:
+    Server = None
+
+ROOM = {"id": "hall", "tpl": "hall", "x": 1, "y": 1, "w": 9, "h": 6, "name": "Hall"}
+ONE_FLOOR = {"name": "T", "glyph": "@", "nonce": 1, "player": {"x": 3, "y": 3}, "rooms": [ROOM], "doors": [], "things": [], "paint": []}
+
+
+def two_floors():
+    w = copy.deepcopy(ONE_FLOOR)
+    w["floors"] = [{"id": "ground", "name": "Ground", "rooms": [dict(ROOM)], "doors": [], "paint": [],
+                    "things": [{"id": "up", "kind": "stairs", "x": 4, "y": 3, "name": "Up", "to": {"floor": "top", "x": 3, "y": 3}}]},
+                   {"id": "top", "name": "Top", "rooms": [dict(ROOM, id="loft")], "doors": [], "paint": [],
+                    "things": [{"id": "down", "kind": "stairs", "x": 3, "y": 3, "name": "Down", "to": {"floor": "ground", "x": 4, "y": 3}}]}]
+    for key in ("rooms", "doors", "things", "paint"):
+        del w[key]
+    return w
+
+
+class CompileTest(unittest.TestCase):
+    def test_a_one_floor_world_compiles_to_the_old_shape(self):
+        data = world.compile_world(ONE_FLOOR)
+        self.assertIn("map", data)
+        self.assertNotIn("floors", data)
+        self.assertEqual(world.validate(ONE_FLOOR), [])
+
+    def test_floors_compile_separately_and_the_player_starts_on_one(self):
+        data = world.compile_world(two_floors())
+        self.assertEqual([f["id"] for f in data["floors"]], ["ground", "top"])
+        self.assertEqual(data["floor"], "ground")
+        self.assertNotIn("map", data)
+        self.assertEqual(data["floors"][0]["things"][0]["ch"], "^")
+        self.assertEqual(data["floors"][0]["map"][3][4], "^")
+
+    def test_stairs_must_lead_somewhere_real(self):
+        w = two_floors()
+        self.assertEqual(world.validate(w), [])
+        w["floors"][0]["things"][0]["to"]["floor"] = "nowhere"
+        self.assertTrue(any("stairs" in p for p in world.validate(w)))
+
+    def test_ids_must_be_unique_across_floors(self):
+        w = two_floors()
+        w["floors"][1]["rooms"][0]["id"] = "hall"
+        self.assertTrue(any("used twice" in p for p in world.validate(w)))
+        w = two_floors()
+        w["floors"][1]["id"] = "ground"
+        self.assertTrue(world.validate(w))
+
+    def test_bad_input_is_reported_not_raised(self):
+        w = two_floors()
+        w["floors"][0]["rooms"][0]["tpl"] = "castle"
+        self.assertTrue(world.validate(w))
+        self.assertEqual(world.validate({"player": {"x": "a", "y": 1}}), ["the player start needs whole-number x and y"])
+
+
+@unittest.skipIf(Server is None, "needs the app's dependencies (run with .venv/bin/python)")
+class EditorApiTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp())
+        (cls.tmp / "world.json").write_text(json.dumps(ONE_FLOOR))
+        cls.server = Server(token="t", env_extra={"LESSON_SCRIPT": str(cls.tmp / "script.json"),
+                                                  "LESSON_SCRIPT_STATE": str(cls.tmp / "state.json")})
+        cls.auth = {"Authorization": "Bearer t"}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.stop()
+
+    def call(self, method, path, body=None):
+        status, text, _ = self.server.request(method, path, body, headers=self.auth)
+        return status, json.loads(text) if text.startswith(("{", "[")) else text
+
+    def test_load_compile_save_and_backup(self):
+        status, loaded = self.call("GET", "/api/lessons/world")
+        self.assertEqual(status, 200)
+        status, out = self.call("POST", "/api/lessons/world/compile", {"world": two_floors()})
+        self.assertEqual((status, out["problems"]), (200, []))
+        self.assertEqual(len(out["data"]["floors"]), 2)
+        status, _ = self.call("PUT", "/api/lessons/world", {"world": two_floors(), "version": loaded["version"]})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads((self.tmp / "world.json").read_text())["floors"][1]["id"], "top")
+        self.assertEqual(len(list((self.tmp / "world.json.bak").iterdir())), 1)
+
+    def test_a_stale_or_invalid_save_is_refused_and_changes_nothing(self):
+        _, loaded = self.call("GET", "/api/lessons/world")
+        before = (self.tmp / "world.json").read_text()
+        self.assertEqual(self.call("PUT", "/api/lessons/world", {"world": two_floors(), "version": "stale"})[0], 409)
+        bad = two_floors()
+        bad["floors"][0]["things"][0]["to"]["floor"] = "nowhere"
+        self.assertEqual(self.call("PUT", "/api/lessons/world", {"world": bad, "version": loaded["version"]})[0], 400)
+        self.assertEqual(self.call("PUT", "/api/lessons/world", {"world": "nonsense", "version": loaded["version"]})[0], 400)
+        self.assertEqual((self.tmp / "world.json").read_text(), before)
+
+    def test_the_editor_needs_the_author(self):
+        self.assertEqual(self.server.request("GET", "/api/lessons/world")[0], 401)
+        self.assertEqual(self.server.request("GET", "/lessons/editor")[0], 401)
+        status, _, _ = self.server.request("GET", "/lessons/editor", headers=self.auth)
+        self.assertEqual(status, 200)
+
+
+if __name__ == "__main__":
+    unittest.main()

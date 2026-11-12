@@ -39,8 +39,8 @@ from zoneinfo import ZoneInfo
 
 log = logging.getLogger("vessel-writer.lessonscript")
 
-KINDS = ("talk", "enter", "frontier", "entered")
-SILENT = ("entered",)       # arrivals are logged but never need an answer
+KINDS = ("talk", "enter", "frontier", "entered", "stairs")
+SILENT = ("entered", "stairs")       # arrivals are logged but never need an answer
 SCRIPT = Path(os.environ.get("LESSON_SCRIPT")
               or Path.home() / "vessel-log/notes/writer-mud/school-world/script.json")
 STATE = Path(os.environ.get("LESSON_SCRIPT_STATE")

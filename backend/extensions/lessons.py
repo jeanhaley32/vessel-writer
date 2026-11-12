@@ -43,7 +43,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 
 import siteconfig
 
-from . import lessonatlas, lessonpeer, lessonproctor, lessonrequests, lessonscript, lessonshell, lessonstore, listening, registry
+from . import lessonatlas, lessonpeer, lessonproctor, lessonrequests, lessonscript, lessonshell, lessonstore, lessonworld, listening, registry
 from .lessontext import ident as _ident, text as _text
 
 log = logging.getLogger("vessel-writer.lessons")
@@ -584,13 +584,14 @@ def _players() -> list[dict]:
     now = time.monotonic()
     for name in [n for n, p in _presence.items() if now - p["seen"] > PRESENCE_TTL_S]:
         del _presence[name]
-    return [{"name": n, "x": p["x"], "y": p["y"], "age": round(now - p["seen"], 1)} for n, p in sorted(_presence.items())]
+    return [{"name": n, "x": p["x"], "y": p["y"], "f": p["f"], "age": round(now - p["seen"], 1)}
+            for n, p in sorted(_presence.items())]
 
 
-def _set_presence(name: str, x: int, y: int) -> None:
+def _set_presence(name: str, x: int, y: int, floor: str = "") -> None:
     if name not in _presence and len(_presence) >= PRESENCE_CAP:
         return
-    _presence[name] = {"x": x, "y": y, "seen": time.monotonic()}
+    _presence[name] = {"x": x, "y": y, "f": floor, "seen": time.monotonic()}
     _publish({"type": "presence", "players": _players()})
 
 
@@ -603,6 +604,13 @@ def _add_commons(name: str, text: str) -> dict:
     return message
 
 
+def _floor(body: dict) -> str:
+    value = body.get("f", "")
+    if not isinstance(value, str) or (value and not PEER_NAME.fullmatch(value)):
+        raise HTTPException(400, "f is a floor id")
+    return value
+
+
 def _coord(body: dict, key: str) -> int:
     value = body.get(key)
     if isinstance(value, bool) or not isinstance(value, int) or abs(value) > COORD_LIMIT:
@@ -613,13 +621,13 @@ def _coord(body: dict, key: str) -> int:
 @router.post("/api/lessons/presence")
 async def my_position(body: dict):
     global _last_presence
-    x, y = _coord(body, "x"), _coord(body, "y")
+    x, y, floor = _coord(body, "x"), _coord(body, "y"), _floor(body)
     now = time.monotonic()
     if now - _last_presence < PRESENCE_MIN_INTERVAL_S:
         return {"ok": True}
     _last_presence = now
-    _set_presence(CHARACTER, x, y)
-    lessonpeer.send({"kind": "presence", "name": CHARACTER, "x": x, "y": y})
+    _set_presence(CHARACTER, x, y, floor)
+    lessonpeer.send({"kind": "presence", "name": CHARACTER, "x": x, "y": y, "f": floor})
     return {"ok": True}
 
 
@@ -648,23 +656,100 @@ async def from_peer(body: dict, request: Request):
         raise HTTPException(400, "name is letters, digits, dashes and underscores")
     if name == CHARACTER:
         raise HTTPException(400, "a peer cannot speak as this instance's player")
-    if body.get("kind") == "presence":
-        _set_presence(name, _coord(body, "x"), _coord(body, "y"))
+    if body.get("kind") == "world":
+        try:
+            _push_world()
+        except (OSError, ValueError, HTTPException):
+            log.warning("lessons: the world the peer saved could not be shown here")
+    elif body.get("kind") == "presence":
+        _set_presence(name, _coord(body, "x"), _coord(body, "y"), _floor(body))
     elif body.get("kind") == "commons":
         _add_commons(name, " ".join(_text(body.get("text"), "text", COMMONS_TEXT_CAP, required=True).split()))
     else:
-        raise HTTPException(400, "kind is presence or commons")
+        raise HTTPException(400, "kind is presence, commons or world")
     return {"ok": True}
+
+
+# --- the map editor's world file ---
+
+def _author_only(request: Request) -> None:
+    if getattr(request.state, "role", None) not in ("owner", "assistant"):
+        raise HTTPException(403, "only the author edits the world")
+
+
+def _push_world() -> str:
+    """Show the saved world to the player in this instance: patch the map panel, or install it."""
+    s = _session
+    if s is None or not s.live:
+        return "no lesson is running, so nothing was shown; it will load when one starts"
+    data = lessonworld.compiled(lessonworld.read())
+    pid = lessonworld.panel_id()
+    if pid in s.panels:
+        _apply_panels(s, [{"op": "patch", "id": pid, "data": data}])
+    else:
+        _apply_panels(s, [{"op": "set", "id": pid, "tab": "Campus", "title": "Campus", "widget": "html", "order": 0,
+                           "html": lessonworld.explorer_html(), "data": data}])
+    return "shown"
+
+
+@router.get("/lessons/editor")
+async def editor_page(request: Request):
+    _author_only(request)
+    return HTMLResponse((STATIC / "mapedit.html").read_text())
+
+
+@router.get("/api/lessons/world")
+async def world_source(request: Request):
+    _author_only(request)
+    try:
+        return {"world": lessonworld.read(), "version": lessonworld.version()}
+    except (OSError, ValueError) as exc:
+        raise HTTPException(404, f"no world file ({exc})")
+
+
+@router.post("/api/lessons/world/compile")
+async def world_compile(body: dict, request: Request):
+    """The compiled map for a world that is not saved yet, for the editor's preview."""
+    _author_only(request)
+    source = body.get("world")
+    problems = lessonworld.check(source)
+    return {"problems": problems, "data": None if problems else lessonworld.compiled(source)}
+
+
+@router.put("/api/lessons/world")
+async def world_save(body: dict, request: Request):
+    _author_only(request)
+    source = body.get("world")
+    problems = lessonworld.check(source)
+    if problems:
+        raise HTTPException(400, "; ".join(problems))
+    if body.get("version") != lessonworld.version():
+        raise HTTPException(409, "the world changed since you opened it; reload the editor")
+    await asyncio.to_thread(lessonworld.save, source)
+    await _ensure_restored()
+    shown = _push_world()
+    lessonpeer.send({"kind": "world", "name": CHARACTER})
+    return {"ok": True, "version": lessonworld.version(), "shown": shown}
+
+
+@router.post("/api/lessons/world/push")
+async def world_push(request: Request):
+    _author_only(request)
+    await _ensure_restored()
+    shown = _push_world()
+    lessonpeer.send({"kind": "world", "name": CHARACTER})
+    return {"ok": True, "shown": shown}
 
 
 # --- the page ---
 
 @router.get("/lessons")
-async def page():
+async def page(request: Request):
     shown = siteconfig.browser_config()
     if os.environ.get("SCHOOL_MODE") == "1":
         shown["relay"] = ""         # the student has no business with the owner's chat relay
-    config = json.dumps({**shown, "character": CHARACTER, "peer": lessonpeer.enabled()}).replace("</", "<\\/")
+    editor = getattr(request.state, "role", None) in ("owner", "assistant") and lessonworld.path().exists()
+    config = json.dumps({**shown, "character": CHARACTER, "peer": lessonpeer.enabled(), "editor": editor}).replace("</", "<\\/")
     text = (STATIC / "lessons.html").read_text()
     text = text.replace("/*{{config}}*/null", config)
     text = text.replace("{{assistant}}", html.escape(siteconfig.ASSISTANT_NAME))

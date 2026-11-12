@@ -207,6 +207,28 @@ const noErrors = (what, p) => expect(`${what}: no page errors`, p.errors, []);
   noErrors("explorer", p);
 }
 
+// explorer with floors: stairs move the player, and the other floor is its own map
+{
+  const row = (n, c) => c.repeat(n);
+  const room = (mid) => ["#######", "#" + mid + "#", "#.....#", "#######"];
+  const data = {
+    nonce: 1, name: "T", glyph: "@", player: { x: 1, y: 1 }, floor: "ground",
+    floors: [
+      { id: "ground", name: "Ground", map: room("...^."), rooms: [{ id: "g", name: "The ground room", x: 1, y: 1, w: 5, h: 2, desc: "" }],
+        things: [{ id: "up", kind: "stairs", x: 4, y: 1, name: "Stairs up", ch: "^", to: { floor: "top", x: 1, y: 2 } }] },
+      { id: "top", name: "Top", map: room("....."), rooms: [{ id: "t", name: "The top room", x: 1, y: 1, w: 5, h: 2, desc: "" }],
+        things: [] }]
+  };
+  const p = await open("explorer", data, 360);
+  const loc = () => p.locator("#loc").textContent();
+  truthy("floors: starts on the ground floor", (await loc()).includes("The ground room") && (await loc()).includes("Ground"));
+  await p.keyboard.press("ArrowRight"); await p.keyboard.press("ArrowRight"); await p.keyboard.press("ArrowRight");
+  await p.waitForTimeout(300);
+  truthy("floors: stairs move the player to the other floor", (await loc()).includes("The top room") && (await loc()).includes("(1,2)"));
+  expect("floors: the stairs are reported", (await p.acts()).some((a) => a.stairs === "up"), true);
+  noErrors("floors", p);
+}
+
 await browser.close();
 console.log(JSON.stringify({ ok: failures.length === 0, failures }, null, 1));
 process.exit(failures.length ? 1 : 0);

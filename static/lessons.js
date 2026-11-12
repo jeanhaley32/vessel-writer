@@ -1156,7 +1156,7 @@ addEventListener("message", (e) => {
     updateFrameData(state.panels.get(panel) || {});
     pushOthers();
   } else if (e.data.lesson === "pos") {
-    shareSpot(e.data.x, e.data.y);
+    shareSpot(e.data.x, e.data.y, e.data.f);
   } else if (e.data.lesson === "height") {
     f.style.height = `${clampN(Number(e.data.px) || 0, 40, 600)}px`;
   } else if (e.data.lesson === "action") {
@@ -1294,12 +1294,13 @@ document.addEventListener("visibilitychange", () => {
 // --- the common room: where the other player stands, and what we say to each other ---
 
 const PRESENCE_STALE_MS = 35000;
+if (cfg.editor) $("editor-link").hidden = false;
 const peer = { on: Boolean(cfg.peer), here: new Map(), spot: null, timer: null };
 
 function peerOthers() {
   const now = Date.now();
   return [...peer.here].filter(([name, p]) => name !== cfg.character && now - p.at < PRESENCE_STALE_MS)
-    .map(([name, p]) => ({ name, x: p.x, y: p.y }));
+    .map(([name, p]) => ({ name, x: p.x, y: p.y, f: p.f }));
 }
 
 function pushOthers() {
@@ -1309,7 +1310,7 @@ function pushOthers() {
 
 function setPresence(players) {
   const now = Date.now();
-  peer.here = new Map(players.map((p) => [p.name, { x: p.x, y: p.y, at: now - (p.age || 0) * 1000 }]));
+  peer.here = new Map(players.map((p) => [p.name, { x: p.x, y: p.y, f: p.f, at: now - (p.age || 0) * 1000 }]));
   pushOthers();
   const names = peerOthers().map((o) => o.name);
   const who = $("commons-who");
@@ -1334,9 +1335,9 @@ function addCommons(m, live) {
   }
 }
 
-function shareSpot(x, y) {
+function shareSpot(x, y, f) {
   if (!peer.on || !Number.isInteger(x) || !Number.isInteger(y)) return;
-  peer.spot = { x, y };
+  peer.spot = { x, y, ...(typeof f === "string" ? { f } : {}) };
   if (peer.timer) return;
   peer.timer = setTimeout(() => { peer.timer = null; sendSpot(); }, 400);
 }

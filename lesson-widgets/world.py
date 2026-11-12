@@ -103,10 +103,19 @@ def decorate(tpl, iw, ih):
     return d, floor
 
 
-def compile_world(w):
-    rooms = w.get("rooms", [])
-    W = max([r["x"] + r["w"] for r in rooms] + [w["player"]["x"] + 2]) + 1
-    H = max([r["y"] + r["h"] for r in rooms] + [w["player"]["y"] + 2]) + 1
+def floor_defs(w):
+    """The floors of a world: its `floors` list, or the one-floor shape (rooms, doors, things, paint at the top) as one floor."""
+    if w.get("floors"):
+        return w["floors"]
+    return [{"id": "ground", "name": "Ground", "rooms": w.get("rooms", []), "doors": w.get("doors", []),
+             "things": w.get("things", []), "paint": w.get("paint", [])}]
+
+
+def compile_floor(f, player, here):
+    """One floor as the widget wants it: the tile rows, the rooms' interiors, the things. `here` says the player starts on it."""
+    rooms = f.get("rooms", [])
+    W = max([r["x"] + r["w"] for r in rooms] + [player["x"] + 2 if here else 0]) + 1
+    H = max([r["y"] + r["h"] for r in rooms] + [player["y"] + 2 if here else 0]) + 1
     g = [[" "] * W for _ in range(H)]
     flat = lambda r: bool(r.get("flat"))
     for r in [q for q in rooms if flat(q)] + [q for q in rooms if not flat(q)]:
@@ -123,26 +132,94 @@ def compile_world(w):
                         g[y][x] = "#"
                 else:
                     g[y][x] = deco.get((x - r["x"] - pad, y - r["y"] - pad), floor)
-    for p in w.get("paint", []):
-        g[p["y"]][p["x"]] = p["ch"]
-    for d in w.get("doors", []):
-        g[d["y"]][d["x"]] = d.get("ch", "+")
+    for p in f.get("paint", []):
+        if 0 <= p["y"] < H and 0 <= p["x"] < W:
+            g[p["y"]][p["x"]] = p["ch"]
+    for d in f.get("doors", []):
+        if 0 <= d["y"] < H and 0 <= d["x"] < W:
+            g[d["y"]][d["x"]] = d.get("ch", "+")
     things = []
-    for t in w.get("things", []):
-        if t["kind"] in ("frontier", "door"):
+    for t in f.get("things", []):
+        if t["kind"] in ("frontier", "door") and 0 <= t["y"] < H and 0 <= t["x"] < W:
             g[t["y"]][t["x"]] = "+"
+        if t["kind"] == "stairs":
+            t = {**t, "ch": t.get("ch", "^")}
+            if 0 <= t["y"] < H and 0 <= t["x"] < W:
+                g[t["y"]][t["x"]] = "^"
         things.append(t)
     def box(r):
         pad = 0 if flat(r) else 1
         return {"id": r["id"], "name": r["name"], "x": r["x"] + pad, "y": r["y"] + pad, "w": r["w"] - 2 * pad, "h": r["h"] - 2 * pad,
                 "desc": r.get("desc", ""), **({"notify": True} if r.get("notify") else {})}
     rooms_out = [box(r) for r in rooms if not flat(r)] + [box(r) for r in rooms if flat(r)]
+    return {"id": f.get("id", "ground"), "name": f.get("name", ""), "map": ["".join(row) for row in g],
+            "rooms": rooms_out, "things": things}
+
+
+def compile_world(w):
+    floors = floor_defs(w)
+    start = (w.get("player") or {}).get("floor") or floors[0].get("id", "ground")
+    compiled = [compile_floor(f, w["player"], f.get("id", "ground") == start) for f in floors]
     out = {"nonce": w.get("nonce", 1), "name": w.get("name", "Jean"), "glyph": w.get("glyph", "@"),
-           "hud": w.get("hud", ""), "player": w["player"], "map": ["".join(row) for row in g],
-           "rooms": rooms_out, "things": things, "met": w.get("met", [])}
+           "hud": w.get("hud", ""), "player": {"x": w["player"]["x"], "y": w["player"]["y"]}, "met": w.get("met", [])}
+    if w.get("floors"):
+        out["floors"], out["floor"] = compiled, start
+    else:
+        out.update(map=compiled[0]["map"], rooms=compiled[0]["rooms"], things=compiled[0]["things"])
     if w.get("legend"):
         out["legend"] = w["legend"]
     return out
+
+
+MAX_SIZE = 120
+FLOOR_ID = __import__("re").compile(r"[a-z0-9][a-z0-9_-]{0,23}")
+THING_KINDS = ("npc", "door", "item", "frontier", "stairs")
+
+
+def validate(w):
+    """Problems that would break the widget, as plain sentences; an empty list means the world is sound."""
+    problems = []
+    if not isinstance(w.get("player"), dict) or not all(isinstance(w["player"].get(k), int) for k in ("x", "y")):
+        return ["the player start needs whole-number x and y"]
+    floors = floor_defs(w)
+    ids = [f.get("id") for f in floors]
+    if not floors or any(not isinstance(i, str) or not FLOOR_ID.fullmatch(i) for i in ids) or len(set(ids)) != len(ids):
+        return ["each floor needs its own id of lowercase letters, digits, dashes and underscores"]
+    if (w["player"].get("floor") or ids[0]) not in ids:
+        problems.append("the player starts on a floor that does not exist")
+    seen_ids, room_ids = {}, set()
+    for f in floors:
+        for r in f.get("rooms", []):
+            if r.get("id") in room_ids:
+                problems.append(f"room id {r.get('id')!r} is used twice")
+            room_ids.add(r.get("id"))
+            if not all(isinstance(r.get(k), int) for k in ("x", "y", "w", "h")) or r["w"] < 3 or r["h"] < 3 and not r.get("flat"):
+                problems.append(f"room {r.get('id')!r} needs a position and a size of at least 3 by 3")
+            elif r["x"] < 0 or r["y"] < 0 or r["x"] + r["w"] > MAX_SIZE or r["y"] + r["h"] > MAX_SIZE:
+                problems.append(f"room {r['id']!r} is outside the {MAX_SIZE} by {MAX_SIZE} grid")
+            try:
+                decorate(r.get("tpl", "empty"), max(r.get("w", 3) - 2, 1), max(r.get("h", 3) - 2, 1))
+            except SystemExit as exc:
+                problems.append(str(exc))
+        for t in f.get("things", []):
+            if t.get("kind") not in THING_KINDS:
+                problems.append(f"thing {t.get('id')!r} has an unknown kind")
+            if t.get("id") in seen_ids:
+                problems.append(f"thing id {t.get('id')!r} is used twice")
+            seen_ids[t.get("id")] = f["id"]
+            if not all(isinstance(t.get(k), int) for k in ("x", "y")):
+                problems.append(f"thing {t.get('id')!r} needs a position")
+        for p in f.get("paint", []):
+            if not isinstance(p.get("ch"), str) or len(p["ch"]) != 1:
+                problems.append("paint tiles need one character each")
+                break
+    for f in floors:
+        for t in f.get("things", []):
+            if t.get("kind") == "stairs":
+                to = t.get("to") or {}
+                if to.get("floor") not in ids or not all(isinstance(to.get(k), int) for k in ("x", "y")):
+                    problems.append(f"stairs {t.get('id')!r} must lead to a floor and a position that exist")
+    return problems[:20]
 
 
 def call(path, body=None):
@@ -239,11 +316,18 @@ def main():
         w["hud"] = a.text
     elif a.cmd == "show":
         data = compile_world(w)
-        marks = {(t["x"], t["y"]): t.get("ch", "&") for t in data["things"]}
-        marks[(data["player"]["x"], data["player"]["y"])] = "@"
-        for y, row in enumerate(data["map"]):
-            print("".join(marks.get((x, y), c) for x, c in enumerate(row)).rstrip())
-        print(f"\n{len(data['map'][0])}x{len(data['map'])} tiles, {len(data['rooms'])} rooms, {len(data['things'])} things")
+        for f in data.get("floors") or [data]:
+            if data.get("floors"):
+                print(f"--- floor {f['id']} ({f.get('name', '')})")
+            marks = {(t["x"], t["y"]): t.get("ch", "&") for t in f["things"]}
+            if f.get("id", data.get("floor")) == data.get("floor", f.get("id")):
+                marks[(data["player"]["x"], data["player"]["y"])] = "@"
+            for y, row in enumerate(f["map"]):
+                print("".join(marks.get((x, y), c) for x, c in enumerate(row)).rstrip())
+            print(f"\n{len(f['map'][0])}x{len(f['map'])} tiles, {len(f['rooms'])} rooms, {len(f['things'])} things")
+        problems = validate(w)
+        for q in problems:
+            print("PROBLEM:", q)
         return
     elif a.cmd == "push":
         if a.reset:
