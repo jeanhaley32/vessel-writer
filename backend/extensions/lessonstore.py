@@ -48,7 +48,7 @@ SPOOL = siteconfig.STATE_DIR / "lessons-spool.jsonl"
 SPOOL_CAP = 64 * 1024 * 1024
 
 # Kinds whose text is worth recalling by meaning. Panel changes carry data, not prose.
-EMBED_KINDS = ("input", "ooc_in", "narration", "ooc", "shell", "action", "summary")
+EMBED_KINDS = ("input", "ooc_in", "narration", "ooc", "shell", "action", "summary", "progress", "proctor", "commons")
 
 SCHEMA = f"""
 create extension if not exists vector;

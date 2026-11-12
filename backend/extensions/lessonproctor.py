@@ -7,12 +7,15 @@ working directory; exit 0 is a pass. Nothing runs on the host, and the student
 cannot reach the check, so the verdict cannot be argued with by editing it.
 
 Config: SCHOOL_SANDBOX (container name, default bartleby-ide), SCHOOL_CHECKS_DIR
-(default a `checks` folder beside the script).
+(default a `checks` folder beside the script), SCHOOL_WORKSPACE (the student's
+workspace on this machine; when set, an exercise's folder is copied there from
+`workspace/<dir>` beside the script the moment its `requires` flags are met).
 """
 from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import posixpath
 import re
 import signal
@@ -134,3 +137,21 @@ async def submit(session: str, wanted: str) -> Outcome:
         return Outcome(name, "pass", attempts, output, _fill((ex.get("pass") or {}).get("beats"), output, attempts))
     verdict = "error" if code in (124, 125, 126, 127, 137) else "fail"
     return Outcome(name, verdict, attempts, output, _fill((ex.get(verdict) or ex.get("fail") or {}).get("beats"), output, attempts))
+
+
+def deliver(flags: set[str]) -> list[str]:
+    """Copy the folder of each exercise that has just opened into the student's workspace, once.
+    Returns the folders delivered. Nothing is overwritten, so work already there is safe."""
+    target = os.environ.get("SCHOOL_WORKSPACE", "").strip()
+    if not target:
+        return []
+    delivered = []
+    for ex in (lessonscript.script().get("exercises") or {}).values():
+        directory = _safe_dir(ex.get("dir"))
+        if directory is None or not set(ex.get("requires") or []) <= flags:
+            continue
+        source, dest = lessonscript.SCRIPT.parent / "workspace" / directory, Path(os.path.expanduser(target)) / directory
+        if source.is_dir() and not dest.exists():
+            shutil.copytree(source, dest)
+            delivered.append(directory)
+    return delivered

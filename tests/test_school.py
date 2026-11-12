@@ -232,6 +232,17 @@ class ProctorTest(unittest.TestCase):
         self.assertEqual(self.run_submit("s", "worse").verdict, "error")
         self.assertIsNone(self.ran)
 
+    def test_an_opened_lesson_is_copied_into_the_workspace_once(self):
+        root = Path(self.dir.name)
+        (root / "workspace/campus/one").mkdir(parents=True)
+        (root / "workspace/campus/one/work.py").write_text("stub")
+        with mock.patch.dict(os.environ, {"SCHOOL_WORKSPACE": str(root / "ws")}):
+            self.assertEqual(self.p.deliver(set()), ["campus/one"])      # `one` requires nothing
+            (root / "ws/campus/one/work.py").write_text("his work")
+            self.assertEqual(self.p.deliver({"passed:one"}), [])         # never overwritten
+            self.assertEqual((root / "ws/campus/one/work.py").read_text(), "his work")
+        self.assertEqual(self.p.deliver(set()), [])                      # no workspace set: nothing happens
+
     def test_requests_are_written_down_and_limited_per_day(self):
         file = Path(self.dir.name) / "requests.jsonl"
         with mock.patch.dict(os.environ, {"SCHOOL_REQUESTS_FILE": str(file)}):

@@ -293,7 +293,8 @@ async def _school_command(s: Session, text: str) -> bool:
     topic = lessonrequests.parse(text) if os.environ.get("SCHOOL_MODE") == "1" else None
     if topic is not None:
         outcome = lessonrequests.record(s.id, topic)
-        beats = (lessonscript.script().get("request") or {}).get("beats") if outcome == "ok" else None
+        beats = [{**b, "text": str(b.get("text", "")).replace("{topic}", topic)}
+                 for b in (lessonscript.script().get("request") or {}).get("beats") or []] if outcome == "ok" else None
         await _play_script(s, beats or [{"text": REQUEST_SAYS[outcome], "style": "system"}])
         if outcome == "ok":
             _tell_assistant(s, "lesson request", f"[LESSON REQUEST] {topic}", player=False)
@@ -302,14 +303,41 @@ async def _school_command(s: Session, text: str) -> bool:
     if wanted is None or os.environ.get("SCHOOL_PROCTOR") == "0" or not lessonscript.script().get("exercises"):
         return False
     outcome = await lessonproctor.submit(s.id, wanted)
-    _emit(s, "proctor", ACTOR, outcome.exercise,
-          {"verdict": outcome.verdict, "attempts": outcome.attempts, "output": outcome.output[-400:]}, broadcast=False)
+    _emit(s, "proctor", ACTOR, f"{outcome.exercise}: {outcome.verdict} (attempt {outcome.attempts})",
+          {"exercise": outcome.exercise, "verdict": outcome.verdict, "attempts": outcome.attempts,
+           "output": outcome.output[-400:]}, broadcast=False)
     _refresh_quests(s)
     await _play_script(s, outcome.beats or [{"text": PROCTOR_SAYS.get(outcome.verdict, PROCTOR_SAYS["error"]), "style": "system"}])
     if outcome.verdict == "pass" or (outcome.verdict == "fail" and outcome.attempts % FAILS_BEFORE_ASKING == 0):
         _tell_assistant(s, "proctor", f"{outcome.exercise}: {outcome.verdict} after {outcome.attempts} "
                         f"attempt(s). Last output: {outcome.output[-400:]}", player=False)
     return True
+
+
+def _record_progress(session: str, flags: list[str], all_flags: set[str]) -> None:
+    """Every flag the script sets is a step in the player's progress, so it goes into the record,
+    and a lesson that the new flags open lands in his workspace."""
+    if _session is not None and _session.live and _session.id == session:
+        for flag in flags:
+            _emit(_session, "progress", ACTOR, flag, {"flag": flag}, broadcast=False)
+        try:    # after the script's lock is released, since delivering reads the script
+            asyncio.get_running_loop().call_soon(_deliver, session, set(all_flags))
+        except RuntimeError:
+            pass
+
+
+def _deliver(session: str, flags: set[str]) -> None:
+    try:
+        folders = lessonproctor.deliver(flags)
+    except OSError:
+        log.exception("lessons: could not deliver a lesson folder")
+        return
+    if _session is not None and _session.live and _session.id == session:
+        for folder in folders:
+            _emit(_session, "progress", ACTOR, f"delivered: {folder}", {"delivered": folder}, broadcast=False)
+
+
+lessonscript.listener = _record_progress
 
 
 _quest_sig: dict[str, str] = {}

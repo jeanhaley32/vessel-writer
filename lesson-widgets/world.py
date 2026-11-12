@@ -24,6 +24,7 @@ including walls (so interior is two smaller each way); neighbouring rooms may sh
 """
 import argparse
 import json
+import os
 import pathlib
 import sys
 import time
@@ -31,7 +32,7 @@ import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 DEFAULT_FILE = pathlib.Path.home() / "vessel-log/notes/writer-mud/school-world/world.json"
-URL = "http://127.0.0.1:8791"
+URL = os.environ.get("LESSON_URL", "http://127.0.0.1:8791")     # LESSON_TOKEN_FILE names a bearer token, for a writer that needs one
 
 
 def load(path):
@@ -145,8 +146,10 @@ def compile_world(w):
 
 
 def call(path, body=None):
-    req = urllib.request.Request(URL + path, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
+    headers = {"Content-Type": "application/json"}
+    if os.environ.get("LESSON_TOKEN_FILE"):
+        headers["Authorization"] = "Bearer " + pathlib.Path(os.path.expanduser(os.environ["LESSON_TOKEN_FILE"])).read_text().strip()
+    req = urllib.request.Request(URL + path, data=None if body is None else json.dumps(body).encode(), headers=headers)
     with urllib.request.urlopen(req, timeout=15) as r:
         return json.load(r)
 

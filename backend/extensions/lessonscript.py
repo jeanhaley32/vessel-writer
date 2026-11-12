@@ -132,16 +132,22 @@ def on_action(session: str, value) -> list[dict] | None:
         elif kind in SILENT:
             beats = []
         flags.add(key)
-        _record(mine, flags)
+        _record(mine, flags, session)
         _write_state(state)
     return beats
 
 
-def _record(mine: dict, flags: set) -> None:
+listener = None     # called with (session, new flags, all flags) when progress is made; must not block or call back in
+
+
+def _record(mine: dict, flags: set, session: str = "") -> None:
     """Store the flags, and put each new one in the logbook with the time it first happened."""
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    mine.setdefault("log", []).extend({"t": stamp, "flag": f} for f in sorted(flags - set(mine["flags"])))
+    fresh = sorted(flags - set(mine["flags"]))
+    mine.setdefault("log", []).extend({"t": stamp, "flag": f} for f in fresh)
     mine["flags"] = sorted(flags)
+    if fresh and listener is not None:
+        listener(session, fresh, flags)
 
 
 def set_flag(session: str, flag: str) -> None:
@@ -149,7 +155,7 @@ def set_flag(session: str, flag: str) -> None:
     with _lock:
         state = _read_state()
         mine = state.setdefault(session, {"flags": [], "used": {}})
-        _record(mine, set(mine["flags"]) | {flag})
+        _record(mine, set(mine["flags"]) | {flag}, session)
         _write_state(state)
 
 
