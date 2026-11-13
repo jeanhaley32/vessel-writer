@@ -20,6 +20,7 @@ import os
 import posixpath
 import re
 import signal
+import stat
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -70,15 +71,46 @@ def _safe_check(raw) -> Path | None:
     return path if path.is_file() else None
 
 
-def pick(exercises: dict, flags: set[str], wanted: str) -> str | None:
-    """The exercise to mark: the one named, else the lowest-order one that is open and not yet passed."""
+def edited_at(ex: dict) -> float:
+    """When the student last edited the exercise's folder: the newest file time, if some file is newer than the
+    delivery copy (the oldest). 0 if nothing was touched since delivery. The walk never follows a link the student
+    planted: his folder, and anything in it, is read with lstat, and an error reads as "not edited"."""
+    directory = _safe_dir(ex.get("dir"))
+    try:
+        root = _workspace() / directory if directory else None
+        if root is None or root.is_symlink() or not root.is_dir():
+            return 0.0
+        times = []
+        for count, path in enumerate(root.rglob("*")):
+            if count >= 300:
+                break
+            if "__pycache__" in path.parts:
+                continue
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode):
+                times.append(info.st_mtime)
+    except OSError:
+        return 0.0
+    return max(times) if times and max(times) - min(times) > 2.0 else 0.0
+
+
+def pick(exercises: dict, flags: set[str], wanted: str, recent=None) -> str | None:
+    """The exercise to mark: the one named; else, of the open unpassed ones, the one whose folder the student edited
+    last (`recent(exercise)`, 0 if untouched); else the lowest-order one."""
     def passed(ex):
         return bool((ex.get("pass") or {}).get("set")) and ex["pass"]["set"][0] in flags
     if wanted:
         return wanted if wanted in exercises else None
     open_ones = [(ex.get("order", 0), name) for name, ex in exercises.items()
                  if set(ex.get("requires") or []) <= flags and not passed(ex)]
-    return min(open_ones)[1] if open_ones else None
+    if not open_ones:
+        return None
+    if recent is not None and len(open_ones) > 1:
+        touched = [(recent(exercises[name]), name) for _, name in open_ones]
+        newest = max(touched)
+        if newest[0] > 0:
+            return newest[1]
+    return min(open_ones)[1]
 
 
 def _fill(beats, output: str, attempts: int) -> list[dict]:
@@ -138,7 +170,7 @@ async def submit(session: str, wanted: str) -> Outcome:
     script = lessonscript.script()
     exercises = script.get("exercises") or {}
     flags = lessonscript.flags(session)
-    name = pick(exercises, flags, wanted)
+    name = pick(exercises, flags, wanted, edited_at)
     if name is None:
         return Outcome(wanted, "none")
     ex = exercises[name]

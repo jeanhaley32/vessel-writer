@@ -180,7 +180,7 @@ body[data-conn="down"] #conn { background: var(--bad); }
 #commons-form { padding: .5rem; border-top: 1px solid var(--hair); }
 #commons-input { width: 100%; resize: none; line-height: 1.35; min-height: 2.3rem; box-sizing: border-box; font: .85rem var(--ui-font); padding: .45rem .55rem; border-radius: 5px; border: 1px solid var(--hair); background: transparent; color: inherit; }
 #commons-input:focus { outline: none; border-color: var(--accent); }
-body.phone #commons { left: 0; right: 0; bottom: 0; width: auto; height: 50vh; position: fixed; z-index: 12; }
+body.phone #commons { left: 0; right: 0; bottom: calc(3.4rem + env(safe-area-inset-bottom)); width: auto; height: min(30dvh, 15rem); position: fixed; z-index: 12; }
 body.phone #commons .float-grip { display: none; }
 #ooc-log { flex: 1; overflow-y: auto; padding: .6rem; display: flex; flex-direction: column; gap: .5rem; font-size: .85rem; line-height: 1.45; }
 .ooc-msg { padding: .4rem .55rem; border-radius: 6px; max-width: 92%; overflow-wrap: anywhere; }
