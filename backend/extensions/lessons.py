@@ -743,13 +743,21 @@ async def world_push(request: Request):
 
 # --- the page ---
 
+def _ide_url() -> str:
+    """The code editor this instance's player works in, shown as a tab. Each instance names its own
+    in its own environment, so one player's page never carries the other's address."""
+    url = os.environ.get("LESSON_IDE_URL", "").strip()
+    return url if url.startswith("https://") else ""
+
+
 @router.get("/lessons")
 async def page(request: Request):
     shown = siteconfig.browser_config()
     if os.environ.get("SCHOOL_MODE") == "1":
         shown["relay"] = ""         # the student has no business with the owner's chat relay
     editor = getattr(request.state, "role", None) in ("owner", "assistant") and lessonworld.path().exists()
-    config = json.dumps({**shown, "character": CHARACTER, "peer": lessonpeer.enabled(), "editor": editor}).replace("</", "<\\/")
+    config = json.dumps({**shown, "character": CHARACTER, "peer": lessonpeer.enabled(), "editor": editor,
+                         "ide": _ide_url()}).replace("</", "<\\/")
     text = (STATIC / "lessons.html").read_text()
     text = text.replace("/*{{config}}*/null", config)
     text = text.replace("{{assistant}}", html.escape(siteconfig.ASSISTANT_NAME))

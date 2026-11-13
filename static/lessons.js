@@ -4,7 +4,7 @@
 // resource it opens (the event stream, terminals, widget iframes, the timer
 // tick) has exactly one owner that closes it.
 
-import { slateNode } from "./lessons-slate.js?v=les28";
+import { slateNode } from "./lessons-slate.js?v=les29";
 
 const cfg = window.vesselConfig || {};
 const $ = (id) => document.getElementById(id);
@@ -13,6 +13,7 @@ const HISTORY_PAGE = 100;
 const CHARACTER_TAB = "Character";
 const HERE_TAB = "Here";
 const SLATE_TAB = "Slate";
+const IDE_TAB = "Editor";
 const ATLAS_MAP = "_atlas";
 
 const store = {
@@ -533,6 +534,7 @@ function tabsInUse() {
   if (state.atlas.places.length) tabs.push(HERE_TAB);
   for (const p of sortedPanels()) if (!tabs.includes(p.tab)) tabs.push(p.tab);
   tabs.push(SLATE_TAB, CHARACTER_TAB);
+  if (cfg.ide) tabs.push(IDE_TAB);
   return tabs;
 }
 
@@ -554,8 +556,34 @@ function renderTabs() {
   }));
 }
 
+// The editor tab keeps one iframe alive. An iframe reloads whenever it leaves the page, so the pane
+// is created on first view and afterwards only hidden, never removed.
+let idePane = null;
+
+function showIde(on) {
+  if (on && !idePane) {
+    idePane = document.createElement("div");
+    idePane.id = "ide-pane";
+    const bar = document.createElement("a");
+    bar.href = cfg.ide; bar.target = "_blank"; bar.rel = "noopener noreferrer";
+    bar.textContent = "Open the editor in its own window";
+    const frame = document.createElement("iframe");
+    frame.title = "Editor";
+    frame.src = cfg.ide;
+    frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads allow-popups-to-escape-sandbox");
+    frame.allow = "clipboard-read; clipboard-write";
+    frame.referrerPolicy = "no-referrer";
+    idePane.append(bar, frame);
+    $("panels").after(idePane);
+  }
+  if (idePane) idePane.hidden = !on;
+  $("panels").hidden = on;
+}
+
 function renderPanels() {
   renderTabs();
+  showIde(state.tab === IDE_TAB);
+  if (state.tab === IDE_TAB) return;
   const box = $("panels");
   const keep = new Set();
   if (state.tab === HERE_TAB) {
