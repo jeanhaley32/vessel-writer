@@ -116,6 +116,23 @@ class SchoolConfigTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             Server(token=TOKEN, env_extra={**SCHOOL_ENV, "LESSONS_PLAYER_NOTE": ""})
 
+    def _ide_in_page(self, value):
+        server = Server(token=TOKEN, env_extra={"LESSON_IDE_URL": value})
+        try:
+            status, body, _ = server.request("GET", "/lessons", headers={"Authorization": f"Bearer {TOKEN}"})
+            self.assertEqual(status, 200)
+            return body
+        finally:
+            server.stop()
+
+    def test_the_page_carries_only_the_editor_its_own_instance_names(self):
+        body = self._ide_in_page("https://editor.example.test/")
+        self.assertIn('"ide": "https://editor.example.test/"', body)
+
+    def test_an_editor_that_is_not_https_is_left_out_of_the_page(self):
+        self.assertIn('"ide": ""', self._ide_in_page("http://editor.example.test/"))
+        self.assertIn('"ide": ""', self._ide_in_page(""))
+
 
 class Keys(http.server.BaseHTTPRequestHandler):
     body = b"{}"
