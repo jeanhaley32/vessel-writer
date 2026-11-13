@@ -61,6 +61,7 @@ ANSWER_URL = os.environ.get("LESSONS_ANSWER_URL", "").strip().rstrip("/")
 RING = 600
 PANEL_CAP = 40
 DATA_CAP = 32 * 1024
+PANEL_DATA_CAP = 64 * 1024      # a multi-floor campus map is larger than a sheet
 HTML_CAP = 64 * 1024
 TEXT_CAP = 8000
 INPUT_CAP = 2000
@@ -400,8 +401,8 @@ def _check_panel(op: dict, existing: dict | None) -> dict:
             raise HTTPException(400, f"panel {pid}: order must be an integer")
         panel["order"] = op["order"]
     if "data" in op:
-        if len(json.dumps(op["data"])) > DATA_CAP:
-            raise HTTPException(400, f"panel {pid}: data is over {DATA_CAP} bytes")
+        if len(json.dumps(op["data"])) > PANEL_DATA_CAP:
+            raise HTTPException(400, f"panel {pid}: data is over {PANEL_DATA_CAP} bytes")
         panel["data"] = op["data"]
     if widget == "map":
         _check_map(pid, panel.get("data") or {})
