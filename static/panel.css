@@ -92,6 +92,7 @@ body.col-resizing { cursor: col-resize; user-select: none; }
   -webkit-user-select: text; user-select: text; cursor: text; }
 .msg { max-width: 85%; padding: .45rem .7rem; border-radius: 10px; font-size: 1em; line-height: 1.5;
   white-space: pre-wrap; word-break: break-word; }
+.msg.pending { opacity: .55; border: 1px dashed var(--chat-ink); }
 .msg.user { align-self: flex-end; background: var(--chat-me); color: var(--chat-ink); border-bottom-right-radius: 3px; }
 .msg.rodin { align-self: flex-start; background: var(--chat-side); color: var(--chat-ink);
   border: 1px solid var(--chat-hair); border-bottom-left-radius: 3px; }
