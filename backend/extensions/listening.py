@@ -246,7 +246,7 @@ def _section(path: str, before: str, after: str) -> str | None:
         body = body[:DIFF_CAP] + f"\n… diff truncated at {DIFF_CAP} chars"
     # a fence longer than any run of backticks in the text, so the text cannot close it and talk outside it
     fence = "`" * max(3, max((len(run) for run in re.findall(r"`+", body)), default=0) + 1)
-    return f"## {path}  (+{added} −{removed} lines)\n{fence}diff\n{body}\n{fence}"
+    return f"## {json.dumps(path, ensure_ascii=False)}  (+{added} −{removed} lines)\n{fence}diff\n{body}\n{fence}"
 
 
 def _message(sections: list[str]) -> str:

@@ -52,6 +52,7 @@ TELL_MIN_INTERVAL_S = float(os.environ.get("COMMENTS_TELL_INTERVAL_S", "10"))
 MESSAGE_CAP = int(os.environ.get("COMMENTS_MESSAGE_CAP_BYTES", "12000"))
 SEPARATOR = "\n\n---\n\n"
 MAX_SUBSCRIBERS = 256        # open comment streams
+MAX_GUEST_SUBSCRIBERS = 32   # ... of which the guest's own login may hold this many, so it cannot lock the owner out
 REPLY_URL = f"http://127.0.0.1:{os.environ.get('WRITER_PORT') or 8791}/api/comments/reply"
 
 router = APIRouter()
@@ -62,6 +63,7 @@ _by_path: dict[str, list[dict]] = _persisted.get("by_path", {})
 _meta: dict[str, dict] = _persisted.get("meta", {})
 _last_post: dict[str, float] = {}
 _subscribers: set[asyncio.Queue] = set()
+_guest_subscribers: set[asyncio.Queue] = set()
 _find_document = None      # set by the app: path -> the document's own path, or None when there is none
 
 
@@ -291,7 +293,8 @@ def _words(text: str, limit: int) -> str:
 
 
 def _shown(path: str) -> str:
-    return _clip(_one_line(path), 300)
+    """A document's name set into a sentence, as a quoted string a quote mark in the name cannot close."""
+    return json.dumps(_clip(_one_line(path), 300), ensure_ascii=False)
 
 
 def _quoted_span(comment: dict) -> list[str]:
@@ -299,18 +302,25 @@ def _quoted_span(comment: dict) -> list[str]:
 
 
 def _thread_message(path: str, comment: dict, reply: dict) -> str:
-    """The thread as the assistant needs it: the comment, the newest reply in full, and as many of the
-    earlier replies as fit under MESSAGE_CAP, newest first, each shortened."""
-    head = [f'{OWNER} replied in the comment thread on "{_shown(path)}".', QUOTE_NOTE, *_quoted_span(comment)]
-    first = ["", f'{_name(comment["author"])} wrote the comment:', _words(comment["text"], 1500)]
-    newest = ["", f"{OWNER} has just replied:", _words(reply["text"], 4000)]
+    """The thread as the assistant needs it, whole when it fits under MESSAGE_CAP. When it does not: the
+    comment, the newest reply in full, and as many of the earlier replies as fit, newest first, each
+    shortened."""
+    return _thread(path, comment, reply, tight=False) if _size(_thread(path, comment, reply, tight=False)) <= MESSAGE_CAP \
+        else _thread(path, comment, reply, tight=True)
+
+
+def _thread(path: str, comment: dict, reply: dict, tight: bool) -> str:
+    cut = (lambda text, limit: _words(text, limit)) if tight else (lambda text, limit: _words(text, 10 ** 9))
+    head = [f'{OWNER} replied in the comment thread on {_shown(path)}.', QUOTE_NOTE, *_quoted_span(comment)]
+    first = ["", f'{_name(comment["author"])} wrote the comment:', cut(comment["text"], 1500)]
+    newest = ["", f"{OWNER} has just replied:", cut(reply["text"], 4000)]
     tail = _reply_instructions(path, comment)
     earlier = comment.get("replies", [])[:-1]
     room = MESSAGE_CAP - _size("\n".join(head + first + newest + tail)) - 200
     kept = []
     for entry in reversed(earlier):
-        block = ["", f'{_name(entry["author"])} wrote:', _words(entry["text"], 600)]
-        if _size("\n".join(block)) + 1 > room:
+        block = ["", f'{_name(entry["author"])} wrote:', cut(entry["text"], 600)]
+        if tight and _size("\n".join(block)) + 1 > room:
             break
         kept.append(block)
         room -= _size("\n".join(block)) + 1
@@ -322,7 +332,7 @@ def _thread_message(path: str, comment: dict, reply: dict) -> str:
 
 
 def _comment_message(path: str, comment: dict) -> str:
-    lines = [f'{OWNER} left an inline comment on "{_shown(path)}".', QUOTE_NOTE, *_quoted_span(comment),
+    lines = [f'{OWNER} left an inline comment on {_shown(path)}.', QUOTE_NOTE, *_quoted_span(comment),
              "", f"{OWNER} wrote:", _words(comment["text"], 4000)]
     return "\n".join(lines + _reply_instructions(path, comment))
 
@@ -416,10 +426,13 @@ async def list_comments(path: str, archived: int = 0):
 
 @router.get("/api/comments/stream")
 async def stream(request: Request):
-    if len(_subscribers) >= MAX_SUBSCRIBERS:
+    guest = _is_guest(request)
+    if len(_subscribers) >= MAX_SUBSCRIBERS or (guest and len(_guest_subscribers) >= MAX_GUEST_SUBSCRIBERS):
         raise HTTPException(status_code=429, detail="too many open comment streams")
     queue: asyncio.Queue = asyncio.Queue(maxsize=200)
     _subscribers.add(queue)
+    if guest:
+        _guest_subscribers.add(queue)
 
     async def gen():
         try:
@@ -432,6 +445,7 @@ async def stream(request: Request):
                     yield ": keepalive\n\n"
         finally:
             _subscribers.discard(queue)
+            _guest_subscribers.discard(queue)
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache",

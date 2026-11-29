@@ -373,10 +373,10 @@ class VFS:
     @_locked
     def undelete(self, path: str) -> dict:
         path = norm(path)
-        self.db.execute("UPDATE documents SET deleted_at=NULL WHERE path=?", (path,))
+        found = self.db.execute("UPDATE documents SET deleted_at=NULL WHERE path=?", (path,)).rowcount
         self.db.commit()
         self._emit_manifest()
-        return {"restored": path}
+        return {"restored": path if found else None}
 
     @_locked
     def tombstones(self, older_than_s: float | None = None) -> list[dict]:

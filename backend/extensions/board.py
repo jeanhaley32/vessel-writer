@@ -52,6 +52,7 @@ RANK_MAX = 30
 STEP_MAX = 99
 BOARD_CAP = int(os.environ.get("BOARD_CAP", "12"))
 MAX_SUBSCRIBERS = 256        # open board streams
+MAX_GUEST_SUBSCRIBERS = 32   # ... of which the guest's own login may hold this many
 MAIN = "main"
 BOARD_NAME = re.compile(r"[A-Za-z0-9 _-]{1,24}")
 
@@ -79,6 +80,7 @@ router = APIRouter()
 _STATE = "boards"
 _VERSION = 2
 _subscribers: set[asyncio.Queue] = set()
+_guest_subscribers: set[asyncio.Queue] = set()
 
 
 def _is_one_board(entry) -> bool:
@@ -442,10 +444,13 @@ def _owners(body: dict, request: Request, doing: str) -> tuple[str, str]:
 
 @router.get("/api/board/stream")
 async def stream(request: Request):
-    if len(_subscribers) >= MAX_SUBSCRIBERS:
+    guest = getattr(request.state, "role", None) == "guest"
+    if len(_subscribers) >= MAX_SUBSCRIBERS or (guest and len(_guest_subscribers) >= MAX_GUEST_SUBSCRIBERS):
         raise HTTPException(429, "too many open board streams")
     queue: asyncio.Queue = asyncio.Queue(maxsize=200)
     _subscribers.add(queue)
+    if guest:
+        _guest_subscribers.add(queue)
 
     async def gen():
         try:
@@ -459,6 +464,7 @@ async def stream(request: Request):
                     yield ": keepalive\n\n"
         finally:
             _subscribers.discard(queue)
+            _guest_subscribers.discard(queue)
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

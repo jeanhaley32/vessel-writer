@@ -361,6 +361,14 @@ function teardownEditor() {
 // CRDT history no longer matches it, so hand any local text to the server as an
 // ordinary write, then reopen and join the current session.
 let rejoining = false;
+// The server refused an update (a full writer, a document at its size limit). This tab's text is now ahead of
+// the server's, so say so, and hand the text over as an ordinary save, which says plainly if that is refused too.
+let rejoinBackoffUntil = 0;
+function updateRefused(status) {
+  setStatus("save failed");
+  clog("warn", `a live update was refused (${status}) for ${current}`);
+  rejoinSession();
+}
 // A document whose text the server refused as too large to merge (413) when this
 // tab tried to rejoin. Every autosave would ask again and fail the same way,
 // toast and all, so it is not asked again until the document is opened again.
@@ -368,7 +376,7 @@ let rejoining = false;
 let rejoinRefused = null;
 async function rejoinSession() {
   if (rejoining || !current) return;
-  if (rejoinRefused === current) { setStatus("save failed"); return; }
+  if (rejoinRefused === current || Date.now() < rejoinBackoffUntil) { setStatus("save failed"); return; }
   rejoining = true;
   try {
     const path = current, content = getContent();
@@ -384,6 +392,7 @@ async function rejoinSession() {
       }
       if (!saved) {
         if (refused) rejoinRefused = path;
+        rejoinBackoffUntil = Date.now() + 10000;     // every keystroke would otherwise ask again, and toast again
         toast("Your changes could not be saved to the server. They are still in this editor; copy them out before reloading.");
         setStatus("save failed");
         return;
@@ -418,7 +427,9 @@ async function buildEditor(path, content, yseed, session, writer) {
   ydoc.on("update", (update, origin) => {
     if (origin === "remote" || origin === "seed") return;   // don't echo remote or re-post the local seed
     fetch("api/yupdate", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path, update: _b64(update), v: 2 }) }).catch(() => {});
+      body: JSON.stringify({ path, update: _b64(update), v: 2 }) })
+      .then((r) => { if (!r.ok) updateRefused(r.status); })
+      .catch(() => {});
   });
   // local awareness (cursor) → peers
   awareness.on("update", ({ added, updated, removed }, origin) => {

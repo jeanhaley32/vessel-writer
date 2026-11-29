@@ -49,7 +49,7 @@ DOCUMENT_ROUTES = {"/api/doc", "/api/yupdate"}      # text of the guest's own wr
 UPLOAD_ROUTE = "/api/upload"
 # What adds to what is stored. The rest (delete, resolve, move, ...) stays possible when the guest is full.
 GROWS = DOCUMENT_ROUTES | {UPLOAD_ROUTE, "/api/comments", "/api/comments/reply", "/api/restore", "/api/mkdir"}
-CHECKED_BY_ROUTE = {"/api/doc"}      # the route knows the document's current size, so it asks admit() itself
+CHECKED_BY_ROUTE = {"/api/doc", "/api/yupdate"}      # the route knows whether the write grows anything, so it asks admit() itself
 USAGE_TTL_S = 2.0
 SHRINK_LEEWAY = 1.1          # a write that does not make the document bigger is let through up to this far over
 
@@ -134,17 +134,17 @@ def _reserve(length: int) -> None:
         _usage = (_usage[0], _usage[1] + length)
 
 
-def admit(length: int, shrinking: bool = False) -> JSONResponse | None:
+def admit(length: int, shrinking=False) -> JSONResponse | None:
     """Room for a write of `length` bytes, or the refusal. A write that does not make anything bigger
-    (`shrinking`) is let through a little past the quota, so a full guest can still cut text down."""
+    (`shrinking`, or a function that says so, asked only when it matters) is let through a little past the
+    quota, so a full guest can still cut text down."""
     quota = quota_bytes()
     used = used_bytes()
-    if used + length > quota and not (shrinking and used < quota * SHRINK_LEEWAY):
+    if used + length > quota and not (used < quota * SHRINK_LEEWAY and (shrinking() if callable(shrinking) else shrinking)):
         return _refuse(f"this writer is full ({used // (1024 * 1024)} of {quota // (1024 * 1024)} MB). Deleting "
                        "documents frees space at once; uploaded images cannot be removed from here, so if they "
                        "are what fills it, ask the owner.", 507)
-    if not shrinking:
-        _reserve(length)
+    _reserve(length)
     return None
 
 

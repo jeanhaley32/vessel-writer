@@ -131,14 +131,24 @@ def rmdir(body: RmdirBody):
     return res
 
 
+UNDO_WINDOW_S = float(os.environ.get("GUEST_UNDO_WINDOW_S", "3600"))
+
+
+def _undoable_allowance() -> int:
+    """How much deleted text does not count against a guest: it is still undoable, and a quarter of the quota
+    is what that may cost."""
+    return guest.quota_bytes() // 4
+
+
 def _deleted_on_guest_instance() -> None:
-    """Deleted documents stay undoable, and stop counting against the guest's room. So that deleting and
-    writing again cannot fill the disk, the oldest deleted ones are purged once they hold more than a
-    quarter of the quota."""
+    """Deleted documents stay undoable, and up to a quarter of the quota of them stops counting against the
+    guest. So that deleting and writing again cannot fill the disk, deleted documents past that allowance
+    are purged, oldest first, once they are older than the undo window. Anything inside the window is kept."""
     if not siteconfig.GUEST:
         return
-    while vfs.tombstoned_bytes() > guest.quota_bytes() // 4:
-        oldest = min(vfs.tombstones(), key=lambda t: t["deleted_at"], default=None)
+    while vfs.tombstoned_bytes() > _undoable_allowance():
+        old = vfs.tombstones(older_than_s=UNDO_WINDOW_S)
+        oldest = min(old, key=lambda t: t["deleted_at"], default=None)
         if oldest is None:
             break
         registry.fire("on_purge", vfs=vfs, path=oldest["path"])
@@ -168,14 +178,21 @@ async def put_doc(body: SaveBody, request: Request):
         raise HTTPException(400, "author must be \"assistant\" or absent")
     role = getattr(request.state, "role", None)
     session = _ysessions.get(_norm(body.path))
-    # "external" merges the text into a live session as the session's own editor, which is how tabs tell the
-    # assistant's words from the owner's. A guest may send it only when there is no session to merge into: a
-    # tab that rejoins after a restart does, and then it is an ordinary save.
-    if role in ("student", "guest") and (body.author or (body.external and (role == "student" or session is not None))):
+    if role in ("student", "guest") and body.author:
+        raise HTTPException(400, "a student saves as himself" if role == "student" else "this login saves as itself")
+    if role == "student" and body.external:
         raise HTTPException(400, "a student saves as himself")
+    if session is not None and body.collab and body.session == session["id"] and session.get("refused"):
+        # Some of this session's updates were refused (a full guest, a document at its cap), so the tab's text
+        # is ahead of the session's. Saving the session's text and answering 200 would show "saved" for text
+        # that is not saved; the tab rejoins instead, which hands its text over as an ordinary write.
+        if body.content != _session_text(session):
+            raise HTTPException(409, "document has a live session; reload the editor")
+        session["refused"] = False
     if role == "guest":
         size = len(body.content.encode())
-        refusal = guest.admit(size, shrinking=size <= len((vfs.read(body.path) or {}).get("content", "").encode()))
+        stored = len((vfs.read(body.path) or {}).get("content", "").encode())
+        refusal = guest.admit(max(0, size - stored), shrinking=size <= stored)
         if refusal is not None:
             return refusal
     before = _session_text(session) if session is not None else (vfs.read(body.path) or {}).get("content", "")
@@ -189,6 +206,7 @@ async def put_doc(body: SaveBody, request: Request):
             except textdiff.TooLarge:
                 raise HTTPException(413, "this document is too large to rewrite whole while it has a live "
                                          "session; send targeted edits to POST /api/doc/edit instead")
+            session["refused"] = False
             if _ysessions.get(_norm(body.path)) is session:
                 # What is saved is the live text: the write and whatever a tab
                 # typed while it merged. No await since the merge, so it is current.
@@ -429,6 +447,8 @@ async def delete(body: PathBody):
 @app.post("/api/undelete")
 def undelete(body: PathBody):
     res = vfs.undelete(body.path)
+    if res["restored"] is None:
+        raise HTTPException(404, "that document is gone")
     registry.fire("on_undelete", vfs=vfs, path=body.path)
     return res
 
@@ -505,6 +525,8 @@ SYNC_PROTOCOL = 2
 
 MAX_SESSIONS = 200          # live editing sessions; each holds a whole document in memory
 MAX_SUBSCRIBERS = 256       # open sync streams across all documents
+MAX_GUEST_SUBSCRIBERS = 32  # ... of which the guest's own login may hold this many
+_guest_ysubs: set[asyncio.Queue] = set()
 MAX_AWARENESS_BYTES = 8 * 1024
 
 
@@ -805,25 +827,37 @@ SESSION_BYTES_CAP = 4 * guest.DOCUMENT_BODY_CAP     # what a guest's open docume
 MEASURE_EVERY_BYTES = 1024 * 1024
 
 
-def _guest_instance_update(path: str, session: dict, update: bytes, role: str | None) -> None:
+def _text_after(session: dict, update: bytes) -> int:
+    """Bytes of text the document would have with `update` applied, counting the updates still waiting on
+    something (this one may be what they wait for). Tried on a copy."""
+    probe = Doc()
+    probe.apply_update(session["doc"].get_update())
+    for waiting in session["pending"]:
+        probe.apply_update(waiting)
+    probe.apply_update(update)
+    return len(probe.get("content", type=Text))
+
+
+def _grows(session: dict, update: bytes) -> bool:
+    return _text_after(session, update) > len(session["doc"].get("content", type=Text))
+
+
+def _guest_instance_update(path: str, session: dict, update: bytes) -> None:
     """What a guest's keystrokes may not do to the session, checked before they are applied: speak with the
     session's own client id (the assistant's, in every tab's eyes), or grow the document past what a
-    document may be."""
+    document may be. Typing into a document already over the cap is refused; deleting from it is not."""
     doc = session["doc"]
-    if role == "guest":
-        try:
-            clients = _clocks(pycrdt.get_state(update))
-        except Exception:
-            raise HTTPException(400, "update must be a base64 Yjs update")
-        if doc.client_id in clients:
-            raise HTTPException(400, "that update claims to be the assistant's")
-    if len(doc.get("content", type=Text)) + len(update) > guest.DOCUMENT_BODY_CAP:
-        # An update is never bigger than the text it inserts, so this is only a question when the document
-        # is near the cap: try it on a copy.
-        probe = Doc()
-        probe.apply_update(doc.get_update())
-        probe.apply_update(update)
-        if len(probe.get("content", type=Text)) > guest.DOCUMENT_BODY_CAP:
+    try:
+        clients = _clocks(pycrdt.get_state(update))
+    except Exception:
+        raise HTTPException(400, "update must be a base64 Yjs update")
+    if doc.client_id in clients:
+        raise HTTPException(400, "that update claims to be the assistant's")
+    held = len(doc.get("content", type=Text))
+    if held + len(update) + sum(map(len, session["pending"])) > guest.DOCUMENT_BODY_CAP:
+        # An update is never bigger than the text it inserts, so this is only a question near the cap.
+        after = _text_after(session, update)
+        if after > guest.DOCUMENT_BODY_CAP and after > held:
             raise HTTPException(413, "this document is as large as a document may be")
 
 
@@ -840,10 +874,15 @@ def _measure_guest_session(path: str, session: dict, update: bytes) -> None:
 
 
 def _live_session_bytes() -> int:
-    return sum(len(s["doc"].get("content", type=Text)) + sum(map(len, s["pending"])) for s in list(_ysessions.values()))
+    """What open documents hold that the files do not: text past what is stored, and updates still waiting."""
+    total = 0
+    for path, session in list(_ysessions.items()):
+        stored = len((vfs.read(path) or {}).get("content", "").encode())
+        total += max(0, len(session["doc"].get("content", type=Text)) - stored) + sum(map(len, session["pending"]))
+    return total
 
 
-guest.tombstoned_bytes = lambda: vfs.tombstoned_bytes()
+guest.tombstoned_bytes = lambda: min(vfs.tombstoned_bytes(), _undoable_allowance())
 guest.live_session_bytes = _live_session_bytes
 
 
@@ -858,15 +897,25 @@ async def yupdate(body: YUpdateBody, request: Request):
         update = base64.b64decode(body.update, validate=True)
     except Exception:
         raise HTTPException(400, "update must be a base64 Yjs update")
-    if siteconfig.GUEST:
-        _guest_instance_update(_norm(body.path), session, update, getattr(request.state, "role", None))
+    guest_role = siteconfig.GUEST and getattr(request.state, "role", None) == "guest"
+    if guest_role:
+        try:
+            _guest_instance_update(_norm(body.path), session, update)
+            # a full guest may still delete, or otherwise shrink the text
+            refusal = guest.admit(len(update), shrinking=lambda: not _grows(session, update))
+        except HTTPException:
+            session["refused"] = True
+            raise
+        if refusal is not None:
+            session["refused"] = True        # the tab's text is now ahead of the session's: see put_doc
+            return refusal
     try:
         session["doc"].apply_update(update)
     except Exception:
         raise HTTPException(400, "update must be a base64 Yjs update")
     _track_pending(session, update)
     _broadcast(_norm(body.path), body.update)
-    if siteconfig.GUEST:
+    if guest_role:
         _measure_guest_session(_norm(body.path), session, update)
     return {"ok": True}
 
@@ -900,10 +949,13 @@ async def ysync(path: str, request: Request, v: int = 1):
     """SSE: announce the session id, send the full current state, then stream
     every new update. 's:'-tagged events carry the session id, 'a:' awareness."""
     path = _norm(path)
-    if sum(len(subs) for subs in _ysubs.values()) >= MAX_SUBSCRIBERS:
+    guest = getattr(request.state, "role", None) == "guest"
+    if sum(len(subs) for subs in _ysubs.values()) >= MAX_SUBSCRIBERS or (guest and len(_guest_ysubs) >= MAX_GUEST_SUBSCRIBERS):
         raise HTTPException(429, "too many open sync streams")
     q: asyncio.Queue = asyncio.Queue(maxsize=1024)
     _ysubs.setdefault(path, set()).add(q)
+    if guest:
+        _guest_ysubs.add(q)
     session = _ysessions.get(path)
 
     async def gen():
@@ -923,6 +975,7 @@ async def ysync(path: str, request: Request, v: int = 1):
                 except asyncio.TimeoutError:
                     yield ": ka\n\n"      # keepalive
         finally:
+            _guest_ysubs.discard(q)
             subscribers = _ysubs.get(path)
             if subscribers is not None:
                 subscribers.discard(q)
