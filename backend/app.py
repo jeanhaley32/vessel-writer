@@ -62,6 +62,8 @@ class GuestGate:
     (Play), the activity feed and the terminal. Refused here, ahead of every
     router, so a route added later under these prefixes is closed by default."""
     CLOSED = ("/lessons", "/api/lessons", "/api/activity", "/term")
+    # What the guest's own login may not do: mint a token session, write as the assistant, purge the trash.
+    NOT_THE_GUESTS = ("/api/login-link", "/api/doc/edit", "/api/reap")
 
     def __init__(self, app):
         self.app = app
@@ -70,6 +72,8 @@ class GuestGate:
         if not siteconfig.GUEST or scope["type"] not in ("http", "websocket"):
             return await self.app(scope, receive, send)
         path = scope["path"]
+        if scope.get("state", {}).get("role") == "guest" and path in self.NOT_THE_GUESTS:
+            return await JSONResponse({"detail": "not found"}, status_code=404)(scope, receive, send)
         if any(path == p or path.startswith(p + "/") for p in self.CLOSED):
             if scope["type"] == "websocket":
                 return await send({"type": "websocket.close", "code": 1008})
@@ -168,7 +172,7 @@ async def get_doc(path: str, collab: bool = False):
 async def put_doc(body: SaveBody, request: Request):
     if body.author not in (None, "assistant"):
         raise HTTPException(400, "author must be \"assistant\" or absent")
-    if getattr(request.state, "role", None) == "student" and (body.author or body.external):
+    if getattr(request.state, "role", None) in ("student", "guest") and (body.author or body.external):
         raise HTTPException(400, "a student saves as himself")
     session = _ysessions.get(_norm(body.path))
     before = _session_text(session) if session is not None else (vfs.read(body.path) or {}).get("content", "")

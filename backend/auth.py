@@ -43,6 +43,8 @@ TOKEN_FILE = Path(os.path.expanduser(os.environ.get("WRITER_TOKEN_FILE") or str(
 OPEN_PATHS = {("POST", "/api/login"), ("GET", "/login")}
 LOGIN_PAGES = {"/", "/launcher"}
 
+VIA_CLOUDFLARE = b"cf-ray"
+
 router = APIRouter()
 _last_token = ""                   # the last token read from the file; see token()
 _links: dict[str, float] = {}      # one-time login code -> expiry (monotonic)
@@ -147,7 +149,11 @@ class AuthMiddleware:
         role = _role(request, tok)
         if role is None:
             email = await accessjwt.identity(request.headers.get(accessjwt.HEADER, ""))
-            role = "student" if email else None
+            role = ("guest" if siteconfig.GUEST else "student") if email else None
+        if siteconfig.GUEST and role != "guest" and any(name == VIA_CLOUDFLARE for name, _ in scope["headers"]):
+            # From the internet a guest instance knows one way in: the guest's own Cloudflare Access login.
+            # The token and its cookie are for this machine and the tailnet, never for the public door.
+            return await JSONResponse({"detail": "not found"}, status_code=404)(scope, receive, send)
         if role is not None:
             state["role"] = role
         if role is not None or (request.method, request.url.path) in OPEN_PATHS:

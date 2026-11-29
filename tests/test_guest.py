@@ -115,5 +115,71 @@ class GuestInjectTest(unittest.TestCase):
         self.assertIsNone(urlopen.call_args[0][0].get_header("X-relay-guest-secret"))
 
 
+try:
+    import http.server
+    import json
+    import threading
+    from test_school import ENV, TOKEN, Keys, jwk, jwt, make_key, sign
+except ImportError:
+    jwt = None
+
+
+@unittest.skipIf(jwt is None, "needs PyJWT and the app's dependencies (run with .venv/bin/python)")
+class GuestAccessTest(unittest.TestCase):
+    """Through Cloudflare the guest's Access login is the only way in."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.key = make_key()
+        Keys.body = json.dumps({"keys": [jwk(cls.key, "k1")]}).encode()
+        cls.keys = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Keys)
+        threading.Thread(target=cls.keys.serve_forever, daemon=True).start()
+        cls.server = Server(token=TOKEN, env_extra={
+            **ENV, "WRITER_GUEST": "1", "LISTEN_INJECT_URL": "http://127.0.0.1:1/never",
+            "ACCESS_CERTS_URL": f"http://127.0.0.1:{cls.keys.server_port}/certs"})
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.stop()
+        cls.keys.shutdown()
+
+    def guest(self, method, path, body=None):
+        return self.server.request(method, path, body,
+                                   headers={"Cf-Access-Jwt-Assertion": sign(self.key), "Cf-Ray": "abc"})
+
+    def test_the_guest_writes_in_his_own_space(self):
+        self.assertEqual(self.guest("GET", "/")[0], 200)
+        self.assertEqual(self.guest("PUT", "/api/doc", {"path": "notes.md", "content": "hello\n"})[0], 200)
+        status, body, _ = self.guest("GET", "/api/doc?path=notes.md")
+        self.assertEqual((status, json.loads(body)["content"]), (200, "hello\n"))
+
+    def test_the_guest_cannot_write_as_the_assistant_or_mint_a_session(self):
+        for extra in ({"author": "assistant"}, {"external": True}):
+            self.assertEqual(self.guest("PUT", "/api/doc", {"path": "x.md", "content": "y", **extra})[0], 400, extra)
+        self.assertEqual(self.guest("POST", "/api/login-link")[0], 404)
+        self.assertEqual(self.guest("POST", "/api/doc/edit", {"path": "notes.md", "ops": []})[0], 404)
+        self.assertEqual(self.guest("POST", "/api/reap")[0], 404)
+        self.assertEqual(self.guest("GET", "/lessons")[0], 404)
+        self.assertEqual(self.guest("GET", "/term/")[0], 404)
+
+    def test_the_token_is_no_use_through_cloudflare(self):
+        for headers in ({"Authorization": f"Bearer {TOKEN}", "Cf-Ray": "abc"}, {"Cf-Ray": "abc"}):
+            self.assertEqual(self.server.request("GET", "/api/tree", headers=headers)[0], 404)
+            self.assertEqual(self.server.request("GET", "/", headers=headers)[0], 404)
+        status, _, _ = self.server.request("POST", "/api/login", {"token": TOKEN}, headers={"Cf-Ray": "abc"})
+        self.assertEqual(status, 404)
+
+    def test_a_bad_access_login_is_nobody(self):
+        other = make_key()
+        status, _, _ = self.server.request("GET", "/api/tree",
+                                           headers={"Cf-Access-Jwt-Assertion": sign(other), "Cf-Ray": "abc"})
+        self.assertEqual(status, 404)
+
+    def test_the_assistant_still_works_on_this_machine(self):
+        headers = {"Authorization": f"Bearer {TOKEN}"}
+        self.assertEqual(self.server.request("GET", "/api/tree", headers=headers)[0], 200)
+        self.assertEqual(self.server.request("POST", "/api/login-link", headers=headers)[0], 200)
+
+
 if __name__ == "__main__":
     unittest.main()
