@@ -26,6 +26,7 @@ import time
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
+from starlette.requests import HTTPConnection
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
@@ -74,7 +75,7 @@ def _session_value(tok: str) -> str:
     return hmac.new(tok.encode(), b"vessel-writer session", hashlib.sha256).hexdigest()
 
 
-def _authorised(request: Request, tok: str) -> bool:
+def _authorised(request: HTTPConnection, tok: str) -> bool:
     bearer = request.headers.get("authorization", "")
     if bearer.lower().startswith("bearer ") and hmac.compare_digest(bearer[7:].strip().encode(), tok.encode()):
         return True
@@ -93,14 +94,14 @@ def _peer_secret() -> str:
         return ""
 
 
-def _is_peer(request: Request) -> bool:
+def _is_peer(request: HTTPConnection) -> bool:
     bearer = request.headers.get("authorization", "")
     secret = _peer_secret()
     return bool(secret and request.url.path == PEER_ROUTE and bearer.lower().startswith("bearer ")
                 and hmac.compare_digest(bearer[7:].strip().encode(), secret.encode()))
 
 
-def _role(request: Request, tok: str) -> str | None:
+def _role(request: HTTPConnection, tok: str) -> str | None:
     """"assistant" for the bearer token, "peer" for the other instance's secret on its one route,
     "owner" for a signed-in browser, else None."""
     bearer = request.headers.get("authorization", "")
@@ -136,10 +137,11 @@ class AuthMiddleware:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
+        if scope["type"] not in ("http", "websocket"):
             return await self.app(scope, receive, send)
+        websocket = scope["type"] == "websocket"
         tok = token()
-        request = Request(scope)
+        request = HTTPConnection(scope)
         state = scope.setdefault("state", {})
         if not tok:
             # No token: an instance reached only over the tailnet. Everyone who gets this far is the owner,
@@ -153,16 +155,24 @@ class AuthMiddleware:
         if siteconfig.GUEST and role != "guest" and any(name == VIA_CLOUDFLARE for name, _ in scope["headers"]):
             # From the internet a guest instance knows one way in: the guest's own Cloudflare Access login.
             # The token and its cookie are for this machine and the tailnet, never for the public door.
-            return await JSONResponse({"detail": "not found"}, status_code=404)(scope, receive, send)
+            return await _refuse(scope, receive, send, 404)
         if role is not None:
             state["role"] = role
-        if role is not None or (request.method, request.url.path) in OPEN_PATHS:
+        if role is not None or (not websocket and (scope["method"], request.url.path) in OPEN_PATHS):
             return await self.app(scope, receive, send)
-        if request.method == "GET" and request.url.path in LOGIN_PAGES:
+        if websocket:                   # a socket has no login form to answer with; it is refused outright
+            return await send({"type": "websocket.close", "code": 1008})
+        if scope["method"] == "GET" and request.url.path in LOGIN_PAGES:
             response = HTMLResponse(LOGIN_PAGE, status_code=401)
         else:
             response = JSONResponse({"detail": "log in first"}, status_code=401)
         await response(scope, receive, send)
+
+
+async def _refuse(scope, receive, send, status: int):
+    if scope["type"] == "websocket":
+        return await send({"type": "websocket.close", "code": 1008})
+    await JSONResponse({"detail": "not found"}, status_code=status)(scope, receive, send)
 
 
 def _set_session(response: Response, request: Request, tok: str) -> Response:

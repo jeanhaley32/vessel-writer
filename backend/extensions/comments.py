@@ -23,7 +23,9 @@ import json
 import logging
 import os
 import shlex
+import threading
 import time
+import unicodedata
 import uuid
 
 from fastapi import APIRouter, HTTPException, Request
@@ -40,7 +42,13 @@ PER_DOC_CAP = int(os.environ.get("COMMENTS_PER_DOC_CAP", "60"))
 MIN_INTERVAL_S = float(os.environ.get("COMMENTS_MIN_INTERVAL_S", "0"))
 TEXT_CAP = 2000
 REPLY_CAP = 50
+PATH_CAP = 512
 AUTHORS = ("jean", "rodin")
+# On a guest instance each comment or reply wakes the assistant's session, so they are let through at most
+# this often. What arrives sooner is held and sent together, up to HELD_CAP characters; past that it is
+# dropped (the comment itself is saved either way).
+TELL_MIN_INTERVAL_S = float(os.environ.get("COMMENTS_TELL_INTERVAL_S", "10"))
+HELD_CAP = 8000
 REPLY_URL = f"http://127.0.0.1:{os.environ.get('WRITER_PORT') or 8791}/api/comments/reply"
 
 router = APIRouter()
@@ -51,6 +59,12 @@ _by_path: dict[str, list[dict]] = _persisted.get("by_path", {})
 _meta: dict[str, dict] = _persisted.get("meta", {})
 _last_post: dict[str, float] = {}
 _subscribers: set[asyncio.Queue] = set()
+_find_document = None      # set by the app: path -> the document's own path, or None when there is none
+
+
+def bind_documents(lookup):
+    global _find_document
+    _find_document = lookup
 
 
 def _persist():
@@ -86,19 +100,45 @@ def _clean_path(value) -> str:
     path = _text(value).strip().lstrip("/")
     if not path:
         raise HTTPException(status_code=400, detail="path is required")
+    if len(path) > PATH_CAP:
+        raise HTTPException(status_code=400, detail=f"path is longer than {PATH_CAP} characters")
+    if any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in path):
+        raise HTTPException(status_code=400, detail="path has a control or line-break character")
     return path
 
 
+def _document_path(path: str) -> str:
+    """Where a new comment goes. A guest's comment must be on a document that exists, under the name the
+    document has, so the guest cannot make up paths to hold comments (or to put in the assistant's prompt)."""
+    if not siteconfig.GUEST:
+        return path
+    found = _find_document(path) if _find_document else None
+    if found is None:
+        raise HTTPException(status_code=404, detail="no such document")
+    return found
+
+
+def _one_line(text: str) -> str:
+    """A string the guest chose, set into a line of text the assistant reads: it must not be able to start
+    a line of its own."""
+    return " ".join(text.split())
+
+
+def _is_guest(request: Request) -> bool:
+    return getattr(request.state, "role", None) == "guest"
+
+
 @router.post("/api/comments")
-async def post_comment(body: dict):
-    path = _clean_path(body.get("path"))
+async def post_comment(body: dict, request: Request):
+    path = _document_path(_clean_path(body.get("path")))
     text = _text(body.get("text")).strip()
     if not text:
         raise HTTPException(status_code=400, detail="text is required")
     if len(text) > TEXT_CAP:
         raise HTTPException(status_code=413, detail=f"comment text exceeds {TEXT_CAP} characters; split it across multiple comments")
 
-    author = _text(body.get("author")).lower() or "rodin"
+    # The guest speaks as the owner of this writer, whatever the body says; only the assistant is "rodin".
+    author = "jean" if _is_guest(request) else _text(body.get("author")).lower() or "rodin"
     if author not in AUTHORS:
         raise HTTPException(status_code=400, detail="author must be jean or rodin")
 
@@ -226,11 +266,11 @@ def _name(author: str) -> str:
 
 
 def _quoted_span(comment: dict) -> list[str]:
-    return [f'The text the comment is on: "{comment["quote"][:300]}"'] if comment.get("quote") else []
+    return [f'The text the comment is on: "{_one_line(comment["quote"][:300])}"'] if comment.get("quote") else []
 
 
 def _thread_message(path: str, comment: dict, reply: dict) -> str:
-    lines = [f'{OWNER} replied in the comment thread on "{path}".', "", *_quoted_span(comment)]
+    lines = [f'{OWNER} replied in the comment thread on "{_one_line(path)}".', "", *_quoted_span(comment)]
     lines.append(f'{_name(comment["author"])}: {comment["text"]}')
     for earlier in comment.get("replies", [])[:-1]:
         lines.append(f'{_name(earlier["author"])}: {earlier["text"]}')
@@ -239,27 +279,65 @@ def _thread_message(path: str, comment: dict, reply: dict) -> str:
 
 
 def _comment_message(path: str, comment: dict) -> str:
-    lines = [f'{OWNER} left an inline comment on "{path}".', "", *_quoted_span(comment),
+    lines = [f'{OWNER} left an inline comment on "{_one_line(path)}".', "", *_quoted_span(comment),
              f'{OWNER}: {comment["text"]}']
     return "\n".join(lines + _reply_instructions(path, comment))
 
 
+_tell_lock = threading.Lock()
+_tell_last = float("-inf")           # monotonic time of the last delivery
+_held: list[str] = []
+_tell_timer: threading.Timer | None = None
+
+
 def _tell_rodin(message: str):
-    """Hand something Jean wrote in a comment (a reply, or a comment of his own)
-    to Rodin through the same inject webhook active listening uses, off the
-    request path so a slow relayd cannot slow the post. It is addressed to
-    Rodin, so it is sent whether or not listening is on."""
+    """Hand something the owner wrote in a comment (a reply, or a comment of his own) to the assistant
+    through the same inject webhook active listening uses, off the request path so a slow relayd cannot
+    slow the post. It is addressed to the assistant, so it is sent whether or not listening is on. On a
+    guest instance it is paced: see TELL_MIN_INTERVAL_S."""
+    global _tell_last, _tell_timer
+    if siteconfig.GUEST:
+        with _tell_lock:
+            now = time.monotonic()
+            wait = _tell_last + TELL_MIN_INTERVAL_S - now
+            if wait > 0 or _held or _tell_timer is not None:
+                if sum(map(len, _held)) + len(message) > HELD_CAP:
+                    log.warning("dropped a comment notice: %d are already held for the next send", len(_held))
+                    return
+                _held.append(message)
+                log.info("holding a comment notice for %.0fs (%d held)", max(wait, 0.0), len(_held))
+                if _tell_timer is None:
+                    _tell_timer = threading.Timer(max(wait, 0.0), _send_held)
+                    _tell_timer.daemon = True
+                    _tell_timer.start()
+                return
+            _tell_last = now
+    _deliver(message)
+
+
+def _send_held():
+    global _tell_last, _tell_timer
+    with _tell_lock:
+        message = "\n\n---\n\n".join(_held)
+        _held.clear()
+        _tell_timer = None
+        _tell_last = time.monotonic()
+    if message:
+        _deliver(message)
+
+
+def _deliver(message: str):
     from . import listening
     try:
         ok, error = listening._inject(message)
         if not ok:
-            log.warning("could not tell Rodin about a thread reply: %s", error)
+            log.warning("could not tell the assistant about a comment: %s", error)
     except Exception:
-        log.exception("could not tell Rodin about a thread reply")
+        log.exception("could not tell the assistant about a comment")
 
 
 @router.post("/api/comments/reply")
-async def reply(body: dict):
+async def reply(body: dict, request: Request):
     path = _clean_path(body.get("path"))
     comment = _find(path, body.get("id"))
     if comment is None or comment.get("archived"):
@@ -269,7 +347,7 @@ async def reply(body: dict):
         raise HTTPException(status_code=400, detail="text is required")
     if len(text) > TEXT_CAP:
         raise HTTPException(status_code=413, detail=f"reply text exceeds {TEXT_CAP} characters; split it across multiple replies")
-    author = _text(body.get("author")).lower() or "jean"
+    author = "jean" if _is_guest(request) else _text(body.get("author")).lower() or "jean"
     if author not in AUTHORS:
         raise HTTPException(status_code=400, detail="author must be jean or rodin")
     thread = comment.setdefault("replies", [])

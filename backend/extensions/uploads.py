@@ -6,7 +6,9 @@ Only raster formats whose magic bytes check out are accepted. SVG is refused on
 purpose: served from the writer's own origin it could run script.
 
 The response carries both the URL the editor links to and the absolute path on
-this box, because the chat sends the path so Rodin can open the file.
+this box, because the chat sends the path so Rodin can open the file. A guest
+instance returns the name only: its owner is not shown where the files live, and
+the assistant is not told to open a path a guest named.
 """
 from __future__ import annotations
 
@@ -18,6 +20,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
+
+import siteconfig
 
 from . import registry, statefile
 
@@ -61,7 +65,8 @@ async def upload(request: Request):
         tmp = path.with_suffix(".part")
         tmp.write_bytes(data)
         tmp.rename(path)
-    return {"name": name, "url": f"api/upload/{name}", "path": str(path)}
+    found = {"name": name, "url": f"api/upload/{name}"}
+    return found if siteconfig.GUEST else {**found, "path": str(path)}
 
 
 @router.get("/api/upload/{name}")

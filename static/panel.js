@@ -226,7 +226,8 @@
   }
 
   // Images waiting to go out with the next message: {url, path}. The url is what
-  // the transcript shows; the path is what Rodin is told, so he can open the file.
+  // the transcript shows; the path is what Rodin is told, so he can open the file (a guest
+  // instance gives no path, and Rodin is told the upload's name).
   let attached = [];
 
   function renderAttached() {
@@ -258,7 +259,7 @@
     const images = attached; attached = []; renderAttached();
     if (!text && !images.length) return;
     const shown = [text, ...images.map((a) => `![](${a.url})`)].filter(Boolean).join("\n");
-    const told = [text, ...images.map((a) => `[image attached, file on this box: ${a.path}]`)].filter(Boolean).join("\n");
+    const told = [text, ...images.map((a) => a.path ? `[image attached, file on this box: ${a.path}]` : `[image attached: ${a.name} in this writer's uploads]`)].filter(Boolean).join("\n");
     appendMsg("user", shown, quote);
     try {
       const r = await fetch(SEND, {

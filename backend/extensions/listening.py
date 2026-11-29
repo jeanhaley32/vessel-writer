@@ -26,7 +26,9 @@ relayd that is down, slow or refusing cannot delay or fail a save.
 
 Config: LISTEN_INJECT_URL (relayd's inject webhook), LISTEN_CONV_ID (the admin
 conversation the reply lands in; relayd refuses one it does not know),
-LISTEN_SETTLE_S, LISTEN_MIN_INTERVAL_S, LISTEN_DIFF_CAP (chars per document).
+LISTEN_SETTLE_S, LISTEN_MIN_INTERVAL_S, LISTEN_DIFF_CAP (chars per document),
+LISTEN_MESSAGE_CAP (chars for the whole message on a guest instance; documents
+that do not fit are counted, not shown).
 """
 from __future__ import annotations
 
@@ -34,6 +36,7 @@ import difflib
 import json
 import logging
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -53,6 +56,10 @@ CONV_ID = os.environ.get("LISTEN_CONV_ID", "web-jean")
 SETTLE_S = float(os.environ.get("LISTEN_SETTLE_S", "3"))
 MIN_INTERVAL_S = float(os.environ.get("LISTEN_MIN_INTERVAL_S", "10"))
 DIFF_CAP = int(os.environ.get("LISTEN_DIFF_CAP", "6000"))
+MESSAGE_CAP = int(os.environ.get("LISTEN_MESSAGE_CAP", "8000"))
+# A relay answer that repeating the same message will not change: the message is too big or malformed. Not
+# 401/403/404 (a credential or a route someone can fix), nor 408/429 (will pass).
+RETRYABLE_4XX = {401, 403, 404, 408, 429}
 SOURCE = os.environ.get("LISTEN_SOURCE") or "vessel-writer listening"
 # A guest instance must name its own conversation and prove itself to the relay
 # with the secret the relay holds for that conversation. Without both it sends
@@ -195,13 +202,21 @@ def _flush():
             _last_sent.update(current)
             _persist_locked()
         return
-    ok, error = _inject(_message(sections))
+    ok, error, permanent = _send(_message(sections))
     with _lock:
         _last_send_at = time.monotonic()
         if ok:
             _sent += 1
             _last_sent_wall = time.time()
             _last_error = None
+            _last_sent.update(current)
+            _persist_locked()
+        elif permanent:
+            # The relay will answer the same to this batch every time. Moving on is the only way the next
+            # save is not that batch plus one more line, refused again.
+            _failed += 1
+            _last_error = f"{error}; this batch was dropped"
+            log.warning("listening dropped a batch: %s", error)
             _last_sent.update(current)
             _persist_locked()
         else:
@@ -212,9 +227,15 @@ def _flush():
                 _pending.setdefault(path, before)
 
 
+def _single_line(text: str) -> str:
+    """A path or title set into a line of framing text: a line break in it must not start a line of its own."""
+    return re.sub(r"[\x00-\x1f\x7f\x85\u2028\u2029]", " ", text)
+
+
 def _section(path: str, before: str, after: str) -> str | None:
     if before == after:
         return None
+    path = _single_line(path)
     lines = list(difflib.unified_diff(
         before.splitlines(), after.splitlines(), lineterm="", n=1,
         fromfile=f"{path} (before)", tofile=f"{path} (now)"))
@@ -223,7 +244,9 @@ def _section(path: str, before: str, after: str) -> str | None:
     body = "\n".join(lines[2:])
     if len(body) > DIFF_CAP:
         body = body[:DIFF_CAP] + f"\n… diff truncated at {DIFF_CAP} chars"
-    return f"## {path}  (+{added} −{removed} lines)\n```diff\n{body}\n```"
+    # a fence longer than any run of backticks in the text, so the text cannot close it and talk outside it
+    fence = "`" * max(3, max((len(run) for run in re.findall(r"`+", body)), default=0) + 1)
+    return f"## {path}  (+{added} −{removed} lines)\n{fence}diff\n{body}\n{fence}"
 
 
 def _message(sections: list[str]) -> str:
@@ -232,31 +255,53 @@ def _message(sections: list[str]) -> str:
             "This is what changed since the last time you saw the document. "
             "Reply in the writer chat only if you have something useful to say "
             "about the writing; saying nothing is a fine answer.")
+    if siteconfig.GUEST:
+        sections = _within_cap(sections, MESSAGE_CAP - len(head))
     return head + "\n\n" + "\n\n".join(sections)
 
 
+def _within_cap(sections: list[str], room: int) -> list[str]:
+    """As many whole sections as fit in `room` characters, then a line saying how many did not. The first is
+    always kept, cut if it must be, so a change is never reported as nothing."""
+    kept, used = [], 0
+    for section in sections:
+        if used + len(section) + 2 > room - 80 and kept:
+            break
+        kept.append(section[:max(room - 80, 200)])
+        used += len(kept[-1]) + 2
+    if len(kept) < len(sections):
+        kept.append(f"({len(sections) - len(kept)} more documents changed, not shown)")
+    return kept
+
+
 def _inject(text: str, source: str = SOURCE) -> tuple[bool, str | None]:
+    ok, error, _ = _send(text, source)
+    return ok, error
+
+
+def _send(text: str, source: str = SOURCE) -> tuple[bool, str | None, bool]:
+    """Post to the relay. Returns (delivered, why not, whether sending it again could never work)."""
     headers = {"Content-Type": "application/json"}
     if siteconfig.GUEST:
         extra, refusal = _guest_headers()
         if extra is None:
             log.warning("listening inject refused: %s", refusal)
-            return False, refusal
+            return False, refusal, False
         headers.update(extra)
     payload = json.dumps({"text": text, "source": source, "conv_id": CONV_ID}).encode()
     req = urllib.request.Request(INJECT_URL, data=payload, method="POST", headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=5):
-            return True, None
+            return True, None, False
     except urllib.error.HTTPError as e:
         reason = {403: f"relay refused conv_id {CONV_ID!r} (403)",
                   503: "relay has no admin conversation (503)"}.get(
                       e.code, f"relay answered {e.code}")
         log.warning("listening inject failed: %s", reason)
-        return False, reason
+        return False, reason, 400 <= e.code < 500 and e.code not in RETRYABLE_4XX
     except Exception as e:
         log.warning("listening inject unreachable: %s", e)
-        return False, f"relay unreachable: {type(e).__name__}"
+        return False, f"relay unreachable: {type(e).__name__}", False
 
 
 def _on_assistant_edit(path=None, rebase=None, **_):

@@ -1,0 +1,181 @@
+"""Guest instance: one person who is not this machine's admin gets a writer of their own.
+
+On with WRITER_GUEST=1. The guest arrives through Cloudflare Access (see accessjwt.py) and has the
+role "guest". This gate sits behind the auth middleware. For the guest it is an allowlist, as
+school.SchoolGate is for a student: every route the page uses is listed, anything else answers 404 so
+the rest of the app is not even revealed, and what is let through is checked for where it came from,
+how big it is and whether the guest still has room. The assistant's bearer token and the owner's
+browser session keep their reach, except that on any guest instance the admin-only views stay closed.
+"""
+from __future__ import annotations
+
+import os
+import threading
+import time
+from pathlib import Path
+
+from fastapi.responses import JSONResponse, Response
+
+import siteconfig
+
+# The admin's own surfaces: the lessons (Play), the activity feed and the terminal behind it. Closed for
+# every role on a guest instance, ahead of every router, so a route added later under these is closed
+# by default.
+CLOSED = ("/lessons", "/api/lessons", "/api/activity", "/term")
+
+# What the guest's page uses, and nothing else. The board is read-only for the guest: drawing on it is
+# the assistant's. Not here on purpose: login and login-link (a way to mint the owner's session),
+# /api/doc/edit and /api/reap (the assistant's), /api/hidden, /api/reconcile, the board's writes,
+# comments/meta, and the launcher and its resources.
+GET = {"/", "/write", "/favicon.ico",
+       "/api/tree", "/api/structure", "/api/doc", "/api/history", "/api/version",
+       "/api/ysync",
+       "/api/comments", "/api/comments/stream",
+       "/api/listening",
+       "/api/board", "/api/board/list", "/api/board/stream", "/board-render",
+       "/api/auth/check"}
+POST = {"/api/mkdir", "/api/rmdir", "/api/move", "/api/delete", "/api/undelete", "/api/restore",
+        "/api/yupdate", "/api/awareness",
+        "/api/comments", "/api/comments/reply", "/api/comments/resolve", "/api/comments/detach",
+        "/api/comments/restore",
+        "/api/upload", "/api/clientlog"}
+PUT = {"/api/doc", "/api/listening"}
+UPLOAD_PREFIX = "/api/upload/"       # GET of one image by its hash name
+STATIC_PREFIX = "/static/"
+
+DOCUMENT_BODY_CAP = 2 * 1024 * 1024
+OTHER_BODY_CAP = 256 * 1024
+DOCUMENT_ROUTES = {"/api/doc", "/api/yupdate"}      # text of the guest's own writing
+UPLOAD_ROUTE = "/api/upload"
+# What adds to what is stored. The rest (delete, resolve, move, ...) stays possible when the guest is full.
+GROWS = DOCUMENT_ROUTES | {UPLOAD_ROUTE, "/api/comments", "/api/comments/reply", "/api/restore"}
+USAGE_TTL_S = 2.0
+
+_usage_lock = threading.Lock()
+_usage = (0.0, 0)            # (monotonic time measured, bytes)
+
+
+def allowed(method: str, path: str) -> bool:
+    if method in ("GET", "HEAD"):
+        return (path in GET or (path.startswith(UPLOAD_PREFIX) and "/" not in path[len(UPLOAD_PREFIX):])
+                or (path.startswith(STATIC_PREFIX) and ".." not in path))
+    return (method == "POST" and path in POST) or (method == "PUT" and path in PUT)
+
+
+def body_cap(path: str) -> int:
+    from extensions import uploads
+    if path == UPLOAD_ROUTE:
+        return uploads.MAX_BYTES
+    return DOCUMENT_BODY_CAP if path in DOCUMENT_ROUTES else OTHER_BODY_CAP
+
+
+def quota_bytes() -> int:
+    try:
+        return int(float(os.environ.get("GUEST_QUOTA_MB") or 500) * 1024 * 1024)
+    except ValueError:
+        return 500 * 1024 * 1024
+
+
+def _tree_size(root: Path) -> int:
+    total = 0
+    stack = [root]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total
+
+
+def storage_dirs() -> list[Path]:
+    """Where the guest's things live: documents, state, uploads. One nested in another is counted once."""
+    from extensions import uploads
+    found = [p.resolve() for p in (siteconfig.WRITER_ROOT, siteconfig.STATE_DIR, uploads.UPLOAD_DIR)]
+    return [p for p in dict.fromkeys(found) if not any(q != p and q in p.parents for q in found)]
+
+
+def used_bytes() -> int:
+    """Bytes the guest holds. Measured at most every USAGE_TTL_S, so a busy editor does not walk the disk."""
+    global _usage
+    with _usage_lock:
+        measured_at, total = _usage
+        if time.monotonic() - measured_at > USAGE_TTL_S:
+            total = sum(_tree_size(p) for p in storage_dirs())
+            _usage = (time.monotonic(), total)
+        return total
+
+
+def _same_origin(headers: dict) -> bool:
+    """The guest's browser posts from the page itself. A request another site caused is refused."""
+    if headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
+        return False
+    origin = headers.get("origin")
+    if origin is None:
+        return True
+    host = origin.split("://", 1)[-1]
+    return host in (headers.get("host", ""), headers.get("x-forwarded-host", ""))
+
+
+def _refuse(detail: str, status: int) -> JSONResponse:
+    return JSONResponse({"detail": detail}, status_code=status)
+
+
+def check_write(method: str, path: str, headers: dict) -> JSONResponse | None:
+    """Why this write from the guest is refused, or None."""
+    if not _same_origin(headers):
+        return _refuse("not from this page", 403)
+    if "transfer-encoding" in headers:       # a streamed body has no length to check
+        return _refuse("send a whole request", 411)
+    try:
+        length = int(headers.get("content-length") or 0)
+    except ValueError:
+        return _refuse("bad content-length", 400)
+    if length < 0:
+        return _refuse("bad content-length", 400)
+    if length > body_cap(path):
+        return _refuse("that is too large", 413)
+    # A body that is not JSON skips the browser's preflight, so only the image upload may send one.
+    if length and path != UPLOAD_ROUTE and not headers.get("content-type", "").lower().startswith("application/json"):
+        return _refuse("not from this page", 403)
+    if path in GROWS:
+        quota = quota_bytes()
+        if used_bytes() + length > quota:
+            return _refuse(f"this writer is full ({quota // (1024 * 1024)} MB); delete something or ask the owner to make room", 507)
+    return None
+
+
+class GuestGate:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if not siteconfig.GUEST or scope["type"] not in ("http", "websocket"):
+            return await self.app(scope, receive, send)
+        path = scope["path"]
+        role = scope.get("state", {}).get("role")
+        if any(path == p or path.startswith(p + "/") for p in CLOSED):
+            if scope["type"] == "websocket":
+                return await send({"type": "websocket.close", "code": 1008})
+            if path == "/api/activity/stream":      # 204 makes the page's EventSource stop instead of retrying forever
+                return await Response(status_code=204)(scope, receive, send)
+            return await _refuse("not available on this instance", 404)(scope, receive, send)
+        if role == "guest":
+            if scope["type"] == "websocket":        # the page opens none
+                return await send({"type": "websocket.close", "code": 1008})
+            method = scope["method"]
+            if not allowed(method, path):
+                return await _refuse("not found", 404)(scope, receive, send)
+            if method not in ("GET", "HEAD"):
+                headers = {k.decode().lower(): v.decode("latin-1") for k, v in scope["headers"]}
+                refusal = check_write(method, path, headers)
+                if refusal is not None:
+                    return await refusal(scope, receive, send)
+        return await self.app(scope, receive, send)

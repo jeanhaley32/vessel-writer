@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 from pycrdt import Doc, Text
 
 import auth
+import guest
 import school
 import mergework
 import pycrdt
@@ -37,6 +38,7 @@ from vfs import VFS, BadPath, norm as _norm
 from extensions import registry
 from extensions import ingestion
 from extensions import hidden
+from extensions import comments
 
 log = logging.getLogger("vessel-writer")
 ROOT = siteconfig.WRITER_ROOT
@@ -48,6 +50,7 @@ if school.enabled() and not auth.enabled():
 if school.enabled() and school.missing_settings():
     raise SystemExit("vessel-writer: SCHOOL_MODE needs " + ", ".join(school.missing_settings()))
 vfs = VFS(ROOT)
+comments.bind_documents(lambda path: (vfs.read(path) or {}).get("path"))
 app = FastAPI(title="vessel-writer")
 
 
@@ -56,34 +59,7 @@ async def bad_path(request: Request, exc: BadPath):
     return JSONResponse({"detail": str(exc)}, status_code=400)
 
 
-
-class GuestGate:
-    """On a guest instance the admin-only surfaces do not exist: the lessons
-    (Play), the activity feed and the terminal. Refused here, ahead of every
-    router, so a route added later under these prefixes is closed by default."""
-    CLOSED = ("/lessons", "/api/lessons", "/api/activity", "/term")
-    # What the guest's own login may not do: mint a token session, write as the assistant, purge the trash.
-    NOT_THE_GUESTS = ("/api/login-link", "/api/doc/edit", "/api/reap")
-
-    def __init__(self, app):
-        self.app = app
-
-    async def __call__(self, scope, receive, send):
-        if not siteconfig.GUEST or scope["type"] not in ("http", "websocket"):
-            return await self.app(scope, receive, send)
-        path = scope["path"]
-        if scope.get("state", {}).get("role") == "guest" and path in self.NOT_THE_GUESTS:
-            return await JSONResponse({"detail": "not found"}, status_code=404)(scope, receive, send)
-        if any(path == p or path.startswith(p + "/") for p in self.CLOSED):
-            if scope["type"] == "websocket":
-                return await send({"type": "websocket.close", "code": 1008})
-            if path == "/api/activity/stream":      # 204 makes the page's EventSource stop instead of retrying forever
-                return await Response(status_code=204)(scope, receive, send)
-            return await JSONResponse({"detail": "not available on this instance"}, status_code=404)(scope, receive, send)
-        return await self.app(scope, receive, send)
-
-
-app.add_middleware(GuestGate)
+app.add_middleware(guest.GuestGate)
 app.add_middleware(school.SchoolGate)
 app.add_middleware(auth.AuthMiddleware)
 app.include_router(auth.router)
