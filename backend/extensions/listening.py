@@ -53,7 +53,25 @@ CONV_ID = os.environ.get("LISTEN_CONV_ID", "web-jean")
 SETTLE_S = float(os.environ.get("LISTEN_SETTLE_S", "3"))
 MIN_INTERVAL_S = float(os.environ.get("LISTEN_MIN_INTERVAL_S", "10"))
 DIFF_CAP = int(os.environ.get("LISTEN_DIFF_CAP", "6000"))
-SOURCE = "vessel-writer listening"
+SOURCE = os.environ.get("LISTEN_SOURCE") or "vessel-writer listening"
+# A guest instance must name its own conversation and prove itself to the relay
+# with the secret the relay holds for that conversation. Without both it sends
+# nothing: falling back to the default would speak as the admin.
+OWN_CONV = bool(os.environ.get("LISTEN_CONV_ID"))
+GUEST_SECRET_FILE = os.path.expanduser(os.environ.get("LISTEN_GUEST_SECRET_FILE", ""))
+
+
+def _guest_headers() -> tuple[dict | None, str | None]:
+    if not OWN_CONV:
+        return None, "guest instance has no conversation of its own (LISTEN_CONV_ID)"
+    try:
+        with open(GUEST_SECRET_FILE) as f:
+            secret = f.read().strip()
+    except OSError:
+        secret = ""
+    if not secret:
+        return None, "guest instance has no relay secret (LISTEN_GUEST_SECRET_FILE)"
+    return {"X-Relay-Guest-Secret": secret}, None
 
 router = APIRouter()
 
@@ -218,9 +236,15 @@ def _message(sections: list[str]) -> str:
 
 
 def _inject(text: str, source: str = SOURCE) -> tuple[bool, str | None]:
+    headers = {"Content-Type": "application/json"}
+    if siteconfig.GUEST:
+        extra, refusal = _guest_headers()
+        if extra is None:
+            log.warning("listening inject refused: %s", refusal)
+            return False, refusal
+        headers.update(extra)
     payload = json.dumps({"text": text, "source": source, "conv_id": CONV_ID}).encode()
-    req = urllib.request.Request(INJECT_URL, data=payload, method="POST",
-                                 headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(INJECT_URL, data=payload, method="POST", headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=5):
             return True, None

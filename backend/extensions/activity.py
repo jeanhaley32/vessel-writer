@@ -22,6 +22,8 @@ import os
 from fastapi import APIRouter, Request
 from fastapi.responses import Response, StreamingResponse
 
+import siteconfig
+
 from . import registry
 from .transcript import follow
 
@@ -79,7 +81,7 @@ def _ensure_pump():
 
 @router.get("/api/activity/stream")
 async def activity_stream(request: Request):
-    if not ENABLED:
+    if not ENABLED or siteconfig.GUEST:     # admin-only: a guest never watches the session
         return Response(status_code=204)     # an EventSource stops, rather than retrying, on 204
     _ensure_pump()
     queue: asyncio.Queue = asyncio.Queue(maxsize=200)

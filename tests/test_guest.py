@@ -1,0 +1,109 @@
+"""A guest instance (WRITER_GUEST=1) never serves the admin-only views and
+never speaks to the relay as the admin.
+
+    .venv/bin/python -m unittest discover -s tests
+"""
+import importlib
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from test_auth import Server, auth
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
+
+
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+class GuestPageTest(unittest.TestCase):
+    def test_guest_gets_no_activity_feed_even_when_enabled(self):
+        server = Server(env_extra={"WRITER_GUEST": "1", "ACTIVITY_ENABLED": "1"})
+        try:
+            status, _, _ = server.request("GET", "/api/activity/stream")
+            self.assertEqual(status, 204)
+        finally:
+            server.stop()
+
+    def test_guest_terminal_path_is_refused(self):
+        server = Server(env_extra={"WRITER_GUEST": "1"})
+        try:
+            for path in ("/term", "/term/", "/term/ws", "/term/token"):
+                self.assertEqual(server.request("GET", path)[0], 403, path)
+        finally:
+            server.stop()
+
+    def test_guest_page_hides_the_rail_and_owner_page_does_not(self):
+        guest = Server(env_extra={"WRITER_GUEST": "1"})
+        try:
+            self.assertIn("#rail { display: none !important; }", guest.request("GET", "/")[1])
+        finally:
+            guest.stop()
+        owner = Server()
+        try:
+            self.assertNotIn("#rail { display: none", owner.request("GET", "/")[1])
+            self.assertEqual(owner.request("GET", "/term/")[0], 404)
+        finally:
+            owner.stop()
+
+
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+class GuestInjectTest(unittest.TestCase):
+    def load(self, env):
+        with mock.patch.dict(os.environ, env, clear=False):
+            for name in ("LISTEN_CONV_ID", "LISTEN_GUEST_SECRET_FILE", "WRITER_GUEST"):
+                if name not in env:
+                    os.environ.pop(name, None)
+            import siteconfig
+            importlib.reload(siteconfig)
+            from extensions import listening
+            return importlib.reload(listening)
+
+    def tearDown(self):
+        for name in ("LISTEN_CONV_ID", "LISTEN_GUEST_SECRET_FILE", "WRITER_GUEST"):
+            os.environ.pop(name, None)
+        import siteconfig
+        importlib.reload(siteconfig)
+        from extensions import listening
+        importlib.reload(listening)
+
+    def test_guest_without_its_own_conversation_sends_nothing(self):
+        listening = self.load({"WRITER_GUEST": "1"})
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            ok, reason = listening._inject("hello")
+        self.assertFalse(ok)
+        self.assertIn("LISTEN_CONV_ID", reason)
+        urlopen.assert_not_called()
+
+    def test_guest_without_a_secret_sends_nothing(self):
+        listening = self.load({"WRITER_GUEST": "1", "LISTEN_CONV_ID": "web-guest"})
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            ok, reason = listening._inject("hello")
+        self.assertFalse(ok)
+        self.assertIn("secret", reason)
+        urlopen.assert_not_called()
+
+    def test_guest_sends_as_itself_with_its_secret(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".secret") as f:
+            f.write("s" * 40 + "\n")
+            f.flush()
+            listening = self.load({"WRITER_GUEST": "1", "LISTEN_CONV_ID": "web-guest",
+                                   "LISTEN_GUEST_SECRET_FILE": f.name})
+            with mock.patch("urllib.request.urlopen") as urlopen:
+                ok, _ = listening._inject("hello")
+            self.assertTrue(ok)
+            req = urlopen.call_args[0][0]
+            self.assertEqual(req.get_header("X-relay-guest-secret"), "s" * 40)
+            self.assertIn(b'"conv_id": "web-guest"', req.data)
+
+    def test_owner_instance_sends_no_guest_header(self):
+        listening = self.load({})
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            ok, _ = listening._inject("hello")
+        self.assertTrue(ok)
+        self.assertIsNone(urlopen.call_args[0][0].get_header("X-relay-guest-secret"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -23,6 +23,12 @@ ASSISTANT_NAME = os.environ.get("WRITER_ASSISTANT_NAME", "Assistant")
 # empty for none. Without one, the chat pane and active listening are hidden.
 RELAY_CHAT = os.environ.get("WRITER_RELAY_CHAT", "").rstrip("/")
 
+# A guest instance belongs to someone who is not this machine's admin. The
+# admin-only views (the assistant's activity feed and its live terminal) are
+# never served there, whatever else the environment says, and nothing it sends
+# to the relay may travel under the admin's conversation.
+GUEST = os.environ.get("WRITER_GUEST") == "1"
+
 WRITER_ROOT = _path("WRITER_ROOT", DATA / "writing")
 STATE_DIR = _path("WRITER_STATE_DIR", DATA / "state")
 CLIENTLOG = _path("WRITER_CLIENTLOG", DATA / "client.log")

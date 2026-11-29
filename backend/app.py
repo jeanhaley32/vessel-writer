@@ -883,6 +883,17 @@ async def clientlog(body: ClientLogBody):
 # the page. The terminal lives at `tmux attach` or ttyd (:8793), not here.
 
 
+@app.api_route("/term", methods=["GET", "POST"])
+@app.api_route("/term/{rest:path}", methods=["GET", "POST"])
+def no_terminal(rest: str = ""):
+    """The live terminal is a reverse-proxy route on the admin's instance only.
+    This instance has none; saying so here keeps a proxy mistake from being the
+    only thing between a guest and a shell."""
+    if siteconfig.GUEST:
+        raise HTTPException(403, "the terminal is admin-only")
+    raise HTTPException(404, "not found")
+
+
 @app.get("/")
 @app.get("/write")
 def index(request: Request):
@@ -899,6 +910,8 @@ def index(request: Request):
     page = page.replace("/*{{config}}*/null", config)
     if school.enabled():     # the owner's activity feed and boards are not his to see
         page = page.replace("</head>", "<style>#rail, #board-btn, #board-pane { display: none !important; }</style></head>", 1)
+    elif siteconfig.GUEST:   # the activity feed and the terminal behind it are admin-only
+        page = page.replace("</head>", "<style>#rail { display: none !important; }</style></head>", 1)
     return HTMLResponse(page)
 
 
