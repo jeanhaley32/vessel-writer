@@ -41,7 +41,7 @@ MIN_INTERVAL_S = float(os.environ.get("COMMENTS_MIN_INTERVAL_S", "0"))
 TEXT_CAP = 2000
 REPLY_CAP = 50
 AUTHORS = ("jean", "rodin")
-REPLY_URL = "http://127.0.0.1:8791/api/comments/reply"
+REPLY_URL = f"http://127.0.0.1:{os.environ.get('WRITER_PORT') or 8791}/api/comments/reply"
 
 router = APIRouter()
 
