@@ -56,6 +56,7 @@
   function mount() {
     if (ctx.isConnected) return;
     if (!HAS_RELAY) {
+      document.body.classList.add("no-relay");
       document.body.append(ctx);
       wireContextMenu();
       // the Write/Chat toggle goes with the chat; the Board button stays

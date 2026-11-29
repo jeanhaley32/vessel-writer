@@ -52,7 +52,9 @@ body.mode-board #board-pane:not([hidden]) {
   content: ""; position: absolute; top: 2px; right: 2px; width: 5px; height: 5px; border-radius: 50%;
   background: var(--accent);
 }
-body.mode-board #mode-switch .board-toggle { display: none; }   /* the mode toggle reads "Board" and leads back */
+body.mode-board #mode-switch .board-toggle { display: none; }
+/* With no chat there is no mode toggle to lead back, so the Board button stays and closes the board. */
+body.mode-board.no-relay #mode-switch #board-btn { display: inline-flex; color: var(--accent); border-color: var(--accent); }   /* the mode toggle reads "Board" and leads back */
 
 /* --- marks --- */
 .bn-label { font: 600 13px/1 var(--ui-font); fill: var(--ink); }
