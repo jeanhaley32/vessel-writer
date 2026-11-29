@@ -211,6 +211,7 @@
       h.push({ role, text, quote: quote || "" });
       save(LS.hist, h.slice(-HIST_CAP));
     }
+    return m;
   }
 
   function restoreHistory() {
@@ -260,15 +261,27 @@
     if (!text && !images.length) return;
     const shown = [text, ...images.map((a) => `![](${a.url})`)].filter(Boolean).join("\n");
     const told = [text, ...images.map((a) => a.path ? `[image attached, file on this box: ${a.path}]` : `[image attached: ${a.name} in this writer's uploads]`)].filter(Boolean).join("\n");
-    appendMsg("user", shown, quote);
-    try {
-      const r = await fetch(SEND, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: told, quote: quote || "" }),
-      });
-      if (!r.ok) appendMsg("rodin", `⚠️ couldn't send (${r.status})`);
-    } catch (e) { appendMsg("rodin", "⚠️ send failed — is the relay up?"); }
+    const m = appendMsg("user", shown, quote);
+    // A send that fails in flight (a dropped connection, a relayd restart) is retried a few times.
+    // Every attempt carries the same id, so relayd drops a repeat whose first answer was lost.
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const payload = JSON.stringify({ text: told, quote: quote || "", id });
+    for (let attempt = 0; ; attempt++) {
+      let r = null;
+      try { r = await fetch(SEND, { method: "POST", headers: { "Content-Type": "application/json" }, body: payload }); }
+      catch { r = null; }
+      if (r && r.ok) { m.classList.remove("pending"); m.title = ""; return; }
+      const transient = !r || r.status >= 500 || r.status === 408 || r.status === 429;
+      if (!transient || attempt >= SEND_RETRIES.length) {
+        m.classList.remove("pending"); m.title = "";
+        appendMsg("rodin", r ? `⚠️ couldn't send (${r.status})` : "⚠️ send failed — is the relay up?");
+        return;
+      }
+      m.classList.add("pending"); m.title = "not sent yet; retrying";
+      await new Promise((ok) => setTimeout(ok, SEND_RETRIES[attempt]));
+    }
   }
+  const SEND_RETRIES = [1000, 3000, 8000];
 
   // --- bubble (minimized reply) ---
   let bubbleTimer = null;
