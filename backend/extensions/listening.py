@@ -27,7 +27,7 @@ relayd that is down, slow or refusing cannot delay or fail a save.
 Config: LISTEN_INJECT_URL (relayd's inject webhook), LISTEN_CONV_ID (the admin
 conversation the reply lands in; relayd refuses one it does not know),
 LISTEN_SETTLE_S, LISTEN_MIN_INTERVAL_S, LISTEN_DIFF_CAP (chars per document),
-LISTEN_MESSAGE_CAP (chars for the whole message on a guest instance; documents
+LISTEN_MESSAGE_CAP (bytes for the whole message on a guest instance; documents
 that do not fit are counted, not shown).
 """
 from __future__ import annotations
@@ -56,7 +56,7 @@ CONV_ID = os.environ.get("LISTEN_CONV_ID", "web-jean")
 SETTLE_S = float(os.environ.get("LISTEN_SETTLE_S", "3"))
 MIN_INTERVAL_S = float(os.environ.get("LISTEN_MIN_INTERVAL_S", "10"))
 DIFF_CAP = int(os.environ.get("LISTEN_DIFF_CAP", "6000"))
-MESSAGE_CAP = int(os.environ.get("LISTEN_MESSAGE_CAP", "8000"))
+MESSAGE_CAP = int(os.environ.get("LISTEN_MESSAGE_CAP", "12000"))      # bytes of UTF-8; the relay refuses a guest above 16384
 # A relay answer that repeating the same message will not change: the message is too big or malformed. Not
 # 401/403/404 (a credential or a route someone can fix), nor 408/429 (will pass).
 RETRYABLE_4XX = {401, 403, 404, 408, 429}
@@ -256,19 +256,34 @@ def _message(sections: list[str]) -> str:
             "Reply in the writer chat only if you have something useful to say "
             "about the writing; saying nothing is a fine answer.")
     if siteconfig.GUEST:
-        sections = _within_cap(sections, MESSAGE_CAP - len(head))
+        sections = _within_cap(sections, MESSAGE_CAP - _size(head) - 2)
     return head + "\n\n" + "\n\n".join(sections)
 
 
+def _size(text: str) -> int:
+    return len(text.encode())
+
+
+def _clip_section(section: str, limit: int) -> str:
+    """A section cut to `limit` bytes with its fence still closed: the body is shortened, never the end."""
+    if _size(section) <= limit:
+        return section
+    body, _, fence = section.rpartition("\n")
+    note = "\n… cut to fit"
+    keep = max(limit - _size(fence) - _size(note) - 1, 0)
+    return body.encode()[:keep].decode("utf-8", "ignore") + note + "\n" + fence
+
+
 def _within_cap(sections: list[str], room: int) -> list[str]:
-    """As many whole sections as fit in `room` characters, then a line saying how many did not. The first is
+    """As many whole sections as fit in `room` bytes, then a line saying how many did not. The first is
     always kept, cut if it must be, so a change is never reported as nothing."""
+    allowance = max(room - 100, 300)       # what is left for sections once the line about the rest is counted
     kept, used = [], 0
     for section in sections:
-        if used + len(section) + 2 > room - 80 and kept:
+        if kept and used + _size(section) + 2 > allowance:
             break
-        kept.append(section[:max(room - 80, 200)])
-        used += len(kept[-1]) + 2
+        kept.append(_clip_section(section, allowance - used))
+        used += _size(kept[-1]) + 2
     if len(kept) < len(sections):
         kept.append(f"({len(sections) - len(kept)} more documents changed, not shown)")
     return kept

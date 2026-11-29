@@ -48,8 +48,14 @@ OTHER_BODY_CAP = 256 * 1024
 DOCUMENT_ROUTES = {"/api/doc", "/api/yupdate"}      # text of the guest's own writing
 UPLOAD_ROUTE = "/api/upload"
 # What adds to what is stored. The rest (delete, resolve, move, ...) stays possible when the guest is full.
-GROWS = DOCUMENT_ROUTES | {UPLOAD_ROUTE, "/api/comments", "/api/comments/reply", "/api/restore"}
+GROWS = DOCUMENT_ROUTES | {UPLOAD_ROUTE, "/api/comments", "/api/comments/reply", "/api/restore", "/api/mkdir"}
+CHECKED_BY_ROUTE = {"/api/doc"}      # the route knows the document's current size, so it asks admit() itself
 USAGE_TTL_S = 2.0
+SHRINK_LEEWAY = 1.1          # a write that does not make the document bigger is let through up to this far over
+
+# What the app tells this module about what the files do not show. Set by app.py.
+tombstoned_bytes = lambda: 0      # disk held by deleted documents: undoable, but not the guest's to fill
+live_session_bytes = lambda: 0    # text and waiting updates held in memory for open documents
 
 _usage_lock = threading.Lock()
 _usage = (0.0, 0)            # (monotonic time measured, bytes)
@@ -103,14 +109,43 @@ def storage_dirs() -> list[Path]:
 
 
 def used_bytes() -> int:
-    """Bytes the guest holds. Measured at most every USAGE_TTL_S, so a busy editor does not walk the disk."""
+    """Bytes the guest holds: what is on disk, less what deleting freed, plus what open documents hold in
+    memory. Measured at most every USAGE_TTL_S, so a busy editor does not walk the disk; what writes have
+    been let through since is added by admit()."""
     global _usage
     with _usage_lock:
         measured_at, total = _usage
         if time.monotonic() - measured_at > USAGE_TTL_S:
-            total = sum(_tree_size(p) for p in storage_dirs())
+            total = max(0, sum(_tree_size(p) for p in storage_dirs()) - tombstoned_bytes()) + live_session_bytes()
             _usage = (time.monotonic(), total)
         return total
+
+
+def remeasure() -> None:
+    """Measure again on the next ask: something was deleted, and the guest should see the room at once."""
+    global _usage
+    with _usage_lock:
+        _usage = (0.0, _usage[1])
+
+
+def _reserve(length: int) -> None:
+    global _usage
+    with _usage_lock:
+        _usage = (_usage[0], _usage[1] + length)
+
+
+def admit(length: int, shrinking: bool = False) -> JSONResponse | None:
+    """Room for a write of `length` bytes, or the refusal. A write that does not make anything bigger
+    (`shrinking`) is let through a little past the quota, so a full guest can still cut text down."""
+    quota = quota_bytes()
+    used = used_bytes()
+    if used + length > quota and not (shrinking and used < quota * SHRINK_LEEWAY):
+        return _refuse(f"this writer is full ({used // (1024 * 1024)} of {quota // (1024 * 1024)} MB). Deleting "
+                       "documents frees space at once; uploaded images cannot be removed from here, so if they "
+                       "are what fills it, ask the owner.", 507)
+    if not shrinking:
+        _reserve(length)
+    return None
 
 
 def _same_origin(headers: dict) -> bool:
@@ -120,8 +155,7 @@ def _same_origin(headers: dict) -> bool:
     origin = headers.get("origin")
     if origin is None:
         return True
-    host = origin.split("://", 1)[-1]
-    return host in (headers.get("host", ""), headers.get("x-forwarded-host", ""))
+    return origin.split("://", 1)[-1] == headers.get("host", "")
 
 
 def _refuse(detail: str, status: int) -> JSONResponse:
@@ -145,10 +179,8 @@ def check_write(method: str, path: str, headers: dict) -> JSONResponse | None:
     # A body that is not JSON skips the browser's preflight, so only the image upload may send one.
     if length and path != UPLOAD_ROUTE and not headers.get("content-type", "").lower().startswith("application/json"):
         return _refuse("not from this page", 403)
-    if path in GROWS:
-        quota = quota_bytes()
-        if used_bytes() + length > quota:
-            return _refuse(f"this writer is full ({quota // (1024 * 1024)} MB); delete something or ask the owner to make room", 507)
+    if path in GROWS and path not in CHECKED_BY_ROUTE:
+        return admit(length)
     return None
 
 

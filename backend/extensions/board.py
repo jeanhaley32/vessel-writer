@@ -51,6 +51,7 @@ ID_CAP = 40
 RANK_MAX = 30
 STEP_MAX = 99
 BOARD_CAP = int(os.environ.get("BOARD_CAP", "12"))
+MAX_SUBSCRIBERS = 256        # open board streams
 MAIN = "main"
 BOARD_NAME = re.compile(r"[A-Za-z0-9 _-]{1,24}")
 
@@ -441,6 +442,8 @@ def _owners(body: dict, request: Request, doing: str) -> tuple[str, str]:
 
 @router.get("/api/board/stream")
 async def stream(request: Request):
+    if len(_subscribers) >= MAX_SUBSCRIBERS:
+        raise HTTPException(429, "too many open board streams")
     queue: asyncio.Queue = asyncio.Queue(maxsize=200)
     _subscribers.add(queue)
 

@@ -127,7 +127,23 @@ def rmdir(body: RmdirBody):
         raise HTTPException(409, str(e))
     for d in res.get("deleted_docs", []):
         registry.fire("on_delete", vfs=vfs, path=d)
+    _deleted_on_guest_instance()
     return res
+
+
+def _deleted_on_guest_instance() -> None:
+    """Deleted documents stay undoable, and stop counting against the guest's room. So that deleting and
+    writing again cannot fill the disk, the oldest deleted ones are purged once they hold more than a
+    quarter of the quota."""
+    if not siteconfig.GUEST:
+        return
+    while vfs.tombstoned_bytes() > guest.quota_bytes() // 4:
+        oldest = min(vfs.tombstones(), key=lambda t: t["deleted_at"], default=None)
+        if oldest is None:
+            break
+        registry.fire("on_purge", vfs=vfs, path=oldest["path"])
+        vfs.purge(oldest["path"])
+    guest.remeasure()
 
 
 @app.get("/api/doc")
@@ -150,9 +166,18 @@ async def get_doc(path: str, collab: bool = False):
 async def put_doc(body: SaveBody, request: Request):
     if body.author not in (None, "assistant"):
         raise HTTPException(400, "author must be \"assistant\" or absent")
-    if getattr(request.state, "role", None) in ("student", "guest") and (body.author or body.external):
-        raise HTTPException(400, "a student saves as himself")
+    role = getattr(request.state, "role", None)
     session = _ysessions.get(_norm(body.path))
+    # "external" merges the text into a live session as the session's own editor, which is how tabs tell the
+    # assistant's words from the owner's. A guest may send it only when there is no session to merge into: a
+    # tab that rejoins after a restart does, and then it is an ordinary save.
+    if role in ("student", "guest") and (body.author or (body.external and (role == "student" or session is not None))):
+        raise HTTPException(400, "a student saves as himself")
+    if role == "guest":
+        size = len(body.content.encode())
+        refusal = guest.admit(size, shrinking=size <= len((vfs.read(body.path) or {}).get("content", "").encode()))
+        if refusal is not None:
+            return refusal
     before = _session_text(session) if session is not None else (vfs.read(body.path) or {}).get("content", "")
     content = body.content
     if session is not None:
@@ -397,6 +422,7 @@ async def delete(body: PathBody):
     _end_session(res["deleted"])
     # tombstone marker propagates to recall so deleted writing stops surfacing
     registry.fire("on_delete", vfs=vfs, path=res["deleted"])
+    _deleted_on_guest_instance()
     return res
 
 
@@ -612,13 +638,17 @@ def _is_pending(doc: Doc, update: bytes) -> bool:
 
 
 PENDING_CAP = 256      # updates held back until what they depend on arrives
+PENDING_BYTES = 8 * 1024 * 1024      # ... and no more than this much of them, whatever their number
 
 
 def _track_pending(session: dict, update: bytes) -> None:
     """After `update` has been applied: keep it if it is waiting, and let go
     of any it has unblocked."""
     doc = session["doc"]
-    session["pending"] = [u for u in session["pending"] + [update] if _is_pending(doc, u)][-PENDING_CAP:]
+    kept = [u for u in session["pending"] + [update] if _is_pending(doc, u)][-PENDING_CAP:]
+    while len(kept) > 1 and sum(map(len, kept)) > PENDING_BYTES:
+        kept.pop(0)
+    session["pending"] = kept
 
 
 async def _merge_external(path: str, session: dict, new: str, max_chars: int | None = textdiff.MAX_CHARS) -> None:
@@ -771,8 +801,54 @@ class YUpdateBody(BaseModel):
     v: int = 1
 
 
+SESSION_BYTES_CAP = 4 * guest.DOCUMENT_BODY_CAP     # what a guest's open document may encode to, with its history
+MEASURE_EVERY_BYTES = 1024 * 1024
+
+
+def _guest_instance_update(path: str, session: dict, update: bytes, role: str | None) -> None:
+    """What a guest's keystrokes may not do to the session, checked before they are applied: speak with the
+    session's own client id (the assistant's, in every tab's eyes), or grow the document past what a
+    document may be."""
+    doc = session["doc"]
+    if role == "guest":
+        try:
+            clients = _clocks(pycrdt.get_state(update))
+        except Exception:
+            raise HTTPException(400, "update must be a base64 Yjs update")
+        if doc.client_id in clients:
+            raise HTTPException(400, "that update claims to be the assistant's")
+    if len(doc.get("content", type=Text)) + len(update) > guest.DOCUMENT_BODY_CAP:
+        # An update is never bigger than the text it inserts, so this is only a question when the document
+        # is near the cap: try it on a copy.
+        probe = Doc()
+        probe.apply_update(doc.get_update())
+        probe.apply_update(update)
+        if len(probe.get("content", type=Text)) > guest.DOCUMENT_BODY_CAP:
+            raise HTTPException(413, "this document is as large as a document may be")
+
+
+def _measure_guest_session(path: str, session: dict, update: bytes) -> None:
+    """Text is capped above; anything else an update can carry is caught here: every MEASURE_EVERY_BYTES
+    of updates the whole session is sized, and one that has grown past its allowance is ended."""
+    session["inflow"] = session.get("inflow", 0) + len(update)
+    if session["inflow"] < MEASURE_EVERY_BYTES:
+        return
+    session["inflow"] = 0
+    if len(session["doc"].get_update()) > SESSION_BYTES_CAP:
+        _end_session(path)
+        raise HTTPException(413, "this document's live session grew too large and was closed; reload the editor")
+
+
+def _live_session_bytes() -> int:
+    return sum(len(s["doc"].get("content", type=Text)) + sum(map(len, s["pending"])) for s in list(_ysessions.values()))
+
+
+guest.tombstoned_bytes = lambda: vfs.tombstoned_bytes()
+guest.live_session_bytes = _live_session_bytes
+
+
 @app.post("/api/yupdate")
-async def yupdate(body: YUpdateBody):
+async def yupdate(body: YUpdateBody, request: Request):
     session = _ysessions.get(_norm(body.path))
     if body.v < SYNC_PROTOCOL or session is None:
         # An outdated tab seeds itself differently from the session, so its
@@ -780,11 +856,18 @@ async def yupdate(body: YUpdateBody):
         return {"ok": False, "reason": "reload the editor"}
     try:
         update = base64.b64decode(body.update, validate=True)
+    except Exception:
+        raise HTTPException(400, "update must be a base64 Yjs update")
+    if siteconfig.GUEST:
+        _guest_instance_update(_norm(body.path), session, update, getattr(request.state, "role", None))
+    try:
         session["doc"].apply_update(update)
     except Exception:
         raise HTTPException(400, "update must be a base64 Yjs update")
     _track_pending(session, update)
     _broadcast(_norm(body.path), body.update)
+    if siteconfig.GUEST:
+        _measure_guest_session(_norm(body.path), session, update)
     return {"ok": True}
 
 
@@ -905,7 +988,7 @@ def index(request: Request):
     if school.enabled():     # the owner's activity feed and boards are not his to see
         page = page.replace("</head>", "<style>#rail, #board-btn, #board-pane { display: none !important; }</style></head>", 1)
     elif siteconfig.GUEST:   # the activity feed and the terminal behind it are admin-only
-        page = page.replace("</head>", "<style>#rail, #lesson-btn { display: none !important; }</style></head>", 1)
+        page = page.replace("</head>", "<style>#rail, #lesson-btn, .board-clear, .board-delete { display: none !important; }</style></head>", 1)
     return HTMLResponse(page)
 
 

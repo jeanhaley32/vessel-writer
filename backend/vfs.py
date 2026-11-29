@@ -393,6 +393,17 @@ class VFS:
         return [dict(r) for r in rows]
 
     @_locked
+    def tombstoned_bytes(self) -> int:
+        """Disk held only by deleted documents: their blobs that no live document's versions use."""
+        rows = self.db.execute(
+            "SELECT d.current_hash AS hash FROM documents d WHERE d.deleted_at IS NOT NULL "
+            "UNION SELECT v.hash FROM versions v JOIN documents d ON d.id = v.doc_id WHERE d.deleted_at IS NOT NULL").fetchall()
+        live = {r["hash"] for r in self.db.execute(
+            "SELECT current_hash AS hash FROM documents WHERE deleted_at IS NULL "
+            "UNION SELECT v.hash FROM versions v JOIN documents d ON d.id = v.doc_id WHERE d.deleted_at IS NULL").fetchall()}
+        return sum(self.blobs.size(r["hash"]) for r in rows if r["hash"] not in live)
+
+    @_locked
     def purge(self, path: str) -> dict:
         """Hard delete: remove the doc row + all its versions, and GC every blob
         no longer referenced. Called by the reaper after PG/Qdrant are cleared."""

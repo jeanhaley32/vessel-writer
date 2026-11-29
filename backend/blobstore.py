@@ -64,5 +64,12 @@ class BlobStore:
                 pass
         return raw
 
+    def size(self, digest: str) -> int:
+        """Bytes the blob takes on disk, 0 if it is not there."""
+        try:
+            return self._path(digest).stat().st_size
+        except OSError:
+            return 0
+
     def has(self, digest: str) -> bool:
         return self._path(digest).exists()
