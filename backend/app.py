@@ -21,7 +21,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Match
 from pydantic import BaseModel, Field
@@ -77,6 +77,8 @@ class GuestGate:
         if any(path == p or path.startswith(p + "/") for p in self.CLOSED):
             if scope["type"] == "websocket":
                 return await send({"type": "websocket.close", "code": 1008})
+            if path == "/api/activity/stream":      # 204 makes the page's EventSource stop instead of retrying forever
+                return await Response(status_code=204)(scope, receive, send)
             return await JSONResponse({"detail": "not available on this instance"}, status_code=404)(scope, receive, send)
         return await self.app(scope, receive, send)
 

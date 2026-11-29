@@ -21,15 +21,15 @@ class GuestPageTest(unittest.TestCase):
     def test_guest_gets_no_activity_feed_even_when_enabled(self):
         server = Server(env_extra={"WRITER_GUEST": "1", "ACTIVITY_ENABLED": "1"})
         try:
-            status, _, _ = server.request("GET", "/api/activity/stream")
-            self.assertEqual(status, 404)
+            status, body, _ = server.request("GET", "/api/activity/stream")
+            self.assertEqual((status, body), (204, ""))
         finally:
             server.stop()
 
     def test_guest_terminal_path_is_refused(self):
         server = Server(env_extra={"WRITER_GUEST": "1"})
         try:
-            for path in ("/term", "/term/", "/term/ws", "/term/token"):
+            for path in ("/term", "/term/", "/term/ws", "/term/token", "/api/activity", "/api/activity/other"):
                 self.assertEqual(server.request("GET", path)[0], 404, path)
         finally:
             server.stop()
