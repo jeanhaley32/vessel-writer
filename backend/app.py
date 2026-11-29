@@ -55,6 +55,29 @@ app = FastAPI(title="vessel-writer")
 async def bad_path(request: Request, exc: BadPath):
     return JSONResponse({"detail": str(exc)}, status_code=400)
 
+
+
+class GuestGate:
+    """On a guest instance the admin-only surfaces do not exist: the lessons
+    (Play), the activity feed and the terminal. Refused here, ahead of every
+    router, so a route added later under these prefixes is closed by default."""
+    CLOSED = ("/lessons", "/api/lessons", "/api/activity", "/term")
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if not siteconfig.GUEST or scope["type"] not in ("http", "websocket"):
+            return await self.app(scope, receive, send)
+        path = scope["path"]
+        if any(path == p or path.startswith(p + "/") for p in self.CLOSED):
+            if scope["type"] == "websocket":
+                return await send({"type": "websocket.close", "code": 1008})
+            return await JSONResponse({"detail": "not available on this instance"}, status_code=404)(scope, receive, send)
+        return await self.app(scope, receive, send)
+
+
+app.add_middleware(GuestGate)
 app.add_middleware(school.SchoolGate)
 app.add_middleware(auth.AuthMiddleware)
 app.include_router(auth.router)
@@ -883,17 +906,6 @@ async def clientlog(body: ClientLogBody):
 # the page. The terminal lives at `tmux attach` or ttyd (:8793), not here.
 
 
-@app.api_route("/term", methods=["GET", "POST"])
-@app.api_route("/term/{rest:path}", methods=["GET", "POST"])
-def no_terminal(rest: str = ""):
-    """The live terminal is a reverse-proxy route on the admin's instance only.
-    This instance has none; saying so here keeps a proxy mistake from being the
-    only thing between a guest and a shell."""
-    if siteconfig.GUEST:
-        raise HTTPException(403, "the terminal is admin-only")
-    raise HTTPException(404, "not found")
-
-
 @app.get("/")
 @app.get("/write")
 def index(request: Request):
@@ -911,7 +923,7 @@ def index(request: Request):
     if school.enabled():     # the owner's activity feed and boards are not his to see
         page = page.replace("</head>", "<style>#rail, #board-btn, #board-pane { display: none !important; }</style></head>", 1)
     elif siteconfig.GUEST:   # the activity feed and the terminal behind it are admin-only
-        page = page.replace("</head>", "<style>#rail { display: none !important; }</style></head>", 1)
+        page = page.replace("</head>", "<style>#rail, #lesson-btn { display: none !important; }</style></head>", 1)
     return HTMLResponse(page)
 
 

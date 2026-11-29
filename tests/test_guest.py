@@ -22,7 +22,7 @@ class GuestPageTest(unittest.TestCase):
         server = Server(env_extra={"WRITER_GUEST": "1", "ACTIVITY_ENABLED": "1"})
         try:
             status, _, _ = server.request("GET", "/api/activity/stream")
-            self.assertEqual(status, 204)
+            self.assertEqual(status, 404)
         finally:
             server.stop()
 
@@ -30,19 +30,29 @@ class GuestPageTest(unittest.TestCase):
         server = Server(env_extra={"WRITER_GUEST": "1"})
         try:
             for path in ("/term", "/term/", "/term/ws", "/term/token"):
-                self.assertEqual(server.request("GET", path)[0], 403, path)
+                self.assertEqual(server.request("GET", path)[0], 404, path)
+        finally:
+            server.stop()
+
+    def test_guest_has_no_lessons(self):
+        server = Server(env_extra={"WRITER_GUEST": "1"})
+        try:
+            for method, path in (("GET", "/lessons"), ("GET", "/lessons/editor"), ("GET", "/api/lessons/status"),
+                                 ("POST", "/api/lessons/start"), ("POST", "/api/lessons/say")):
+                self.assertEqual(server.request(method, path)[0], 404, path)
+            self.assertEqual(server.request("GET", "/api/tree")[0], 200)
         finally:
             server.stop()
 
     def test_guest_page_hides_the_rail_and_owner_page_does_not(self):
         guest = Server(env_extra={"WRITER_GUEST": "1"})
         try:
-            self.assertIn("#rail { display: none !important; }", guest.request("GET", "/")[1])
+            self.assertIn("#rail, #lesson-btn { display: none !important; }", guest.request("GET", "/")[1])
         finally:
             guest.stop()
         owner = Server()
         try:
-            self.assertNotIn("#rail { display: none", owner.request("GET", "/")[1])
+            self.assertNotIn("#lesson-btn { display: none", owner.request("GET", "/")[1])
             self.assertEqual(owner.request("GET", "/term/")[0], 404)
         finally:
             owner.stop()
