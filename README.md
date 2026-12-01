@@ -100,6 +100,28 @@ optional and off unless configured.
   with each document's board as its `main` and is kept as `boards-v1.json`.
   `tools/board_tabs_check.mjs` checks the tabs headless against a scratch
   writer.
+- **Tickets.** A second tab beside the writing, for the owner's
+  [beads](https://github.com/gastownhall/beads) tracker. The `bd` command line
+  is the only store: every read and edit is a `bd` call, so the page and the
+  terminal always agree. A sortable list (title, priority, status, updated, id)
+  filtered by status, priority, label and text, or a board grouped by status
+  (drag a card to change its status); a detail pane with description, notes,
+  comments and dependencies; create, rename, change status, priority and
+  labels, close (with a reason, and a confirmation when open tickets still
+  block it) and reopen, add a note or a comment. The tab is a view, not a
+  page: switching to it hides the editor column without unloading it, so the
+  open document, the activity rail and the chat stay as they were.
+  Off unless `WRITER_TICKETS=1`, and forced off on a guest or school
+  instance. Off, there are no `/api/tickets` routes at all. On, every route
+  answers only the owner's signed-in browser (an instance with no token is
+  owner-only by being tailnet-only); the assistant's bearer token, the peer
+  instance, a guest and a student get a 403, because beads can hold private
+  work and money items and hiding the tab would not protect them. `bd` is run
+  from `WRITER_TICKETS_DIR` as an argument list with a small environment, one
+  call at a time (a pile-up past 8 waiting gets a 503), with a time limit
+  (`TICKETS_BD_TIMEOUT_S`, 20) and a 16 MB output limit; ids, labels, statuses
+  and priorities are checked against strict patterns, and free text travels on
+  stdin or as `--flag=value`, so it can never be read as an option.
 - **Lessons.** A MUD-style room at `lessons` for learning a system by playing
   through it. The assistant narrates a world in the story scroll and builds the
   player's sheet on the left out of panels (list, kv, text, tree, gauge, timer,
@@ -209,6 +231,9 @@ loopback-only install behaves as before.
 | `WRITER_GUEST` | unset | `1` makes this a guest instance: the guest's Access login reaches only the routes in `backend/guest.py`, comments are always the owner's, and uploads report no file path |
 | `GUEST_QUOTA_MB` | `500` | guest instance: most the documents, state and uploads may hold before writes get a 507 |
 | `LISTEN_MESSAGE_CAP`, `COMMENTS_TELL_INTERVAL_S` | `8000`, `10` | guest instance: characters in one listening message; seconds between comment notices to the assistant |
+| `WRITER_TICKETS` | off | `1` adds the Tickets tab and `/api/tickets` (owner only; never on a guest or school instance) |
+| `WRITER_TICKETS_DIR` | unset | the beads project `bd` runs in; unset answers tickets with a 503 |
+| `WRITER_BD`, `TICKETS_BD_TIMEOUT_S` | `bd`, `20` | the bd binary if it is not on `PATH`; seconds one bd call may take |
 | `ACTIVITY_ENABLED` | off | `1` turns on the activity rail |
 | `ACTIVITY_PROJECT_DIR` | derived from `~/agent-relay` | the Claude Code project whose transcript the rail reads |
 | `ACTIVITY_REDACT_EXTRA` | unset | one extra regex the rail redacts (a key file's name, say) |

@@ -18,10 +18,10 @@ from fastapi.responses import JSONResponse, Response
 
 import siteconfig
 
-# The admin's own surfaces: the lessons (Play), the activity feed and the terminal behind it. Closed for
+# The admin's own surfaces: the lessons (Play), the activity feed and the terminal behind it, the tickets. Closed for
 # every role on a guest instance, ahead of every router, so a route added later under these is closed
 # by default.
-CLOSED = ("/lessons", "/api/lessons", "/api/activity", "/term")
+CLOSED = ("/lessons", "/api/lessons", "/api/activity", "/api/tickets", "/term")
 
 # What the guest's page uses, and nothing else. The board is read-only for the guest: drawing on it is
 # the assistant's. Not here on purpose: login and login-link (a way to mint the owner's session),
