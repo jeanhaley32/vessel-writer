@@ -8,3 +8,11 @@ state/
 bin/
 /writer-mcp
 data/
+
+# Lesson content (worlds, scripts, player data) stays out of this repo.
+# It lives under ~/vessel-log/notes/writer-mud or a private repo.
+/lessons-content/
+/lesson-content/
+*-world/
+*-world-*/
+school-world/

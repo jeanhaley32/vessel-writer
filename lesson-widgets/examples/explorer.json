@@ -1,8 +1,8 @@
 {
 "nonce": 1794148358956,
-"name": "Jean",
+"name": "Player",
 "glyph": "@",
-"hud": "Term 1 · week 1",
+"hud": "Example · week 1",
 "player": {
 "x": 20,
 "y": 10
