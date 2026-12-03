@@ -255,8 +255,8 @@ to the writer. Build it with `go build -o bin/writer-mcp ./cmd/writer-mcp` and
 register it with your MCP client. Pass `-base` for the writer's URL and
 `-token-file` (or `WRITER_TOKEN`) when auth is on.
 
-It has twenty-six tools: `doc_read`, `doc_list`, `doc_edit`, `doc_create`,
-`folder_create`, `comment_post`, `comment_list`, `comment_resolve`,
+It has twenty-seven tools: `doc_read`, `doc_list`, `doc_edit`, `doc_create`,
+`doc_delete`, `folder_create`, `comment_post`, `comment_list`, `comment_resolve`,
 `listening_get`, `listening_set`, the board tools `board_append`, `board_undo`,
 `board_read`, `board_snapshot`, `board_list`, and the lesson tools
 `lesson_start`, `lesson_narrate`, `lesson_say`, `lesson_panels`, `lesson_sheet`,
@@ -274,8 +274,11 @@ assistant writes into a draft through comments and through `doc_edit`, whose
 edits are anchored to quoted text and change only that span (each reports
 applied or missed on its own, so the model retries just the misses).
 `doc_create` starts a new document, but it refuses any path that already holds
-one, so it cannot replace the owner's writing either. A test asserts
-that no registered tool can save, replace or delete a whole document, so this
+one, so it cannot replace the owner's writing either. `doc_delete` removes one
+named document when the owner asks for that; it is a soft delete the owner can
+restore until the reaper purges it, and it cannot change any text. A test
+asserts that no other registered tool can save, replace or delete a whole
+document, so this
 boundary cannot erode by accident. A non-2xx response, an
 unreachable writer and a wrong-shaped body each come back as an error, never as
 an empty result.

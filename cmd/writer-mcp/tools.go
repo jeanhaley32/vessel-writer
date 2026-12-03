@@ -181,6 +181,24 @@ func createDoc(ctx context.Context, c *Client, in createArgs) (*mcp.CallToolResu
 	return nil, out, err
 }
 
+// deleteDoc soft-deletes one document: the writer tombstones it and the owner
+// can restore it until the reaper purges it. The GET first is what makes a
+// mistyped path an error instead of a quiet success. It is two calls, so a
+// document removed between them gets whatever /api/delete answers for a
+// missing path.
+func deleteDoc(ctx context.Context, c *Client, in pathArgs) (*mcp.CallToolResult, map[string]any, error) {
+	path, err := cleanPath(in.Path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := c.do(ctx, "GET", query("/api/doc", map[string]string{"path": path}), nil, nil); err != nil {
+		return nil, nil, fmt.Errorf("%s was not deleted: %w", path, err)
+	}
+	var out map[string]any
+	err = c.do(ctx, "POST", "/api/delete", map[string]any{"path": path}, &out)
+	return nil, out, err
+}
+
 // registerTools wires every tool and returns the names it actually registered.
 // It returns them rather than exposing a hand-written list so a test can check
 // the design's central boundary — that nothing here can replace a document
@@ -238,6 +256,16 @@ func registerTools(s *mcp.Server, c *Client, snap *Snapshotter) []string {
 			"existing one. The content must not be empty.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in createArgs) (*mcp.CallToolResult, map[string]any, error) {
 		return createDoc(ctx, c, in)
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name: "doc_delete",
+		Description: "Delete one document, and only when the owner has asked for that document to " +
+			"go. It is a soft delete: the document leaves the tree at once and the owner can restore " +
+			"it until the reaper purges it (7 days by default). One exact document path, never a " +
+			"folder. It fails if no live document is there. It cannot change any text.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in pathArgs) (*mcp.CallToolResult, map[string]any, error) {
+		return deleteDoc(ctx, c, in)
 	})
 
 	mcp.AddTool(s, add(&mcp.Tool{
