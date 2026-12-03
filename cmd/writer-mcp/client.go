@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,19 @@ type Client struct {
 	base  string
 	token string // sent as a bearer token when the writer has auth on; empty otherwise
 	httpc *http.Client
+}
+
+// statusError is a non-2xx answer. It keeps the status so a caller can tell a
+// missing document (404) from a failure it must not paper over.
+type statusError struct {
+	method, path string
+	status       string
+	code         int
+	body         string
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("%s %s: %s: %s", e.method, e.path, e.status, e.body)
 }
 
 // do issues the request and decodes into out. Every non-2xx becomes an error
@@ -53,7 +67,8 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 		return fmt.Errorf("reading response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(raw)))
+		return &statusError{method: method, path: path, status: resp.Status, code: resp.StatusCode,
+			body: strings.TrimSpace(string(raw))}
 	}
 	if out == nil {
 		return nil
@@ -63,6 +78,12 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 			resp.Status, err, truncate(string(raw), 200))
 	}
 	return nil
+}
+
+// isNotFound reports whether err is the writer answering 404.
+func isNotFound(err error) bool {
+	var se *statusError
+	return errors.As(err, &se) && se.code == http.StatusNotFound
 }
 
 // cleanPath normalises a document path the same way the writer's own

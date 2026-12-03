@@ -80,7 +80,7 @@ func TestTheExpectedToolsAreAllRegistered(t *testing.T) {
 		got[n] = true
 	}
 	for _, want := range []string{
-		"doc_read", "doc_list", "doc_edit",
+		"doc_read", "doc_list", "doc_edit", "doc_create", "folder_create",
 		"comment_post", "comment_list", "comment_resolve",
 		"listening_get", "listening_set",
 		"board_append", "board_undo", "board_read", "board_snapshot", "board_list",
@@ -91,8 +91,8 @@ func TestTheExpectedToolsAreAllRegistered(t *testing.T) {
 			t.Errorf("tool %q is not registered", want)
 		}
 	}
-	if len(got) != 24 {
-		t.Errorf("expected exactly 24 tools, got %d: %v", len(got), names)
+	if len(got) != 26 {
+		t.Errorf("expected exactly 26 tools, got %d: %v", len(got), names)
 	}
 }
 
@@ -177,5 +177,76 @@ func TestDocEditSendsTheEditsToTheEditEndpoint(t *testing.T) {
 	}
 	if gotPath != "/api/doc/edit" || gotBody["path"] != "a.md" || out.Applied != 1 {
 		t.Fatalf("path=%s body=%v out=%+v", gotPath, gotBody, out)
+	}
+}
+
+func TestDocCreateRefusesAPathThatAlreadyHoldsADocument(t *testing.T) {
+	var methods []string
+	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
+		methods = append(methods, r.Method)
+		w.Write([]byte(`{"path":"a.md","title":"a","content":"mine","hash":"h","updated_at":1}`))
+	})
+	defer srv.Close()
+	_, _, err := createDoc(context.Background(), c, createArgs{Path: "a.md", Content: "new text"})
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("an existing path must be refused, got: %v", err)
+	}
+	for _, m := range methods {
+		if m != "GET" {
+			t.Fatalf("a %s was sent for a path that already holds a document", m)
+		}
+	}
+}
+
+func TestDocCreateWritesANewDocumentAsTheAssistant(t *testing.T) {
+	var putBody map[string]any
+	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case "GET":
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"detail":"not found"}`))
+		case "PUT":
+			json.NewDecoder(r.Body).Decode(&putBody)
+			w.Write([]byte(`{"ok":true}`))
+		}
+	})
+	defer srv.Close()
+	_, out, err := createDoc(context.Background(), c, createArgs{Path: "/notes/a.md", Content: "first text"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if putBody["path"] != "notes/a.md" || putBody["content"] != "first text" ||
+		putBody["author"] != "assistant" || putBody["external"] != true {
+		t.Fatalf("unexpected PUT body: %v", putBody)
+	}
+	if _, sent := putBody["title"]; sent {
+		t.Fatalf("title should be omitted when not given: %v", putBody)
+	}
+	if out["ok"] != true {
+		t.Fatalf("the writer's body did not come back: %v", out)
+	}
+}
+
+func TestDocCreateDoesNotWriteWhenTheCheckFailsForAnyOtherReason(t *testing.T) {
+	var methods []string
+	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
+		methods = append(methods, r.Method)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	defer srv.Close()
+	_, _, err := createDoc(context.Background(), c, createArgs{Path: "a.md", Content: "x"})
+	if err == nil || !strings.Contains(err.Error(), "500") {
+		t.Fatalf("a failed existence check must be returned, got: %v", err)
+	}
+	if len(methods) != 1 {
+		t.Fatalf("only the check should have been sent, got %v", methods)
+	}
+}
+
+func TestDocCreateRefusesWhitespaceOnlyContentLocally(t *testing.T) {
+	c := toolsOnDeadWriter(t)
+	_, _, err := createDoc(context.Background(), c, createArgs{Path: "a.md", Content: " \n\t "})
+	if err == nil || !strings.Contains(err.Error(), "first text") {
+		t.Fatalf("whitespace-only content should be refused locally, got: %v", err)
 	}
 }
