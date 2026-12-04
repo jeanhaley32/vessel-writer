@@ -59,12 +59,17 @@ func TestCommentPostRefusesEmptyPath(t *testing.T) {
 	}
 }
 
-func TestThereIsNoToolThatCanReplaceADocumentBody(t *testing.T) {
+func TestThereIsNoOtherToolThatCanReplaceOrDeleteADocument(t *testing.T) {
 	// The boundary is the point of the design, so it is asserted rather than
 	// left to a comment: documents are the owner's prose. The model writes into
 	// a draft only through comments and anchored edits (doc_edit), which change
-	// a quoted span; nothing can save, replace or delete a whole document.
+	// a quoted span; nothing can save or replace a whole document. doc_delete
+	// is the one exception the owner asked for, and it is skipped by name so
+	// that any other tool with such a name still fails here.
 	for _, name := range registeredNames(t) {
+		if name == "doc_delete" {
+			continue
+		}
 		lower := strings.ToLower(name)
 		if strings.Contains(lower, "write") || strings.Contains(lower, "save") ||
 			strings.Contains(lower, "put") || strings.Contains(lower, "delete") {
@@ -80,7 +85,7 @@ func TestTheExpectedToolsAreAllRegistered(t *testing.T) {
 		got[n] = true
 	}
 	for _, want := range []string{
-		"doc_read", "doc_list", "doc_edit", "doc_create", "folder_create",
+		"doc_read", "doc_list", "doc_edit", "doc_create", "doc_delete", "folder_create",
 		"comment_post", "comment_list", "comment_resolve",
 		"listening_get", "listening_set",
 		"board_append", "board_undo", "board_read", "board_snapshot", "board_list",
@@ -91,8 +96,8 @@ func TestTheExpectedToolsAreAllRegistered(t *testing.T) {
 			t.Errorf("tool %q is not registered", want)
 		}
 	}
-	if len(got) != 26 {
-		t.Errorf("expected exactly 26 tools, got %d: %v", len(got), names)
+	if len(got) != 27 {
+		t.Errorf("expected exactly 27 tools, got %d: %v", len(got), names)
 	}
 }
 
@@ -248,5 +253,50 @@ func TestDocCreateRefusesWhitespaceOnlyContentLocally(t *testing.T) {
 	_, _, err := createDoc(context.Background(), c, createArgs{Path: "a.md", Content: " \n\t "})
 	if err == nil || !strings.Contains(err.Error(), "first text") {
 		t.Fatalf("whitespace-only content should be refused locally, got: %v", err)
+	}
+}
+
+func TestDocDeleteRefusesAMissingDocumentWithoutPosting(t *testing.T) {
+	var methods []string
+	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
+		methods = append(methods, r.Method)
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte(`{"detail":"not found"}`))
+	})
+	defer srv.Close()
+	_, _, err := deleteDoc(context.Background(), c, pathArgs{Path: "typo.md"})
+	if err == nil || !strings.Contains(err.Error(), "was not deleted") {
+		t.Fatalf("a missing document must be an error, got: %v", err)
+	}
+	for _, m := range methods {
+		if m == "POST" {
+			t.Fatal("a delete was sent for a document that is not there")
+		}
+	}
+}
+
+func TestDocDeleteSoftDeletesALiveDocument(t *testing.T) {
+	var postPath string
+	var postBody map[string]any
+	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case "GET":
+			w.Write([]byte(`{"path":"notes/a.md","title":"a","content":"x","hash":"h","updated_at":1}`))
+		case "POST":
+			postPath = r.URL.Path
+			json.NewDecoder(r.Body).Decode(&postBody)
+			w.Write([]byte(`{"deleted":"notes/a.md"}`))
+		}
+	})
+	defer srv.Close()
+	_, out, err := deleteDoc(context.Background(), c, pathArgs{Path: "/notes/a.md"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if postPath != "/api/delete" || postBody["path"] != "notes/a.md" {
+		t.Fatalf("path=%s body=%v", postPath, postBody)
+	}
+	if out["deleted"] != "notes/a.md" {
+		t.Fatalf("the deleted path did not come back: %v", out)
 	}
 }
