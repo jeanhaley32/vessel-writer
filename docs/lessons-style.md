@@ -17,6 +17,9 @@ between them.
 - **The side chat** (`lesson_say`) is out of character. It is the place for
   hints, the real concept behind a scene, check-ins and anything about the app
   itself. Plain sentences only, no effects.
+  Standing rule: what the player types here is the character
+  acting in the world unless he marks it out of character. The answer goes in
+  the world, not here.
 - **The sheet** (panels) holds what the player can look up: what he carries,
   who he has met, the map, the notes. A new fact the player should keep goes
   here as well as into the story.
