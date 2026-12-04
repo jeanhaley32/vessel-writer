@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -55,6 +56,16 @@ type editOut struct {
 	Changed bool         `json:"changed"`
 	Applied int          `json:"applied"`
 	Results []editResult `json:"results"`
+}
+
+type createArgs struct {
+	Path    string `json:"path" jsonschema:"where the new document goes, e.g. notes/idea.md; folders in the path are created as needed"`
+	Content string `json:"content" jsonschema:"the document's first text, markdown; must not be empty"`
+	Title   string `json:"title,omitempty" jsonschema:"optional title; the writer defaults it to the file name"`
+}
+
+type folderArgs struct {
+	Path string `json:"path" jsonschema:"the folder path, e.g. notes/ideas; missing parent folders are created too"`
 }
 
 type listeningArgs struct {
@@ -141,6 +152,35 @@ func editDoc(ctx context.Context, c *Client, in editArgs) (*mcp.CallToolResult, 
 	return nil, out, err
 }
 
+// createDoc makes a new document. PUT /api/doc replaces whatever is at the
+// path, so the call is only safe when nothing is there: the GET first is what
+// keeps create from becoming a whole-document write. Only a 404 lets it go on;
+// any other failure is returned as it is rather than risk writing over a
+// document that merely could not be read.
+func createDoc(ctx context.Context, c *Client, in createArgs) (*mcp.CallToolResult, map[string]any, error) {
+	path, err := cleanPath(in.Path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if strings.TrimSpace(in.Content) == "" {
+		return nil, nil, fmt.Errorf("a new document needs its first text; content is empty")
+	}
+	err = c.do(ctx, "GET", query("/api/doc", map[string]string{"path": path}), nil, nil)
+	if err == nil {
+		return nil, nil, fmt.Errorf("%s already exists; use doc_edit to write into it", path)
+	}
+	if !isNotFound(err) {
+		return nil, nil, err
+	}
+	body := map[string]any{"path": path, "content": in.Content, "author": "assistant", "external": true}
+	if in.Title != "" {
+		body["title"] = in.Title
+	}
+	var out map[string]any
+	err = c.do(ctx, "PUT", "/api/doc", body, &out)
+	return nil, out, err
+}
+
 // registerTools wires every tool and returns the names it actually registered.
 // It returns them rather than exposing a hand-written list so a test can check
 // the design's central boundary — that nothing here can replace a document
@@ -189,6 +229,28 @@ func registerTools(s *mcp.Server, c *Client, snap *Snapshotter) []string {
 			"asked for text in the doc; for remarks about the writing, use comment_post.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in editArgs) (*mcp.CallToolResult, editOut, error) {
 		return editDoc(ctx, c, in)
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name: "doc_create",
+		Description: "Create a new document with its first text. Folders in the path are created as " +
+			"needed. It refuses a path that already holds a document: use doc_edit to add to an " +
+			"existing one. The content must not be empty.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in createArgs) (*mcp.CallToolResult, map[string]any, error) {
+		return createDoc(ctx, c, in)
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name:        "folder_create",
+		Description: "Create a folder and any missing parent folders. Empty folders persist.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in folderArgs) (*mcp.CallToolResult, map[string]any, error) {
+		path, err := cleanPath(in.Path)
+		if err != nil {
+			return nil, nil, err
+		}
+		var out map[string]any
+		err = c.do(ctx, "POST", "/api/mkdir", map[string]any{"path": path}, &out)
+		return nil, out, err
 	})
 
 	mcp.AddTool(s, add(&mcp.Tool{
