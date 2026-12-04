@@ -39,7 +39,7 @@ from zoneinfo import ZoneInfo
 
 log = logging.getLogger("vessel-writer.lessonscript")
 
-KINDS = ("talk", "enter", "frontier", "entered", "stairs")
+KINDS = ("talk", "enter", "frontier", "entered", "stairs", "room")
 SILENT = ("entered", "stairs")       # arrivals are logged but never need an answer
 SCRIPT = Path(os.environ.get("LESSON_SCRIPT")
               or Path.home() / "vessel-log/notes/writer-mud/school-world/script.json")
@@ -112,6 +112,21 @@ def action_key(value) -> tuple[str, str] | None:
     return None
 
 
+def persona(ident: str) -> str:
+    """The persona brief for a character, if the script has one: how they talk, what they care about, what they never say.
+    The assistant is told it with every unscripted line for that character, so each one keeps their own voice."""
+    with _lock:
+        entry = (_load().get("personas") or {}).get(ident)
+    if isinstance(entry, str):
+        return entry
+    if not isinstance(entry, dict):
+        return ""
+    parts = [f"{k}: {entry[k]}" for k in ("voice", "vocabulary", "interests", "habits", "never") if entry.get(k)]
+    if entry.get("lines"):
+        parts.append("sample lines: " + " / ".join(entry["lines"]))
+    return "; ".join(parts)
+
+
 def on_action(session: str, value) -> list[dict] | None:
     """The beats to play for a widget action, [] if it deserves silence, or None
     if the script does not cover it and the assistant should answer."""
@@ -120,6 +135,12 @@ def on_action(session: str, value) -> list[dict] | None:
         return None
     kind, ident = pair
     key = f"{kind}:{ident}"
+    if kind == "room":          # where the player stands now; it is not progress, so it leaves no flag and no log line
+        with _lock:
+            state = _read_state()
+            state.setdefault(session, {"flags": [], "used": {}})["where"] = "" if ident == "-" else ident    # "-": outside any room
+            _write_state(state)
+        return []
     with _lock:
         script = _load()
         state = _read_state()
@@ -132,6 +153,8 @@ def on_action(session: str, value) -> list[dict] | None:
         elif kind in SILENT:
             beats = []
         flags.add(key)
+        if kind == "entered":
+            mine["where"] = ident
         _record(mine, flags, session)
         _write_state(state)
     return beats
@@ -155,6 +178,8 @@ def set_flag(session: str, flag: str) -> None:
     with _lock:
         state = _read_state()
         mine = state.setdefault(session, {"flags": [], "used": {}})
+        if flag.startswith("entered:"):
+            mine["where"] = flag[len("entered:"):]
         _record(mine, set(mine["flags"]) | {flag}, session)
         _write_state(state)
 
@@ -221,10 +246,18 @@ def on_typed(session: str, text: str) -> list[dict] | None:
             except (KeyError, re.error) as exc:
                 log.warning("lesson script: bad typed rule (%s)", exc)
                 continue
-            key = f"typed:{rule['match']}"
+            have = set(mine["flags"])        # "when" and "unless" are flags; "room" is where the player last entered
+            if not set(rule.get("when") or []) <= have or set(rule.get("unless") or []) & have:
+                continue
+            if rule.get("room") and mine.get("where") != rule["room"]:
+                continue
+            scope = "".join(f"|{part}={rule[part]}" for part in ("room", "when", "unless") if rule.get(part))
+            key = f"typed:{rule['match']}{scope}"     # a scoped rule is used up on its own, apart from a rule with the same pattern
             if mine["used"].get(key) and not rule.get("repeat"):
                 continue
             mine["used"][key] = mine["used"].get(key, 0) + 1
+            if rule.get("set"):                          # a rule can open the next question, as a step's "set" does
+                _record(mine, set(mine["flags"]) | set(rule["set"]), session)
             _write_state(state)
             return list(rule.get("beats") or [])
     return None

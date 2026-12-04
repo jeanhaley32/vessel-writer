@@ -61,8 +61,8 @@ ANSWER_URL = os.environ.get("LESSONS_ANSWER_URL", "").strip().rstrip("/")
 RING = 600
 PANEL_CAP = 40
 DATA_CAP = 32 * 1024
-PANEL_DATA_CAP = 64 * 1024      # a multi-floor campus map is larger than a sheet
-HTML_CAP = 64 * 1024
+PANEL_DATA_CAP = 160 * 1024     # a multi-floor campus map with its furniture is larger than a sheet
+HTML_CAP = 384 * 1024     # a widget with its sprite art in it
 TEXT_CAP = 8000
 INPUT_CAP = 2000
 LOG_LINES = 200
@@ -249,6 +249,11 @@ def _sender() -> None:
 
 threading.Thread(target=_sender, name="lessons-inject", daemon=True).start()
 
+
+# What the player types in the side chat is the character acting in the world unless the player says it is out of character.
+SIDE_CHAT_RULE = (" [Standing rule: unless this line says it is out of character (ooc, or a question about the app or the real "
+                  "concept), treat it as his character speaking or acting in the world and answer in the story with "
+                  "lesson_narrate, with the speaker in character. Use lesson_say only for a line he marked out of character.]")
 
 INBOX_RESERVE = 100     # the last slots are kept for the player's own lines
 
@@ -1145,7 +1150,7 @@ async def player_input(body: dict, request: Request):
         _emit(s, "ooc_in", ACTOR, text)
         if os.environ.get("SCHOOL_MODE") == "1" and lessonrequests.parse(text) is not None and await _school_command(s, text):
             return {"ok": True, "seq": s.seq, "scripted": True}
-        _tell_assistant(s, "side chat", f"{CHARACTER}: {text}")
+        _tell_assistant(s, "side chat", f"{CHARACTER}: {text}{SIDE_CHAT_RULE}")
     return {"ok": True, "seq": s.seq}
 
 
@@ -1171,6 +1176,9 @@ async def widget_action(body: dict, request: Request):
     if beats is not None and await _play_script(s, beats):
         return {"ok": True, "seq": s.seq, "scripted": True}
     note = UNSCRIPTED if lessonscript.action_key(value) else ""
+    pair = lessonscript.action_key(value)
+    if pair and pair[0] == "talk" and (brief := lessonscript.persona(pair[1])):
+        note += f"\nWrite {pair[1]} in their own voice. Persona: {brief}"
     _tell_assistant(s, f"panel {pid}", f"{CHARACTER} used the {s.panels[pid]['title']!r} panel: {encoded}{note}", player=False)
     return {"ok": True, "seq": s.seq}
 
