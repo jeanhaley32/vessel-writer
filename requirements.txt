@@ -4,3 +4,4 @@ pydantic
 psycopg[binary]
 pycrdt==0.14.8
 PyJWT[crypto]
+opentelemetry-api<1.46   # 1.46.0 breaks fastapi 0.162 and later: get_logger() takes 1 positional argument, so every route answers 500
