@@ -9,6 +9,7 @@
   --shadow: rgba(35, 32, 26, .18);
   --editor-font: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --ui-font: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --measure: 41rem;   /* the text column; the width ruler overrides it in px */
 }
 @media (prefers-color-scheme: dark) {
   /* Only the "system" theme (no explicit data-theme set) follows the OS into dark.
@@ -238,13 +239,13 @@ body.zen #bar:hover, body.zen #bar:focus-within { opacity: 1; }
 .cm-editor { flex: 1; height: 100%; background: var(--paper); color: var(--ink); }
 .cm-editor.cm-focused { outline: none; }
 .cm-scroller { overflow: auto; font-family: var(--editor-font); font-size: 1.18rem; line-height: 1.75; }
-/* centered ~44rem measure by default (auto margins center it inside the scroller,
-   which the old percentage-padding couldn't because CM's content box isn't full-width);
-   data-width="full" on <html> makes it flush-left full width. */
+/* centered at --measure plus the side padding (auto margins center it inside the
+   scroller, which the old percentage-padding couldn't because CM's content box isn't
+   full-width); data-width="full" on <html> makes it flush-left full width. */
 /* selector carries .cm-editor so it outranks CodeMirror's runtime-injected
    `.cm-content{margin:0}` baseTheme rule (equal specificity + later cascade would
    otherwise win and kill the centering). */
-.cm-editor .cm-content { max-width: 44rem; margin-inline: auto; padding: 5vh 1.5rem 30vh; caret-color: var(--accent); }
+.cm-editor .cm-content { max-width: calc(var(--measure) + 3rem); margin-inline: auto; padding: 5vh 1.5rem 30vh; caret-color: var(--accent); }
 :root[data-width="full"] .cm-editor .cm-content { max-width: none; margin-inline: 0; }
 .cm-line { padding: 0; }
 .cm-cursor, .cm-dropCursor { border-left-color: var(--accent); }
@@ -263,11 +264,14 @@ body.zen #bar:hover, body.zen #bar:focus-within { opacity: 1; }
 #preview.rendered {
   flex: 1; overflow-y: auto; background: var(--paper); color: var(--ink);
   font-family: var(--editor-font); font-size: 1.18rem; line-height: 1.75;
-  padding: 5vh max(1.5rem, calc(50% - 21rem)) 30vh;
+  padding: 5vh 1.5rem 30vh;
 }
+#preview.rendered > * { max-width: var(--measure); margin-inline: auto; }   /* id outranks the per-tag margin shorthands */
+:root[data-width="full"] #preview.rendered > * { max-width: none; }
 #preview.rendered[hidden] { display: none; }
 #preview.raw { white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, Menlo, monospace;
-  font-size: .95rem; line-height: 1.6; }
+  font-size: .95rem; line-height: 1.6; padding-inline: max(1.5rem, calc((100% - var(--measure)) / 2)); }
+:root[data-width="full"] #preview.raw { padding-inline: 1.5rem; }
 .rendered > :first-child { margin-top: 0; }
 .rendered h1, .rendered h2, .rendered h3, .rendered h4 {
   font-family: var(--ui-font); line-height: 1.25; margin: 1.8rem 0 .8rem; text-wrap: balance; }
@@ -296,6 +300,20 @@ body.zen #bar:hover, body.zen #bar:focus-within { opacity: 1; }
 .rendered pre code { background: none; padding: 0; font-size: .92rem; }
 .rendered table { border-collapse: collapse; margin: 0 0 1rem; display: block; overflow-x: auto; }
 .rendered th, .rendered td { border: 1px solid var(--hair); padding: .35rem .6rem; text-align: left; }
+/* A table in the reading view sits in a wrapper (app.js wrapPreviewTables) so it
+   can break out of the text column on its own; the toggle shows above its top right. */
+.table-wrap { position: relative; }
+#preview.rendered > .table-wrap.wide { max-width: none; }
+.table-wrap.wide > table { width: fit-content; max-width: 100%; margin-inline: auto; }
+.table-wide-btn { position: absolute; top: 0; right: 0; transform: translateY(-100%);
+  height: 1.1rem; min-width: 1.5rem; padding: 0 .3rem; background: none; border: none;
+  color: var(--ink-soft); cursor: pointer; font-size: .8rem; line-height: 1;
+  opacity: 0; transition: opacity .15s ease; user-select: none; }
+.table-wide-btn::before { content: "\2194"; }
+.table-wrap:hover > .table-wide-btn, .table-wide-btn:focus-visible { opacity: .7; }
+.table-wide-btn:hover { opacity: 1; color: var(--accent); }
+.table-wide-btn[aria-pressed="true"] { color: var(--accent); }
+:root[data-width="full"] .table-wide-btn { display: none; }
 .rendered img { max-width: 100%; }
 .rendered .mermaid { margin: 0 0 1.2rem; text-align: center; }
 .rendered .mermaid svg { max-width: 100%; height: auto; }
@@ -306,3 +324,14 @@ body.zen #bar:hover, body.zen #bar:focus-within { opacity: 1; }
 /* Text the assistant wrote: a faint wash in its cursor colour, so the owner can
    tell his lines from its at a glance. Anything he types over it is his. */
 .cm-by-assistant { background: rgba(184, 86, 31, .10); border-bottom: 1px dotted rgba(184, 86, 31, .45); }
+
+/* text width ruler: a strip over the top edge of the page showing, with two
+   draggable ticks, where the text column ends. Placed in px by app.js. */
+#measure-ruler { position: absolute; z-index: 5; height: 12px; pointer-events: none; }
+#measure-ruler[hidden] { display: none; }
+.measure-tick { position: absolute; top: 0; width: 20px; height: 12px; margin-left: -10px;
+  pointer-events: auto; cursor: ew-resize; touch-action: none; color: var(--ink-soft); opacity: .3; }
+.measure-tick::before { content: ""; position: absolute; inset: 0; background: currentColor;
+  clip-path: polygon(15% 20%, 85% 20%, 50% 90%); }
+.measure-tick:hover, .measure-tick.dragging { color: var(--accent); opacity: 1; }
+@media (max-width: 640px) { #measure-ruler { display: none; } }

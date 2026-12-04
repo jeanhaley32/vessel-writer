@@ -571,6 +571,7 @@ function applyPrefs() {
     for (const b of group.querySelectorAll("button"))
       b.setAttribute("aria-pressed", String(b.dataset.value === prefs[kind]));
   }
+  placeRuler();
 }
 // --- editor text size: the same A−/A+ stepper as the chat, one px a step ---
 const EDITOR_FS_MIN = 12, EDITOR_FS_MAX = 32;
@@ -617,6 +618,93 @@ document.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !appearancePop.hidden) { toggleAppearance(false); focusEditor(); }
 });
+// --- text width ruler: drag a tick to set the text column's width ---
+// The column is --measure on <html>. A stored measure under MEASURE_MIN is
+// ignored so a stray value can never leave the text unreadably narrow.
+const MEASURE_KEY = "vw_measure", MEASURE_MIN = 320, DEFAULT_MEASURE_REM = 41;
+const RULER_PAD = 24, FULL_SNAP = 16;
+const TICK_TITLE = "Drag to set the text width. Double-click to reset.";
+function applyMeasure() {
+  const root = document.documentElement;
+  const v = parseInt(localStorage.getItem(MEASURE_KEY), 10);
+  if (Number.isFinite(v) && v >= MEASURE_MIN) root.style.setProperty("--measure", v + "px");
+  else root.style.removeProperty("--measure");
+}
+function setWidthPref(value) {
+  prefs.width = value;
+  localStorage.setItem("vw_width", value);
+  applyPrefs();
+}
+const ruler = document.createElement("div");
+ruler.id = "measure-ruler"; ruler.hidden = true;
+const ticks = [-1, 1].map((side) => {
+  const t = document.createElement("div");
+  t.className = "measure-tick"; t.title = TICK_TITLE;
+  t.addEventListener("pointerdown", (e) => {
+    t.setPointerCapture(e.pointerId);
+    t.classList.add("dragging");
+    e.preventDefault();
+  });
+  t.addEventListener("pointermove", (e) => {
+    if (!t.hasPointerCapture(e.pointerId)) return;
+    const page = rulerPage();
+    if (!page) return;
+    const half = Math.abs(e.clientX - (page.left + page.width / 2));
+    if (half >= page.clamp - FULL_SNAP) setWidthPref("full");
+    else {
+      localStorage.setItem(MEASURE_KEY, String(Math.max(MEASURE_MIN, Math.round(half * 2))));
+      applyMeasure();
+      setWidthPref("centered");
+    }
+  });
+  const release = (e) => { if (t.hasPointerCapture(e.pointerId)) t.releasePointerCapture(e.pointerId); t.classList.remove("dragging"); };
+  t.addEventListener("pointerup", release);
+  t.addEventListener("pointercancel", release);
+  t.addEventListener("dblclick", () => {
+    localStorage.removeItem(MEASURE_KEY);
+    applyMeasure();
+    setWidthPref("centered");
+  });
+  t.dataset.side = side;
+  return t;
+});
+ruler.append(...ticks);
+$("#main").appendChild(ruler);
+
+// The page the ruler sits on: the reading view when it is showing, else the
+// editor. Measured on the scroller's client box so a scrollbar does not
+// offset the centre the text is actually centred on.
+function rulerPage() {
+  const el = !preview.hidden ? preview : !editor.hidden ? (editor.querySelector(".cm-scroller") || editor) : null;
+  if (!el || NARROW.matches) return null;
+  const r = el.getBoundingClientRect(), width = el.clientWidth;
+  if (!width) return null;
+  const clamp = Math.max(0, width / 2 - RULER_PAD);
+  return { el, left: r.left + el.clientLeft, top: r.top + el.clientTop, width, clamp };
+}
+function measurePx() {
+  const v = parseInt(localStorage.getItem(MEASURE_KEY), 10);
+  if (Number.isFinite(v) && v >= MEASURE_MIN) return v;
+  return DEFAULT_MEASURE_REM * parseFloat(getComputedStyle(document.documentElement).fontSize);
+}
+const rulerWatch = new ResizeObserver(() => placeRuler());
+function placeRuler() {
+  const page = rulerPage();
+  if (!page) { ruler.hidden = true; return; }
+  rulerWatch.observe(page.el);   // idempotent; the scroller only exists once a document is open
+  const main = $("#main").getBoundingClientRect();
+  const half = prefs.width === "full" ? page.clamp : Math.min(measurePx() / 2, page.clamp);
+  Object.assign(ruler.style, { left: page.left - main.left + "px", top: page.top - main.top + "px", width: page.width + "px" });
+  ticks.forEach((t) => { t.style.left = page.width / 2 + Number(t.dataset.side) * half + "px"; });
+  ruler.hidden = false;
+}
+new ResizeObserver(() => placeRuler()).observe($("#main"));
+rulerWatch.observe(editor); rulerWatch.observe(preview);
+window.addEventListener("resize", placeRuler);
+NARROW.addEventListener("change", placeRuler);
+docOpenedHandlers.push(placeRuler);
+applyMeasure();
+
 applyPrefs();
 
 // --- version history (view earlier versions of the open doc, restore one) ---
@@ -658,6 +746,7 @@ async function previewVersion(v) {
   preview.textContent = res.content;
   previewLabel.textContent = `Viewing version from ${fmtWhen(v.at)} — read-only`;
   previewBar.hidden = false;
+  placeRuler();
   closeHistory(); setStatus("history");
 }
 
@@ -669,6 +758,7 @@ function exitPreview(silent) {
   preview.classList.remove("raw");
   if (viewMode) { renderPreview(); editor.hidden = true; preview.hidden = false; }
   else { preview.hidden = true; editor.hidden = false; if (!silent) { setStatus("current"); focusEditor(); } }
+  placeRuler();
 }
 
 async function restoreVersion() {
@@ -676,6 +766,7 @@ async function restoreVersion() {
   const content = previewing.content;
   previewing = null; document.body.classList.remove("previewing");
   previewBar.hidden = true; preview.classList.remove("raw"); preview.hidden = true; editor.hidden = false;
+  placeRuler();
   // replace the live CRDT text with the old version → propagates to peers + persists as a new version
   ydoc.transact(() => { ytext.delete(0, ytext.length); ytext.insert(0, content); });
   setStatus("restored ✓"); save(true); focusEditor();
@@ -711,12 +802,42 @@ function sanitize(html) {
   });
   return doc.body.innerHTML;
 }
+// Each top-level table gets a wrapper and a toggle that lets it break out of
+// the text column. The choice is keyed by document path and table position, so
+// a table added above shifts the indexes. Storage failures must not break the
+// render, hence the guards. The button has no text node of its own: comment
+// anchoring matches against the preview's textContent.
+const wideKey = (path, n) => `vw_wide_table:${path}:${n}`;
+function wideGet(path, n) { try { return localStorage.getItem(wideKey(path, n)) === "1"; } catch (_) { return false; } }
+function wideSet(path, n, on) {
+  try { if (on) localStorage.setItem(wideKey(path, n), "1"); else localStorage.removeItem(wideKey(path, n)); } catch (_) {}
+}
+function wrapPreviewTables() {
+  const path = current || "";
+  preview.querySelectorAll(":scope > table").forEach((table, n) => {
+    const wrap = document.createElement("div");
+    wrap.className = "table-wrap";
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.className = "table-wide-btn";
+    const sync = () => {
+      const wide = wrap.classList.contains("wide");
+      btn.setAttribute("aria-pressed", String(wide));
+      btn.title = wide ? "Fit this table to the text column" : "Show this table at full width";
+    };
+    wrap.classList.toggle("wide", wideGet(path, n));
+    btn.onclick = () => { wrap.classList.toggle("wide"); wideSet(path, n, wrap.classList.contains("wide")); sync(); };
+    table.replaceWith(wrap);
+    wrap.append(btn, table);
+    sync();
+  });
+}
 function renderPreview() {
   const md = getContent();
   const scrollTop = preview.scrollTop;
   preview.classList.remove("raw");
   preview.innerHTML = window.marked ? sanitize(marked.parse(md, { gfm: true })) : md;
   preview.dataset.path = current || "";
+  wrapPreviewTables();
   renderMermaid();
   annotatePreviewComments();
   preview.scrollTop = scrollTop;
@@ -977,6 +1098,7 @@ function setView(on) {
   preview.hidden = !on;
   editor.hidden = on;
   viewBtn.setAttribute("aria-pressed", String(on));
+  placeRuler();
   if (!on) focusEditor();
 }
 viewBtn.onclick = () => setView(!viewMode);
