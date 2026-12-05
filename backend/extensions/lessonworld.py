@@ -24,7 +24,8 @@ WIDGETS = Path(__file__).resolve().parent.parent.parent / "lesson-widgets"
 BACKUPS_KEPT = 30
 SOURCE_CAP = 200 * 1024
 PANEL_CAP = 160 * 1024      # the page's cap on a panel's data (lessons.PANEL_DATA_CAP is this), measured as the page does
-_lock = threading.Lock()    # one writer at a time, held across a check of the version, the change and the write
+_lock = threading.Lock()    # one writer at a time, held across a check of the version, the change and the write; with
+                            # lessonscript.file_lock too, as another instance may share this world folder
 HTML_CAP = 64 * 1024
 
 
@@ -90,7 +91,7 @@ class Stale(Exception):
 def save(source: dict, expect: str | None = None) -> None:
     """Write the world atomically, keeping the previous file as a numbered backup beside it. With expect, refuse (Stale)
     if the file is no longer that version."""
-    with _lock:
+    with _lock, lessonscript.file_lock(path()):
         if expect is not None and expect != version():
             raise Stale(path().name)
         _write(source)
@@ -101,7 +102,7 @@ def edit(change, expect: str | None = None, before_write=None, after_write=None)
     land. With expect, refuse (Stale) if the file is no longer that version. change may raise; then nothing is written.
     before_write() runs once the change is known good, and its result goes to after_write(world, result) once the world is
     written, or to after_write(None, result) if writing failed, all still under the lock. Returns the world as written."""
-    with _lock:
+    with _lock, lessonscript.file_lock(path()):
         if expect and expect != version():
             raise Stale(path().name)
         after = change(read())

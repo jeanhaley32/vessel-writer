@@ -75,8 +75,8 @@ what the person has, in the same shape (`GET /api/lessons/person?id=pell` too).
   with that `match`.
 - A pattern is matched against the first 300 characters of the line, and a
   pattern that takes longer than a fraction of a second on a line is given up
-  on (and skipped from then on, with a warning in the log), so a slow pattern
-  costs a moment and never hangs the room. `lesson_person` refuses only the
+  on, with a warning in the log; after twice it is skipped until the script
+  changes. A slow pattern costs a moment and never hangs the room. `lesson_person` refuses only the
   plain mistakes: a pattern that matches an empty line (so it would answer
   everything), an endless repeat of a group that itself repeats or has
   alternatives (`(\w+\s?)+`), and back-references. `library|books`,
@@ -89,8 +89,9 @@ what the person has, in the same shape (`GET /api/lessons/person?id=pell` too).
   improvises for them: `voice`, `vocabulary`, `interests`, `habits`, `never`
   (each up to 600 characters), and `lines` (up to 8 sample lines).
 
-Writes are merged into the current file under a lock, so several calls at the
-same time all land. The reply carries a `version`; sending it back with a later
+Writes are merged into the current file under a lock (a `.script.json.lock`
+file beside it, so instances that share a world folder take turns too), so
+several calls at the same time all land. The reply carries a `version`; sending it back with a later
 call makes that call refuse (409) if anyone has changed the file since.
 
 In the script a greeting is the person's talk act's `repeat`, a line is a typed

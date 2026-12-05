@@ -346,6 +346,27 @@ class TalkWindowTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/lessons/thing?id=signpost")[1]["actions"], ["read", "look"])
         self.assertEqual(self.call("POST", "/api/lessons/thing", {"id": "signpost", "actions": ["fly"]})[0], 400)
 
+    def test_a_slow_pattern_holds_up_no_one_else(self):
+        slow = [{"match": m, "to": "pell", "beats": [PELL("slow")], "repeat": True}
+                for m in (r"\w{0,20}" * 6 + "!", "a{0,20}" * 5 + "c", r"(\w+\s?)+\?")]
+        (self.world / "script.json").write_text(json.dumps({**SCRIPT, "typed": slow + SCRIPT["typed"]}))
+        self.talk(to="pell")
+        said = {}
+        t = threading.Thread(target=lambda: said.update(r=self.call("POST", "/api/lessons/talk", {"to": "pell", "text": "library " + "a" * 1900}),
+                                                        took=time.monotonic() - started_line))
+        started_line = time.monotonic()
+        t.start()
+        time.sleep(0.15)
+        started = time.monotonic()
+        self.assertEqual(self.call("GET", "/api/lessons/status")[0], 200)
+        self.assertEqual(self.call("POST", "/api/lessons/narrate", {"text": "Meanwhile.", "to": "pell", "speaker": "Mr. Pell"})[0], 200)
+        waited = time.monotonic() - started
+        t.join()
+        self.assertLess(waited, 0.4, "other requests go on while a line is matched")
+        self.assertTrue(said["r"][1].get("scripted"), said)
+        self.assertGreater(said["took"], 0.6, "the line really was held up by its slow patterns")
+        self.assertEqual(self.state()["threads"]["pell"][-1]["text"], "Shut at six.")
+
     def test_a_rewritten_once_only_line_is_heard_again_with_its_new_words(self):
         self.call("POST", "/api/lessons/person", {"id": "pell", "lines": [{"match": "rumou?r", "say": "None today."}]})
         self.talk(to="pell")
@@ -435,6 +456,54 @@ class TalkWindowTest(unittest.TestCase):
         status, body = self.call("POST", "/api/lessons/thing", {"id": "signpost", "text": "East, and on, " * 100})
         self.assertEqual(status, 400)
         self.assertRegex(body["detail"], r"the compiled world is \d+ bytes, \d+ over the page's cap of 163840")
+
+
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+class TwoInstancesTest(unittest.TestCase):
+    """Two instances (two processes) that share one world folder, as two school units do, both writing at once."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = Path(tempfile.mkdtemp())
+        cls.world = cls.dir / "worlds" / "town"
+        cls.world.mkdir(parents=True)
+        many = [{"id": f"n{i}", "kind": "npc", "x": 1 + i % 7, "y": 4 + i // 7, "name": f"Person {i}"} for i in range(12)]
+        (cls.world / "world.json").write_text(json.dumps({**WORLD, "things": WORLD["things"] + many}))
+        (cls.world / "script.json").write_text(json.dumps(SCRIPT))
+        cls.servers = [Server(env_extra={
+            "LESSONS_PG_DSN": "", "LISTEN_INJECT_URL": "http://127.0.0.1:9/inject", "LESSON_SCRIPT": str(cls.world / "script.json"),
+            "LESSON_WORLDS_DIR": str(cls.dir / "worlds"), "LESSON_SCRIPT_STATE": str(cls.dir / f"state{n}.json")}) for n in range(2)]
+
+    @classmethod
+    def tearDownClass(cls):
+        for srv in cls.servers:
+            srv.stop()
+        shutil.rmtree(cls.dir, ignore_errors=True)
+
+    def burst(self, path, bodies):
+        out = []
+        ts = [threading.Thread(target=lambda i=i, b=b: out.append(self.servers[i % 2].request("POST", path, b)[0]))
+              for i, b in enumerate(bodies)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        return sorted(out)
+
+    def test_writes_from_two_instances_at_once_all_land(self):
+        self.assertEqual(self.burst("/api/lessons/person", [{"id": "pell", "lines": [{"match": f"both{i}", "say": "ok"}]} for i in range(12)]),
+                         [200] * 12)
+        kept = {r["match"] for r in json.loads((self.world / "script.json").read_text())["typed"]}
+        self.assertLessEqual({f"both{i}" for i in range(12)}, kept)
+        self.assertEqual(self.burst("/api/lessons/thing", [{"id": f"n{i}", "note": f"from {i}"} for i in range(12)]), [200] * 12)
+        saved = {t["id"]: t for t in json.loads((self.world / "world.json").read_text())["things"]}
+        self.assertEqual([saved[f"n{i}"].get("note") for i in range(12)], [f"from {i}" for i in range(12)])
+
+    def test_portraits_from_two_instances_at_once_are_all_kept(self):
+        uris = ["data:image/png;base64," + base64.b64encode(PNG + bytes([i, 7])).decode() for i in range(12)]
+        self.assertEqual(self.burst("/api/lessons/thing", [{"id": f"n{i}", "portrait": u} for i, u in enumerate(uris)]), [200] * 12)
+        saved = json.loads((self.world / "world.json").read_text())["things"]
+        named = sorted(t["portrait"] for t in saved if t.get("portrait"))
+        self.assertEqual(len(named), 12)
+        self.assertEqual(sorted(os.listdir(self.world / "portraits")), named)
 
 
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")

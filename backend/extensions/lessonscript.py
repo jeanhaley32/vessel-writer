@@ -31,6 +31,8 @@ written the first time that flag is set.
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import logging
 import os
@@ -88,6 +90,7 @@ def _load() -> dict:
             log.warning("lesson script unreadable, keeping the last good copy (%s)", exc)
         else:
             _script["_dir"] = str(SCRIPT.parent)                                               # where the seed scripts live
+            lessonmatch.forget()                                                                # a pattern that was slow may be fixed now
             threading.Thread(target=lessonstubs.sync, args=(_script,), daemon=True).start()     # the Laptop's stub commands and seeds follow the script
     return _script
 
@@ -121,11 +124,24 @@ def version() -> str:
         return ""
 
 
+@contextlib.contextmanager
+def file_lock(path: Path):
+    """Hold an exclusive lock on a file beside `path` (.<name>.lock) for its read, change and write. Instances that share a
+    world folder are separate processes; this keeps one from writing over another's change."""
+    lock = path.with_name(f".{path.name}.lock")
+    with open(lock, "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
 def edit(change, expect: str | None = None) -> dict:
     """Read the script, change it with change(script) -> script, and write it, under one lock, so authors writing at the
     same time all land. With expect, refuse (Stale) if the file is no longer that version. If change raises, nothing is
     written. Returns the script as written."""
-    with _edit_lock:
+    with _edit_lock, file_lock(SCRIPT):
         if expect and expect != version():
             raise Stale(SCRIPT.name)
         new = change(raw())
@@ -466,14 +482,23 @@ def on_typed(session: str, text: str, to: str | None = None) -> list[dict] | Non
     once per lesson unless it says "repeat": true, so the same reply never comes back
     twice for different lines; the second match goes to the assistant instead. `to` is the
     person whose window the line was said in: their own rules are tried first, others' never.
-    Patterns are matched by lessonmatch: on the line's first few hundred characters, with a time limit."""
-    text = " ".join(text.split())       # a line typed over several rows matches like one
+    Patterns are matched by lessonmatch: on the line's first few hundred characters, with a time limit. lessons.py does
+    the same in three parts (typed_open, lessonmatch.search in a worker thread, typed_take) so the wait holds up nothing."""
+    rules = typed_open(session, text, to)
+    return typed_take(session, rules, lessonmatch.search([r["match"] for r, _ in rules], squash(text)))
+
+
+def squash(text: str) -> str:
+    return " ".join(text.split())       # a line typed over several rows matches like one
+
+
+def typed_open(session: str, text: str, to: str | None = None) -> list[tuple[dict, str]]:
+    """The typed rules that could answer this line now, in the order they are tried, each with its use key."""
     with _lock:
-        state = _read_state()
-        mine = state.setdefault(session, {"flags": [], "used": {}})
+        mine = _read_state().get(session) or {"flags": [], "used": {}}
         rules = [r for r in _load().get("typed") or [] if isinstance(r, dict) and r.get("to") in (None, to)]
-        have = set(mine["flags"]) | lessonstubs.flags()        # "when" and "unless" are flags; "room" is where the player last entered
-        open_rules = []
+        have = set(mine.get("flags") or []) | lessonstubs.flags()        # "when" and "unless" are flags; "room" is where the player last entered
+        out = []
         for rule in sorted(rules, key=lambda r: r.get("to") is None):
             if not isinstance(rule.get("match"), str):
                 log.warning("lesson script: a typed rule has no match")
@@ -486,15 +511,25 @@ def on_typed(session: str, text: str, to: str | None = None) -> list[dict] | Non
                 continue
             scope = "".join(f"|{part}={rule[part]}" for part in ("room", "when", "unless", "to", "rev") if rule.get(part))
             key = f"typed:{rule['match']}{scope}"     # a scoped rule is used up on its own, apart from a rule with the same pattern
-            if mine["used"].get(key) and not rule.get("repeat"):
+            if (mine.get("used") or {}).get(key) and not rule.get("repeat"):
                 continue
-            open_rules.append((rule, key))
-        found = lessonmatch.search([r["match"] for r, _ in open_rules], text)
-        for rule, key in open_rules:
+            out.append((rule, key))
+        return out
+
+
+def typed_take(session: str, rules: list[tuple[dict, str]], found: dict) -> list[dict] | None:
+    """The first of typed_open's rules whose pattern was found, used up and its flags set; None if none was."""
+    with _lock:
+        state = _read_state()
+        mine = state.setdefault(session, {"flags": [], "used": {}})
+        mine.setdefault("used", {})
+        for rule, key in rules:
             if found.get(rule["match"]) is None:
                 log.warning("lesson script: bad typed rule %r", rule["match"])
             if not found.get(rule["match"]):
                 continue
+            if mine["used"].get(key) and not rule.get("repeat"):
+                continue                                 # another line used it up while this one was being matched
             mine["used"][key] = mine["used"].get(key, 0) + 1
             if rule.get("set"):                          # a rule can open the next question, as a step's "set" does
                 _record(mine, set(mine["flags"]) | set(rule["set"]), session)

@@ -36,6 +36,7 @@ class ScriptTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("lessonscript", BACKEND / "extensions/lessonscript.py")
         self.s = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.s)
+        self.addCleanup(self.s.lessonmatch._kill)
 
     def tearDown(self):
         self.dir.cleanup()
@@ -201,6 +202,7 @@ class QuestOrderTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("lessonscript", BACKEND / "extensions/lessonscript.py")
         self.s = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.s)
+        self.addCleanup(self.s.lessonmatch._kill)
 
     def tearDown(self):
         self.dir.cleanup()
@@ -243,6 +245,7 @@ class PersonWindowTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("lessonscript", BACKEND / "extensions/lessonscript.py")
         self.s = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.s)
+        self.addCleanup(self.s.lessonmatch._kill)
 
     def tearDown(self):
         self.dir.cleanup()
@@ -317,6 +320,7 @@ class SlowPatternTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("lessonscript", BACKEND / "extensions/lessonscript.py")
         self.s = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.s)
+        self.addCleanup(self.s.lessonmatch._kill)
 
     def tearDown(self):
         self.s.lessonmatch._kill()
@@ -324,10 +328,66 @@ class SlowPatternTest(unittest.TestCase):
 
     def test_three_hanging_patterns_give_way_quickly_and_the_next_rule_answers(self):
         line = "library " + "a" * 2000
+        for _ in range(self.s.lessonmatch.STRIKES):
+            started = time.monotonic()
+            self.assertEqual(self.s.on_typed("a", line), [{"text": "six"}])
+            self.assertLess(time.monotonic() - started, 2.5)
         started = time.monotonic()
         self.assertEqual(self.s.on_typed("a", line), [{"text": "six"}])
-        self.assertLess(time.monotonic() - started, 2.5)
-        started = time.monotonic()
-        self.assertEqual(self.s.on_typed("a", line), [{"text": "six"}])
-        self.assertLess(time.monotonic() - started, 0.5, "a pattern that ran out of time is skipped after that")
-        self.assertEqual(set(self.SLOW) & self.s.lessonmatch._slow, set(self.SLOW))
+        self.assertLess(time.monotonic() - started, 0.5, "a pattern that ran out of time twice is skipped after that")
+        self.assertEqual(self.s.lessonmatch.skipped(), set(self.SLOW))
+        Path(os.environ["LESSON_SCRIPT"]).write_text(Path(os.environ["LESSON_SCRIPT"]).read_text() + " ")
+        os.utime(os.environ["LESSON_SCRIPT"], ns=(time.time_ns(), time.time_ns() + 10**9))
+        self.s.on_typed("a", "library")
+        self.assertEqual(self.s.lessonmatch._strikes, {}, "a changed script gives every pattern a fresh start")
+
+
+class MatchHelperTest(unittest.TestCase):
+    """The helper that matches with a time limit: it is started again after it dies or fails to start, and only a real
+    timeout counts against a pattern."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("lessonmatch", BACKEND / "extensions/lessonmatch.py")
+        self.m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.m)
+        self.addCleanup(self.m._kill)
+
+    def test_a_helper_killed_from_outside_is_started_again_and_the_line_still_matches(self):
+        self.assertEqual(self.m.search(["help"], "help"), {"help": True})
+        os.kill(self.m._proc.pid, 9)
+        self.m._proc.wait()
+        self.assertEqual(self.m.search(["help", "maths", "x"], "help maths"), {"help": True, "maths": True, "x": False})
+        self.assertEqual(self.m._strikes, {}, "a dead helper is not a slow pattern")
+
+    def test_a_failed_start_falls_back_for_a_while_then_tries_again(self):
+        real = self.m.subprocess.Popen
+        def refuse(*a, **k):
+            raise BlockingIOError(11, "Resource temporarily unavailable")
+        self.m.subprocess.Popen = refuse
+        try:
+            self.assertEqual(self.m.search(["help"], "help me"), {"help": True}, "matched here meanwhile")
+            self.assertIsNone(self.m._proc)
+        finally:
+            self.m.subprocess.Popen = real
+        self.assertEqual(self.m.search(["help"], "help me"), {"help": True})
+        self.assertIsNone(self.m._proc, "not before the back-off is over")
+        self.m._retry_at = 0.0
+        self.assertEqual(self.m.search(["help"], "help me"), {"help": True})
+        self.assertIsNotNone(self.m._proc, "started again after it")
+
+    def test_one_timeout_is_a_strike_and_two_skip_the_pattern(self):
+        slow = r"\w{0,20}" * 6 + "!"
+        self.m.search([slow], "a" * 100)
+        self.assertEqual((self.m._strikes.get(slow), self.m.skipped()), (1, set()))
+        self.m.search([slow], "a" * 100)
+        self.assertEqual(self.m.skipped(), {slow})
+        self.m.forget()
+        self.m.search(["x"], "x")
+        self.assertEqual(self.m.skipped(), set())
+
+    def test_stopping_the_helper_closes_its_pipes(self):
+        self.m.search(["x"], "x")
+        proc = self.m._proc
+        self.m._kill()
+        self.assertTrue(proc.stdin.closed and proc.stdout.closed)
+        self.assertIsNotNone(proc.returncode)

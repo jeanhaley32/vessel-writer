@@ -45,7 +45,7 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 import school
 import siteconfig
 
-from . import lessonatlas, lessonbooks, lessonnotes, lessonpeer, lessonproctor, lessonrequests, lessonscript, lessonshell, lessonstore, lessontalk, lessonworld, listening, quests_backend, registry
+from . import lessonatlas, lessonbooks, lessonmatch, lessonnotes, lessonpeer, lessonproctor, lessonrequests, lessonscript, lessonshell, lessonstore, lessontalk, lessonworld, listening, quests_backend, registry
 from .lessontext import ident as _ident, text as _text
 
 log = logging.getLogger("vessel-writer.lessons")
@@ -367,6 +367,16 @@ def _person_named(name: str) -> str | None:
                                                  str(th.get("name") or "").lower().split(" ")[0]):
                 return th["id"]
     return None
+
+async def _typed(session: str, text: str, to: str | None = None) -> list[dict] | None:
+    """lessonscript.on_typed, with the matching (which may wait out a slow pattern) in a worker thread and the rest here:
+    the script's lock is never held while it waits, and the flags a rule sets reach the record from this thread."""
+    rules = lessonscript.typed_open(session, text, to)
+    if not rules:
+        return None
+    found = await asyncio.to_thread(lessonmatch.search, [r["match"] for r, _ in rules], lessonscript.squash(text))
+    return lessonscript.typed_take(session, rules, found)
+
 
 async def _play_script(s: Session, beats: list[dict], to: str | None = None) -> bool:
     """Narrate scripted beats in order, into a person's conversation window when `to` names them. False if one was
@@ -1413,7 +1423,7 @@ async def player_input(body: dict, request: Request):
         _emit(s, "input", ACTOR, text)
         if await _school_command(s, text):
             return {"ok": True, "seq": s.seq, "scripted": True}
-        beats = lessonscript.on_typed(s.id, text)
+        beats = await _typed(s.id, text)
         _refresh_quests(s)
         if beats is not None and await _play_script(s, beats):
             return {"ok": True, "seq": s.seq, "scripted": True}
@@ -1518,7 +1528,7 @@ async def talk(body: dict, request: Request):
         played = bool(beats) and await _play_script(s, beats, to=who)
         return {"ok": True, "seq": s.seq, "scripted": played, "topics": lessonscript.topics(s.id, who)}
     _said_to(s, who, name, text)
-    beats = lessonscript.on_typed(s.id, text, to=who)
+    beats = await _typed(s.id, text, to=who)
     _refresh_quests(s)
     if beats is not None and await _play_script(s, beats, to=who):
         return {"ok": True, "seq": s.seq, "scripted": True, "topics": lessonscript.topics(s.id, who)}
