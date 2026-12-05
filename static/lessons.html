@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="static/style.css?v=les44">
 <link rel="stylesheet" href="static/vendor/xterm/xterm.css?v=5.5.0">
 <link rel="stylesheet" href="static/vendor/mathlive/mathlive-static.css?v=0.111.4">
-<link rel="stylesheet" href="static/lessons.css?v=les44">
+<link rel="stylesheet" href="static/lessons.css?v=les45">
 <link rel="stylesheet" href="static/wren/m7-tools-lessons.css?v=w2">
 </head>
 <body class="lessons" data-conn="connecting">
@@ -85,6 +85,20 @@
     <span class="float-grip" aria-hidden="true"></span>
   </section>
 
+  <section id="talk" class="float" aria-label="Conversation" hidden>
+    <header class="float-head">
+      <span class="talk-who"><span id="talk-face" aria-hidden="true"></span><span id="talk-name"></span></span>
+      <button type="button" class="float-close" aria-label="Close the conversation">&times;</button>
+    </header>
+    <nav id="talk-people" aria-label="Others you have spoken with" hidden></nav>
+    <div id="talk-log" role="log" aria-live="polite"></div>
+    <div id="talk-choices" hidden></div>
+    <form id="talk-form" autocomplete="off">
+      <textarea id="talk-input" rows="1" maxlength="2000" placeholder="Say something" enterkeyhint="send" disabled></textarea>
+    </form>
+    <span class="float-grip" aria-hidden="true"></span>
+  </section>
+
   <nav id="phone-nav" aria-label="Screens"></nav>
 
   <div id="history" class="menu" hidden></div>
@@ -115,7 +129,7 @@
 
   <script src="static/vendor/xterm/xterm.js?v=5.5.0"></script>
   <script src="static/vendor/xterm/addon-fit.js?v=0.10.0"></script>
-  <script type="module" src="static/lessons.js?v=les44"></script>
+  <script type="module" src="static/lessons.js?v=les45"></script>
   <script type="module" src="static/lessons-phone.js?v=ph3"></script>
   <script src="static/wren/m7-tools-lessons.js?v=w1"></script>
 </body>

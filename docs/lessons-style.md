@@ -24,6 +24,13 @@ between them.
   who he has met, the map, the notes. A new fact the player should keep goes
   here as well as into the story.
 
+A fourth place belongs to the world: **a person's window**. A line the player
+says to someone in their window arrives as `[lesson … · to <id>]`; answer it as
+that person with `lesson_narrate`, `to` set to their id and `speaker` to their
+name. Their own lines, and what objects read, are written as data with
+`lesson_person` and `lesson_thing` so they play back without you. See
+[lessons-people.md](lessons-people.md).
+
 ## Looks
 
 `lesson_look` (or `look` on `lesson_start`) dresses the whole lesson. Choose the

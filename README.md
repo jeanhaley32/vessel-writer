@@ -255,13 +255,14 @@ to the writer. Build it with `go build -o bin/writer-mcp ./cmd/writer-mcp` and
 register it with your MCP client. Pass `-base` for the writer's URL and
 `-token-file` (or `WRITER_TOKEN`) when auth is on.
 
-It has twenty-seven tools: `doc_read`, `doc_list`, `doc_edit`, `doc_create`,
+It has twenty-nine tools: `doc_read`, `doc_list`, `doc_edit`, `doc_create`,
 `doc_delete`, `folder_create`, `comment_post`, `comment_list`, `comment_resolve`,
 `listening_get`, `listening_set`, the board tools `board_append`, `board_undo`,
 `board_read`, `board_snapshot`, `board_list`, and the lesson tools
 `lesson_start`, `lesson_narrate`, `lesson_say`, `lesson_panels`, `lesson_sheet`,
-`lesson_end`, `lesson_resume`, `lesson_state`, `lesson_recall`, `lesson_look`
-and `lesson_atlas`.
+`lesson_end`, `lesson_resume`, `lesson_state`, `lesson_recall`, `lesson_look`,
+`lesson_atlas`, `lesson_person` and `lesson_thing` (the last two write what
+people say and what things read; see docs/lessons-people.md).
 The first four board tools take an optional `board`, `main`
 when omitted. `board_snapshot` runs `tools/board_snapshot.py` (`-python`,
 `-snapshot` flags; `--board` on the script), which needs node,

@@ -221,3 +221,65 @@ class QuestOrderTest(unittest.TestCase):
         self.assertEqual(second[0]["choices"], [{"id": "talk:tree/one/deep", "label": "Deep"}])
         self.assertIn("picked", self.s.flags("s"))
         self.assertEqual(self.s.on_action("s", {"choose": "talk:tree/nope"}), [])
+
+
+class PersonWindowTest(unittest.TestCase):
+    """A person's window: rules said to them, what opening it plays, their standing topics, things read, the script saved."""
+
+    SCRIPT = {"acts": {"talk:pell": {"steps": [{"beats": [{"text": "welcome"}]}, {"beats": [{"text": "you made it"}], "when": ["frontier:gate"]}],
+                                     "repeat": [{"text": "again?"}],
+                                     "choices": [{"id": "hours", "label": "Hours?", "beats": [{"text": "six"}]},
+                                                 {"id": "secret", "label": "The secret", "needs": ["told"], "beats": [{"text": "shh"}]}]}},
+              "typed": [{"match": "lib", "beats": [{"text": "anyone"}], "repeat": True},
+                        {"match": "lib", "to": "pell", "beats": [{"text": "pell's own"}], "repeat": True},
+                        {"match": "^only pell$", "to": "pell", "beats": [{"text": "once"}]}]}
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        os.environ["LESSON_SCRIPT"] = str(Path(self.dir.name) / "script.json")
+        os.environ["LESSON_SCRIPT_STATE"] = str(Path(self.dir.name) / "state.json")
+        Path(os.environ["LESSON_SCRIPT"]).write_text(json.dumps(self.SCRIPT))
+        spec = importlib.util.spec_from_file_location("lessonscript", BACKEND / "extensions/lessonscript.py")
+        self.s = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.s)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def text(self, beats):
+        return None if beats is None else [b["text"] for b in beats]
+
+    def test_a_line_said_to_someone_takes_their_rule_first_and_others_never(self):
+        self.assertEqual(self.text(self.s.on_typed("a", "lib", to="pell")), ["pell's own"])
+        self.assertEqual(self.text(self.s.on_typed("a", "lib")), ["anyone"])
+        self.assertEqual(self.text(self.s.on_typed("a", "lib", to="dean")), ["anyone"])
+        self.assertIsNone(self.s.on_typed("a", "only pell"))
+        self.assertEqual(self.text(self.s.on_typed("a", "only pell", to="pell")), ["once"])
+        self.assertIsNone(self.s.on_typed("a", "only pell", to="pell"), "a rule without repeat answers once")
+
+    def test_opening_a_window_plays_a_ready_step_or_a_first_greeting_and_otherwise_nothing(self):
+        self.assertEqual(self.text(self.s.greet("a", "pell", first=True)), ["welcome"])
+        self.assertIsNone(self.s.greet("a", "pell", first=False))
+        self.assertEqual(self.text(self.s.greet("b", "pell", first=False)), ["welcome"], "a step that is due plays")
+        self.s.on_action("a", {"frontier": "gate"})
+        self.assertEqual(self.text(self.s.greet("a", "pell", first=False)), ["you made it"])
+        self.assertIsNone(self.s.greet("a", "nobody", first=True))
+
+    def test_a_persons_standing_topics_are_the_open_ones(self):
+        self.assertEqual(self.s.topics("a", "pell"), [{"id": "talk:pell/hours", "label": "Hours?"}])
+        self.s.set_flag("a", "told")
+        self.assertEqual([t["label"] for t in self.s.topics("a", "pell")], ["Hours?", "The secret"])
+        self.assertEqual(self.s.topics("a", "nobody"), [])
+
+    def test_reading_is_silent_and_leaves_a_flag(self):
+        self.assertEqual(self.s.on_action("a", {"read": "signpost", "at": [1, 1]}), [])
+        self.assertIn("read:signpost", self.s.flags("a"))
+
+    def test_saving_the_script_keeps_the_old_one_and_takes_effect_at_once(self):
+        new = {**self.SCRIPT, "typed": [{"match": "lib", "to": "pell", "beats": [{"text": "new"}], "repeat": True}]}
+        self.s.save(new)
+        self.assertEqual(self.text(self.s.on_typed("a", "lib", to="pell")), ["new"])
+        backups = list(Path(os.environ["LESSON_SCRIPT"] + ".bak").iterdir())
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(json.loads(backups[0].read_text()), self.SCRIPT)
+        self.assertNotIn("_dir", self.s.raw())

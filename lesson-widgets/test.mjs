@@ -252,6 +252,53 @@ const acts = async (p) => (await p.acts()).filter((a) => !("room" in a));
   noErrors("explorer", p);
 }
 
+// explorer: people and objects. A click on a person asks the page for their conversation window; right-click or a long
+// press on a thing shows its menu; a thing with text is read on a card, from the menu or by walking into it.
+{
+  const ex = example("explorer");
+  const data = { ...ex, things: [...ex.things, { id: "plaque", kind: "npc", x: 23, y: 10, name: "The brass plaque", text: "Founded 1911.\nMind the step." }] };
+  const p = await open("explorer", data, 360);
+  await p.evaluate(() => { window.__msgs = []; addEventListener("message", (e) => { if (e.data && e.data.lesson && e.data.lesson !== "pos") window.__msgs.push(e.data); }); });
+  await p.evaluate(() => postMessage({ lesson: "stage", on: true }, "*"));       // the map fills the frame, as it does on the page
+  await p.waitForTimeout(200);
+  const msgs = () => p.evaluate(() => window.__msgs);
+  const loc = () => p.locator("#loc").textContent();
+  const at = (x, y) => ({ x: 180 + (x - 20) * 32, y: 350 + (y - 10) * 32 });      // the player at (20,10) is in the middle; a pixel tile is 32 px here
+  await p.mouse.click(at(20, 12).x, at(20, 12).y);
+  const talk = (await msgs()).find((m) => m.lesson === "talkto");
+  expect("explorer: a click on a person opens their window", talk && [talk.id, talk.name], ["dean", "Dean Holloway"]);
+  truthy("explorer: with their sprite as a portrait", talk && /^data:image\/png;base64,/.test(talk.portrait));
+  truthy("explorer: the click does not walk", (await loc()).includes("(20,10)"));
+  await p.mouse.click(at(23, 10).x, at(23, 10).y, { button: "right" });
+  expect("explorer: a sign's menu", await p.locator("#ctx button").allTextContents(), ["Read", "Look", "Walk here"]);
+  await p.locator("#ctx button", { hasText: "Read" }).click();
+  truthy("explorer: Read shows its text on a card", !(await p.locator("#note").isHidden()) && (await p.locator("#nt").textContent()) === "Founded 1911.\nMind the step.");
+  await p.keyboard.press("Escape");
+  truthy("explorer: Escape puts the card away", await p.locator("#note").isHidden());
+  await p.waitForTimeout(1200);
+  expect("explorer: reading tells the page, once", (await acts(p)).filter((a) => a.read), [{ read: "plaque", at: [20, 10] }]);
+  await p.mouse.click(at(20, 12).x, at(20, 12).y, { button: "right" });
+  expect("explorer: a person's menu", await p.locator("#ctx button").allTextContents(), ["Talk to Dean Holloway", "Look", "Walk here"]);
+  await p.keyboard.press("ArrowDown");
+  await p.keyboard.press("Enter");
+  truthy("explorer: Look shows what they are", (await p.locator("#nt").textContent()).includes("Keeps the ledger"));
+  await p.locator("#nx").click();
+  await p.evaluate(({ x, y }) => { const c = document.getElementById("cv"), r = c.getBoundingClientRect();
+    c.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", clientX: r.left + x, clientY: r.top + y, bubbles: true })); }, at(23, 10));
+  await p.waitForTimeout(700);
+  truthy("explorer: a long press shows the menu", !(await p.locator("#ctx").isHidden()) && (await p.locator("#ctx .nm").textContent()).includes("plaque"));
+  await p.mouse.click(5, 300);
+  truthy("explorer: a tap elsewhere closes it", await p.locator("#ctx").isHidden());
+  await p.evaluate(() => postMessage({ lesson: "portrait", id: "dean" }, "*"));
+  await p.waitForTimeout(100);
+  truthy("explorer: draws a portrait when the page asks", (await msgs()).some((m) => m.lesson === "portrait" && m.id === "dean" && /^data:image/.test(m.src)));
+  await p.waitForTimeout(1300);
+  await p.keyboard.press("ArrowRight"); await p.keyboard.press("ArrowRight");
+  await p.keyboard.press("ArrowRight");
+  truthy("explorer: walking into a sign reads it", !(await p.locator("#note").isHidden()) && (await loc()).includes("(22,10)"));
+  noErrors("explorer people", p);
+}
+
 // explorer with floors: stairs move the player, and the other floor is its own map
 {
   const row = (n, c) => c.repeat(n);

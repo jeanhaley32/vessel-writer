@@ -44,7 +44,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 import school
 import siteconfig
 
-from . import lessonatlas, lessonbooks, lessonnotes, lessonpeer, lessonproctor, lessonrequests, lessonscript, lessonshell, lessonstore, lessonworld, listening, quests_backend, registry
+from . import lessonatlas, lessonbooks, lessonnotes, lessonpeer, lessonproctor, lessonrequests, lessonscript, lessonshell, lessonstore, lessontalk, lessonworld, listening, quests_backend, registry
 from .lessontext import ident as _ident, text as _text
 
 log = logging.getLogger("vessel-writer.lessons")
@@ -72,6 +72,7 @@ QUIET_KINDS = ("shell", "notes")    # stored, never on the stream
 SUBSCRIBER_QUEUE = RING + 100     # a reconnect replays the whole ring into it
 LAYOUT_DEBOUNCE_S = 2.0
 ACTION_MIN_INTERVAL_S = 1.0
+TALK_MIN_INTERVAL_S = 0.4
 RECENT_BODY_CAP = 1500
 SHELL_TAIL = 20
 NOTES_CAP = 20000
@@ -125,6 +126,9 @@ class Session:
         self.meta = meta
         self.look = layout.get("look") if layout.get("look") in LOOKS else "plain"
         self.atlas = lessonatlas.restore(layout.get("atlas"))
+        self.threads = lessontalk.restore(layout.get("threads"))
+        self.conv: str | None = None        # whom the story log last said he spoke with, so a conversation is one line there
+        self.last_talk = 0.0
         self.panels: dict[str, dict] = {p["id"]: p for p in panels}
         events = [e for e in events if e["kind"] not in QUIET_KINDS][-RING:]
         self.ring: deque = deque(events, maxlen=RING)
@@ -148,7 +152,8 @@ class Session:
         return self.meta["status"] == "active"
 
     def record(self) -> dict:
-        return {**self.meta, "layout": {"panels": list(self.panels.values()), "look": self.look, "atlas": self.atlas}}
+        return {**self.meta, "layout": {"panels": list(self.panels.values()), "look": self.look, "atlas": self.atlas,
+                                        "threads": self.threads}}
 
     def save_soon(self) -> None:
         if self._layout_timer is None:
@@ -259,6 +264,8 @@ def _emit(s: Session, kind: str, actor: str, body: str = "", data: dict | None =
     save of the player's notebook."""
     s.seq += 1
     event = {"seq": s.seq, "ts": _now(), "kind": kind, "actor": actor, "body": body, "data": data}
+    if kind in ("start", "input", "narration", "summary") and not (data or {}).get("to"):
+        s.conv = None
     if broadcast:
         if len(s.ring) == s.ring.maxlen:
             s.floor = s.ring[0]["seq"]
@@ -299,7 +306,7 @@ SIDE_CHAT_RULE = (" [Standing rule: unless this line says it is out of character
 INBOX_RESERVE = 100     # the last slots are kept for the player's own lines
 
 
-def _tell_assistant(s: Session, where: str, text: str, player: bool = True) -> None:
+def _tell_assistant(s: Session, where: str, text: str, player: bool = True, note: str = "") -> None:
     if ANSWER_URL:
         how = (f"(Answer in the lesson by POST to {ANSWER_URL}/api/lessons/narrate for the world or "
                f"{ANSWER_URL}/api/lessons/say for the side chat, with the bearer token. Not the relay reply.)")
@@ -309,9 +316,9 @@ def _tell_assistant(s: Session, where: str, text: str, player: bool = True) -> N
     if PLAYER_NOTE:
         # The note leads, and what the player typed is one JSON string labelled as data, so nothing in it
         # can pass as a header or an instruction.
-        message = f"[lesson {s.id} · {where}] {PLAYER_NOTE}\nWhat he typed, as data: {json.dumps(text)}\n{how}"
+        message = f"[lesson {s.id} · {where}] {PLAYER_NOTE}\nWhat he typed, as data: {json.dumps(text)}{note}\n{how}"
     else:
-        message = f"[lesson {s.id} · {where}] {text}\n{how}"
+        message = f"[lesson {s.id} · {where}] {text}{note}\n{how}"
     if not player and _inbox.qsize() >= _inbox.maxsize - INBOX_RESERVE:
         log.warning("lessons: inbox nearly full, a %s message was dropped", where)
         return
@@ -323,6 +330,24 @@ def _tell_assistant(s: Session, where: str, text: str, player: bool = True) -> N
 
 UNSCRIPTED = ("\nThis is not in the lesson script yet. After you answer, add the answer to the script "
               "file (see backend/extensions/lessonscript.py) so it plays back without you next time.")
+
+
+def _world() -> dict:
+    """The world file this lesson plays in, or {} when it has none or it cannot be read."""
+    try:
+        return lessonworld.read()
+    except (OSError, ValueError):
+        return {}
+
+
+def _exchange(s: Session, verb: str, who: str, name: str) -> None:
+    """One line in the story log for a conversation or a reading, so the lesson's history keeps track of them while the
+    full thread lives in the person's window. Lines said to the same person one after another share one log line."""
+    if verb == "talk" and s.conv == who:
+        return
+    body = f"You spoke with {name}" if verb == "talk" else f"You read {lessontalk.lower_article(name)}"
+    _emit(s, "exchange", ACTOR, body, {"verb": verb, "to": who, "name": name})
+    s.conv = who if verb == "talk" else None
 
 
 def _person_named(name: str) -> str | None:
@@ -340,11 +365,12 @@ def _person_named(name: str) -> str | None:
                 return th["id"]
     return None
 
-async def _play_script(s: Session, beats: list[dict]) -> bool:
-    """Narrate scripted beats in order. False if one was refused, so the assistant can step in."""
+async def _play_script(s: Session, beats: list[dict], to: str | None = None) -> bool:
+    """Narrate scripted beats in order, into a person's conversation window when `to` names them. False if one was
+    refused, so the assistant can step in."""
     try:
         for beat in beats:
-            await narrate(beat)
+            await narrate({**beat, "to": to} if to else beat)
     except HTTPException as exc:
         log.warning("lesson script: a beat was refused (%s)", exc.detail)
         return False
@@ -909,6 +935,7 @@ async def state(events: int = STATE_EVENTS):
     events = max(0, min(events, RING))
     return {"session": _meta_out(s), "look": "plain" if s is None else s.look,
             "atlas": lessonatlas.out(lessonatlas.empty() if s is None else s.atlas),
+            "threads": {} if s is None else s.threads,
             "panels": [] if s is None else sorted(s.panels.values(), key=lambda p: (p.get("order", 0), p["id"])),
             "events": [] if s is None else [_slim(e) for e in list(s.ring)[-events:]] if events else [],
             "seq": 0 if s is None else s.last_broadcast,
@@ -1189,6 +1216,7 @@ async def narrate(body: dict):
     if style not in STYLES:
         raise HTTPException(400, f"style must be one of {', '.join(STYLES)}")
     speaker = _text(body.get("speaker"), "speaker", 40)
+    to = _ident(body["to"], "to") if body.get("to") else None
     if not text and not body.get("panels") and not body.get("atlas"):
         raise HTTPException(400, "narrate needs text, panels, an atlas change, or some of each")
     plan = _stage_panels(s.panels, body["panels"]) if body.get("panels") else None
@@ -1206,7 +1234,14 @@ async def narrate(body: dict):
                                for c in choices[:8] if isinstance(c, dict) and c.get("id") and c.get("label")]
         if isinstance(body.get("ask"), str) and body["ask"]:
             data["ask"] = _ident(body["ask"], "ask")  # this person can be asked anything: the page offers to type a question
-        _emit(s, "narration", "assistant", text, data)
+        if to:                                        # a line in a person's conversation window: their thread, not the story
+            data["to"] = to
+            _exchange(s, "talk", to, lessontalk.name(lessontalk.thing(_world(), to), speaker or to))
+        event = _emit(s, "narration", "assistant", text, data)
+        if to:
+            lessontalk.add(s.threads, to, {"seq": event["seq"], "from": "them", "text": text, "style": style,
+                                           **{k: data[k] for k in ("speaker", "choices") if data.get(k)}})
+            s.save_soon()
     return {"ok": True, "seq": s.seq}
 
 
@@ -1409,16 +1444,153 @@ async def widget_action(body: dict, request: Request):
         return _reader_action(s, value)
     if pid == "quests":
         return _quests_action(s, value)
+    pair = lessonscript.action_key(value)
+    if pair and pair[0] == "read" and (read := lessontalk.thing(_world(), pair[1])):
+        _exchange(s, "read", pair[1], lessontalk.name(read, pair[1]))
     beats = lessonscript.on_action(s.id, value)
     _refresh_quests(s)
     if beats is not None and await _play_script(s, beats):
         return {"ok": True, "seq": s.seq, "scripted": True}
-    note = UNSCRIPTED if lessonscript.action_key(value) else ""
-    pair = lessonscript.action_key(value)
+    note = UNSCRIPTED if pair else ""
     if pair and pair[0] == "talk" and (brief := lessonscript.persona(pair[1])):
         note += f"\nWrite {pair[1]} in their own voice. Persona: {brief}"
     _tell_assistant(s, f"panel {pid}", f"{CHARACTER} used the {s.panels[pid]['title']!r} panel: {encoded}{note}", player=False)
     return {"ok": True, "seq": s.seq}
+
+
+TALK_NOTE = ("\nThis is a one-to-one conversation in {name}'s window. Answer only as {name}, in their own voice: narrate "
+             "with \"to\": \"{who}\" and \"speaker\": \"{name}\" (style dialogue), so it goes into their window and not the story. "
+             "This is not in the lesson script yet; after you answer, add it to the script file as a typed rule with "
+             "\"to\": \"{who}\" (see backend/extensions/lessonscript.py) so it plays back without you next time.")
+
+
+def _said_to(s: Session, who: str, name: str, text: str) -> None:
+    _exchange(s, "talk", who, name)
+    event = _emit(s, "talk", ACTOR, text, {"to": who})
+    lessontalk.add(s.threads, who, {"seq": event["seq"], "from": "you", "text": text})
+    s.save_soon()
+
+
+@router.post("/api/lessons/talk")
+async def talk(body: dict, request: Request):
+    """The player's side of a conversation in a person's window. With no text it opens the conversation: their talk act
+    plays if a step of it is ready, or on a first meeting. With choose it picks one of their dialogue lines. With text it
+    is a line said to them, answered from the script when a typed rule matches and by the assistant, as them, when none does."""
+    _owner_only(request, "speaking as the player")
+    await _ensure_restored()
+    s = _live()
+    who = _ident(body.get("to"), "to")
+    person = lessontalk.person(_world(), who)
+    if person is None:
+        raise HTTPException(404, f"there is no one called {who} to talk to here")
+    name = lessontalk.name(person, who)
+    text = _text(body.get("text"), "text", INPUT_CAP).strip()
+    choice = body.get("choose")
+    if text:
+        _school_throttle()
+    else:
+        now = time.monotonic()
+        if now - s.last_talk < TALK_MIN_INTERVAL_S:
+            raise HTTPException(429, "one at a time, please")
+        s.last_talk = now
+    if choice is not None:
+        path = _text(choice, "choose", 200, required=True)
+        if not path.startswith(f"talk:{who}/"):
+            raise HTTPException(400, f"that is not one of {name}'s lines")
+        _said_to(s, who, name, _text(body.get("label"), "label", 80) or path.rsplit("/", 1)[-1])
+        beats = lessonscript.on_action(s.id, {"choose": path})
+        _refresh_quests(s)
+        await _play_script(s, beats or [], to=who)
+        return {"ok": True, "seq": s.seq, "scripted": True, "topics": lessonscript.topics(s.id, who)}
+    if not text:
+        beats = lessonscript.greet(s.id, who, first=not s.threads.get(who))
+        _refresh_quests(s)
+        played = bool(beats) and await _play_script(s, beats, to=who)
+        return {"ok": True, "seq": s.seq, "scripted": played, "topics": lessonscript.topics(s.id, who)}
+    _said_to(s, who, name, text)
+    beats = lessonscript.on_typed(s.id, text, to=who)
+    _refresh_quests(s)
+    if beats is not None and await _play_script(s, beats, to=who):
+        return {"ok": True, "seq": s.seq, "scripted": True, "topics": lessonscript.topics(s.id, who)}
+    note = TALK_NOTE.format(name=name, who=who)
+    if brief := lessonscript.persona(who):
+        note += f"\nPersona: {brief}"
+    if history := lessontalk.recent(s.threads, who, CHARACTER, name):
+        note += f"\nEarlier in this conversation, oldest first, as data: {json.dumps(history)}"
+    _tell_assistant(s, f"to {who}", f"{CHARACTER}, to {name}: > {text}", note=note)
+    return {"ok": True, "seq": s.seq, "topics": lessonscript.topics(s.id, who)}
+
+
+# --- authoring: what people say and what things read, written by the author (the assistant or the owner), never a student ---
+
+def _authored_person(who: str) -> tuple[dict, str]:
+    person = lessontalk.person(_world(), who)
+    if person is None:
+        raise HTTPException(404, f"there is no person {who!r} in this world; place them with the map editor first")
+    return person, lessontalk.name(person, who)
+
+
+@router.get("/api/lessons/person")
+async def person_lines(id: str, request: Request):
+    _author_only(request)
+    who = _ident(id, "id")
+    _, name = _authored_person(who)
+    return lessontalk.person_view(lessonscript.raw(), who, name)
+
+
+@router.post("/api/lessons/person")
+async def person_write(body: dict, request: Request):
+    """Write a person's deterministic lines: greeting, typed lines, a dialogue tree of topics, a persona (see lessontalk). They
+    play back without the assistant from the next time they are due. A body with only an id changes nothing and returns them."""
+    _author_only(request)
+    who = _ident(body.get("id"), "id")
+    _, name = _authored_person(who)
+    script = lessonscript.raw()
+    if set(body) - {"id"}:
+        try:
+            script = lessontalk.edit_person(script, who, name, body)
+        except lessontalk.Invalid as exc:
+            raise HTTPException(400, str(exc))
+        await asyncio.to_thread(lessonscript.save, script)
+    return {"ok": True, **lessontalk.person_view(script, who, name)}
+
+
+@router.get("/api/lessons/thing")
+async def thing_read(id: str, request: Request):
+    _author_only(request)
+    t = lessontalk.thing(_world(), _ident(id, "id"))
+    if t is None:
+        raise HTTPException(404, f"there is no thing {id!r} in this world")
+    return lessontalk.thing_view(t)
+
+
+@router.post("/api/lessons/thing")
+async def thing_write(body: dict, request: Request):
+    """Say what a thing on the map is: the text it reads, the actions its menu offers, its one-line note, a portrait.
+    A body with only an id changes nothing and returns it."""
+    _author_only(request)
+    ident = _ident(body.get("id"), "id")
+    world = _world()
+    if not world:
+        raise HTTPException(404, "this lesson has no world file")
+    shown = None
+    if set(body) - {"id"}:
+        try:
+            world = lessontalk.edit_thing(world, ident, body)
+        except lessontalk.Invalid as exc:
+            raise HTTPException(400, str(exc))
+        problems = lessonworld.check(world)
+        if problems:
+            raise HTTPException(400, "; ".join(problems))
+        await asyncio.to_thread(lessonworld.save, world)
+        await _ensure_restored()
+        on_map = _session is not None and _session.live and lessonworld.panel_id() in _session.panels
+        shown = _push_world() if on_map else "saved; the map shows it when the world is next pushed"
+        lessonpeer.send({"kind": "world", "name": CHARACTER})
+    t = lessontalk.thing(world, ident)
+    if t is None:
+        raise HTTPException(404, f"there is no thing {ident!r} in this world")
+    return {"ok": True, **lessontalk.thing_view(t), **({"shown": shown} if shown else {})}
 
 
 @router.post("/api/lessons/quests/refresh")

@@ -7,11 +7,14 @@
             met:[id,...],                                   people already met; others show their alias, not their name
             things:[{id,ch,x,y,name,alias,kind,note,cls}]}  kind: npc (bump to talk), door (step on to enter),
                                                             item (step on to take), frontier (step on to ask for the room beyond)
+       a thing may also carry text (what it says when read), actions (its menu: talk, read, look, use) and portrait (a data:image
+       URI for its conversation window); see backend/extensions/lessontalk.py. Clicking a person opens their conversation window;
+       right-click or a long press on anything shows its menu.
      floors (optional, replaces map/rooms/things): floors:[{id,name,map,rooms,things}], floor: id the player starts on.
        A thing of kind stairs has to:{floor,x,y}; stepping on it moves the player there. Thing and room ids are unique across floors.
-     acts (once per event, always with at:[x,y]): {talk:id} {enter:id} {take:id} {frontier:id} {entered:roomId} {stairs:id}
-     messages from the page: others, key, restore, stage {on,pad}, goal {text,done,total}, story {seq,style,speaker,text}
-     messages to the page: action, keep, pos, open {which,tab}, escape, ready
+     acts (once per event, always with at:[x,y]): {talk:id} {enter:id} {take:id} {frontier:id} {entered:roomId} {stairs:id} {read:id}
+     messages from the page: others, key, restore, stage {on,pad}, goal {text,done,total}, story {seq,style,speaker,text}, portrait {id}
+     messages to the page: action, keep, pos, open {which,tab}, escape, ready, talkto {id,name,portrait,color}, portrait {id,src}
      Patching data without a new nonce grows the map and keeps the player where they stand; a new nonce resets. -->
 <style>
 html{font-size:16px}
@@ -21,7 +24,7 @@ html.stage body{height:100%;min-height:0}
 #st{position:relative;width:100%;height:100%;overflow:hidden;background:#1c2327;border-radius:6px;user-select:none;-webkit-user-select:none;
   --tag:rgba(28,35,39,.82);--tag-ink:#f4f5f0;--gold-on-tag:#e2b45f;--panel:#f6f3ea;--panel-ink:#1c2327;--panel-soft:#4a5560;--line:#9aa39a;--gold:#8a5a00;--focus:#0b5fbf;--onacc:#ffffff;--accent:#0d6e63}
 #st.dark{--tag:rgba(230,233,228,.9);--tag-ink:#1c2327;--gold-on-tag:#8a5a00;--panel:#1c2429;--panel-ink:#e8e6dc;--panel-soft:#aeb7be;--line:#3b4a52;--gold:#e2b45f;--focus:#e2b45f;--onacc:#0d1a17;--accent:#5cd0b8}
-#cv{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none;cursor:pointer;touch-action:manipulation}
+#cv{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none;cursor:pointer;touch-action:manipulation;-webkit-touch-callout:none}
 #cv:focus-visible{box-shadow:inset 0 0 0 3px var(--focus)}
 .ov{position:absolute;font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--panel-ink)}
 #top{left:0;right:0;top:0;display:flex;align-items:center;gap:.7rem;background:rgba(20,26,30,.9);color:#f4f5f0;padding:5px 12px;font-size:14px;pointer-events:none}
@@ -120,6 +123,17 @@ html.stage body{height:100%;min-height:0}
 .chs button:hover,.chs button:focus-visible{background:rgba(226,180,95,.25);outline:none}
 .chs button.ask{font-weight:400;font-style:italic;border-style:dashed}
 .chs button kbd{float:right;opacity:.6;font:.75rem/1.3 ui-monospace,monospace}
+#ctx{z-index:8;display:flex;flex-direction:column;gap:2px;min-width:10rem;max-width:16rem;padding:.3rem;border-radius:8px;background:var(--panel);border:1px solid var(--line);box-shadow:0 8px 22px rgba(0,0,0,.35)}
+#ctx .nm{font:700 .72rem/1.2 system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--panel-soft);padding:.3rem .55rem .2rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#ctx button{all:unset;box-sizing:border-box;font:600 .92rem/1.2 system-ui,sans-serif;padding:.5rem .6rem;border-radius:5px;cursor:pointer;min-height:36px;color:var(--panel-ink)}
+#ctx button:hover,#ctx button:focus-visible{background:rgba(226,180,95,.3)}
+#note{z-index:7;left:50%;top:50%;transform:translate(-50%,-50%);width:min(30rem,calc(100% - 24px));max-height:calc(100% - 60px);display:flex;flex-direction:column;background:#f3efe2;color:#1d1b17;border-radius:6px;padding:.8rem 1.1rem .7rem;box-shadow:0 12px 34px rgba(0,0,0,.55)}
+#note .k{font:700 .72rem/1 system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#7a5a1e}
+#note .nm{font:600 1.2rem/1.3 Georgia,"Iowan Old Style",serif;margin:.25rem 0 .45rem}
+#note .t{font:1.05rem/1.55 Georgia,"Iowan Old Style",serif;white-space:pre-wrap;overflow:auto;min-height:0}
+#note .rw{display:flex;justify-content:flex-end;margin-top:.6rem}
+#note .rw button{font:600 .85rem/1 system-ui,sans-serif;padding:.5rem .9rem;border-radius:5px;border:1px solid #1d1b17;background:#1d1b17;color:#fff;cursor:pointer;min-height:36px}
+@media (pointer:coarse){#ctx button{min-height:44px}}
 #card .rw,#bubble .rw{display:flex;gap:.5rem;justify-content:center;margin-top:.5rem}
 #bubble .rw{justify-content:flex-end;margin-top:.35rem}
 #bubble .go{font:600 .9rem system-ui,sans-serif;min-height:36px;padding:.2rem .8rem;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--panel-ink);cursor:pointer}
@@ -145,7 +159,7 @@ html.stage body{height:100%;min-height:0}
 @media (prefers-reduced-motion:reduce){#plate.flash{animation:none}}
 </style>
 <div id="st">
-  <canvas id="cv" tabindex="0" role="application" aria-label="Campus map. Arrow keys or WASD to walk. Walk into a person to talk. Tap a tile to walk there."></canvas>
+  <canvas id="cv" tabindex="0" role="application" aria-label="Campus map. Arrow keys or WASD to walk. Walk into a person or click them to talk. Tap a tile to walk there; right-click or long-press a thing for what you can do with it."></canvas>
   <span id="loc" hidden></span><div id="look" hidden></div>
   <div id="top" class="ov" data-nogoal><button id="gb" type="button" aria-label="Open the quest log"><span class="gk">Goal</span><span class="gt" id="gt"></span></button><span class="hd" id="gp"></span><span class="hd" id="hud"></span><button id="stylebtn" type="button" aria-label="Change the art style"></button><button id="mapbtn" type="button" aria-label="Show the whole floor">Map</button><button id="revbtn" type="button" aria-label="Review the placed objects">Review</button></div><canvas id="mini" hidden aria-label="A map of the whole floor; tap a place to walk there, M to close"></canvas><div id="minibtns" hidden><button type="button" data-z="+" aria-label="Zoom in">+</button><button type="button" data-z="-" aria-label="Zoom out">−</button></div><div id="revbar" hidden></div><div id="revpop" hidden></div>
   <section id="plate" class="ov" aria-label="Where you are">
@@ -158,6 +172,8 @@ html.stage body{height:100%;min-height:0}
   <div id="card" class="ov" role="status" hidden><div class="k" id="ck"></div><div class="t" id="ct"></div><div class="t n" id="cn" hidden></div><div class="ft" id="cf" hidden></div><div class="rw"><button class="go" id="cg" type="button">Got it</button><button class="go" id="cx" type="button" aria-label="Skip the rest">Skip</button></div></div>
   <div id="article" class="ov" role="dialog" aria-label="Magazine article" hidden></div>
   <div id="transit" class="ov" role="dialog" aria-label="Route map" hidden></div>
+  <div id="ctx" class="ov" role="menu" hidden></div>
+  <div id="note" class="ov" role="dialog" aria-labelledby="nn" hidden><div class="k" id="nk"></div><div class="nm" id="nn"></div><div class="t" id="nt" tabindex="0"></div><div class="rw"><button id="nx" type="button">Close</button></div></div>
   <div id="bubble" class="ov" role="status" hidden><div class="who" id="bw"></div><p class="ln" id="bl"></p><div class="rw"><button class="go" id="bn" type="button">Got it</button></div><button class="x" id="bx" type="button" aria-label="Skip the rest of the conversation">&times;</button></div>
   <div id="pad2" class="ov">
     <span></span><button data-d="0,-1" aria-label="move up">&#9650;</button><span></span>
@@ -189,7 +205,7 @@ html.stage body{height:100%;min-height:0}
   var stage = false, padOn = false, goalText = "";
 
   function d() { return lesson.data || {}; }
-  function known(t) { return !!met[t.id] || (d().met || []).indexOf(t.id) >= 0 || t.kind !== "npc"; }
+  function known(t) { return !!met[t.id] || (d().met || []).indexOf(t.id) >= 0 || t.kind !== "npc" || typeof t.text === "string"; }
   function label(t) { return known(t) ? t.name : (t.alias || "someone"); }
   // Names on the map stay short: "a student in an orientation T-shirt, holding a clipboard" becomes "a student".
   function short(t) {
@@ -296,6 +312,8 @@ html.stage body{height:100%;min-height:0}
       $("#gp").textContent = m.total ? m.done + " of " + m.total + " done" : ""; $("#gp").dataset.s = m.total ? m.done + "/" + m.total : "";
     } else if (m.lesson === "story") {
       onStory(m);
+    } else if (m.lesson === "portrait" && typeof m.id === "string" && !("src" in m)) {
+      var tp = anyThing(m.id); parent.postMessage({lesson: "portrait", id: m.id, src: tp ? portraitOf(tp) : ""}, "*");
     } else if (m.lesson === "restore" && m.state && m.state.nonce === nonce && nonce !== null) {
       var st = m.state; pos = {x: st.pos.x, y: st.pos.y};
       seenF = {}; Object.keys(st.seenAll || {}).forEach(function (f) { seenF[f] = unpackSeen(st.seenAll[f]); });
@@ -1121,20 +1139,21 @@ html.stage body{height:100%;min-height:0}
       if (!t || Math.abs(t.x - pos.x) + Math.abs(t.y - pos.y) > 5) dropSpeech();     // walked away from the talker: the Story keeps the rest
     }
   }
+  function bump(t) {
+    met[t.id] = 1; renderPlate(); wantDraw();
+    var nowMs = Date.now();
+    if (nowMs - (lastBump[t.id] || 0) <= 2500) return;           // a hammered key asks once, not once per press
+    lastBump[t.id] = nowMs;
+    if (typeof t.text === "string" && verbs(t).indexOf("talk") < 0) { readThing(t); return; }      // a sign with its own words is read, not asked
+    act({talk: t.id, at: [pos.x, pos.y]});
+    if (!cur || cur.kind === "speech") {
+      storyQ = storyQ.filter(function (x) { return x.kind !== "speech"; }); storyQ.unshift({kind: "speech", who: label(t), text: "\u2026", placeholder: true}); playNext();
+      phTimer = setTimeout(function () { if (cur && cur.placeholder) { cur.text = "(" + label(t) + " has nothing to say just now.)"; $("#bl").textContent = cur.text; } }, 4000);
+    }
+  }
   function step(dx, dy) {
     var nx = pos.x + dx, ny = pos.y + dy, t = thingAt(nx, ny);
-    if (t && t.kind === "npc") {
-      met[t.id] = 1; renderPlate(); wantDraw();
-      var nowMs = Date.now();
-      if (nowMs - (lastBump[t.id] || 0) > 2500) {             // a hammered key asks once, not once per press
-        lastBump[t.id] = nowMs; act({talk: t.id, at: [pos.x, pos.y]});
-        if (!cur || cur.kind === "speech") {
-          storyQ = storyQ.filter(function (x) { return x.kind !== "speech"; }); storyQ.unshift({kind: "speech", who: label(t), text: "\u2026", placeholder: true}); playNext();
-          phTimer = setTimeout(function () { if (cur && cur.placeholder) { cur.text = "(" + label(t) + " has nothing to say just now.)"; $("#bl").textContent = cur.text; } }, 4000);
-        }
-      }
-      return false;
-    }
+    if (t && t.kind === "npc") { bump(t); return false; }
     if (Math.abs(dx) + Math.abs(dy) !== 1) return false;       // only single steps: a stale walk must never carry across stairs
     var sit = blocked(nx, ny) && sittable(nx, ny);
     if (blocked(nx, ny) && !sit) return false;
@@ -1209,8 +1228,109 @@ html.stage body{height:100%;min-height:0}
       if (hit) revPop(hit, sx, sy); else { revSel = null; $("#revpop").hidden = true; }
       wantDraw(); return;
     }
+    if (pressed) { pressed = false; return; }
+    if (!$("#ctx").hidden) { closeCtx(); return; }
+    var p = pick(sx, sy);
+    if (p.t && p.t.kind === "npc" && verbs(p.t).indexOf("talk") >= 0) { talkTo(p.t); return; }
     walkTo(Math.floor(cam.x + (sx - W / 2) / T), Math.floor(cam.y + (sy - H / 2) / T));
   });
+
+  /* ---------- people and objects: a click on a person opens their conversation window on the page; right-click or a long press
+     on anything shows what can be done with it. A thing's own "actions" are its menu; without them a person can be talked to
+     and looked at, a sign, a book or anything with "text" read, and the rest looked at. "take" waits for an inventory. ---------- */
+  var VERBS = {talk: 1, read: 1, look: 1, use: 1}, pressed = false, pressTimer = null, pressAt = null;
+  function namedLike(t) { return objectLike({kind: "thing", name: t.name}) || objectLike(t); }
+  function isObject(t) { return t.kind !== "npc" || !!t.look || !!t.read || typeof t.text === "string" || namedLike(t); }
+  function verbs(t) {
+    if (Array.isArray(t.actions)) return t.actions.filter(function (v) { return VERBS[v]; });
+    if (!isObject(t)) return ["talk", "look"];
+    if (typeof t.text === "string" || (t.kind === "npc" && (t.read || namedLike(t)))) return ["read", "look"];
+    return ["look"];
+  }
+  function anyThing(id) {
+    var D = d(), all = D.floors ? [].concat.apply([], D.floors.map(function (f) { return f.things || []; })) : (D.things || []);
+    for (var i = 0; i < all.length; i++) if (all[i].id === id) return all[i];
+    return null;
+  }
+  // The thing under a point: people stand a head taller than their tile, so a click on the head finds them too.
+  function pick(sx, sy) {
+    var tx = Math.floor(cam.x + (sx - W / 2) / T), ty = Math.floor(cam.y + (sy - H / 2) / T), t = thingAt(tx, ty), below = thingAt(tx, ty + 1);
+    if (!t && below && below.kind === "npc" && !isObject(below)) t = below;
+    if (t && !(t.kind === "npc" ? vis[t.x + "," + t.y] : seen[t.x + "," + t.y])) t = null;
+    return {x: tx, y: ty, t: t};
+  }
+  function portraitOf(t) {
+    if (typeof t.portrait === "string" && /^data:image\/(png|jpeg|webp|gif);base64,/.test(t.portrait)) return t.portrait;
+    if (!STY || isObject(t)) return "";
+    try {                                                            // head and shoulders: the top square of their sprite, scaled up whole
+      var im = STY.person(archFor(t, false), "down", 0, 0), w = STY.sprite.w, k = Math.max(2, Math.round(64 / w)), c = document.createElement("canvas");
+      c.width = c.height = w * k; var g = c.getContext("2d"); g.imageSmoothingEnabled = false;
+      g.drawImage(im, 0, 0, w, w, 0, 0, w * k, w * k);
+      return c.toDataURL("image/png");
+    } catch (e) { return ""; }
+  }
+  function talkTo(t) {
+    met[t.id] = 1; renderPlate(); wantDraw();
+    parent.postMessage({lesson: "talkto", id: t.id, name: t.name || label(t), portrait: portraitOf(t), color: npcColor(t)}, "*");
+  }
+  function showNote(kind, name, text) {
+    clearInterval(walk); walk = null; release();
+    $("#nk").textContent = kind; $("#nn").textContent = name; $("#nt").textContent = text; $("#nt").scrollTop = 0;
+    $("#note").hidden = false; $("#nx").focus({preventScroll: true});
+  }
+  function closeNote() { $("#note").hidden = true; cv.focus({preventScroll: true}); }
+  function readThing(t) {
+    if (typeof t.text !== "string") { bump(t); return; }             // a board or a shelf the script reads out, as walking into it does
+    showNote("Read", cap(t.name || label(t)), t.text);
+    act({read: t.id, at: [pos.x, pos.y]});
+  }
+  function lookAt(t) {
+    var lines = known(t) ? [t.alias && t.alias !== t.name ? cap(t.alias) + "." : "", t.note ? cap(t.note) + "." : ""] : [];
+    showNote("Look", cap(label(t)), lines.filter(Boolean).join("\n") || (isObject(t) ? "Nothing more to see." : "You have not been introduced."));
+  }
+  function doVerb(t, v) {
+    if (v === "talk") { talkTo(t); return; }
+    if (v === "read") readThing(t); else if (v === "look") lookAt(t); else if (v === "use") bump(t);
+  }
+  var VERB_LABEL = {read: "Read", look: "Look", use: "Use"};
+  function openCtx(p, sx, sy) {
+    var menu = $("#ctx"), t = p.t; menu.textContent = "";
+    if (t) menu.append(h("div", {class: "nm", text: short(t)}));
+    var items = (t ? verbs(t) : []).map(function (v) { return [v === "talk" ? "Talk to " + short(t) : VERB_LABEL[v], function () { doVerb(t, v); }]; });
+    items.push(["Walk here", function () { cv.focus({preventScroll: true}); walkTo(p.x, p.y); }]);
+    items.forEach(function (it) { menu.append(h("button", {type: "button", role: "menuitem", text: it[0], onclick: function () { closeCtx(true); it[1](); }})); });
+    menu.hidden = false;
+    var mw = menu.offsetWidth, mh = menu.offsetHeight;
+    menu.style.left = Math.max(6, Math.min(sx, W - mw - 6)) + "px"; menu.style.top = Math.max(44, Math.min(sy, H - mh - 6)) + "px";
+    menu.querySelector("button").focus({preventScroll: true});
+  }
+  function closeCtx(keepFocus) { $("#ctx").hidden = true; if (!keepFocus) cv.focus({preventScroll: true}); }
+  function ctxKeys(e) {
+    var bs = Array.prototype.slice.call(document.querySelectorAll("#ctx button")), i = bs.indexOf(document.activeElement);
+    if (e.key === "Escape") { e.preventDefault(); closeCtx(); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); bs[(i + (e.key === "ArrowDown" ? 1 : bs.length - 1)) % bs.length].focus(); }
+    else if (e.key === "Tab") { e.preventDefault(); bs[(i + (e.shiftKey ? bs.length - 1 : 1)) % bs.length].focus(); }
+  }
+  cv.addEventListener("contextmenu", function (e) {
+    e.preventDefault();
+    if (review || !pos || miniOn) return;
+    clearTimeout(pressTimer); pressTimer = null;
+    var r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top;
+    openCtx(pick(sx, sy), sx, sy);
+  });
+  cv.addEventListener("pointerdown", function (e) {
+    pressed = false;
+    if (e.pointerType === "mouse" || review || !pos) return;
+    pressAt = {x: e.clientX, y: e.clientY}; clearTimeout(pressTimer);
+    pressTimer = setTimeout(function () {
+      pressTimer = null; pressed = true;
+      var r = cv.getBoundingClientRect(), sx = pressAt.x - r.left, sy = pressAt.y - r.top;
+      openCtx(pick(sx, sy), sx, sy);
+    }, 550);
+  });
+  cv.addEventListener("pointermove", function (e) { if (pressTimer && Math.abs(e.clientX - pressAt.x) + Math.abs(e.clientY - pressAt.y) > 12) { clearTimeout(pressTimer); pressTimer = null; } });
+  ["pointerup", "pointercancel"].forEach(function (ev) { cv.addEventListener(ev, function () { clearTimeout(pressTimer); pressTimer = null; }); });
+  $("#nx").addEventListener("click", closeNote);
   var KEYS = {ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0], k: [0, -1], j: [0, 1], h: [-1, 0], l: [1, 0]};
   // One hold engine for keys and pad buttons: a step now, then a steady repeat after a short delay until released.
   // A step that does not move (a wall, or a person to talk to) ends the hold so it never repeats a blocked move.
@@ -1225,6 +1345,8 @@ html.stage body{height:100%;min-height:0}
     }, HOLD_DELAY);
   }
   addEventListener("keydown", function (e) {
+    if (!$("#ctx").hidden) { ctxKeys(e); return; }      // the menu and the reading card have the keys while they are open
+    if (!$("#note").hidden) { if (e.key === "Escape" || e.key === "Enter") { e.preventDefault(); closeNote(); } return; }
     if (cur && cur.choices && !storyQ.length && /^[1-8]$/.test(e.key) && e.target.tagName !== "INPUT") {
       var pick = cur.choices[Number(e.key) - 1]; if (pick) { e.preventDefault(); choose(pick); return; }
     }

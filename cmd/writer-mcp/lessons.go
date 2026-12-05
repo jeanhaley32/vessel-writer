@@ -86,6 +86,7 @@ type lessonNarrateArgs struct {
 	Text    string           `json:"text,omitempty" jsonschema:"what happens, in the lesson markup: **bold**, *italic*, ~~struck~~, backticks for code, {effect:text} with effect jitter, wave, glow, flicker, fade, whisper, shout, ink, caps or redact; paragraphs '## ' chapter, '> ' read-aloud, '---' scene break. Style guide: docs/lessons-style.md. May be empty when only panels change"`
 	Style   string           `json:"style,omitempty" jsonschema:"narration (default), scene, dialogue, system, success or failure"`
 	Speaker string           `json:"speaker,omitempty" jsonschema:"dialogue: who is talking"`
+	To      string           `json:"to,omitempty" jsonschema:"a person's id in the world: the line goes into that person's conversation window instead of the story. Set it when answering a '[lesson <id> · to <person>]' message, with speaker set to their name"`
 	Panels  []lessonPanelOp  `json:"panels,omitempty" jsonschema:"panel changes applied with this narration, all or none"`
 	Atlas   *lessonAtlasArgs `json:"atlas,omitempty" jsonschema:"move him (here), reveal places, change his goal, with this narration, all or none"`
 }
@@ -132,6 +133,38 @@ type lessonRecallArgs struct {
 	Query   string `json:"query" jsonschema:"what to look for, by meaning, across every past lesson"`
 	Limit   int    `json:"limit,omitempty" jsonschema:"default 8"`
 	Session string `json:"session,omitempty" jsonschema:"only this lesson"`
+}
+
+type lessonLine struct {
+	Match  string   `json:"match" jsonschema:"a pattern (regular expression, any case) of the words that bring this answer, e.g. library|books"`
+	Say    any      `json:"say" jsonschema:"what they answer: one line, or a list of lines"`
+	Repeat bool     `json:"repeat,omitempty" jsonschema:"answer every time, not just the first"`
+	When   []string `json:"when,omitempty" jsonschema:"flags that must be set first"`
+	Unless []string `json:"unless,omitempty" jsonschema:"flags that turn it off"`
+	Set    []string `json:"set,omitempty" jsonschema:"flags it sets"`
+}
+
+type lessonPersonRemove struct {
+	Lines  []string `json:"lines,omitempty" jsonschema:"patterns of lines to drop"`
+	Topics []string `json:"topics,omitempty" jsonschema:"ids of topics to drop"`
+}
+
+type lessonPersonArgs struct {
+	ID       string              `json:"id" jsonschema:"the person's id in the world (an npc thing)"`
+	Greeting any                 `json:"greeting,omitempty" jsonschema:"what they say when the player opens their window or bumps them and nothing new is due: a line or a list of lines; empty to drop it"`
+	Lines    []lessonLine        `json:"lines,omitempty" jsonschema:"answers to what the player types in their window; one with the same match is replaced"`
+	Topics   []map[string]any    `json:"topics,omitempty" jsonschema:"their dialogue tree, offered as buttons: [{id, label (what the player asks), say (a line or lines), topics? (offered after this one), set?, needs?, unless?}]; one with the same id is replaced"`
+	Persona  map[string]any      `json:"persona,omitempty" jsonschema:"how they talk, for the lines you improvise: {voice, vocabulary, interests, habits, never, lines (samples)}"`
+	Remove   *lessonPersonRemove `json:"remove,omitempty" jsonschema:"lines and topics to take out"`
+}
+
+type lessonThingArgs struct {
+	ID       string   `json:"id" jsonschema:"the thing's id in the world"`
+	Text     string   `json:"text,omitempty" jsonschema:"what it says when read, shown on a card"`
+	Actions  []string `json:"actions,omitempty" jsonschema:"its menu on right-click or long press: talk, read, look, use"`
+	Note     string   `json:"note,omitempty" jsonschema:"one line on what it is, shown by Look"`
+	Portrait string   `json:"portrait,omitempty" jsonschema:"a person's picture for their window: a data:image/png base64 URI, at most 60 KB"`
+	Clear    []string `json:"clear,omitempty" jsonschema:"fields to remove: text, actions, note or portrait"`
 }
 
 var lessonWidgets = map[string]bool{"list": true, "kv": true, "text": true, "tree": true, "gauge": true,
@@ -199,7 +232,8 @@ func registerLessonTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Tool
 	mcp.AddTool(s, add(&mcp.Tool{
 		Name: "lesson_narrate",
 		Description: "Tell the story: what the player sees and how the world answers his move. Can change " +
-			"panels in the same call (an item gained, a door now open), applied all or none.",
+			"panels in the same call (an item gained, a door now open), applied all or none. With to, it is a " +
+			"person's answer in their own conversation window: their thread, not the story.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in lessonNarrateArgs) (*mcp.CallToolResult, map[string]any, error) {
 		if strings.TrimSpace(in.Text) == "" && len(in.Panels) == 0 && in.Atlas == nil {
 			return nil, nil, fmt.Errorf("narrate needs text, panels, an atlas change, or some of each")
@@ -313,6 +347,32 @@ func registerLessonTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Tool
 	})
 
 	mcp.AddTool(s, add(&mcp.Tool{
+		Name: "lesson_person",
+		Description: "Write what a person in the world says, so it plays back without you: a greeting, answers to typed " +
+			"lines, a dialogue tree of topics, a persona. Fields given replace or add; the rest are kept. With only id it " +
+			"changes nothing and returns what they have. To speak in their window now, use lesson_narrate with to.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in lessonPersonArgs) (*mcp.CallToolResult, map[string]any, error) {
+		if strings.TrimSpace(in.ID) == "" {
+			return nil, nil, fmt.Errorf("id is required")
+		}
+		out, err := post(ctx, "/api/lessons/person", in)
+		return nil, out, err
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name: "lesson_thing",
+		Description: "Say what a thing on the map is: the text it reads, its right-click actions, its one-line note, a " +
+			"person's portrait. The map shows it at once. With only id it changes nothing and returns the thing.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in lessonThingArgs) (*mcp.CallToolResult, map[string]any, error) {
+		body, err := thingBody(in)
+		if err != nil {
+			return nil, nil, err
+		}
+		out, err := post(ctx, "/api/lessons/thing", body)
+		return nil, out, err
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
 		Name: "lesson_recall",
 		Description: "Search every past lesson by meaning: what he tried, got wrong, asked, or learned. " +
 			"Use it before teaching something he may have met before.",
@@ -331,4 +391,36 @@ func registerLessonTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Tool
 		err := c.do(ctx, "GET", query("/api/lessons/recall", kv), nil, &out)
 		return nil, out, err
 	})
+}
+
+// thingBody is the thing as the writer takes it: the fields given, and null for each one cleared.
+func thingBody(in lessonThingArgs) (map[string]any, error) {
+	if strings.TrimSpace(in.ID) == "" {
+		return nil, fmt.Errorf("id is required")
+	}
+	body := map[string]any{"id": in.ID}
+	if in.Text != "" {
+		body["text"] = in.Text
+	}
+	if len(in.Actions) > 0 {
+		body["actions"] = in.Actions
+	}
+	if in.Note != "" {
+		body["note"] = in.Note
+	}
+	if in.Portrait != "" {
+		body["portrait"] = in.Portrait
+	}
+	for _, f := range in.Clear {
+		switch f {
+		case "text", "actions", "note", "portrait":
+			if _, set := body[f]; set {
+				return nil, fmt.Errorf("%s is both set and cleared", f)
+			}
+			body[f] = nil
+		default:
+			return nil, fmt.Errorf("clear takes text, actions, note or portrait, not %q", f)
+		}
+	}
+	return body, nil
 }

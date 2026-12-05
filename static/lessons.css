@@ -194,6 +194,47 @@ body.phone #commons .float-grip { display: none; }
   border: 1px solid var(--hair); background: var(--side); color: var(--ink); }
 #ooc-input:focus { outline: none; border-color: var(--accent); }
 
+/* --- a person's conversation window --- */
+#talk { left: 1.2rem; top: 5rem; width: 22rem; height: 26rem; }
+.talk-who { display: flex; align-items: center; gap: .55rem; min-width: 0; }
+#talk-face { width: 2.2rem; height: 2.2rem; flex: none; border-radius: 50%; overflow: hidden; display: grid; place-items: center;
+  background: var(--accent); color: #fff; font: 700 1rem Georgia, serif; }
+#talk-face img { width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; background: var(--paper); }
+#talk-name { font: 600 .9rem var(--ui-font); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#talk-people { display: flex; gap: .35rem; padding: .35rem .6rem; border-bottom: 1px solid var(--hair); overflow-x: auto; scrollbar-width: none; }
+#talk-people[hidden] { display: none; }
+#talk-people button { position: relative; flex: none; font: 600 .72rem var(--ui-font); padding: .2rem .55rem; border-radius: 999px;
+  border: 1px solid var(--hair); background: transparent; color: var(--ink-soft); cursor: pointer; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#talk-people button:hover, #talk-people button:focus-visible { color: var(--accent); border-color: var(--accent); }
+#talk-people button.unread::after { content: ""; position: absolute; right: 3px; top: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+#talk-log { flex: 1; overflow-y: auto; padding: .6rem; display: flex; flex-direction: column; gap: .45rem; font-size: .9rem; line-height: 1.45; }
+.talk-msg { padding: .4rem .6rem; border-radius: 8px; max-width: 88%; overflow-wrap: anywhere; }
+.talk-msg.them { background: var(--side); align-self: flex-start; }
+.talk-msg.me { background: var(--sel); align-self: flex-end; }
+.talk-msg.scene { align-self: center; max-width: 95%; background: none; font-style: italic; color: var(--ink-soft); text-align: center; }
+.talk-msg p { margin: 0 0 .35rem; } .talk-msg p:last-child { margin: 0; }
+.talk-msg > b { display: block; font: 600 .7rem var(--ui-font); color: var(--ink-soft); }
+.talk-empty, .talk-typing { margin: auto 0 0; align-self: center; font: italic .8rem var(--ui-font); color: var(--ink-soft); }
+.talk-typing { margin: 0; align-self: flex-start; }
+#talk-choices { display: flex; flex-direction: column; gap: .3rem; padding: .1rem .6rem .45rem; max-height: 40%; overflow-y: auto; }
+#talk-choices[hidden] { display: none; }
+#talk-choices button { text-align: left; font: 600 .82rem/1.3 var(--ui-font); padding: .4rem .6rem; border-radius: 6px; border: 1px solid var(--hair);
+  background: transparent; color: var(--ink); cursor: pointer; }
+#talk-choices button:hover, #talk-choices button:focus-visible { border-color: var(--accent); color: var(--accent); }
+#talk-choices button:disabled { opacity: .5; cursor: default; }
+#talk-form { padding: .5rem; border-top: 1px solid var(--hair); }
+#talk-input { width: 100%; resize: none; line-height: 1.35; min-height: 2.3rem; box-sizing: border-box; font: .85rem var(--ui-font); padding: .45rem .55rem; border-radius: 5px;
+  border: 1px solid var(--hair); background: var(--side); color: var(--ink); }
+#talk-input:focus { outline: none; border-color: var(--accent); }
+#talk-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.talk-link { font: inherit; }
+@media (pointer: coarse) { #talk-choices button { min-height: 44px; } #talk-people button { min-height: 36px; } }
+body.phone #talk { position: fixed !important; left: 0 !important; right: 0 !important; top: auto !important; width: auto !important;
+  bottom: 0 !important; height: min(55dvh, 30rem) !important; z-index: 13; border-radius: 10px 10px 0 0; padding-bottom: env(safe-area-inset-bottom); }
+body.phone #talk .float-grip { display: none; }
+body.phone #talk .float-head { cursor: default; }
+body.phone #talk-input { font-size: 16px; min-height: 2.6rem; }
+
 .term { width: 40rem; height: 24rem; left: 22rem; top: 6rem; background: #0e0f11; }
 .term .float-head { background: #17191c; color: #b9bcc2; border-color: #26292e; }
 .term-state { font: .7rem var(--mono); color: #8a8f98; }

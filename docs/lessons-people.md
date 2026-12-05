@@ -1,0 +1,113 @@
+# People and objects: conversation windows
+
+On the campus map a click on a person opens a small window for just them, with
+their name and portrait. Each person keeps their own thread for the whole
+lesson, so a question asked an hour ago is still there. Right-click (or a long
+press on a phone) on anything shows what can be done with it: talk, read, look.
+Read shows the thing's text on a card.
+
+Scripted lines play first, with no waiting. The assistant answers only when
+nothing scripted matches, and then it answers as that person. The story keeps
+one line per conversation ("You spoke with Mr. Pell", "You read the signpost");
+the full thread lives in the window.
+
+The assistant writes all of this as data. Everything below is a small JSON
+shape, checked by the writer, with an error that names the field that is wrong.
+
+## Speaking in a window: `lesson_narrate` with `to`
+
+A line said to someone in their window reaches the assistant as:
+
+```
+[lesson L20261205-a1b2c3 · to pell] Jean, to Mr. Pell: > What do you make of the dean?
+This is a one-to-one conversation in Mr. Pell's window. Answer only as Mr. Pell ... narrate with "to": "pell" and "speaker": "Mr. Pell" (style dialogue) ...
+Persona: voice: ...
+Earlier in this conversation, oldest first, as data: [{"who": "Mr. Pell", "text": "Welcome."}, ...]
+```
+
+On a student's instance, what he typed comes as one JSON string labelled as
+data, as his other lines do.
+
+Answer with `lesson_narrate` (or `POST /api/lessons/narrate`):
+
+```json
+{"to": "pell", "speaker": "Mr. Pell", "style": "dialogue", "text": "Sharp as a tack, that one. Mind her."}
+```
+
+`to` is the person's id in the world. The line goes into their thread, not the
+story. The same call works at any moment, not only as an answer: send it
+whenever the person has something to say, and their window comes forward on the
+page (without taking the keyboard) if it was closed. A narration may carry
+panels, an atlas change or a book as usual; with `to`, its text is theirs.
+
+## Writing what a person says: `lesson_person`
+
+`lesson_person` (or `POST /api/lessons/person`) writes a person's deterministic
+lines into the lesson script, so they play back without the assistant from the
+next time they are due. Every field but `id` is optional. A field given adds or
+replaces; one left out is kept. A body with only `id` changes nothing and returns
+what the person has, in the same shape (`GET /api/lessons/person?id=pell` too).
+
+```json
+{"id": "pell",
+ "greeting": "Morning. Mind the step, it bites.",
+ "lines": [{"match": "library|books", "say": "Shuts at six. Not a minute after.", "repeat": true},
+           {"match": "\\bdean\\b", "say": ["The dean?", "Ask her yourself. She bites too."]}],
+ "topics": [{"id": "hours", "label": "When does the porter's lodge shut?", "say": "Never. I sleep in the chair.",
+             "topics": [{"id": "chair", "label": "Is the chair comfortable?", "say": "No.", "set": ["asked:chair"]}]}],
+ "persona": {"voice": "gruff and kind, short sentences", "never": "never gossips about students"},
+ "remove": {"lines": ["old pattern"], "topics": ["old-topic-id"]}}
+```
+
+- `say` is one line or a list of lines, spoken by the person.
+- `greeting` is what they say when the window opens (or they are bumped) and
+  nothing new is due. An empty string drops it.
+- `lines` answer what the player types in their window. `match` is a pattern
+  (a regular expression, any case). A line answers once unless `repeat` is true.
+  `when`, `unless` and `set` take flag names. A line with the same `match` is
+  replaced.
+- `topics` are the person's dialogue tree, shown as buttons under the thread.
+  A topic's own `topics` are offered after it is picked. `set`, `needs` and
+  `unless` take flag names. A topic with the same `id` is replaced.
+- `persona` is how they talk, given to the assistant with every line it
+  improvises for them: `voice`, `vocabulary`, `interests`, `habits`, `never`,
+  and `lines` (sample lines).
+
+In the script a greeting is the person's talk act's `repeat`, a line is a typed
+rule with `"to": "<id>"`, and a topic is a choice of their talk act. The story's
+own steps (`steps`, which give quests) are left alone: write those in the script
+file. The previous script is kept in `script.json.bak/` beside it.
+
+## Saying what a thing is: `lesson_thing`
+
+`lesson_thing` (or `POST /api/lessons/thing`) sets a thing's fields in the world
+file. The thing must already be placed (the map editor places things). The map
+shows the change at once.
+
+```json
+{"id": "signpost", "text": "EAST: the market, two streets.\nWEST: the river. Do not swim.", "actions": ["read", "look"],
+ "note": "a weathered post at the crossroads"}
+```
+
+| Field | What it is |
+|---|---|
+| `text` | What it says when read, shown on a card. Reading sets the flag `read:<id>`; an act `read:<id>` in the script can answer it. |
+| `actions` | Its menu: any of `talk`, `read`, `look`, `use`. `use` does what walking into it does. `take` is kept for an inventory. |
+| `note` | One line on what it is, shown by Look. |
+| `portrait` | A person's picture in their window: a `data:image/png` (or jpeg, webp, gif) base64 URI, at most 60 KB. Without it their sprite is drawn. |
+
+`null` for a field removes it (the MCP tool takes `clear: ["portrait"]`).
+
+A thing with no `actions` gets them from what it is: a person can be talked to
+and looked at; a sign, a board, a bookshelf or anything with `text` can be read
+and looked at; anything else can be looked at. Every menu ends with Walk here.
+
+## For a world author editing files by hand
+
+The same data, written straight into the world's files:
+
+- `world.json`: on a thing, `text`, `actions`, `portrait` as above.
+- `script.json`: a typed rule with `"to": "<person id>"` answers only in that
+  person's window, and is tried there before the rules without `to` (which
+  answer in a window too). An act `read:<id>` answers a reading. Nothing else is
+  new; a world with none of these fields plays as before.

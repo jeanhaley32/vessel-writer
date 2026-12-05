@@ -13,15 +13,17 @@ assistant adds the answer to the file so it plays back next time.
      "log":    {"frontier:u_sys": "You reached the Systems gate."},
      "acts":  {"talk:dean": {"steps": [{"beats": [...], "when": ["frontier:south"], "set": ["x"]}],
                               "repeat": [...beats]}},
-     "typed": [{"match": "^help$", "beats": [...], "repeat": true}]}
+     "typed": [{"match": "^help$", "beats": [...], "repeat": true},
+               {"match": "library", "to": "pell", "beats": [{"text": "...", "speaker": "Mr. Pell", "style": "dialogue"}]}]}
 
-A typed rule answers once per lesson unless it has "repeat": true.
+A typed rule answers once per lesson unless it has "repeat": true. A rule with "to" answers only a line said to that
+person in their conversation window, and is tried there before the rules without one; those answer in a window too.
 
 A beat is the body of a narrate call: text, style, speaker, optionally panels
 and atlas. `steps` run once each, in order; a step waits while its `when`
 flags are not all set. After the steps (or while one waits) `repeat` plays,
 and an act with nothing to say is answered with silence. Flags are set by the
-actions themselves ("talk:dean", "frontier:south", "entered:carfax") and by a
+actions themselves ("talk:dean", "frontier:south", "entered:carfax", "read:signpost") and by a
 step's `set`. State is per session and survives a restart. A quest shows once its `given` flag is
 set and is done when all its `needs` flags are; `log` gives the logbook line for a flag,
 written the first time that flag is set.
@@ -47,8 +49,8 @@ except ImportError:                                   # loaded as a lone file, a
 
 log = logging.getLogger("vessel-writer.lessonscript")
 
-KINDS = ("talk", "choose", "enter", "frontier", "entered", "stairs", "room")
-SILENT = ("entered", "stairs")       # arrivals are logged but never need an answer
+KINDS = ("talk", "choose", "enter", "frontier", "entered", "stairs", "room", "read")
+SILENT = ("entered", "stairs", "read")       # arrivals are logged but never need an answer; a read thing showed its own text
 SCRIPT = Path(os.environ.get("LESSON_SCRIPT")
               or Path.home() / "vessel-log/notes/writer-mud/school-world/script.json")
 STATE = Path(os.environ.get("LESSON_SCRIPT_STATE")
@@ -92,6 +94,45 @@ def script() -> dict:
     """The script as last loaded; {} when there is none."""
     with _lock:
         return _load()
+
+
+BACKUPS_KEPT = 30
+
+
+def raw() -> dict:
+    """The script file as written, without what loading adds; {} when there is none yet."""
+    try:
+        return json.loads(SCRIPT.read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def save(new: dict) -> None:
+    """Write the script atomically, keeping the previous file as a numbered backup beside it, and load it fresh."""
+    global _mtime
+    with _lock:
+        if SCRIPT.exists():
+            backups = SCRIPT.with_name(SCRIPT.name + ".bak")
+            backups.mkdir(exist_ok=True)
+            (backups / f"{datetime.now():%Y%m%d-%H%M%S-%f}.json").write_bytes(SCRIPT.read_bytes())
+            for old in sorted(backups.iterdir())[:-BACKUPS_KEPT]:
+                old.unlink()
+        tmp = SCRIPT.with_suffix(".tmp")
+        tmp.write_text(json.dumps(new, indent=1, ensure_ascii=False) + "\n")
+        os.replace(tmp, SCRIPT)
+        _mtime = 0.0
+
+
+def topics(session: str, ident: str) -> list[dict]:
+    """A person's own topics (their talk act's choices) open to the player now, as buttons: [{id, label}]."""
+    key = f"talk:{ident}"
+    with _lock:
+        act = (_load().get("acts") or {}).get(key) or {}
+        mine = _read_state().get(session) or {}
+    if not act.get("choices"):
+        return []
+    flags = set(mine.get("flags") or []) | lessonstubs.flags()
+    return _dress([{"choices": act["choices"]}], key, None, flags)[0].get("choices") or []
 
 
 def flags(session: str) -> set[str]:
@@ -352,15 +393,35 @@ def _choose(script: dict, path: str, flags: set) -> list[dict] | None:
     return _dress(beats, path, who if act.get("ask") else None, flags)
 
 
-def on_typed(session: str, text: str) -> list[dict] | None:
+def greet(session: str, ident: str, first: bool) -> list[dict] | None:
+    """What a person says when the player opens their conversation window: their talk act, played as a bump plays it, when
+    a step of it is ready or this is the first time; None when there is no act or nothing new to say."""
+    key = f"talk:{ident}"
+    with _lock:
+        script = _load()
+        act = (script.get("acts") or {}).get(key)
+        if not isinstance(act, dict):
+            return None
+        mine = _read_state().get(session) or {}
+        flags = set(mine.get("flags") or []) | lessonstubs.flags()
+        steps = act.get("steps") or []
+        used = (mine.get("used") or {}).get(key, 0)
+        ready = (used < len(steps) and set(steps[used].get("when") or []) <= flags
+                 and not out_of_order(script, steps[used].get("set"), flags))
+    return on_action(session, {"talk": ident}) if ready or first else None
+
+
+def on_typed(session: str, text: str, to: str | None = None) -> list[dict] | None:
     """The beats for a line the player typed, or None if no pattern matches. A rule answers
     once per lesson unless it says "repeat": true, so the same reply never comes back
-    twice for different lines; the second match goes to the assistant instead."""
+    twice for different lines; the second match goes to the assistant instead. `to` is the
+    person whose window the line was said in: their own rules are tried first, others' never."""
     text = " ".join(text.split())       # a line typed over several rows matches like one
     with _lock:
         state = _read_state()
         mine = state.setdefault(session, {"flags": [], "used": {}})
-        for rule in _load().get("typed") or []:
+        rules = [r for r in _load().get("typed") or [] if isinstance(r, dict) and r.get("to") in (None, to)]
+        for rule in sorted(rules, key=lambda r: r.get("to") is None):
             try:
                 if not re.search(rule["match"], text, re.IGNORECASE):
                     continue
@@ -374,7 +435,7 @@ def on_typed(session: str, text: str) -> list[dict] | None:
                 continue
             if rule.get("room") and mine.get("where") != rule["room"]:
                 continue
-            scope = "".join(f"|{part}={rule[part]}" for part in ("room", "when", "unless") if rule.get(part))
+            scope = "".join(f"|{part}={rule[part]}" for part in ("room", "when", "unless", "to") if rule.get(part))
             key = f"typed:{rule['match']}{scope}"     # a scoped rule is used up on its own, apart from a rule with the same pattern
             if mine["used"].get(key) and not rule.get("repeat"):
                 continue

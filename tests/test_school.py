@@ -166,6 +166,13 @@ class StudentReachTest(unittest.TestCase):
     def student(self, method, path, body=None):
         return self.server.request(method, path, body, headers={"Cf-Access-Jwt-Assertion": sign(self.key)})
 
+    def test_the_student_cannot_write_what_people_say_or_what_things_read(self):
+        for method, path, body in (("POST", "/api/lessons/person", {"id": "pell", "greeting": "hi"}),
+                                   ("GET", "/api/lessons/person?id=pell", None),
+                                   ("POST", "/api/lessons/thing", {"id": "sign", "text": "x"}),
+                                   ("GET", "/api/lessons/thing?id=sign", None)):
+            self.assertIn(self.student(method, path, body)[0], (403, 404), path)
+
     def test_the_student_gets_the_lessons_page_and_its_assets(self):
         self.assertEqual(self.student("GET", "/lessons")[0], 200)
         self.assertEqual(self.student("GET", "/static/lessons.js")[0], 200)

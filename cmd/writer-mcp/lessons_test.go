@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -58,5 +59,37 @@ func TestAPanelOpEncodesOnlyTheFieldsGiven(t *testing.T) {
 	}
 	if len(op) != len(want) {
 		t.Errorf("sent %v, want exactly id, op and badge", op)
+	}
+}
+
+func TestNarrateCarriesWhoALineIsFor(t *testing.T) {
+	raw, err := json.Marshal(lessonNarrateArgs{Text: "At six.", Speaker: "Mr. Pell", To: "pell"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	_ = json.Unmarshal(raw, &got)
+	if got["to"] != "pell" || got["speaker"] != "Mr. Pell" {
+		t.Errorf("sent %v, want to and speaker", got)
+	}
+	raw, _ = json.Marshal(lessonNarrateArgs{Text: "The rain stops."})
+	if strings.Contains(string(raw), `"to"`) {
+		t.Errorf("a story line carried to: %s", raw)
+	}
+}
+
+func TestAThingIsSentWithClearedFieldsAsNull(t *testing.T) {
+	body, err := thingBody(lessonThingArgs{ID: "signpost", Text: "Market: east.", Clear: []string{"portrait"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(body)
+	if string(raw) != `{"id":"signpost","portrait":null,"text":"Market: east."}` {
+		t.Errorf("sent %s", raw)
+	}
+	for _, bad := range []lessonThingArgs{{}, {ID: "a", Clear: []string{"name"}}, {ID: "a", Note: "x", Clear: []string{"note"}}} {
+		if _, err := thingBody(bad); err == nil {
+			t.Errorf("%+v was accepted", bad)
+		}
 	}
 }

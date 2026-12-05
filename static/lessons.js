@@ -163,6 +163,7 @@ async function load() {
   state.seq = s.seq;
   setLook(s.look);
   state.atlas = s.atlas || { places: [], here: null, goal: null };
+  setThreads(s.threads);
   state.sheet = s.sheet;
   state.panels = new Map(s.panels.map((p) => [p.id, p]));
   state.unseen.clear();
@@ -180,6 +181,8 @@ async function load() {
   renderWhere();
   scrollToEnd(true);
   connect();
+  const was = store.get("lessons_talk", null);
+  if (was && $("talk").hidden && talk.threads.has(was)) showTalk(was, false);
 }
 
 // --- the lesson's look (the assistant picks it) and the reader's type (the player does) ---
@@ -247,6 +250,7 @@ function renderHeader() {
   document.title = s ? `${s.title} · Lessons` : "Lessons";
   $("act-input").disabled = !live;
   $("ooc-input").disabled = !live;
+  $("talk-input").disabled = !live;
 }
 
 // --- events ---
@@ -285,7 +289,17 @@ function onEvent(e, live) {
     case "atlas":
       if (live) { state.atlas = e.data; atlasChanged(); }
       return;
+    case "talk":
+      if (live) addTalkLine(e.data.to, { seq: e.seq, from: "you", text: e.body });
+      return;
+    case "exchange":
+      addEntry(renderHistoric(e), live);
+      return;
     case "start": case "narration": case "input":
+      if (e.kind === "narration" && e.data && e.data.to) {        // a person's line in their own window: the story keeps one line for it
+        if (live) addTalkLine(e.data.to, { seq: e.seq, from: "them", text: e.body, style: e.data.style, speaker: e.data.speaker, choices: e.data.choices });
+        return;
+      }
       addEntry(renderHistoric(e), live);
       if (live && e.kind === "narration" && document.body.classList.contains("stage") && !document.body.classList.contains("open-story")) $("story-toggle").classList.add("fresh");
       if (live && e.kind === "narration") toStage({ lesson: "story", seq: e.seq, style: (e.data && e.data.style) || "narration", speaker: (e.data && e.data.speaker) || "", text: e.body, choices: (e.data && e.data.choices) || null, ask: (e.data && e.data.ask) || "" });
@@ -361,11 +375,22 @@ function renderHistoric(e) {
   switch (e.kind) {
     case "start": return entryNode(e, "note", esc(`Lesson begins: ${e.data.title}`));
     case "narration": {
+      if (e.data && e.data.to) return null;
       const style = (e.data && e.data.style) || "narration";
       const who = e.data && e.data.speaker ? `<span class="who">${esc(e.data.speaker)}</span>` : "";
       return entryNode(e, style, who + md(e.body));
     }
     case "input": return entryNode(e, "input", esc(e.body));
+    case "exchange": {
+      const el = entryNode(e, "note", "");
+      if (e.data && e.data.verb === "talk") {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "linkish talk-link"; b.textContent = e.body; b.title = "Open the conversation";
+        b.addEventListener("click", () => showTalk(e.data.to, true));
+        el.append(b);
+      } else el.textContent = e.body;
+      return el;
+    }
     case "summary": return entryNode(e, "summary", md(e.body));
     default: return null;
   }
@@ -1526,8 +1551,194 @@ addEventListener("message", (e) => {
     if (box) { if (!document.body.classList.contains("open-story") && document.body.classList.contains("stage")) openDrawer("story"); box.value = String(e.data.text || "").slice(0, 120); box.focus(); box.setSelectionRange(box.value.length, box.value.length); box.dispatchEvent(new Event("input")); }
   } else if (e.data.lesson === "action") {
     api("api/lessons/action", { panel, value: e.data.value }).catch((err) => console.warn("widget action refused:", err.message));
+  } else if (e.data.lesson === "talkto" && typeof e.data.id === "string") {
+    setFace(e.data.id, e.data.portrait, e.data.color);
+    openTalk(e.data.id);
+  } else if (e.data.lesson === "portrait" && typeof e.data.id === "string") {
+    setFace(e.data.id, e.data.src, null);
+    if (talk.who === e.data.id) renderTalk();
   }
 });
+
+// --- conversations: a window per person, each with its own thread (see backend/extensions/lessontalk.py) ---
+// What is typed here goes to POST api/lessons/talk; their answers come back as narrations with "to" set, scripted at once or
+// from the assistant speaking as them, and land in their thread. Only one window shows; switching keeps every thread.
+
+const talk = { who: null, threads: new Map(), faces: new Map(), topics: new Map(), waiting: null, unread: new Set() };
+const PORTRAIT = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+
+function worldThing(id) {
+  const d = (stagePanel() || {}).data;
+  for (const f of (d && (d.floors || [d])) || []) for (const t of f.things || []) if (t && t.id === id) return t;
+  return null;
+}
+
+function talkName(id) {
+  const t = worldThing(id);
+  if (t && t.name) return t.name;
+  const spoke = [...(talk.threads.get(id) || [])].reverse().find((l) => l.speaker);
+  return spoke ? spoke.speaker : id;
+}
+
+function setFace(id, src, color) {
+  const was = talk.faces.get(id) || {};
+  if (typeof src === "string" && src.length < 200000 && PORTRAIT.test(src)) talk.faces.set(id, { ...was, src });
+  else if (color) talk.faces.set(id, { ...was, color: String(color).slice(0, 40) });
+}
+
+function setThreads(threads) {
+  talk.threads = new Map(Object.entries(threads || {}).filter(([, v]) => Array.isArray(v)));
+  if (!$("talk").hidden) renderTalk();
+}
+
+function showTalk(id, focus) {
+  if (!id) return;
+  talk.who = id;
+  talk.unread.delete(id);
+  const t = worldThing(id);
+  if (!(talk.faces.get(id) || {}).src && t && t.portrait) setFace(id, t.portrait, null);
+  if (!(talk.faces.get(id) || {}).src) toStage({ lesson: "portrait", id });
+  $("talk").hidden = false;
+  raise($("talk"));
+  keepOnScreen($("talk"));
+  store.set("lessons_talk", id);
+  renderTalk();
+  if (focus && !$("talk-input").disabled && !document.body.classList.contains("phone")) $("talk-input").focus();     // on a phone the keyboard waits for a tap
+}
+
+async function openTalk(id) {
+  showTalk(id, true);
+  try {
+    const r = await api("api/lessons/talk", { to: id });
+    talk.topics.set(id, r.topics || []);
+    if (talk.who === id) renderTalk();
+  } catch (err) {
+    if (!/one at a time/.test(err.message)) talkNotice(err.message);
+  }
+}
+
+function closeTalk() {
+  $("talk").hidden = true;
+  store.set("lessons_talk", null);
+  const sp = stagePanel(), sf = sp && frames.get(sp.id);
+  if (sf) sf.focus();
+}
+
+function talkNotice(text) {
+  const p = document.createElement("p");
+  p.className = "talk-typing";
+  p.textContent = text;
+  $("talk-log").append(p);
+}
+
+function addTalkLine(id, line) {
+  if (!id) return;
+  const lines = talk.threads.get(id) || [];
+  if (lines.some((l) => l.seq === line.seq)) return;
+  lines.push(line);
+  lines.splice(0, Math.max(0, lines.length - 120));
+  talk.threads.set(id, lines);
+  if (line.from === "them") {
+    if (talk.waiting === id) talk.waiting = null;
+    if ($("talk").hidden) { showTalk(id, false); return; }     // they spoke up: their window comes forward, without taking the keys
+    if (talk.who !== id) talk.unread.add(id);
+  }
+  if (talk.who === id) renderTalk(); else renderTalkPeople();
+}
+
+function talkLine(l, name) {
+  const el = document.createElement("div");
+  if (l.from === "you") {
+    el.className = "talk-msg me";
+    el.innerHTML = esc(l.text || "").replace(/\n/g, "<br>");
+  } else {
+    el.className = `talk-msg ${l.speaker || l.style === "dialogue" ? "them" : "scene"}`;
+    el.innerHTML = (l.speaker && l.speaker !== name ? `<b>${esc(l.speaker)}</b>` : "") + md(String(l.text || ""));
+  }
+  return el;
+}
+
+function renderTalk() {
+  const id = talk.who;
+  if (!id) return;
+  const name = talkName(id), face = talk.faces.get(id) || {};
+  $("talk-name").textContent = name;
+  $("talk").setAttribute("aria-label", `Conversation with ${name}`);
+  $("talk-input").placeholder = `Say something to ${name}`;
+  const fc = $("talk-face");
+  fc.replaceChildren();
+  fc.style.background = face.src ? "" : face.color || "";
+  if (face.src) { const img = new Image(); img.src = face.src; img.alt = ""; fc.append(img); }
+  else fc.textContent = name.replace(/^(?:the|dr|ms|mr|mrs|prof|professor)\.?\s+/i, "").charAt(0).toUpperCase();
+  const lines = talk.threads.get(id) || [];
+  const log = $("talk-log");
+  log.replaceChildren(...lines.map((l) => talkLine(l, name)));
+  if (!lines.length) talkNotice(`You have not spoken with ${name} yet.`);
+  if (talk.waiting === id) talkNotice(`${name} is thinking\u2026`);
+  log.scrollTop = log.scrollHeight;
+  renderTalkChoices(id, lines);
+  renderTalkPeople();
+}
+
+// Their topics show under the thread: the choices on their last line if it has some, else their own standing topics.
+function renderTalkChoices(id, lines) {
+  const box = $("talk-choices");
+  const last = lines[lines.length - 1];
+  const picks = last && last.from === "them" && Array.isArray(last.choices) && last.choices.length ? last.choices : talk.topics.get(id) || [];
+  box.replaceChildren(...picks.slice(0, 8).map((c) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = c.label;
+    b.addEventListener("click", async () => {
+      for (const x of box.querySelectorAll("button")) x.disabled = true;
+      try {
+        const r = await api("api/lessons/talk", { to: id, choose: c.id, label: c.label });
+        talk.topics.set(id, r.topics || []);
+      } catch (err) { talkNotice(err.message); }
+      if (talk.who === id) renderTalk();
+    });
+    return b;
+  }));
+  box.hidden = !picks.length || $("talk-input").disabled;
+}
+
+function renderTalkPeople() {
+  const nav = $("talk-people");
+  const others = [...talk.threads.entries()].filter(([id, l]) => id !== talk.who && l.length)
+    .sort((a, b) => (b[1][b[1].length - 1].seq || 0) - (a[1][a[1].length - 1].seq || 0)).slice(0, 6);
+  nav.replaceChildren(...others.map(([id]) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = talkName(id);
+    b.classList.toggle("unread", talk.unread.has(id));
+    b.title = `Talk to ${talkName(id)}`;
+    b.addEventListener("click", () => showTalk(id, true));
+    return b;
+  }));
+  nav.hidden = !others.length;
+}
+
+$("talk-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const input = $("talk-input"), text = input.value.trim(), id = talk.who;
+  if (!text || !id) return;
+  input.value = "";
+  try {
+    const r = await api("api/lessons/talk", { to: id, text });
+    talk.topics.set(id, r.topics || []);
+    const lines = talk.threads.get(id) || [];
+    const answered = lines.some((l) => l.from === "them" && l.seq > r.seq);
+    if (!r.scripted && !answered) {
+      talk.waiting = id;
+      setTimeout(() => { if (talk.waiting === id) { talk.waiting = null; if (talk.who === id) renderTalk(); } }, 120000);
+    }
+    if (talk.who === id) renderTalk();
+  } catch (err) { input.value = text; flashError(input, err); }
+});
+multiline($("talk-input"), $("talk-form"));
+$("talk-input").addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); closeTalk(); } });
+$("talk").querySelector(".float-close").addEventListener("click", closeTalk);
+makeFloating($("talk"), "talk");
 
 // --- terminals: an in-world item opens a real shell into a sandbox ---
 
