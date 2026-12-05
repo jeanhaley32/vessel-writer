@@ -259,13 +259,18 @@ const acts = async (p) => (await p.acts()).filter((a) => !("room" in a));
   const data = { ...ex, things: [...ex.things, { id: "plaque", kind: "npc", x: 23, y: 10, name: "The brass plaque", text: "Founded 1911.\nMind the step." }] };
   const p = await open("explorer", data, 360);
   await p.evaluate(() => { window.__msgs = []; addEventListener("message", (e) => { if (e.data && e.data.lesson && e.data.lesson !== "pos") window.__msgs.push(e.data); }); });
-  await p.evaluate(() => postMessage({ lesson: "stage", on: true }, "*"));       // the map fills the frame, as it does on the page
-  await p.waitForTimeout(200);
+  // The map fills the frame, as it does on the page. Messages arrive as tasks of their own and the map draws on the next frame,
+  // so wait for the stage to be taken and for two frames, rather than for a guessed time.
+  await p.evaluate(() => postMessage({ lesson: "stage", on: true }, "*"));
+  await p.waitForFunction(() => document.documentElement.classList.contains("stage"));
+  await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const message = (kind, withSrc = false) => p.waitForFunction(([k, w]) => window.__msgs.find((m) => m.lesson === k && (!w || "src" in m)),
+    [kind, withSrc], { timeout: 5000 }).then((h) => h.jsonValue()).catch(() => null);
   const msgs = () => p.evaluate(() => window.__msgs);
   const loc = () => p.locator("#loc").textContent();
   const at = (x, y) => ({ x: 180 + (x - 20) * 32, y: 350 + (y - 10) * 32 });      // the player at (20,10) is in the middle; a pixel tile is 32 px here
   await p.mouse.click(at(20, 12).x, at(20, 12).y);
-  const talk = (await msgs()).find((m) => m.lesson === "talkto");
+  const talk = await message("talkto");
   expect("explorer: a click on a person opens their window", talk && [talk.id, talk.name], ["dean", "Dean Holloway"]);
   truthy("explorer: with their sprite as a portrait", talk && /^data:image\/png;base64,/.test(talk.portrait));
   truthy("explorer: the click does not walk", (await loc()).includes("(20,10)"));
@@ -275,7 +280,7 @@ const acts = async (p) => (await p.acts()).filter((a) => !("room" in a));
   truthy("explorer: Read shows its text on a card", !(await p.locator("#note").isHidden()) && (await p.locator("#nt").textContent()) === "Founded 1911.\nMind the step.");
   await p.keyboard.press("Escape");
   truthy("explorer: Escape puts the card away", await p.locator("#note").isHidden());
-  await p.waitForTimeout(1200);
+  await p.waitForFunction(() => window.__acts.some((a) => a.read), null, { timeout: 5000 }).catch(() => null);      // acts go out a second apart
   expect("explorer: reading tells the page, once", (await acts(p)).filter((a) => a.read), [{ read: "plaque", at: [20, 10] }]);
   await p.mouse.click(at(20, 12).x, at(20, 12).y, { button: "right" });
   expect("explorer: a person's menu", await p.locator("#ctx button").allTextContents(), ["Talk to Dean Holloway", "Look", "Walk here"]);
@@ -285,16 +290,16 @@ const acts = async (p) => (await p.acts()).filter((a) => !("room" in a));
   await p.locator("#nx").click();
   await p.evaluate(({ x, y }) => { const c = document.getElementById("cv"), r = c.getBoundingClientRect();
     c.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", clientX: r.left + x, clientY: r.top + y, bubbles: true })); }, at(23, 10));
-  await p.waitForTimeout(700);
+  await p.locator("#ctx").waitFor({ state: "visible", timeout: 5000 }).catch(() => null);
   truthy("explorer: a long press shows the menu", !(await p.locator("#ctx").isHidden()) && (await p.locator("#ctx .nm").textContent()).includes("plaque"));
   await p.mouse.click(5, 300);
   truthy("explorer: a tap elsewhere closes it", await p.locator("#ctx").isHidden());
   await p.evaluate(() => postMessage({ lesson: "portrait", id: "dean" }, "*"));
-  await p.waitForTimeout(100);
-  truthy("explorer: draws a portrait when the page asks", (await msgs()).some((m) => m.lesson === "portrait" && m.id === "dean" && /^data:image/.test(m.src)));
-  await p.waitForTimeout(1300);
+  const drawn = await message("portrait", true);
+  truthy("explorer: draws a portrait when the page asks", drawn && drawn.id === "dean" && /^data:image/.test(drawn.src));
   await p.keyboard.press("ArrowRight"); await p.keyboard.press("ArrowRight");
   await p.keyboard.press("ArrowRight");
+  await p.locator("#note").waitFor({ state: "visible", timeout: 5000 }).catch(() => null);
   truthy("explorer: walking into a sign reads it", !(await p.locator("#note").isHidden()) && (await loc()).includes("(22,10)"));
   noErrors("explorer people", p);
 }
