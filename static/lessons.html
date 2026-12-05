@@ -10,10 +10,17 @@
 <link rel="stylesheet" href="static/vendor/xterm/xterm.css?v=5.5.0">
 <link rel="stylesheet" href="static/vendor/mathlive/mathlive-static.css?v=0.111.4">
 <link rel="stylesheet" href="static/lessons.css?v=les30">
+<link rel="stylesheet" href="static/wren/m7-tools-lessons.css?v=w1">
 </head>
 <body class="lessons" data-conn="connecting">
   <header id="bar">
     <a class="back" href="./" title="Back to the writer">Write</a>
+    <span class="wordmark">Writer</span>
+    <nav class="views" aria-label="Views">
+      <a href="./?ui=wren" id="wren-nav-documents">Documents</a>
+      <a href="lessons?ui=wren" aria-current="page">Lessons</a>
+      <a href="./?ui=wren#tools" id="wren-nav-tools" hidden>Tools</a>
+    </nav>
     <a class="back" id="editor-link" href="lessons/editor" title="Edit the campus map" hidden>Map</a>
     <div class="bar-title">
       <h1 id="title">No lesson running</h1>
@@ -103,5 +110,6 @@
   <script src="static/vendor/xterm/addon-fit.js?v=0.10.0"></script>
   <script type="module" src="static/lessons.js?v=les30"></script>
   <script type="module" src="static/lessons-phone.js?v=ph3"></script>
+  <script src="static/wren/m7-tools-lessons.js?v=w1"></script>
 </body>
 </html>

@@ -1,1 +1,41 @@
-/* Wren m7-tools-lessons: filled in by its own milestone. */
+/* Wren m7: the Tools page and the Lessons page chrome. Colours come from the shared tokens. */
+.wren.view-tools #main { display: none !important; }
+.wren #wren-view-tools { position: relative; display: inline-flex; align-items: center; padding: 0 var(--s-3); color: var(--ink-2); border-bottom: 2px solid transparent; margin-bottom: -1px; text-decoration: none; white-space: nowrap; }
+.wren #wren-view-tools:hover { color: var(--ink); }
+.wren #wren-view-tools[aria-current] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+
+#wren-tools { background: var(--surface); overflow-y: auto; min-height: 0; border-left: 0; }
+.tools-page { max-width: 880px; margin: 0 auto; padding: var(--s-5) var(--s-4) var(--s-6); }
+.tools-page h2 { margin: 0; font: italic 400 var(--fs-5)/1.2 var(--text); color: var(--ink); }
+.tools-note { margin: var(--s-2) 0 var(--s-5); font-size: var(--fs-2); color: var(--ink-3); }
+.tools-grid { display: grid; gap: var(--s-3); grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.tool { display: flex; flex-direction: column; gap: var(--s-1); padding: var(--s-3) var(--s-4); border: 1px solid var(--rule); border-radius: var(--r); background: var(--bg); color: var(--ink); text-decoration: none; }
+.tool:hover, .tool:focus-visible { border-color: var(--accent); outline: none; }
+.tool.pinned { border-color: var(--accent); }
+.tool-name { font-size: var(--fs-3); font-weight: 600; }
+.tool-note { font-size: var(--fs-1); color: var(--ink-3); }
+
+/* Lessons page: the same top bar as the writer. Only with the wren-ui class, so the old header is untouched. */
+body.lessons.wren-ui #bar { height: 44px; padding: 0 var(--s-3) 0 var(--s-4); gap: var(--s-4); background: var(--side); border-bottom: 1px solid var(--hair); }
+body.lessons #bar .wordmark, body.lessons #bar .views { display: none; }
+body.lessons.wren-ui #bar > a.back:not(#editor-link) { display: none; }
+body.lessons.wren-ui #bar .wordmark { display: inline; font: italic var(--fs-4)/1 var(--editor-font, Georgia, serif); color: var(--ink); }
+body.lessons.wren-ui #bar .views { display: flex; align-self: stretch; gap: var(--s-1); }
+body.lessons.wren-ui #bar .views a { display: inline-flex; align-items: center; padding: 0 var(--s-3); color: var(--ink-soft); border: 0; border-bottom: 2px solid transparent; border-radius: 0; margin-bottom: -1px;
+  font-size: var(--fs-2); letter-spacing: 0; text-transform: none; text-decoration: none; white-space: nowrap; }
+body.lessons.wren-ui #bar .views a:hover { color: var(--ink); }
+body.lessons.wren-ui #bar .views a[aria-current] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+body.lessons.wren-ui #bar .bar-title { display: flex; align-items: baseline; gap: var(--s-3); }
+body.lessons.wren-ui #bar h1 { font-size: var(--fs-3); font-weight: 600; flex: none; max-width: 40%; }
+body.lessons.wren-ui #subtitle { font-size: var(--fs-1); min-width: 0; }
+body.lessons.wren-ui #bar #editor-link:not([hidden]) { display: inline-flex; border: 1px solid var(--hair); border-radius: var(--r); padding: var(--s-1) var(--s-2); font-size: var(--fs-1); text-transform: none; letter-spacing: 0; }
+body.lessons.wren-ui #bar button { font-size: var(--fs-2); padding: var(--s-1) var(--s-3); border-radius: var(--r); }
+@media (max-width: 760px) {
+  body.lessons.wren-ui #bar { gap: var(--s-2); padding: 0 var(--s-2); }
+  body.lessons.wren-ui #bar .wordmark, body.lessons.wren-ui #bar .bar-title #subtitle { display: none; }
+  body.lessons.wren-ui #bar .views a { padding: 0 var(--s-2); }
+  body.lessons.wren-ui #bar { overflow-x: auto; scrollbar-width: none; }
+  body.lessons.wren-ui #bar > * { flex: none; }
+  body.lessons.wren-ui #bar .bar-title { display: none; }
+  body.lessons.wren-ui #bar #conn { margin-left: auto; }
+}
