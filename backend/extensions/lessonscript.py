@@ -16,7 +16,8 @@ assistant adds the answer to the file so it plays back next time.
      "typed": [{"match": "^help$", "beats": [...], "repeat": true},
                {"match": "library", "to": "pell", "beats": [{"text": "...", "speaker": "Mr. Pell", "style": "dialogue"}]}]}
 
-A typed rule answers once per lesson unless it has "repeat": true. A rule with "to" answers only a line said to that
+A typed rule answers once per lesson unless it has "repeat": true ("rev", which lesson_person sets from the text, makes a
+rewritten line count as new). A rule with "to" answers only a line said to that
 person in their conversation window, and is tried there before the rules without one; those answer in a window too.
 
 A beat is the body of a narrate call: text, style, speaker, optionally panels
@@ -34,6 +35,7 @@ import json
 import logging
 import os
 import re
+import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -97,6 +99,11 @@ def script() -> dict:
 
 
 BACKUPS_KEPT = 30
+_edit_lock = threading.Lock()       # one author at a time, held across reading, changing and writing the script
+
+
+class Stale(Exception):
+    """The script changed since the version the author read."""
 
 
 def raw() -> dict:
@@ -107,20 +114,44 @@ def raw() -> dict:
         return {}
 
 
-def save(new: dict) -> None:
+def version() -> str:
+    try:
+        return str(SCRIPT.stat().st_mtime_ns)
+    except OSError:
+        return ""
+
+
+def edit(change, expect: str | None = None) -> dict:
+    """Read the script, change it with change(script) -> script, and write it, under one lock, so authors writing at the
+    same time all land. With expect, refuse (Stale) if the file is no longer that version. If change raises, nothing is
+    written. Returns the script as written."""
+    with _edit_lock:
+        if expect and expect != version():
+            raise Stale(SCRIPT.name)
+        new = change(raw())
+        _save(new)
+        return new
+
+
+def _save(new: dict) -> None:
     """Write the script atomically, keeping the previous file as a numbered backup beside it, and load it fresh."""
     global _mtime
+    if SCRIPT.exists():
+        backups = SCRIPT.with_name(SCRIPT.name + ".bak")
+        backups.mkdir(exist_ok=True)
+        (backups / f"{datetime.now():%Y%m%d-%H%M%S-%f}.json").write_bytes(SCRIPT.read_bytes())
+        for old in sorted(backups.iterdir())[:-BACKUPS_KEPT]:
+            old.unlink()
+    fd, tmp = tempfile.mkstemp(dir=SCRIPT.parent, prefix=f".{SCRIPT.name}.", suffix=".tmp")
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps(new, indent=1, ensure_ascii=False) + "\n")
+    os.replace(tmp, SCRIPT)
     with _lock:
-        if SCRIPT.exists():
-            backups = SCRIPT.with_name(SCRIPT.name + ".bak")
-            backups.mkdir(exist_ok=True)
-            (backups / f"{datetime.now():%Y%m%d-%H%M%S-%f}.json").write_bytes(SCRIPT.read_bytes())
-            for old in sorted(backups.iterdir())[:-BACKUPS_KEPT]:
-                old.unlink()
-        tmp = SCRIPT.with_suffix(".tmp")
-        tmp.write_text(json.dumps(new, indent=1, ensure_ascii=False) + "\n")
-        os.replace(tmp, SCRIPT)
         _mtime = 0.0
+
+
+def save(new: dict) -> None:
+    edit(lambda _: new)
 
 
 def topics(session: str, ident: str) -> list[dict]:
@@ -411,6 +442,25 @@ def greet(session: str, ident: str, first: bool) -> list[dict] | None:
     return on_action(session, {"talk": ident}) if ready or first else None
 
 
+def choice_label(path: str) -> str | None:
+    """The label of the dialogue line a choose path names (talk:<id>/<choice>/...), or None when it names none."""
+    parts = path.split("/")
+    with _lock:
+        act = (_load().get("acts") or {}).get(parts[0])
+    if not isinstance(act, dict) or len(parts) < 2:
+        return None
+    pool = [b for st in (act.get("steps") or []) for b in (st.get("beats") or [])] + list(act.get("repeat") or [])
+    pool.append({"choices": act.get("choices") or []})
+    node = None
+    for seg in parts[1:]:
+        node = next((c for b in pool if isinstance(b, dict) for c in (b.get("choices") or [])
+                     if isinstance(c, dict) and c.get("id") == seg), None)
+        if node is None:
+            return None
+        pool = list(node.get("beats") or []) + [{"choices": node.get("choices") or []}]
+    return str(node.get("label") or node.get("id"))[:80]
+
+
 def on_typed(session: str, text: str, to: str | None = None) -> list[dict] | None:
     """The beats for a line the player typed, or None if no pattern matches. A rule answers
     once per lesson unless it says "repeat": true, so the same reply never comes back
@@ -435,7 +485,7 @@ def on_typed(session: str, text: str, to: str | None = None) -> list[dict] | Non
                 continue
             if rule.get("room") and mine.get("where") != rule["room"]:
                 continue
-            scope = "".join(f"|{part}={rule[part]}" for part in ("room", "when", "unless", "to") if rule.get(part))
+            scope = "".join(f"|{part}={rule[part]}" for part in ("room", "when", "unless", "to", "rev") if rule.get(part))
             key = f"typed:{rule['match']}{scope}"     # a scoped rule is used up on its own, apart from a rule with the same pattern
             if mine["used"].get(key) and not rule.get("repeat"):
                 continue

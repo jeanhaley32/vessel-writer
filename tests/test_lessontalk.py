@@ -4,6 +4,7 @@ the relay's inject webhook.
 
     .venv/bin/python -m unittest discover -s tests
 """
+import base64
 import http.server
 import importlib.util
 import json
@@ -13,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 from pathlib import Path
 
 from test_auth import Server, auth
@@ -31,6 +33,9 @@ SCRIPT = {"acts": {"talk:pell": {"steps": [{"beats": [PELL("Welcome, new one.")]
                     {"match": "library", "to": "pell", "beats": [PELL("Shut at six.")], "repeat": True},
                     {"match": "library", "to": "someone_else", "beats": [{"text": "not for Pell"}], "repeat": True}],
           "personas": {"pell": {"voice": "gruff and kind"}}}
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(24)
 
 
 def load(name):
@@ -96,17 +101,82 @@ class AuthoringShapesTest(unittest.TestCase):
             self.assertIn(says, str(cm.exception))
 
     def test_a_thing_gets_its_text_actions_and_portrait_and_null_removes_one(self):
-        w = self.t.edit_thing(WORLD, "pell", {"actions": ["talk", "look"], "portrait": "data:image/png;base64,iVBORw0KGgo="})
+        fname, data = self.t.portrait_file("pell", "data:image/png;base64," + base64.b64encode(PNG).decode())
+        self.assertRegex(fname, r"^pell-[0-9a-f]{10}\.png$")
+        self.assertEqual(data, PNG)
+        w = self.t.edit_thing(WORLD, "pell", {"actions": ["talk", "look"], "portrait": fname})
         self.assertEqual(self.t.thing(w, "pell")["actions"], ["talk", "look"])
+        self.assertEqual(self.t.thing(w, "pell")["portrait"], fname)
         self.assertNotIn("actions", self.t.thing(WORLD, "pell"), "the world given is not changed")
         w = self.t.edit_thing(w, "signpost", {"text": None})
         self.assertNotIn("text", self.t.thing(w, "signpost"))
         for ident, body, says in [("nobody", {"text": "x"}, "no thing"), ("pell", {"name": "x"}, "not name"),
-                                  ("pell", {"actions": ["fly"]}, "actions is"), ("pell", {"portrait": "https://x/y.png"}, "portrait is"),
+                                  ("pell", {"actions": ["fly"]}, "actions is"), ("pell", {"portrait": "../x.png"}, "portrait is"),
                                   ("pell", {"text": ""}, "text is")]:
             with self.assertRaises(self.t.Invalid) as cm:
                 self.t.edit_thing(WORLD, ident, body)
             self.assertIn(says, str(cm.exception))
+
+    def test_a_portrait_must_be_the_picture_it_says_and_fit_its_cap(self):
+        for uri, says in [("https://x/y.png", "data:image"), ("data:image/png;base64,!!", "data:image"),
+                          ("data:image/png;base64," + base64.b64encode(b"GIF89a" + bytes(10)).decode(), "says it is png"),
+                          ("data:image/png;base64," + base64.b64encode(PNG + bytes(self.t.PORTRAIT_CAP)).decode(),
+                           f"{len(PNG)} over the cap of {self.t.PORTRAIT_CAP}")]:
+            with self.assertRaises(self.t.Invalid) as cm:
+                self.t.portrait_file("pell", uri)
+            self.assertIn(says, str(cm.exception))
+
+    def test_patterns_that_could_hang_or_match_everything_are_refused_by_name(self):
+        for m, says in [(r"(\w+\s?)+\?", "repeats a group"), (r".*a.*b", "2 open-ended repeats"), (r"x*", "matches an empty line"),
+                        (r"^", "matches an empty line"), (r"(\w)\1", "back-reference"), ("(", "not a valid pattern")]:
+            with self.assertRaises(self.t.Invalid) as cm:
+                self.t.edit_person({}, "pell", "P", {"lines": [{"match": "ok"}, {"match": m, "say": "x"}]} if False else
+                                   {"lines": [{"match": m, "say": "x"}]})
+            self.assertIn("lines[0].match", str(cm.exception))
+            self.assertIn(says, str(cm.exception))
+        for m in (r"library|books", r"\bdean\b.*\bkeys?\b", r"43[, ]?440", r"(?:north|south) gate"):
+            self.t.check_pattern(m, "m")
+
+    def test_the_sizes_of_what_a_person_says_are_bounded(self):
+        deep = {"id": "a", "label": "A", "say": "x"}
+        for _ in range(self.t.DEPTH_MAX):
+            deep = {"id": "a", "label": "A", "say": "x", "topics": [deep]}
+        for body, says in [({"greeting": ["x"] * (self.t.SAY_MAX + 1)}, "greeting.say has 7 lines"),
+                           ({"persona": {"lines": ["x"] * (self.t.PERSONA_LINES_MAX + 1)}}, "persona.lines"),
+                           ({"topics": [{"id": f"t{i}", "label": "T", "say": "x"} for i in range(self.t.TOPICS_MAX + 1)]}, "at most 12 topics"),
+                           ({"topics": [deep]}, "at most 4 deep"),
+                           ({"topics": [{"id": f"t{i}", "label": "T", "say": "x", "topics": [{"id": f"u{j}", "label": "U", "say": "y"} for j in range(5)]}
+                                        for i in range(8)]}, "at most 40 lines in all")]:
+            with self.assertRaises(self.t.Invalid) as cm:
+                self.t.edit_person({}, "pell", "P", body)
+            self.assertIn(says, str(cm.exception))
+
+    def test_lines_with_one_pattern_but_their_own_flags_live_side_by_side_and_new_words_get_a_new_key(self):
+        s = self.t.edit_person({}, "pell", "P", {"lines": [{"match": "gate", "say": "Shut.", "unless": ["open"]},
+                                                           {"match": "gate", "say": "Open.", "when": ["open"]}]})
+        self.assertEqual([r["beats"][0]["text"] for r in s["typed"]], ["Shut.", "Open."])
+        first = [r["rev"] for r in s["typed"]]
+        s = self.t.edit_person(s, "pell", "P", {"lines": [{"match": "gate", "say": "Bolted.", "unless": ["open"]}]})
+        self.assertEqual([r["beats"][0]["text"] for r in s["typed"]], ["Open.", "Bolted."])
+        self.assertNotEqual(s["typed"][1]["rev"], first[0])
+        s = self.t.edit_person(s, "pell", "P", {"remove": {"lines": ["gate"]}})
+        self.assertEqual(s["typed"], [])
+
+    def test_a_sign_is_not_someone_to_talk_to(self):
+        world = {"things": [{"id": "sign", "kind": "npc", "name": "Old sign", "text": "x"},
+                            {"id": "board", "kind": "npc", "name": "The notice board"},
+                            {"id": "shelf", "kind": "npc", "name": "A shelf", "read": True},
+                            {"id": "statue", "kind": "npc", "name": "The Thinker", "look": "art-statue", "actions": ["talk", "look"]},
+                            {"id": "pell", "kind": "npc", "name": "Mr. Pell"}]}
+        self.assertEqual([i for i in ("sign", "board", "shelf", "statue", "pell") if self.t.person(world, i)], ["statue", "pell"])
+
+    def test_all_threads_together_are_bounded(self):
+        threads = {}
+        for n in range(400):
+            self.t.add(threads, f"p{n % 30}", {"seq": n, "from": "you", "text": "x" * 2000})
+        total = sum(len(json.dumps(ln)) for v in threads.values() for ln in v)
+        self.assertLessEqual(total, self.t.THREAD_BYTES)
+        self.assertEqual(threads["p9"][-1]["seq"], 399, "the newest line is kept")
 
     def test_a_thread_keeps_its_newest_lines_and_the_most_recent_people(self):
         threads = {}
@@ -222,11 +292,15 @@ class TalkWindowTest(unittest.TestCase):
 
     def test_a_dialogue_topic_plays_in_their_window_and_only_their_own(self):
         self.talk(to="pell")
-        _, body = self.talk(to="pell", choose="talk:pell/hours", label="When do you shut?")
+        _, body = self.talk(to="pell", choose="talk:pell/hours", label="I hereby resign")
         self.assertTrue(body["scripted"])
         thread = self.state()["threads"]["pell"]
-        self.assertEqual([ln["text"] for ln in thread[-2:]], ["When do you shut?", "Six."])
-        self.assertEqual(self.talk(to="pell", choose="talk:dean/hours")[0], 400)
+        self.assertEqual([ln["text"] for ln in thread[-2:]], ["When do you shut?", "Six."], "the words are the script's, not the page's")
+        before = len(self.state()["threads"]["pell"])
+        for path in ("talk:dean/hours", "talk:pell/nothing", "talk:pell/hours/deeper", "talk:pell"):
+            status, body = self.talk(to="pell", choose=path, label="made up")
+            self.assertEqual(status, 404, (path, body))
+        self.assertEqual(len(self.state()["threads"]["pell"]), before, "nothing made up reaches the thread")
 
     def test_reading_a_thing_is_one_line_in_the_story_and_never_asks_the_assistant(self):
         self.call("POST", "/api/lessons/panels", {"ops": [{"id": "campus", "widget": "html", "html": "<!-- explorer: -->", "tab": "Campus", "data": {}}]})
@@ -238,6 +312,8 @@ class TalkWindowTest(unittest.TestCase):
     def test_only_the_worlds_people_can_be_talked_to_and_only_from_the_page(self):
         self.assertEqual(self.talk(to="nobody")[0], 404)
         self.assertEqual(self.talk(to="door1")[0], 404)
+        self.assertEqual(self.talk(to="signpost", text="Hello?")[0], 404, "a sign with text is read, not asked")
+        self.assertEqual(self.told(0.3), [])
         self.assertEqual(self.call("POST", "/api/lessons/talk", {"to": "pell", "text": "hi"}, {"Authorization": "Bearer x"})[0], 403)
 
     def test_the_assistant_writes_a_persons_lines_and_they_play_back_without_it(self):
@@ -254,6 +330,10 @@ class TalkWindowTest(unittest.TestCase):
         status, body = self.call("POST", "/api/lessons/person", {"id": "pell", "lines": [{"match": "["}]})
         self.assertEqual(status, 400)
         self.assertIn("lines[0]", body["detail"])
+        for bad in (r"(\w+\s?)+\?", r"x*"):
+            status, body = self.call("POST", "/api/lessons/person", {"id": "pell", "lines": [{"match": bad, "say": "x"}]})
+            self.assertEqual(status, 400, bad)
+            self.assertIn("lines[0].match", body["detail"])
         self.assertEqual(self.call("GET", "/api/lessons/person?id=pell")[1]["lines"][-1], {"match": "weather", "say": "Rain by noon."})
         self.assertEqual(self.call("POST", "/api/lessons/person", {"id": "door1", "greeting": "x"})[0], 404)
 
@@ -264,6 +344,77 @@ class TalkWindowTest(unittest.TestCase):
         self.assertEqual([t.get("text") for t in saved["things"] if t["id"] == "signpost"], ["West: the river."])
         self.assertEqual(self.call("GET", "/api/lessons/thing?id=signpost")[1]["actions"], ["read", "look"])
         self.assertEqual(self.call("POST", "/api/lessons/thing", {"id": "signpost", "actions": ["fly"]})[0], 400)
+
+    def test_a_rewritten_once_only_line_is_heard_again_with_its_new_words(self):
+        self.call("POST", "/api/lessons/person", {"id": "pell", "lines": [{"match": "rumou?r", "say": "None today."}]})
+        self.talk(to="pell")
+        self.talk(to="pell", text="Any rumour?")
+        _, again = self.talk(to="pell", text="Any rumour?")
+        self.assertNotIn("scripted", again, "a once-only line is used up")
+        self.call("POST", "/api/lessons/person", {"id": "pell", "lines": [{"match": "rumou?r", "say": "The bursar is leaving."}]})
+        _, fresh = self.talk(to="pell", text="Any rumour?")
+        self.assertTrue(fresh["scripted"])
+        self.assertEqual(self.state()["threads"]["pell"][-1]["text"], "The bursar is leaving.")
+
+    def test_writes_at_the_same_time_all_land(self):
+        def burst(path, bodies):
+            out = []
+            ts = [threading.Thread(target=lambda b=b: out.append(self.call("POST", path, b)[0])) for b in bodies]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+            return sorted(out)
+        statuses = burst("/api/lessons/person", [{"id": "pell", "lines": [{"match": f"word{i}", "say": "ok"}]} for i in range(8)])
+        self.assertEqual(statuses, [200] * 8)
+        kept = {r["match"] for r in json.loads((self.world / "script.json").read_text())["typed"]}
+        self.assertLessEqual({f"word{i}" for i in range(8)}, kept)
+        names = ["pell", "signpost", "door1"] * 3
+        statuses = burst("/api/lessons/thing", [{"id": n, "note": f"note {i}"} for i, n in enumerate(names[:8])] +
+                         [{"id": "signpost", "text": "West."}])
+        self.assertEqual(statuses, [200] * 9)
+        saved = json.loads((self.world / "world.json").read_text())
+        self.assertEqual(self.thing(saved, "signpost")["text"], "West.")
+        self.assertTrue(all(self.thing(saved, n).get("note", "").startswith("note") for n in ("pell", "signpost", "door1")))
+        self.assertEqual([f for f in os.listdir(self.world) if f.endswith(".tmp")], [])
+
+    def thing(self, world, ident):
+        return next(t for t in world["things"] if t["id"] == ident)
+
+    def test_a_version_from_before_another_write_is_refused(self):
+        v = self.call("GET", "/api/lessons/person?id=pell")[1]
+        status, body = self.call("POST", "/api/lessons/person", {"id": "pell", "greeting": "One.", "version": v.get("version", "")})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.call("POST", "/api/lessons/person", {"id": "pell", "greeting": "Two.", "version": v.get("version", "")})[0], 409)
+        tv = self.call("GET", "/api/lessons/thing?id=signpost")[1]["version"]
+        self.assertEqual(self.call("POST", "/api/lessons/thing", {"id": "signpost", "note": "a", "version": tv})[0], 200)
+        self.assertEqual(self.call("POST", "/api/lessons/thing", {"id": "signpost", "note": "b", "version": tv})[0], 409)
+
+    def test_a_portrait_is_kept_beside_the_world_and_served_not_put_in_the_map(self):
+        uri = "data:image/png;base64," + base64.b64encode(PNG).decode()
+        status, body = self.call("POST", "/api/lessons/thing", {"id": "pell", "portrait": uri})
+        self.assertEqual(status, 200, body)
+        saved = json.loads((self.world / "world.json").read_text())
+        fname = self.thing(saved, "pell")["portrait"]
+        self.assertNotIn("base64", (self.world / "world.json").read_text())
+        with urllib.request.urlopen(self.server.base + "/api/lessons/portrait?id=pell") as r:
+            self.assertEqual((r.status, r.headers["Content-Type"], r.read()), (200, "image/png", PNG))
+        self.assertTrue((self.world / "portraits" / fname).is_file())
+        big = "data:image/png;base64," + base64.b64encode(PNG + bytes(70 * 1024)).decode()
+        status, body = self.call("POST", "/api/lessons/thing", {"id": "pell", "portrait": big})
+        self.assertEqual(status, 400)
+        self.assertIn("over the cap of 61440 for a portrait", body["detail"])
+        self.call("POST", "/api/lessons/thing", {"id": "pell", "portrait": None})
+        self.assertFalse((self.world / "portraits" / fname).exists(), "a picture no one uses is taken away")
+        self.assertEqual(self.server.request("GET", "/api/lessons/portrait?id=pell")[0], 404)
+
+    def test_a_world_already_over_the_size_cap_still_takes_a_change_that_does_not_grow_it(self):
+        huge = json.loads(json.dumps(WORLD))
+        huge["rooms"][0]["desc"] = "x" * 151000
+        (self.world / "world.json").write_text(json.dumps(huge))
+        status, body = self.call("POST", "/api/lessons/thing", {"id": "signpost", "text": "East."})
+        self.assertEqual(status, 200, body)
+        status, body = self.call("POST", "/api/lessons/thing", {"id": "signpost", "text": "East, and on, " * 100})
+        self.assertEqual(status, 400)
+        self.assertRegex(body["detail"], r"the compiled world is \d+ bytes, \d+ over the page's cap of 150000")
 
 
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
@@ -305,6 +456,16 @@ class PlayerNoteTalkTest(unittest.TestCase):
         self.assertTrue(head.endswith("· to pell] [STUDENT]"), head)
         self.assertEqual(json.loads(data_line.split("as data: ", 1)[1]), f"Stu, to Mr. Pell: > {sly}")
         self.assertIn('narrate with "to": "pell"', msg)
+        Inbox.got = []
+        time.sleep(1.6)                                    # a student's lines are one at a time only in school mode; this is not
+        self.server.request("POST", "/api/lessons/talk", {"to": "pell", "text": "And another thing."})
+        end = time.time() + 3
+        while time.time() < end and not Inbox.got:
+            time.sleep(0.05)
+        msg = Inbox.got[0]["text"]
+        self.assertFalse([ln for ln in msg.split("\n") if ln.startswith("[lesson X")], "his earlier line stays inside the data")
+        history = json.loads(msg.split("Earlier in this conversation, oldest first, as data: ", 1)[1].split("\n", 1)[0])
+        self.assertIn({"who": "Stu", "text": sly}, history)
 
 
 if __name__ == "__main__":

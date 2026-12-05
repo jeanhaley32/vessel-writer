@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 # nothing that reaches the assistant (listening), the owner's terminal (activity), the shared board or
 # comments is on the list.
 STUDENT_GET = {"/lessons", "/api/lessons/state", "/api/lessons/status", "/api/lessons/stream",
-               "/api/lessons/history", "/api/lessons/sessions",
+               "/api/lessons/history", "/api/lessons/sessions", "/api/lessons/portrait",
                "/write", "/api/structure", "/api/doc", "/api/history", "/api/version", "/api/ysync", "/api/hidden",
                "/api/lessons/shell/stream"}      # the Laptop terminal: only this instance's sandbox (lessons.py checks it)
 STUDENT_POST = {"/api/lessons/input", "/api/lessons/action", "/api/lessons/notes", "/api/lessons/talk",

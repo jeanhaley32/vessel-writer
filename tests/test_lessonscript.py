@@ -283,3 +283,20 @@ class PersonWindowTest(unittest.TestCase):
         self.assertEqual(len(backups), 1)
         self.assertEqual(json.loads(backups[0].read_text()), self.SCRIPT)
         self.assertNotIn("_dir", self.s.raw())
+
+    def test_a_choice_label_comes_from_the_script(self):
+        self.assertEqual(self.s.choice_label("talk:pell/hours"), "Hours?")
+        self.assertEqual(self.s.choice_label("talk:pell/secret"), "The secret", "whether it is open is for on_action to say")
+        for path in ("talk:pell/nope", "talk:pell", "talk:dean/hours", "talk:pell/hours/deeper", "nonsense"):
+            self.assertIsNone(self.s.choice_label(path), path)
+
+    def test_an_edit_against_an_old_version_is_refused_and_writes_nothing(self):
+        v = self.s.version()
+        self.s.edit(lambda sc: {**sc, "log": {"a": "b"}}, v)
+        with self.assertRaises(self.s.Stale):
+            self.s.edit(lambda sc: {**sc, "log": {"c": "d"}}, v)
+        self.assertEqual(self.s.raw()["log"], {"a": "b"})
+        with self.assertRaises(ZeroDivisionError):
+            self.s.edit(lambda sc: 1 / 0)
+        self.assertEqual(self.s.raw()["log"], {"a": "b"})
+        self.assertEqual([f for f in os.listdir(self.dir.name) if f.endswith(".tmp")], [])

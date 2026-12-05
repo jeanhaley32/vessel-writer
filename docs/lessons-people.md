@@ -35,7 +35,9 @@ Answer with `lesson_narrate` (or `POST /api/lessons/narrate`):
 ```
 
 `to` is the person's id in the world. The line goes into their thread, not the
-story. The same call works at any moment, not only as an answer: send it
+story. A dialogue pick from the window (`choose`) must name one of that
+person's lines in the script; what the thread shows as the player's words is
+the line's own label. The same call works at any moment, not only as an answer: send it
 whenever the person has something to say, and their window comes forward on the
 page (without taking the keyboard) if it was closed. A narration may carry
 panels, an atlas change or a book as usual; with `to`, its text is theirs.
@@ -59,19 +61,35 @@ what the person has, in the same shape (`GET /api/lessons/person?id=pell` too).
  "remove": {"lines": ["old pattern"], "topics": ["old-topic-id"]}}
 ```
 
-- `say` is one line or a list of lines, spoken by the person.
-- `greeting` is what they say when the window opens (or they are bumped) and
-  nothing new is due. An empty string drops it.
+- `say` is one line or a list of up to 6 lines, spoken by the person.
+- `greeting` is what they say when nothing in the story is due from them. When
+  the window opens, a story step of theirs that has come due plays first. If
+  none is due, the greeting plays the first time the window is opened in a
+  lesson, and later openings say nothing. Walking into them plays the greeting
+  every time nothing is due. An empty string drops it.
 - `lines` answer what the player types in their window. `match` is a pattern
-  (a regular expression, any case). A line answers once unless `repeat` is true.
-  `when`, `unless` and `set` take flag names. A line with the same `match` is
-  replaced.
+  (a regular expression, any case). A line answers once unless `repeat` is true;
+  a line rewritten with new words counts as new, so the player hears the new
+  words once. `when`, `unless` and `set` take flag names. A line with the same
+  `match`, `when` and `unless` is replaced; `remove.lines` takes out every line
+  with that `match`.
+- A pattern must name something. It is refused if it matches an empty line (so
+  it would answer everything), repeats a group that itself repeats or has
+  alternatives (`(\w+\s?)+`), has more than one open-ended repeat (`*`, `+`,
+  `{n,}`), or uses a back-reference. These are the patterns that can take
+  seconds on a long line. `library|books`, `\bdean\b.*\bkeys?\b` and
+  `43[, ]?440` are fine.
 - `topics` are the person's dialogue tree, shown as buttons under the thread.
   A topic's own `topics` are offered after it is picked. `set`, `needs` and
-  `unless` take flag names. A topic with the same `id` is replaced.
+  `unless` take flag names. A topic with the same `id` is replaced. At most 12
+  topics on a level, 4 levels deep, 40 in all.
 - `persona` is how they talk, given to the assistant with every line it
-  improvises for them: `voice`, `vocabulary`, `interests`, `habits`, `never`,
-  and `lines` (sample lines).
+  improvises for them: `voice`, `vocabulary`, `interests`, `habits`, `never`
+  (each up to 600 characters), and `lines` (up to 8 sample lines).
+
+Writes are merged into the current file under a lock, so several calls at the
+same time all land. The reply carries a `version`; sending it back with a later
+call makes that call refuse (409) if anyone has changed the file since.
 
 In the script a greeting is the person's talk act's `repeat`, a line is a typed
 rule with `"to": "<id>"`, and a topic is a choice of their talk act. The story's
@@ -94,9 +112,13 @@ shows the change at once.
 | `text` | What it says when read, shown on a card. Reading sets the flag `read:<id>`; an act `read:<id>` in the script can answer it. |
 | `actions` | Its menu: any of `talk`, `read`, `look`, `use`. `use` does what walking into it does. `take` is kept for an inventory. |
 | `note` | One line on what it is, shown by Look. |
-| `portrait` | A person's picture in their window: a `data:image/png` (or jpeg, webp, gif) base64 URI, at most 60 KB. Without it their sprite is drawn. |
+| `portrait` | A person's picture in their window: send a `data:image/png` (or jpeg, webp, gif) base64 URI of at most 60 KB once decoded. It is kept as a file in `portraits/` beside the world, and the thing names the file, so a picture never counts against the size of the map. Without it their sprite is drawn. |
 
 `null` for a field removes it (the MCP tool takes `clear: ["portrait"]`).
+A change is refused only for a problem it makes itself: a world that is already
+over the map's size cap still takes a change that does not make it bigger, and a
+refusal for size says which cap and by how much. As with a person, writes are
+merged under a lock and `version` is optional.
 
 A thing with no `actions` gets them from what it is: a person can be talked to
 and looked at; a sign, a board, a bookshelf or anything with `text` can be read
@@ -106,7 +128,9 @@ and looked at; anything else can be looked at. Every menu ends with Walk here.
 
 The same data, written straight into the world's files:
 
-- `world.json`: on a thing, `text`, `actions`, `portrait` as above.
+- `world.json`: on a thing, `text` and `actions` as above, and `portrait` as the
+  name of a file in the world's `portraits/` folder (`pell-0123456789.png`:
+  the id, a dash, ten hex digits).
 - `script.json`: a typed rule with `"to": "<person id>"` answers only in that
   person's window, and is tried there before the rules without `to` (which
   answer in a window too). An act `read:<id>` answers a reading. Nothing else is

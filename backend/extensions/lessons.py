@@ -33,13 +33,14 @@ import os
 import queue
 import re
 import secrets
+import tempfile
 import threading
 import time
 from collections import deque
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 
 import school
 import siteconfig
@@ -328,8 +329,10 @@ def _tell_assistant(s: Session, where: str, text: str, player: bool = True, note
         log.warning("lessons: inbox full, a message to the assistant was dropped")
 
 
-UNSCRIPTED = ("\nThis is not in the lesson script yet. After you answer, add the answer to the script "
-              "file (see backend/extensions/lessonscript.py) so it plays back without you next time.")
+UNSCRIPTED = ("\nThis is not in the lesson script yet. After you answer, write it down so it plays back without you next "
+              "time: what a person says with lesson_person (POST /api/lessons/person), what a thing reads with lesson_thing "
+              "(POST /api/lessons/thing), anything else in the script file (see backend/extensions/lessonscript.py). "
+              "docs/lessons-people.md has the shapes.")
 
 
 def _world() -> dict:
@@ -850,7 +853,10 @@ async def world_save(body: dict, request: Request):
         raise HTTPException(400, "; ".join(problems))
     if body.get("version") != lessonworld.version():
         raise HTTPException(409, "the world changed since you opened it; reload the editor")
-    await asyncio.to_thread(lessonworld.save, source)
+    try:
+        await asyncio.to_thread(lessonworld.save, source, body.get("version"))
+    except lessonworld.Stale:
+        raise HTTPException(409, "the world changed since you opened it; reload the editor")
     await _ensure_restored()
     shown = _push_world()
     lessonpeer.send({"kind": "world", "name": CHARACTER})
@@ -1460,8 +1466,9 @@ async def widget_action(body: dict, request: Request):
 
 TALK_NOTE = ("\nThis is a one-to-one conversation in {name}'s window. Answer only as {name}, in their own voice: narrate "
              "with \"to\": \"{who}\" and \"speaker\": \"{name}\" (style dialogue), so it goes into their window and not the story. "
-             "This is not in the lesson script yet; after you answer, add it to the script file as a typed rule with "
-             "\"to\": \"{who}\" (see backend/extensions/lessonscript.py) so it plays back without you next time.")
+             "This is not in the lesson script yet; after you answer, add it as one of their lines with lesson_person "
+             "(POST /api/lessons/person, {{\"id\": \"{who}\", \"lines\": [{{\"match\": ..., \"say\": ...}}]}}) so it plays back "
+             "without you next time.")
 
 
 def _said_to(s: Session, who: str, name: str, text: str) -> None:
@@ -1480,27 +1487,30 @@ async def talk(body: dict, request: Request):
     await _ensure_restored()
     s = _live()
     who = _ident(body.get("to"), "to")
-    person = lessontalk.person(_world(), who)
-    if person is None:
-        raise HTTPException(404, f"there is no one called {who} to talk to here")
-    name = lessontalk.name(person, who)
     text = _text(body.get("text"), "text", INPUT_CAP).strip()
     choice = body.get("choose")
-    if text:
-        _school_throttle()
+    if text or choice is not None:
+        _school_throttle()                    # a line or a pick is one of his lines, rationed with the story box's
     else:
         now = time.monotonic()
         if now - s.last_talk < TALK_MIN_INTERVAL_S:
             raise HTTPException(429, "one at a time, please")
         s.last_talk = now
+    person = lessontalk.person(_world(), who)
+    if person is None:
+        raise HTTPException(404, f"there is no one called {who} to talk to here")
+    name = lessontalk.name(person, who)
     if choice is not None:
         path = _text(choice, "choose", 200, required=True)
-        if not path.startswith(f"talk:{who}/"):
-            raise HTTPException(400, f"that is not one of {name}'s lines")
-        _said_to(s, who, name, _text(body.get("label"), "label", 80) or path.rsplit("/", 1)[-1])
+        label = lessonscript.choice_label(path) if path.startswith(f"talk:{who}/") else None
+        if label is None:
+            raise HTTPException(404, f"that is not one of {name}'s lines")
         beats = lessonscript.on_action(s.id, {"choose": path})
+        if not beats:                          # it is theirs, but not open to him now
+            raise HTTPException(409, f"{name} has nothing to say to that just now")
+        _said_to(s, who, name, label)
         _refresh_quests(s)
-        await _play_script(s, beats or [], to=who)
+        await _play_script(s, beats, to=who)
         return {"ok": True, "seq": s.seq, "scripted": True, "topics": lessonscript.topics(s.id, who)}
     if not text:
         beats = lessonscript.greet(s.id, who, first=not s.threads.get(who))
@@ -1535,24 +1545,29 @@ async def person_lines(id: str, request: Request):
     _author_only(request)
     who = _ident(id, "id")
     _, name = _authored_person(who)
-    return lessontalk.person_view(lessonscript.raw(), who, name)
+    return {**lessontalk.person_view(lessonscript.raw(), who, name), "version": lessonscript.version()}
 
 
 @router.post("/api/lessons/person")
 async def person_write(body: dict, request: Request):
     """Write a person's deterministic lines: greeting, typed lines, a dialogue tree of topics, a persona (see lessontalk). They
-    play back without the assistant from the next time they are due. A body with only an id changes nothing and returns them."""
+    play back without the assistant from the next time they are due. A body with only an id changes nothing and returns them.
+    The change is merged into the script under a lock, so writes at the same time all land; "version" (from an earlier
+    reply) makes it refuse if the script has changed since."""
     _author_only(request)
     who = _ident(body.get("id"), "id")
     _, name = _authored_person(who)
-    script = lessonscript.raw()
-    if set(body) - {"id"}:
-        try:
-            script = lessontalk.edit_person(script, who, name, body)
-        except lessontalk.Invalid as exc:
-            raise HTTPException(400, str(exc))
-        await asyncio.to_thread(lessonscript.save, script)
-    return {"ok": True, **lessontalk.person_view(script, who, name)}
+    if not set(body) - {"id", "version"}:
+        return {"ok": True, **lessontalk.person_view(lessonscript.raw(), who, name), "version": lessonscript.version()}
+    change = {k: v for k, v in body.items() if k != "version"}
+    try:
+        script = await asyncio.to_thread(lessonscript.edit, lambda sc: lessontalk.edit_person(sc, who, name, change),
+                                         body.get("version"))
+    except lessontalk.Invalid as exc:
+        raise HTTPException(400, str(exc))
+    except lessonscript.Stale:
+        raise HTTPException(409, "the script changed since that version; read the person again and resend")
+    return {"ok": True, **lessontalk.person_view(script, who, name), "version": lessonscript.version()}
 
 
 @router.get("/api/lessons/thing")
@@ -1561,36 +1576,100 @@ async def thing_read(id: str, request: Request):
     t = lessontalk.thing(_world(), _ident(id, "id"))
     if t is None:
         raise HTTPException(404, f"there is no thing {id!r} in this world")
-    return lessontalk.thing_view(t)
+    return {**lessontalk.thing_view(t), "version": lessonworld.version()}
+
+
+PORTRAITS = "portraits"
+
+
+def _portrait_dir() -> Path:
+    return lessonworld.path().parent / PORTRAITS
+
+
+def _change_thing(world: dict, ident: str, change: dict) -> dict:
+    """The world after a thing's change, refused only for problems the change itself makes: a world already over a cap or
+    with a fault of its own still takes a change that does not add to it."""
+    new = lessontalk.edit_thing(world, ident, change)
+    old_problems = set(lessonworld.check(world))
+    fresh = [p for p in lessonworld.check(new) if p not in old_problems]
+    over = [p for p in fresh if "over the page's cap" in p]
+    if over and lessonworld.compiled_size(new) <= lessonworld.compiled_size(world):
+        fresh = [p for p in fresh if p not in over]           # already over the cap before, and this does not make it bigger
+    if fresh:
+        raise lessontalk.Invalid("; ".join(fresh))
+    return new
 
 
 @router.post("/api/lessons/thing")
 async def thing_write(body: dict, request: Request):
     """Say what a thing on the map is: the text it reads, the actions its menu offers, its one-line note, a portrait.
-    A body with only an id changes nothing and returns it."""
+    A body with only an id changes nothing and returns it. A portrait is kept as a file beside the world, not in it, so a
+    picture never counts against the size of the map. The change is merged under a lock; "version" as for a person."""
     _author_only(request)
     ident = _ident(body.get("id"), "id")
-    world = _world()
-    if not world:
+    if not lessonworld.path().exists():
         raise HTTPException(404, "this lesson has no world file")
-    shown = None
-    if set(body) - {"id"}:
+    change = {k: v for k, v in body.items() if k not in ("id", "version")}
+    if not change:
+        return await thing_read(ident, request)
+    try:
+        if isinstance(change.get("portrait"), str):
+            fname, data = lessontalk.portrait_file(ident, change["portrait"])
+            await asyncio.to_thread(_store_portrait, fname, data)
+            change["portrait"] = fname
+        before, world = await asyncio.to_thread(lessonworld.edit, lambda w: _change_thing(w, ident, change), body.get("version"))
+    except lessontalk.Invalid as exc:
+        raise HTTPException(400, str(exc))
+    except lessonworld.Stale:
+        raise HTTPException(409, "the world changed since that version; read the thing again and resend")
+    await asyncio.to_thread(_drop_unused_portraits, before, world)
+    await _ensure_restored()
+    if _session is not None and _session.live and lessonworld.panel_id() in _session.panels:
         try:
-            world = lessontalk.edit_thing(world, ident, body)
-        except lessontalk.Invalid as exc:
-            raise HTTPException(400, str(exc))
-        problems = lessonworld.check(world)
-        if problems:
-            raise HTTPException(400, "; ".join(problems))
-        await asyncio.to_thread(lessonworld.save, world)
-        await _ensure_restored()
-        on_map = _session is not None and _session.live and lessonworld.panel_id() in _session.panels
-        shown = _push_world() if on_map else "saved; the map shows it when the world is next pushed"
-        lessonpeer.send({"kind": "world", "name": CHARACTER})
-    t = lessontalk.thing(world, ident)
-    if t is None:
-        raise HTTPException(404, f"there is no thing {ident!r} in this world")
-    return {"ok": True, **lessontalk.thing_view(t), **({"shown": shown} if shown else {})}
+            shown = _push_world()
+        except HTTPException as exc:
+            shown = f"saved, but the map could not show it: {exc.detail}"
+    else:
+        shown = "saved; the map shows it when the world is next pushed"
+    lessonpeer.send({"kind": "world", "name": CHARACTER})
+    return {"ok": True, **lessontalk.thing_view(lessontalk.thing(world, ident) or {}), "shown": shown,
+            "version": lessonworld.version()}
+
+
+def _store_portrait(fname: str, data: bytes) -> None:
+    folder = _portrait_dir()
+    folder.mkdir(exist_ok=True)
+    target = folder / fname
+    if not target.exists():
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix=".", suffix=".tmp")
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, target)
+
+
+def _drop_unused_portraits(before: dict, after: dict) -> None:
+    used = {t.get("portrait") for t in lessontalk.things(after)}
+    for t in lessontalk.things(before):
+        old = t.get("portrait")
+        if isinstance(old, str) and old not in used and lessontalk.PORTRAIT_FILE.fullmatch(old):
+            (_portrait_dir() / old).unlink(missing_ok=True)
+
+
+PORTRAIT_TYPES = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}
+
+
+@router.get("/api/lessons/portrait")
+async def portrait(id: str):
+    """A person's picture for their conversation window, as the world names it."""
+    t = lessontalk.thing(_world(), _ident(id, "id"))
+    fname = (t or {}).get("portrait")
+    if not isinstance(fname, str) or not lessontalk.PORTRAIT_FILE.fullmatch(fname):
+        raise HTTPException(404, "no portrait")
+    target = _portrait_dir() / fname
+    if not target.is_file():
+        raise HTTPException(404, "no portrait")
+    return FileResponse(target, media_type=PORTRAIT_TYPES[fname.rsplit(".", 1)[1]],
+                        headers={"Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff"})
 
 
 @router.post("/api/lessons/quests/refresh")

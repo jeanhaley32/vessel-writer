@@ -156,6 +156,7 @@ type lessonPersonArgs struct {
 	Topics   []map[string]any    `json:"topics,omitempty" jsonschema:"their dialogue tree, offered as buttons: [{id, label (what the player asks), say (a line or lines), topics? (offered after this one), set?, needs?, unless?}]; one with the same id is replaced"`
 	Persona  map[string]any      `json:"persona,omitempty" jsonschema:"how they talk, for the lines you improvise: {voice, vocabulary, interests, habits, never, lines (samples)}"`
 	Remove   *lessonPersonRemove `json:"remove,omitempty" jsonschema:"lines and topics to take out"`
+	Version  string              `json:"version,omitempty" jsonschema:"the version from an earlier reply: refuse if the script changed since (writes are merged either way)"`
 }
 
 type lessonThingArgs struct {
@@ -163,8 +164,9 @@ type lessonThingArgs struct {
 	Text     string   `json:"text,omitempty" jsonschema:"what it says when read, shown on a card"`
 	Actions  []string `json:"actions,omitempty" jsonschema:"its menu on right-click or long press: talk, read, look, use"`
 	Note     string   `json:"note,omitempty" jsonschema:"one line on what it is, shown by Look"`
-	Portrait string   `json:"portrait,omitempty" jsonschema:"a person's picture for their window: a data:image/png base64 URI, at most 60 KB"`
+	Portrait string   `json:"portrait,omitempty" jsonschema:"a person's picture for their window: a data:image/png (or jpeg, webp, gif) base64 URI of at most 60 KB once decoded; kept as a file beside the world, not in the map"`
 	Clear    []string `json:"clear,omitempty" jsonschema:"fields to remove: text, actions, note or portrait"`
+	Version  string   `json:"version,omitempty" jsonschema:"the version from an earlier reply: refuse if the world changed since (writes are merged either way)"`
 }
 
 var lessonWidgets = map[string]bool{"list": true, "kv": true, "text": true, "tree": true, "gauge": true,
@@ -410,6 +412,9 @@ func thingBody(in lessonThingArgs) (map[string]any, error) {
 	}
 	if in.Portrait != "" {
 		body["portrait"] = in.Portrait
+	}
+	if in.Version != "" {
+		body["version"] = in.Version
 	}
 	for _, f := range in.Clear {
 		switch f {

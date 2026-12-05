@@ -5,6 +5,7 @@ never speaks to the relay as the admin.
 """
 import importlib
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -79,14 +80,20 @@ class GuestPageTest(unittest.TestCase):
             server.stop()
 
     def test_guest_has_no_lessons(self):
-        server = Server(env_extra={"WRITER_GUEST": "1"})
+        scratch = tempfile.mkdtemp()
+        server = Server(env_extra={"WRITER_GUEST": "1", "LESSONS_PG_DSN": "", "LESSON_SCRIPT": f"{scratch}/w/script.json",
+                                   "LESSON_SCRIPT_STATE": f"{scratch}/state.json", "LESSON_WORLDS_DIR": scratch,
+                                   "LISTEN_INJECT_URL": "http://127.0.0.1:9/never"})
         try:
             for method, path in (("GET", "/lessons"), ("GET", "/lessons/editor"), ("GET", "/api/lessons/status"),
-                                 ("POST", "/api/lessons/start"), ("POST", "/api/lessons/say")):
+                                 ("POST", "/api/lessons/start"), ("POST", "/api/lessons/say"), ("POST", "/api/lessons/talk"),
+                                 ("POST", "/api/lessons/person"), ("GET", "/api/lessons/person"), ("POST", "/api/lessons/thing"),
+                                 ("GET", "/api/lessons/thing"), ("GET", "/api/lessons/portrait")):
                 self.assertEqual(server.request(method, path)[0], 404, path)
             self.assertEqual(server.request("GET", "/api/tree")[0], 200)
         finally:
             server.stop()
+            shutil.rmtree(scratch, ignore_errors=True)
 
     def test_wren_page_hides_the_admin_views_from_a_guest_and_not_from_the_owner(self):
         guest = Server(env_extra={"WRITER_GUEST": "1", "WRITER_UI": "wren"})

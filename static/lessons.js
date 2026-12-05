@@ -1582,6 +1582,7 @@ function talkName(id) {
 
 function setFace(id, src, color) {
   const was = talk.faces.get(id) || {};
+  if (was.src && was.src.startsWith("api/")) return;            // the world's portrait stands over the sprite
   if (typeof src === "string" && src.length < 200000 && PORTRAIT.test(src)) talk.faces.set(id, { ...was, src });
   else if (color) talk.faces.set(id, { ...was, color: String(color).slice(0, 40) });
 }
@@ -1596,8 +1597,9 @@ function showTalk(id, focus) {
   talk.who = id;
   talk.unread.delete(id);
   const t = worldThing(id);
-  if (!(talk.faces.get(id) || {}).src && t && t.portrait) setFace(id, t.portrait, null);
-  if (!(talk.faces.get(id) || {}).src) toStage({ lesson: "portrait", id });
+  if (t && typeof t.portrait === "string" && /^[\w-]+\.(png|jpg|webp|gif)$/.test(t.portrait)) {      // the world's own picture of them
+    talk.faces.set(id, { ...talk.faces.get(id), src: `api/lessons/portrait?id=${encodeURIComponent(id)}&v=${encodeURIComponent(t.portrait)}` });
+  } else if (!(talk.faces.get(id) || {}).src) toStage({ lesson: "portrait", id });
   $("talk").hidden = false;
   raise($("talk"));
   keepOnScreen($("talk"));

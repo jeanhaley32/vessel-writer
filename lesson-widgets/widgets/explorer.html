@@ -7,8 +7,8 @@
             met:[id,...],                                   people already met; others show their alias, not their name
             things:[{id,ch,x,y,name,alias,kind,note,cls}]}  kind: npc (bump to talk), door (step on to enter),
                                                             item (step on to take), frontier (step on to ask for the room beyond)
-       a thing may also carry text (what it says when read), actions (its menu: talk, read, look, use) and portrait (a data:image
-       URI for its conversation window); see backend/extensions/lessontalk.py. Clicking a person opens their conversation window;
+       a thing may also carry text (what it says when read), actions (its menu: talk, read, look, use) and portrait (the page
+       shows it in the conversation window); see backend/extensions/lessontalk.py. Clicking a person opens their conversation window;
        right-click or a long press on anything shows its menu.
      floors (optional, replaces map/rooms/things): floors:[{id,name,map,rooms,things}], floor: id the player starts on.
        A thing of kind stairs has to:{floor,x,y}; stepping on it moves the player there. Thing and room ids are unique across floors.

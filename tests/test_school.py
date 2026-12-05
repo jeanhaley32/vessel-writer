@@ -147,6 +147,70 @@ class Keys(http.server.BaseHTTPRequestHandler):
 
 
 @unittest.skipIf(jwt is None, "needs PyJWT and the app's dependencies (run with .venv/bin/python)")
+class StudentTalkTest(unittest.TestCase):
+    """A student talks to the world's people in their windows, his lines there rationed with the story box's, and fetches
+    their portraits; writing what they say stays the author's. Every path is a scratch one."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.key = make_key()
+        Keys.body = json.dumps({"keys": [jwk(cls.key, "k1")]}).encode()
+        cls.keys = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Keys)
+        threading.Thread(target=cls.keys.serve_forever, daemon=True).start()
+        cls.dir = Path(tempfile.mkdtemp())
+        world = cls.dir / "worlds" / "town"
+        (cls.dir / "work").mkdir()
+        world.mkdir(parents=True)
+        (world / "world.json").write_text(json.dumps({"name": "T", "player": {"x": 2, "y": 2},
+            "rooms": [{"id": "hall", "name": "Hall", "x": 0, "y": 0, "w": 8, "h": 6, "tpl": "empty"}],
+            "things": [{"id": "pell", "kind": "npc", "x": 4, "y": 2, "name": "Mr. Pell"}]}))
+        (world / "script.json").write_text(json.dumps({"acts": {"talk:pell": {
+            "repeat": [{"text": "Yes?", "speaker": "Mr. Pell"}],
+            "choices": [{"id": "hours", "label": "Hours?", "beats": [{"text": "Six.", "speaker": "Mr. Pell"}]}]}}}))
+        cls.server = Server(token=TOKEN, env_extra={
+            **ENV, **SCHOOL_ENV, "LISTEN_INJECT_URL": "http://127.0.0.1:9/never", "LESSONS_PG_DSN": "",
+            "LESSON_SCRIPT": str(world / "script.json"), "LESSON_SCRIPT_STATE": str(cls.dir / "state.json"),
+            "LESSON_WORLDS_DIR": str(cls.dir / "worlds"), "SCHOOL_WORKSPACE": str(cls.dir / "work"),
+            "SCHOOL_CHECKS_DIR": str(cls.dir / "work"),
+            "ACCESS_CERTS_URL": f"http://127.0.0.1:{cls.keys.server_port}/certs"})
+        status, _, _ = cls.server.request("POST", "/api/lessons/start", {"title": "t"}, headers={"Authorization": f"Bearer {TOKEN}"})
+        assert status == 200, status
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.stop()
+        cls.keys.shutdown()
+        shutil.rmtree(cls.dir, ignore_errors=True)
+
+    def student(self, method, path, body=None):
+        status, raw, _ = self.server.request(method, path, body, headers={"Cf-Access-Jwt-Assertion": sign(self.key)})
+        return status, json.loads(raw or "{}")
+
+    def test_a_student_talks_in_a_window_and_his_lines_there_are_rationed_with_the_story_box(self):
+        status, body = self.student("POST", "/api/lessons/talk", {"to": "pell"})
+        self.assertEqual(status, 200, body)
+        time.sleep(INPUT_GAP)
+        self.assertEqual(self.student("POST", "/api/lessons/input", {"text": "look", "channel": "ooc"})[0], 200)
+        self.assertEqual(self.student("POST", "/api/lessons/talk", {"to": "pell", "text": "hello"})[0], 429)
+        time.sleep(INPUT_GAP)
+        self.assertEqual(self.student("POST", "/api/lessons/talk", {"to": "pell", "choose": "talk:pell/hours"})[0], 200)
+        self.assertEqual(self.student("POST", "/api/lessons/talk", {"to": "pell", "choose": "talk:pell/hours"})[0], 429)
+
+    def test_a_student_may_fetch_a_portrait_but_not_write_people_or_things(self):
+        status, body = self.student("GET", "/api/lessons/portrait?id=pell")
+        self.assertEqual((status, body.get("detail")), (404, "no portrait"), "the route is open; this person has no picture")
+        for method, path, body in (("POST", "/api/lessons/person", {"id": "pell", "greeting": "hi"}),
+                                   ("GET", "/api/lessons/person?id=pell", None),
+                                   ("POST", "/api/lessons/thing", {"id": "pell", "note": "x"}),
+                                   ("GET", "/api/lessons/thing?id=pell", None)):
+            self.assertIn(self.student(method, path, body)[0], (403, 404), path)
+        self.assertEqual(json.loads((self.dir / "worlds" / "town" / "script.json").read_text())["acts"]["talk:pell"]["repeat"][0]["text"], "Yes?")
+
+
+INPUT_GAP = 1.6
+
+
+@unittest.skipIf(jwt is None, "needs PyJWT and the app's dependencies (run with .venv/bin/python)")
 class StudentReachTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -21,7 +23,8 @@ WIDGETS = Path(__file__).resolve().parent.parent.parent / "lesson-widgets"
 
 BACKUPS_KEPT = 30
 SOURCE_CAP = 200 * 1024
-PANEL_CAP = 60000
+PANEL_CAP = 150000          # as world.py push allows, under the page's own cap on a panel's data (lessons.PANEL_DATA_CAP)
+_lock = threading.Lock()    # one writer at a time, held across a check of the version, the change and the write
 HTML_CAP = 64 * 1024
 
 
@@ -62,9 +65,10 @@ def check(source) -> list[str]:
     try:
         problems = _compiler().validate(source)
         if not problems:
-            raw = json.dumps(_compiler().compile_world(source), ensure_ascii=False)
-            if len(raw.encode()) > PANEL_CAP:
-                problems.append(f"the compiled world is {len(raw.encode())} bytes, over the page's {PANEL_CAP}; make a floor smaller")
+            size = compiled_size(source)
+            if size > PANEL_CAP:
+                problems.append(f"the compiled world is {size} bytes, {size - PANEL_CAP} over the page's cap of {PANEL_CAP}; "
+                                "make a floor smaller")
         return problems
     except (KeyError, TypeError, ValueError, IndexError, ImportError, SystemExit) as exc:
         return [f"the world could not be compiled ({exc})"]
@@ -74,17 +78,47 @@ def compiled(source: dict) -> dict:
     return _compiler().compile_world(source)
 
 
-def save(source: dict) -> None:
-    """Write the world atomically, keeping the previous file as a numbered backup beside it."""
+def compiled_size(source: dict) -> int:
+    return len(json.dumps(_compiler().compile_world(source), ensure_ascii=False).encode())
+
+
+class Stale(Exception):
+    """The world changed since the version the writer read."""
+
+
+def save(source: dict, expect: str | None = None) -> None:
+    """Write the world atomically, keeping the previous file as a numbered backup beside it. With expect, refuse (Stale)
+    if the file is no longer that version."""
+    with _lock:
+        if expect is not None and expect != version():
+            raise Stale(path().name)
+        _write(source)
+
+
+def edit(change, expect: str | None = None) -> tuple[dict, dict]:
+    """Read the world, change it with change(world) -> world, and write it, under one lock, so writers at the same time all
+    land. With expect, refuse (Stale) if the file is no longer that version. change may raise; then nothing is written.
+    Returns (before, after)."""
+    with _lock:
+        if expect and expect != version():
+            raise Stale(path().name)
+        before = read()
+        after = change(before)
+        _write(after)
+        return before, after
+
+
+def _write(source: dict) -> None:
     target = path()
     if target.exists():
         backups = target.with_name(target.name + ".bak")
         backups.mkdir(exist_ok=True)
-        (backups / f"{time.strftime('%Y%m%d-%H%M%S')}.json").write_bytes(target.read_bytes())
+        (backups / f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09d}.json").write_bytes(target.read_bytes())
         for old in sorted(backups.iterdir())[:-BACKUPS_KEPT]:
             old.unlink()
-    tmp = target.with_suffix(".tmp")
-    tmp.write_text(json.dumps(source, indent=1, ensure_ascii=False) + "\n")
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps(source, indent=1, ensure_ascii=False) + "\n")
     os.replace(tmp, target)
 
 
