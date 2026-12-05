@@ -4,7 +4,7 @@ body.wren {
   --bg: var(--side); --surface: var(--paper); --ink-3: var(--ink-soft); --rule: var(--hair);
   --ink-2: color-mix(in srgb, var(--ink) 78%, var(--paper));
   --ui: var(--ui-font); --text: var(--editor-font);
-  --w-docs: 240px; --w-right: 340px;
+  --w-docs: 240px; --w-right: 340px; --sb-h: calc(30px + env(safe-area-inset-bottom, 0px));   /* the status bar clears a phone's home bar */
   display: block; height: 100dvh; overflow: hidden; font: var(--fs-2)/1.45 var(--ui-font); background: var(--bg);
   grid-template-columns: none;
 }
@@ -57,27 +57,29 @@ body.no-relay .only-relay { display: none; }
 .wren .views .unread, .wren .views .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .wren .views .live-dot { background: var(--ok); }
 #wren-lessons-header:empty { display: none; }
-.wren .app { position: absolute; top: 44px; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: var(--w-docs) minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr) 30px;
+.wren .app { position: absolute; top: 44px; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: var(--w-docs) minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr) var(--sb-h);
   grid-template-areas: "docs main right" "status status status"; }
 .wren.zen .app, .wren.writer-full .app { --w-docs: 0px; }
 .wren.zen #sidebar, .wren.writer-full #sidebar { display: none; }
 .wren.zen #bar { opacity: 1; }
-.wren.writer-full .topbar, .wren.writer-full .right { display: none; }
+.wren.writer-full .topbar, .wren.writer-full .right, .wren.writer-full #rail-modal { display: none; }
 .wren.writer-full .app { top: 0; }
 .wren #sidebar-grip { display: none; }
 
-.wren #sidebar { grid-area: docs; position: static; transform: none; width: auto; margin: 0; min-width: 0; display: flex; flex-direction: column; background: var(--bg); border-right: 1px solid var(--rule); overflow: hidden; height: auto; }
+/* panel.css and board.css make the list span both rows, which put it over the left of the status bar */
+body.wren #sidebar { grid-column: 1; grid-row: 1; }
+.wren #sidebar { grid-area: docs; position: static; transform: none; width: auto; margin: 0; min-width: 0; display: flex; flex-direction: column; background: var(--bg); border-right: 1px solid var(--rule); overflow: hidden; height: 100%; align-self: stretch; min-height: 0; }
 .docs-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); padding: var(--s-3) var(--s-3) var(--s-2) var(--s-4); color: var(--ink-3); font-size: var(--fs-1); }
 .docs-head .side-actions { display: flex; gap: var(--s-1); }
 .docs-head .lbl { display: inline; }
 .docs-head .btn { padding: 2px var(--s-2); font-size: var(--fs-1); border: 1px solid var(--rule); background: var(--surface); }
-#wren-doclist { flex: 1; min-height: 0; overflow-y: auto; }
+#wren-doclist { flex: 1 1 0; min-height: 0; overflow-y: auto; }
 .activity { display: flex; align-items: baseline; gap: var(--s-2); border-top: 1px solid var(--rule); padding: var(--s-3) var(--s-4); font-size: var(--fs-1); color: var(--ink-2); flex: none; }
 .activity #wren-activity-text { flex: 1; min-width: 0; }
 .wren .link { color: var(--accent); border: 0; background: none; padding: 0; font-size: inherit; cursor: pointer; }
 .wren #rail { flex: none; margin: 0; border-top: 0; }
 .wren #rail .rail-head, .wren #rail #rail-live { display: none; }
-.wren #rail[data-state="open"] .rail-feed { max-height: 30vh; }
+.wren #rail[data-state="open"] .rail-feed { max-height: 70vh; }   /* the grip drags up to 70vh (rail.js) */
 
 .wren #main { grid-area: main; height: auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--surface); position: relative; }
 .wren #bar { flex-wrap: nowrap; gap: var(--s-2); padding: 0 var(--s-3); height: 44px; flex: none; border-bottom: 1px solid var(--rule); color: var(--ink-2); position: relative; }
@@ -89,7 +91,7 @@ body.no-relay .only-relay { display: none; }
 .wren #history, .wren #preview-bar { background: var(--surface); }
 .wren #history { top: 44px; right: var(--s-3); width: 300px; z-index: 40; }
 #wren-stage { flex: 1; min-height: 0; display: flex; position: relative; }
-#wren-doc { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; position: relative; }
+#wren-doc { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
 #wren-doc #editor { flex: 1; min-height: 0; }
 #wren-doc #preview { flex: 1; min-height: 0; overflow-y: auto; }
 #wren-margin:empty { display: none; }
@@ -104,7 +106,7 @@ body.no-relay .only-relay { display: none; }
 .wren .right > :empty { display: none; }
 
 /* status bar */
-.wren .statusbar { grid-area: status; display: flex; align-items: center; gap: var(--s-4); padding: 0 var(--s-2) 0 var(--s-4); border-top: 1px solid var(--rule); font-size: var(--fs-1); color: var(--ink-2); white-space: nowrap; overflow: hidden; background: var(--bg); }
+.wren .statusbar { grid-area: status; display: flex; align-items: center; gap: var(--s-4); padding: 0 var(--s-2) env(safe-area-inset-bottom, 0px) var(--s-4); border-top: 1px solid var(--rule); font-size: var(--fs-1); color: var(--ink-2); white-space: nowrap; overflow: hidden; background: var(--bg); }
 .wren .sb-btn { display: inline-flex; align-items: center; gap: var(--s-2); height: 22px; padding: 0 var(--s-2); border: 1px solid transparent; border-radius: var(--r); background: none; color: var(--ink-2); font-size: var(--fs-1); cursor: pointer; }
 .wren .sb-btn:hover { border-color: var(--rule); color: var(--ink); }
 .wren #wren-conn[data-state="off"] { color: var(--bad); }
@@ -124,17 +126,25 @@ body.no-relay .only-relay { display: none; }
 /* the old stylesheets' phone layout is not loaded; this is the shell's own */
 @media (max-width: 1100px) { .wren .app { --w-docs: 200px; --w-right: 288px; } .wren .lbl { display: none; } }
 @media (max-width: 640px) {
+  body.wren { --sb-h: calc(36px + env(safe-area-inset-bottom, 0px)); }
   .wren .wordmark, .wren .hide-phone { display: none !important; }
   .wren .topbar { gap: var(--s-2); padding: 0 var(--s-2); }
-  .wren .app { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "status"; grid-template-rows: minmax(0, 1fr) 36px; }
+  .wren .app { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "status"; grid-template-rows: minmax(0, 1fr) var(--sb-h); }
+  /* panel.css and board.css place #main in column 2 for their own layouts; here the page is the only column */
+  body.wren #main { grid-column: 1; grid-row: 1; }
   .wren #sidebar { position: fixed; top: 0; left: 0; bottom: 0; z-index: 250; width: min(86vw, 310px); transform: translateX(-102%); transition: transform .2s ease; box-shadow: none; }
   .wren.side-open #sidebar { transform: none; box-shadow: 0 0 40px rgba(0, 0, 0, .35); }
-  .wren.zen #sidebar { display: flex; }
+  .wren.zen #sidebar { display: flex; }   /* zen is a desktop state; the drawer is the phone's sidebar */
   .wren #bar { padding: 0 var(--s-2); }
-  .wren .right { position: fixed; top: 44px; left: 0; right: 0; bottom: 36px; width: auto; z-index: 20; }
+  .wren .right { position: fixed; top: 44px; left: 0; right: 0; bottom: var(--sb-h); width: auto; z-index: 20; }
   .wren #wren-stage { flex-direction: column; }
   .wren .statusbar { gap: var(--s-2); padding: 0 var(--s-2); }
-  .wren #wren-save { overflow: hidden; text-overflow: ellipsis; }
+  .wren #wren-save { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .wren .statusbar > * { flex-shrink: 0; }
+  .wren .statusbar > #wren-save { flex-shrink: 1; }
+  .wren #listen-toggle::after { content: "Edits seen: ?"; }
+  .wren #listen-toggle[data-state="listening"]::after { content: "Edits seen: On"; }
+  .wren #listen-toggle[data-state="solitude"]::after { content: "Edits seen: Off"; }
 }
 @media (prefers-reduced-motion: reduce) { .wren * { transition: none !important; animation: none !important; } }
 
@@ -147,4 +157,4 @@ body.no-relay .only-relay { display: none; }
 .wren.mode-chat .docs-head { display: flex; }
 .wren.mode-chat #sidebar { width: auto; flex: none; min-width: 0; }
 .wren.view-tickets #main { display: none !important; }
-.wren.view-tickets #tickets-pane:not([hidden]) { position: fixed; top: 44px; left: var(--w-docs); right: 0; bottom: 30px; height: auto; z-index: 15; background: var(--surface); }
+.wren.view-tickets #tickets-pane:not([hidden]) { position: fixed; top: 44px; left: var(--w-docs); right: 0; bottom: var(--sb-h); height: auto; z-index: 15; background: var(--surface); }

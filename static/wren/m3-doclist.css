@@ -25,9 +25,9 @@
 /* the title in the bar; the path field stays in the page for the code that reads it */
 .wren #path { display: none; }
 .wren .crumb { flex: 1; min-width: 0; display: flex; align-items: baseline; white-space: nowrap; overflow: hidden; font-size: var(--fs-3); }
-.wren .crumb-path { margin-right: var(--s-1); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+.wren .crumb-path { margin-right: var(--s-1); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; flex: 0 100 auto; min-width: 0; }   /* the folder gives way before the title does */
 .wren .crumb-none { color: var(--ink-3); }
-.wren .crumb-title { border: 0; background: none; padding: var(--s-1) var(--s-2); margin-left: calc(-1 * var(--s-2)); color: var(--ink); font: inherit; font-weight: 600; border-radius: var(--r); overflow: hidden; text-overflow: ellipsis; cursor: text; min-width: 0; }
+.wren .crumb-title { border: 0; background: none; padding: var(--s-1) var(--s-2); margin-left: calc(-1 * var(--s-2)); color: var(--ink); font: inherit; font-weight: 600; border-radius: var(--r); overflow: hidden; text-overflow: ellipsis; cursor: text; min-width: 0; flex: 0 1 auto; }
 .wren .crumb-title:hover { background: var(--bg); }
 .wren .crumb-input { flex: 1; min-width: 0; font: inherit; font-weight: 600; color: var(--ink); background: var(--surface); border: 1px solid var(--accent); border-radius: var(--r); padding: var(--s-1) var(--s-2); }
 
@@ -49,6 +49,6 @@
 .wren .banner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s-2) var(--s-4); padding: var(--s-2) var(--s-3) var(--s-2) var(--s-5); background: var(--bg); color: var(--ink); border-bottom: 1px solid var(--rule); border-left: 2px solid var(--warn); flex: none; font-size: var(--fs-2); }
 
 /* the toast: "changed elsewhere", undo for a delete */
-.wren .toast { bottom: 44px; border-radius: var(--r); padding: var(--s-2) var(--s-2) var(--s-2) var(--s-3); gap: var(--s-3); font: var(--fs-2) var(--ui); background: var(--ink); color: var(--surface); box-shadow: 0 12px 32px -12px var(--shadow); }
+.wren .toast { bottom: calc(44px + env(safe-area-inset-bottom, 0px)); border-radius: var(--r); padding: var(--s-2) var(--s-2) var(--s-2) var(--s-3); gap: var(--s-3); font: var(--fs-2) var(--ui); background: var(--ink); color: var(--surface); box-shadow: 0 12px 32px -12px var(--shadow); }
 .wren .toast button { background: none; color: inherit; border: 1px solid currentColor; border-radius: var(--r); padding: var(--s-1) var(--s-3); font-size: var(--fs-2); }
-@media (max-width: 640px) { .wren .toast { bottom: 52px; max-width: calc(100vw - 16px); } }
+@media (max-width: 640px) { .wren .toast { bottom: calc(52px + env(safe-area-inset-bottom, 0px)); max-width: calc(100vw - 16px); } }

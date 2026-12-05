@@ -30,9 +30,13 @@
 
 /* ---- Tickets view ---- */
 /* tickets.css places the pane for the old layout with a longer selector; the shell's own placement wins here */
-.wren.view-tickets #tickets-pane:not([hidden]) { display: flex !important; flex-direction: column; position: fixed !important; top: 44px; left: var(--w-docs); right: 0; bottom: 30px; width: auto; height: auto !important;
+.wren.view-tickets #tickets-pane:not([hidden]) { display: flex !important; flex-direction: column; position: fixed !important; top: 44px; left: var(--w-docs); right: 0; bottom: var(--sb-h); width: auto; height: auto !important;
   z-index: 15; background: var(--surface); color: var(--ink); font: var(--fs-2)/1.45 var(--ui); }
 .wren.zen.view-tickets #tickets-pane:not([hidden]) { left: 0; }
+@media (max-width: 640px) {
+  /* the sidebar is a drawer here, so the pane spans the page and stops above the taller status bar */
+  .wren.view-tickets #tickets-pane:not([hidden]) { left: 0; }
+}
 .wren #tickets-pane button, .wren #tickets-pane input, .wren #tickets-pane select, .wren #tickets-pane textarea { font: inherit; color: var(--ink); }
 .wren #tickets-pane input, .wren #tickets-pane select, .wren #tickets-pane textarea { background: var(--surface); border: 1px solid var(--rule); border-radius: var(--r); padding: var(--s-1) var(--s-2); }
 .wren #tickets-pane input:focus, .wren #tickets-pane select:focus, .wren #tickets-pane textarea:focus { outline: 0; border-color: var(--accent); }
@@ -83,7 +87,7 @@
 .wren .tk-link:hover { color: var(--accent); }
 
 @media (max-width: 640px) {
-  .wren.view-tickets #tickets-pane:not([hidden]) { left: 0; bottom: 36px; }
+  .wren.view-tickets #tickets-pane:not([hidden]) { left: 0; }
   .wren .tk-head, .wren .tk-tools { padding-left: var(--s-3); padding-right: var(--s-3); }
   .wren .tk-layout { margin-left: 0; }
 }

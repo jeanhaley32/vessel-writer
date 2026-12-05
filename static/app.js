@@ -168,6 +168,8 @@ function renderNode(node, container, depth) {
   for (const child of sortedChildren(node)) {
     if (pending && pending.mode === "rename" && pending.oldPath === child.path) {
       container.appendChild(inputRow(depth, child.name, (name) => {
+        // a document keeps its .md, as a new one gets it, so a name typed without it still renames the document
+        if (!child.dir && child.name.endsWith(".md") && !name.endsWith(".md")) name += ".md";
         const np = (parentOf(child.path) ? parentOf(child.path) + "/" : "") + name;
         if (np !== child.path) move(child.path, np); else render();
       }));
@@ -538,7 +540,7 @@ if (localStorage.getItem(WRITER_FULL_KEY) === "true") setWriterFull(true);
 })();
 document.addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); save(true); }
-  if ((e.metaKey || e.ctrlKey) && e.key === "\\") { e.preventDefault(); document.body.classList.toggle("zen"); }
+  if ((e.metaKey || e.ctrlKey) && e.key === "\\") { e.preventDefault(); toggleSideBtn.click(); }
   if ((e.metaKey || e.ctrlKey) && e.altKey && e.code === "KeyN") { e.preventDefault(); selectedFolder = ""; newDoc(); }
   if ((e.metaKey || e.ctrlKey) && e.altKey && e.code === "KeyF") { e.preventDefault(); setWriterFull(!document.body.classList.contains("writer-full")); }
   // a popover's own Escape handler closes it; only a bare Escape leaves

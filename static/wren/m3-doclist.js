@@ -48,7 +48,15 @@ const m3DocList = () => {
     menu.append(item("Top level", go(""), { disabled: parentOf(path) === "" }));
     for (const f of [...all].sort((a, b) => a.localeCompare(b)))
       menu.append(item(nameOf(f), go(f), { indent: f.split("/").length, disabled: inside(f) || f === parentOf(path) }));
+    place();
     focusFirst();
+  }
+  // The menu's contents change size (Move to lists every folder), so it is placed again whenever they do.
+  function place() {
+    if (!opener) return;
+    const r = opener.getBoundingClientRect();
+    menu.style.left = Math.max(8, Math.min(r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8)) + "px";
+    menu.style.top = Math.max(8, Math.min(r.bottom + 4, innerHeight - menu.offsetHeight - 8)) + "px";
   }
   function openRowMenu(btn, row) {
     const same = opener === btn && !menu.hidden;
@@ -59,9 +67,7 @@ const m3DocList = () => {
     opener = btn; btn.setAttribute("aria-expanded", "true"); row.classList.add("menu-open");
     showActions();
     menu.hidden = false;
-    const r = btn.getBoundingClientRect();
-    menu.style.left = Math.max(8, Math.min(r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8)) + "px";
-    menu.style.top = Math.min(r.bottom + 4, Math.max(8, innerHeight - menu.offsetHeight - 8)) + "px";
+    place();
     focusFirst();
   }
   document.addEventListener("click", (e) => { if (!menu.hidden && !menu.contains(e.target)) closeRowMenu(); });
