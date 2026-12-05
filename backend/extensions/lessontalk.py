@@ -211,9 +211,10 @@ def _has(items, ops) -> bool:
 
 
 def check_pattern(m, where: str) -> str:
-    """A pattern the player's lines are matched against, refused when it could take long on a long line (a repeat of a
-    group that itself repeats or branches, more than one open-ended repeat, a back-reference) or when it matches an
-    empty line, and so every line. Matching a 2000-character line then stays in the milliseconds."""
+    """A pattern the player's lines are matched against. The cost of matching is bounded where lines are matched
+    (lessonmatch: a few hundred characters, a time limit), so this only refuses the plain mistakes: a pattern that matches
+    an empty line, and so every line; an open-ended repeat of a group that itself repeats or branches, like (\\w+\\s?)+,
+    which would only ever run out of time; a back-reference."""
     if not isinstance(m, str) or not 0 < len(m) <= MATCH_CAP:
         raise Invalid(f"{where} is a pattern of the words that bring this answer, 1-{MATCH_CAP} characters")
     try:
@@ -221,15 +222,11 @@ def check_pattern(m, where: str) -> str:
         parsed = _sre_parse.parse(m, re.IGNORECASE)
     except (re.error, RecursionError) as exc:
         raise Invalid(f"{where} is not a valid pattern ({exc})") from None
-    reps = _repeats(list(parsed))
     repeat_ops = {_sre.MAX_REPEAT, _sre.MIN_REPEAT} | ({_sre.POSSESSIVE_REPEAT} if hasattr(_sre, "POSSESSIVE_REPEAT") else set())
-    for lo, hi, body in reps:
-        if hi > 1 and _has(list(body), repeat_ops | {_sre.BRANCH}):
-            raise Invalid(f"{where} repeats a group that itself repeats or has alternatives, like (\\w+\\s?)+; "
-                          "that can take seconds on a long line. Name the words instead, like \\bkeys?\\b|\\blocked\\b")
-    open_ended = sum(1 for lo, hi, body in reps if hi > 20)
-    if open_ended > 1:
-        raise Invalid(f"{where} has {open_ended} open-ended repeats (*, + or {{n,}}); use at most one, like \\bdean\\b.*\\bkeys?\\b")
+    for lo, hi, body in _repeats(list(parsed)):
+        if hi > 20 and _has(list(body), repeat_ops | {_sre.BRANCH}):
+            raise Invalid(f"{where} repeats, without end, a group that itself repeats or has alternatives, like (\\w+\\s?)+; "
+                          "that can run out of time on a line and never answer. Name the words instead, like \\bkeys?\\b|\\blocked\\b")
     if _has(list(parsed), {_sre.GROUPREF, _sre.GROUPREF_EXISTS}):
         raise Invalid(f"{where} uses a back-reference; match the words themselves instead")
     if compiled.search(""):

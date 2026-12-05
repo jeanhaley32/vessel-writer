@@ -34,7 +34,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import tempfile
 import threading
 from datetime import datetime, timezone
@@ -42,12 +41,13 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 try:
-    from . import lessonstubs
+    from . import lessonmatch, lessonstubs
 except ImportError:                                   # loaded as a lone file, as the tests do
     import importlib.util as _ilu
-    _spec = _ilu.spec_from_file_location("lessonstubs", Path(__file__).with_name("lessonstubs.py"))
-    lessonstubs = _ilu.module_from_spec(_spec)
-    _spec.loader.exec_module(lessonstubs)
+    for _name in ("lessonstubs", "lessonmatch"):
+        _spec = _ilu.spec_from_file_location(_name, Path(__file__).with_name(f"{_name}.py"))
+        globals()[_name] = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(globals()[_name])
 
 log = logging.getLogger("vessel-writer.lessonscript")
 
@@ -465,20 +465,19 @@ def on_typed(session: str, text: str, to: str | None = None) -> list[dict] | Non
     """The beats for a line the player typed, or None if no pattern matches. A rule answers
     once per lesson unless it says "repeat": true, so the same reply never comes back
     twice for different lines; the second match goes to the assistant instead. `to` is the
-    person whose window the line was said in: their own rules are tried first, others' never."""
+    person whose window the line was said in: their own rules are tried first, others' never.
+    Patterns are matched by lessonmatch: on the line's first few hundred characters, with a time limit."""
     text = " ".join(text.split())       # a line typed over several rows matches like one
     with _lock:
         state = _read_state()
         mine = state.setdefault(session, {"flags": [], "used": {}})
         rules = [r for r in _load().get("typed") or [] if isinstance(r, dict) and r.get("to") in (None, to)]
+        have = set(mine["flags"]) | lessonstubs.flags()        # "when" and "unless" are flags; "room" is where the player last entered
+        open_rules = []
         for rule in sorted(rules, key=lambda r: r.get("to") is None):
-            try:
-                if not re.search(rule["match"], text, re.IGNORECASE):
-                    continue
-            except (KeyError, re.error) as exc:
-                log.warning("lesson script: bad typed rule (%s)", exc)
+            if not isinstance(rule.get("match"), str):
+                log.warning("lesson script: a typed rule has no match")
                 continue
-            have = set(mine["flags"]) | lessonstubs.flags()        # "when" and "unless" are flags; "room" is where the player last entered
             if not set(rule.get("when") or []) <= have or set(rule.get("unless") or []) & have:
                 continue
             if out_of_order(_load(), rule.get("set"), have):    # a quest's later step typed early is not its turn yet
@@ -488,6 +487,13 @@ def on_typed(session: str, text: str, to: str | None = None) -> list[dict] | Non
             scope = "".join(f"|{part}={rule[part]}" for part in ("room", "when", "unless", "to", "rev") if rule.get(part))
             key = f"typed:{rule['match']}{scope}"     # a scoped rule is used up on its own, apart from a rule with the same pattern
             if mine["used"].get(key) and not rule.get("repeat"):
+                continue
+            open_rules.append((rule, key))
+        found = lessonmatch.search([r["match"] for r, _ in open_rules], text)
+        for rule, key in open_rules:
+            if found.get(rule["match"]) is None:
+                log.warning("lesson script: bad typed rule %r", rule["match"])
+            if not found.get(rule["match"]):
                 continue
             mine["used"][key] = mine["used"].get(key, 0) + 1
             if rule.get("set"):                          # a rule can open the next question, as a step's "set" does

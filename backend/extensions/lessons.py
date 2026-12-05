@@ -63,7 +63,7 @@ ANSWER_URL = os.environ.get("LESSONS_ANSWER_URL", "").strip().rstrip("/")
 RING = 600
 PANEL_CAP = 40
 DATA_CAP = 32 * 1024
-PANEL_DATA_CAP = 160 * 1024     # a multi-floor campus map with its furniture is larger than a sheet
+PANEL_DATA_CAP = lessonworld.PANEL_CAP     # a multi-floor campus map with its furniture is larger than a sheet
 HTML_CAP = 384 * 1024     # a widget with its sprite art in it
 TEXT_CAP = 8000
 INPUT_CAP = 2000
@@ -1612,17 +1612,18 @@ async def thing_write(body: dict, request: Request):
     change = {k: v for k, v in body.items() if k not in ("id", "version")}
     if not change:
         return await thing_read(ident, request)
+    portrait = None
     try:
         if isinstance(change.get("portrait"), str):
-            fname, data = lessontalk.portrait_file(ident, change["portrait"])
-            await asyncio.to_thread(_store_portrait, fname, data)
-            change["portrait"] = fname
-        before, world = await asyncio.to_thread(lessonworld.edit, lambda w: _change_thing(w, ident, change), body.get("version"))
+            portrait = lessontalk.portrait_file(ident, change["portrait"])          # checked before anything is written
+            change["portrait"] = portrait[0]
+        world = await asyncio.to_thread(
+            lessonworld.edit, lambda w: _change_thing(w, ident, change), body.get("version"),
+            (lambda: _store_portrait(*portrait)) if portrait else None, _settle_portraits)
     except lessontalk.Invalid as exc:
         raise HTTPException(400, str(exc))
     except lessonworld.Stale:
         raise HTTPException(409, "the world changed since that version; read the thing again and resend")
-    await asyncio.to_thread(_drop_unused_portraits, before, world)
     await _ensure_restored()
     if _session is not None and _session.live and lessonworld.panel_id() in _session.panels:
         try:
@@ -1636,23 +1637,33 @@ async def thing_write(body: dict, request: Request):
             "version": lessonworld.version()}
 
 
-def _store_portrait(fname: str, data: bytes) -> None:
+def _store_portrait(fname: str, data: bytes) -> str | None:
+    """Write a portrait's file, once the change that names it has been checked; the name, if this wrote it."""
     folder = _portrait_dir()
     folder.mkdir(exist_ok=True)
     target = folder / fname
-    if not target.exists():
-        fd, tmp = tempfile.mkstemp(dir=folder, prefix=".", suffix=".tmp")
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.replace(tmp, target)
+    if target.exists():
+        return None
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".", suffix=".tmp")
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    os.replace(tmp, target)
+    return fname
 
 
-def _drop_unused_portraits(before: dict, after: dict) -> None:
-    used = {t.get("portrait") for t in lessontalk.things(after)}
-    for t in lessontalk.things(before):
-        old = t.get("portrait")
-        if isinstance(old, str) and old not in used and lessontalk.PORTRAIT_FILE.fullmatch(old):
-            (_portrait_dir() / old).unlink(missing_ok=True)
+def _settle_portraits(world: dict | None, stored: str | None) -> None:
+    """Under the world's lock, after a write: a portrait this write stored is taken back if the world was not written, and
+    any portrait file the world as saved no longer names is removed."""
+    folder = _portrait_dir()
+    if world is None:
+        if stored:
+            (folder / stored).unlink(missing_ok=True)
+        return
+    used = {t.get("portrait") for t in lessontalk.things(world)}
+    if folder.is_dir():
+        for f in folder.iterdir():
+            if lessontalk.PORTRAIT_FILE.fullmatch(f.name) and f.name not in used:
+                f.unlink(missing_ok=True)
 
 
 PORTRAIT_TYPES = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}

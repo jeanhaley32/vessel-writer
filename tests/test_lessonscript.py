@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -300,3 +301,33 @@ class PersonWindowTest(unittest.TestCase):
             self.s.edit(lambda sc: 1 / 0)
         self.assertEqual(self.s.raw()["log"], {"a": "b"})
         self.assertEqual([f for f in os.listdir(self.dir.name) if f.endswith(".tmp")], [])
+
+
+class SlowPatternTest(unittest.TestCase):
+    """A typed rule's pattern that would take seconds on a line is cut off, and the rules after it still answer."""
+
+    SLOW = [r"\w{0,20}" * 6 + "!", "a{0,20}" * 5 + "c", r"(\w+\s?)+\?"]
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        os.environ["LESSON_SCRIPT"] = str(Path(self.dir.name) / "script.json")
+        os.environ["LESSON_SCRIPT_STATE"] = str(Path(self.dir.name) / "state.json")
+        rules = [{"match": m, "beats": [{"text": "slow"}], "repeat": True} for m in self.SLOW]
+        Path(os.environ["LESSON_SCRIPT"]).write_text(json.dumps({"typed": rules + [{"match": "library", "beats": [{"text": "six"}], "repeat": True}]}))
+        spec = importlib.util.spec_from_file_location("lessonscript", BACKEND / "extensions/lessonscript.py")
+        self.s = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.s)
+
+    def tearDown(self):
+        self.s.lessonmatch._kill()
+        self.dir.cleanup()
+
+    def test_three_hanging_patterns_give_way_quickly_and_the_next_rule_answers(self):
+        line = "library " + "a" * 2000
+        started = time.monotonic()
+        self.assertEqual(self.s.on_typed("a", line), [{"text": "six"}])
+        self.assertLess(time.monotonic() - started, 2.5)
+        started = time.monotonic()
+        self.assertEqual(self.s.on_typed("a", line), [{"text": "six"}])
+        self.assertLess(time.monotonic() - started, 0.5, "a pattern that ran out of time is skipped after that")
+        self.assertEqual(set(self.SLOW) & self.s.lessonmatch._slow, set(self.SLOW))

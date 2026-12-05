@@ -23,7 +23,7 @@ WIDGETS = Path(__file__).resolve().parent.parent.parent / "lesson-widgets"
 
 BACKUPS_KEPT = 30
 SOURCE_CAP = 200 * 1024
-PANEL_CAP = 150000          # as world.py push allows, under the page's own cap on a panel's data (lessons.PANEL_DATA_CAP)
+PANEL_CAP = 160 * 1024      # the page's cap on a panel's data (lessons.PANEL_DATA_CAP is this), measured as the page does
 _lock = threading.Lock()    # one writer at a time, held across a check of the version, the change and the write
 HTML_CAP = 64 * 1024
 
@@ -79,7 +79,8 @@ def compiled(source: dict) -> dict:
 
 
 def compiled_size(source: dict) -> int:
-    return len(json.dumps(_compiler().compile_world(source), ensure_ascii=False).encode())
+    """The compiled world's size as the page measures a panel's data: the length of its JSON, non-ASCII escaped."""
+    return len(json.dumps(_compiler().compile_world(source)))
 
 
 class Stale(Exception):
@@ -95,17 +96,25 @@ def save(source: dict, expect: str | None = None) -> None:
         _write(source)
 
 
-def edit(change, expect: str | None = None) -> tuple[dict, dict]:
+def edit(change, expect: str | None = None, before_write=None, after_write=None) -> dict:
     """Read the world, change it with change(world) -> world, and write it, under one lock, so writers at the same time all
     land. With expect, refuse (Stale) if the file is no longer that version. change may raise; then nothing is written.
-    Returns (before, after)."""
+    before_write() runs once the change is known good, and its result goes to after_write(world, result) once the world is
+    written, or to after_write(None, result) if writing failed, all still under the lock. Returns the world as written."""
     with _lock:
         if expect and expect != version():
             raise Stale(path().name)
-        before = read()
-        after = change(before)
-        _write(after)
-        return before, after
+        after = change(read())
+        made = before_write() if before_write else None
+        try:
+            _write(after)
+        except BaseException:
+            if after_write:
+                after_write(None, made)
+            raise
+        if after_write:
+            after_write(after, made)
+        return after
 
 
 def _write(source: dict) -> None:

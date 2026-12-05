@@ -73,12 +73,14 @@ what the person has, in the same shape (`GET /api/lessons/person?id=pell` too).
   words once. `when`, `unless` and `set` take flag names. A line with the same
   `match`, `when` and `unless` is replaced; `remove.lines` takes out every line
   with that `match`.
-- A pattern must name something. It is refused if it matches an empty line (so
-  it would answer everything), repeats a group that itself repeats or has
-  alternatives (`(\w+\s?)+`), has more than one open-ended repeat (`*`, `+`,
-  `{n,}`), or uses a back-reference. These are the patterns that can take
-  seconds on a long line. `library|books`, `\bdean\b.*\bkeys?\b` and
-  `43[, ]?440` are fine.
+- A pattern is matched against the first 300 characters of the line, and a
+  pattern that takes longer than a fraction of a second on a line is given up
+  on (and skipped from then on, with a warning in the log), so a slow pattern
+  costs a moment and never hangs the room. `lesson_person` refuses only the
+  plain mistakes: a pattern that matches an empty line (so it would answer
+  everything), an endless repeat of a group that itself repeats or has
+  alternatives (`(\w+\s?)+`), and back-references. `library|books`,
+  `^\s*(hi|hello)\s*$` and `where.*is.*library` are all fine.
 - `topics` are the person's dialogue tree, shown as buttons under the thread.
   A topic's own `topics` are offered after it is picked. `set`, `needs` and
   `unless` take flag names. A topic with the same `id` is replaced. At most 12
@@ -116,7 +118,7 @@ shows the change at once.
 
 `null` for a field removes it (the MCP tool takes `clear: ["portrait"]`).
 A change is refused only for a problem it makes itself: a world that is already
-over the map's size cap still takes a change that does not make it bigger, and a
+over the map's size cap (the page's 163,840 characters of JSON) still takes a change that does not make it bigger, and a
 refusal for size says which cap and by how much. As with a person, writes are
 merged under a lock and `version` is optional.
 

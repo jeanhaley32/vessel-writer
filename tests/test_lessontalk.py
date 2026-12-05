@@ -127,14 +127,15 @@ class AuthoringShapesTest(unittest.TestCase):
             self.assertIn(says, str(cm.exception))
 
     def test_patterns_that_could_hang_or_match_everything_are_refused_by_name(self):
-        for m, says in [(r"(\w+\s?)+\?", "repeats a group"), (r".*a.*b", "2 open-ended repeats"), (r"x*", "matches an empty line"),
+        for m, says in [(r"(\w+\s?)+\?", "repeats, without end, a group"), (r"x*", "matches an empty line"),
                         (r"^", "matches an empty line"), (r"(\w)\1", "back-reference"), ("(", "not a valid pattern")]:
             with self.assertRaises(self.t.Invalid) as cm:
                 self.t.edit_person({}, "pell", "P", {"lines": [{"match": "ok"}, {"match": m, "say": "x"}]} if False else
                                    {"lines": [{"match": m, "say": "x"}]})
             self.assertIn("lines[0].match", str(cm.exception))
             self.assertIn(says, str(cm.exception))
-        for m in (r"library|books", r"\bdean\b.*\bkeys?\b", r"43[, ]?440", r"(?:north|south) gate"):
+        for m in (r"library|books", r"\bdean\b.*\bkeys?\b", r"43[, ]?440", r"(?:north|south) gate", r"^\s*(hi|hello)\s*$",
+                  r".*library.*", r"where.*is.*library", r".*a.*b", r"^\W*(\w+\s+){0,3}\(\s*72"):
             self.t.check_pattern(m, "m")
 
     def test_the_sizes_of_what_a_person_says_are_bounded(self):
@@ -406,15 +407,34 @@ class TalkWindowTest(unittest.TestCase):
         self.assertFalse((self.world / "portraits" / fname).exists(), "a picture no one uses is taken away")
         self.assertEqual(self.server.request("GET", "/api/lessons/portrait?id=pell")[0], 404)
 
+    def test_a_refused_change_leaves_no_portrait_behind(self):
+        uri = "data:image/png;base64," + base64.b64encode(PNG + b"other").decode()
+        for body in ({"id": "nobody", "portrait": uri}, {"id": "pell", "portrait": uri, "actions": ["fly"]},
+                     {"id": "pell", "portrait": uri, "name": "x"}):
+            self.assertEqual(self.call("POST", "/api/lessons/thing", body)[0], 400, body)
+        folder = self.world / "portraits"
+        self.assertEqual(sorted(os.listdir(folder)) if folder.is_dir() else [], [])
+        self.assertNotIn("portrait", self.thing(json.loads((self.world / "world.json").read_text()), "pell"))
+
+    def test_portraits_written_at_the_same_time_are_all_kept_and_the_old_ones_go(self):
+        uris = ["data:image/png;base64," + base64.b64encode(PNG + bytes([i])).decode() for i in range(6)]
+        ts = [threading.Thread(target=lambda u=u, who=who: self.call("POST", "/api/lessons/thing", {"id": who, "portrait": u}))
+              for u, who in zip(uris, ["pell", "signpost", "door1"] * 2)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        saved = json.loads((self.world / "world.json").read_text())
+        named = sorted(self.thing(saved, n)["portrait"] for n in ("pell", "signpost", "door1"))
+        self.assertEqual(sorted(os.listdir(self.world / "portraits")), named, "every portrait the world names is there, and no other")
+
     def test_a_world_already_over_the_size_cap_still_takes_a_change_that_does_not_grow_it(self):
         huge = json.loads(json.dumps(WORLD))
-        huge["rooms"][0]["desc"] = "x" * 151000
+        huge["rooms"][0]["desc"] = "x" * 170000
         (self.world / "world.json").write_text(json.dumps(huge))
         status, body = self.call("POST", "/api/lessons/thing", {"id": "signpost", "text": "East."})
         self.assertEqual(status, 200, body)
         status, body = self.call("POST", "/api/lessons/thing", {"id": "signpost", "text": "East, and on, " * 100})
         self.assertEqual(status, 400)
-        self.assertRegex(body["detail"], r"the compiled world is \d+ bytes, \d+ over the page's cap of 150000")
+        self.assertRegex(body["detail"], r"the compiled world is \d+ bytes, \d+ over the page's cap of 163840")
 
 
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
