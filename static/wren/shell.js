@@ -140,7 +140,7 @@
     $$(".views [data-view]").forEach((a) => { if (a.dataset.view === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
     $("[data-panel=tickets]").setAttribute("aria-pressed", String(v === "tickets"));
     $("[data-panel=terminal]").setAttribute("aria-pressed", String(v === "terminal"));
-    const chatOpen = v === "chat" || ($("#chat-panel") && !$("#chat-panel").hidden);
+    const chatOpen = v === "chat" || ($("#wren-chat") && !$("#wren-chat").hidden);
     $("[data-panel=chat]").setAttribute("aria-pressed", String(!!chatOpen));
     $("#wren-feed").setAttribute("aria-expanded", String(!!window.vesselRail?.isOpen?.()));
   }
