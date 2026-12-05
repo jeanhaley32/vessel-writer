@@ -108,7 +108,7 @@ def floor_defs(w):
     if w.get("floors"):
         return w["floors"]
     return [{"id": "ground", "name": "Ground", "rooms": w.get("rooms", []), "doors": w.get("doors", []),
-             "things": w.get("things", []), "paint": w.get("paint", [])}]
+             "things": w.get("things", []), "paint": w.get("paint", []), "decor": w.get("decor", [])}]
 
 
 def compile_floor(f, player, here):
@@ -124,12 +124,19 @@ def compile_floor(f, player, here):
         iw, ih = r["w"] - 2 * pad, r["h"] - 2 * pad
         deco, floor = decorate(r["tpl"], iw, ih)
         floor = r.get("floor", floor)
+        bands = r.get("bands") or ""                  # a street laid in strips, e.g. "srlrs": sidewalk, lane, centre-line lane, lane, sidewalk
+        vertical = r.get("band_dir") == "v" or (r.get("band_dir") is None and r["h"] > r["w"])
+        wallch = r.get("wallch", "#")                 # "B" for a brick house
         for y in range(r["y"], r["y"] + r["h"]):
             for x in range(r["x"], r["x"] + r["w"]):
                 edge = x in (r["x"], r["x"] + r["w"] - 1) or y in (r["y"], r["y"] + r["h"] - 1)
                 if edge and not flat(r):
                     if walled:
-                        g[y][x] = "#"
+                        g[y][x] = wallch
+                elif bands:
+                    i = (x - r["x"]) if vertical else (y - r["y"])
+                    ch = bands[min(i, len(bands) - 1)]
+                    g[y][x] = "L" if vertical and ch == "l" else ch
                 else:
                     g[y][x] = deco.get((x - r["x"] - pad, y - r["y"] - pad), floor)
     for p in f.get("paint", []):
@@ -144,16 +151,42 @@ def compile_floor(f, player, here):
             g[t["y"]][t["x"]] = "+"
         if t["kind"] == "stairs":
             t = {**t, "ch": t.get("ch", "^")}
-            if 0 <= t["y"] < H and 0 <= t["x"] < W:
+            if 0 <= t["y"] < H and 0 <= t["x"] < W and not t.get("look"):      # a stairs thing with its own look keeps the tile under it
                 g[t["y"]][t["x"]] = "^"
         things.append(t)
     def box(r):
         pad = 0 if flat(r) else 1
         return {"id": r["id"], "name": r["name"], "x": r["x"] + pad, "y": r["y"] + pad, "w": r["w"] - 2 * pad, "h": r["h"] - 2 * pad,
                 "desc": r.get("desc", ""), **({"notify": True} if r.get("notify") else {})}
-    rooms_out = [box(r) for r in rooms if not flat(r)] + [box(r) for r in rooms if flat(r)]
-    return {"id": f.get("id", "ground"), "name": f.get("name", ""), "map": ["".join(row) for row in g],
-            "rooms": rooms_out, "things": things}
+    area = lambda b: b["w"] * b["h"]
+    # the widget takes the first box that holds a tile, so a hall inside its yard has to come before it
+    rooms_out = sorted((box(r) for r in rooms if not flat(r)), key=area) + sorted((box(r) for r in rooms if flat(r)), key=area)
+    out = {"id": f.get("id", "ground"), "name": f.get("name", ""), "map": ["".join(row) for row in g],
+           "rooms": rooms_out, "things": things}
+    stamps, decor = compile_decor(f.get("decor", []), {r["id"]: r for r in rooms_out})
+    if decor:
+        out["stamps"], out["decor"] = stamps, decor
+    return out
+
+
+def compile_decor(entries, rooms_by_id):
+    """Stamps as the widget wants them: a table of stamp ids and rows of [index, x, y, flip]. An entry is placed either on the
+    map ({"stamp", "x", "y"}) or inside a room ({"stamp", "room", "dx", "dy"}, counted from the room's inside top-left corner)."""
+    ids, rows = [], []
+    for e in entries:
+        if not isinstance(e, dict) or not e.get("stamp"):
+            continue
+        if "room" in e:
+            r = rooms_by_id.get(e["room"])
+            if r is None:
+                continue
+            x, y = r["x"] + int(e.get("dx", 0)), r["y"] + int(e.get("dy", 0))
+        else:
+            x, y = int(e.get("x", 0)), int(e.get("y", 0))
+        if e["stamp"] not in ids:
+            ids.append(e["stamp"])
+        rows.append([ids.index(e["stamp"]), x, y] + ([1 if e.get("f") else 0, 1] if e.get("pin") else ([1] if e.get("f") else [])))     # a fifth value 1 marks a pinned stamp
+    return ids, rows
 
 
 def compile_world(w):
@@ -166,14 +199,19 @@ def compile_world(w):
         out["floors"], out["floor"] = compiled, start
     else:
         out.update(map=compiled[0]["map"], rooms=compiled[0]["rooms"], things=compiled[0]["things"])
+        for k in ("stamps", "decor"):
+            if k in compiled[0]:
+                out[k] = compiled[0][k]
     if w.get("legend"):
         out["legend"] = w["legend"]
+    if w.get("theme"):
+        out["theme"] = w["theme"]            # "modern" swaps the pixel kit's stone and ivy for concrete, glass and steel
     return out
 
 
 MAX_SIZE = 120
 FLOOR_ID = __import__("re").compile(r"[a-z0-9][a-z0-9_-]{0,23}")
-THING_KINDS = ("npc", "door", "item", "frontier", "stairs")
+THING_KINDS = ("npc", "door", "item", "frontier", "stairs", "portal")
 
 
 def validate(w):
@@ -217,12 +255,27 @@ def validate(w):
                 break
     for f in floors:
         for t in f.get("things", []):
-            if t.get("kind") == "stairs":
+            if t.get("kind") in ("stairs", "portal"):
                 to = t.get("to") or {}
                 if (to.get("floor") not in ids or not all(isinstance(to.get(k), int) for k in ("x", "y"))
                         or not all(0 <= to[k] < MAX_SIZE for k in ("x", "y"))):
                     problems.append(f"stairs {t.get('id')!r} must lead to a floor and a position that exist")
     return problems[:20]
+
+
+def target(w, floor=None, thing=None):
+    """The dict whose rooms, doors, things and paint a command edits: the world itself in the one-floor shape, else the floor named
+    with --floor, else (for a thing or room that already exists) the floor that holds it, else the first floor."""
+    if not w.get("floors"):
+        return w
+    fl = w["floors"]
+    if floor:
+        return next((f for f in fl if f.get("id") == floor), None) or sys.exit(f"no floor {floor!r}")
+    if thing:
+        for f in fl:
+            if any(q.get("id") == thing for q in f.get("things", []) + f.get("rooms", [])):
+                return f
+    return fl[0]
 
 
 def call(path, body=None):
@@ -243,6 +296,7 @@ def xy(s):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--file", type=pathlib.Path, default=DEFAULT_FILE)
+    ap.add_argument("--floor", help="which floor of a multi-floor world the room, door, npc, gate, frontier, open and rm commands edit (default: the floor that holds the id, else the first)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init")
     r = sub.add_parser("room"); r.add_argument("id"); r.add_argument("--tpl", default="empty")
@@ -278,14 +332,16 @@ def main():
     w = load(a.file)
     if a.cmd == "room":
         x, y = xy(a.at); ww, hh = (int(v) for v in a.size.split("x"))
-        w["rooms"] = [q for q in w["rooms"] if q["id"] != a.id]
-        w["rooms"].append({"id": a.id, "tpl": a.tpl, "x": x, "y": y, "w": ww, "h": hh, "name": a.name or a.id, "desc": a.desc,
+        tf = target(w, a.floor, a.id)
+        tf["rooms"] = [q for q in tf["rooms"] if q["id"] != a.id]
+        tf["rooms"].append({"id": a.id, "tpl": a.tpl, "x": x, "y": y, "w": ww, "h": hh, "name": a.name or a.id, "desc": a.desc,
                            **({"notify": True} if a.notify else {}), **({"walls": False} if a.open else {}),
                            **({"flat": True} if a.flat else {}), **({"floor": a.floor} if a.floor else {})})
     elif a.cmd == "legend":
         w.setdefault("legend", {})[a.ch] = {"name": a.name, "cls": a.cls, **({"solid": True} if a.solid else {}), **({"opaque": True} if a.opaque else {})}
     elif a.cmd == "door":
-        x, y = xy(a.at); w["doors"] = [d for d in w["doors"] if (d["x"], d["y"]) != (x, y)] + [{"x": x, "y": y, "ch": a.ch}]
+        tf = target(w, a.floor)
+        x, y = xy(a.at); tf["doors"] = [d for d in tf["doors"] if (d["x"], d["y"]) != (x, y)] + [{"x": x, "y": y, "ch": a.ch}]
     elif a.cmd in ("npc", "gate", "frontier"):
         x, y = xy(a.at); kind = {"npc": "npc", "gate": "door", "frontier": "frontier"}[a.cmd]
         t = {"id": a.id, "kind": kind, "x": x, "y": y, "name": a.name}
@@ -299,19 +355,22 @@ def main():
             t["ch"] = a.ch
         if getattr(a, "note", ""):
             t["note"] = a.note
-        w["things"] = [q for q in w["things"] if q["id"] != a.id] + [t]
+        tf = target(w, a.floor, a.id)
+        tf["things"] = [q for q in tf["things"] if q["id"] != a.id] + [t]
     elif a.cmd == "open":
-        t = next((q for q in w["things"] if q["id"] == a.id and q["kind"] == "frontier"), None)
+        tf = target(w, a.floor, a.id)
+        t = next((q for q in tf["things"] if q["id"] == a.id and q["kind"] == "frontier"), None)
         if not t:
             sys.exit(f"no frontier {a.id}")
-        w["things"] = [q for q in w["things"] if q["id"] != a.id]
-        w["doors"] = [d for d in w["doors"] if (d["x"], d["y"]) != (t["x"], t["y"])] + [{"x": t["x"], "y": t["y"], "ch": a.ch}]
+        tf["things"] = [q for q in tf["things"] if q["id"] != a.id]
+        tf["doors"] = [d for d in tf["doors"] if (d["x"], d["y"]) != (t["x"], t["y"])] + [{"x": t["x"], "y": t["y"], "ch": a.ch}]
     elif a.cmd == "rm":
         key = {"room": "rooms", "npc": "things", "thing": "things", "door": "doors"}[a.kind]
+        tf = target(w, a.floor, None if a.kind == "door" else a.id)
         if a.kind == "door":
-            x, y = xy(a.id); w["doors"] = [d for d in w["doors"] if (d["x"], d["y"]) != (x, y)]
+            x, y = xy(a.id); tf["doors"] = [d for d in tf["doors"] if (d["x"], d["y"]) != (x, y)]
         else:
-            w[key] = [q for q in w[key] if q["id"] != a.id]
+            tf[key] = [q for q in tf[key] if q["id"] != a.id]
     elif a.cmd == "meet":
         w["met"] = sorted(set(w.get("met", [])) | {a.id})
     elif a.cmd == "pos":
@@ -338,7 +397,7 @@ def main():
             w["nonce"] = int(time.time() * 1000)
         data = compile_world(w)
         raw = json.dumps(data, ensure_ascii=False)
-        if len(raw.encode()) > 60000:
+        if len(raw.encode()) > 150000:
             sys.exit(f"world is {len(raw.encode())} bytes, too big for one panel")
         have = {q["id"] for q in call("/api/lessons/state")["panels"]}
         if a.panel in have and not a.reinstall:

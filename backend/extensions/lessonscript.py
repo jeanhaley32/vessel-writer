@@ -37,18 +37,37 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+try:
+    from . import lessonstubs
+except ImportError:                                   # loaded as a lone file, as the tests do
+    import importlib.util as _ilu
+    _spec = _ilu.spec_from_file_location("lessonstubs", Path(__file__).with_name("lessonstubs.py"))
+    lessonstubs = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(lessonstubs)
+
 log = logging.getLogger("vessel-writer.lessonscript")
 
-KINDS = ("talk", "enter", "frontier", "entered", "stairs", "room")
+KINDS = ("talk", "choose", "enter", "frontier", "entered", "stairs", "room")
 SILENT = ("entered", "stairs")       # arrivals are logged but never need an answer
 SCRIPT = Path(os.environ.get("LESSON_SCRIPT")
               or Path.home() / "vessel-log/notes/writer-mud/school-world/script.json")
 STATE = Path(os.environ.get("LESSON_SCRIPT_STATE")
              or Path(__file__).resolve().parent.parent.parent / "state/lessonscript.json")
 
+DEFAULT_SCRIPT = SCRIPT
+
 _lock = threading.Lock()
 _script: dict = {}
 _mtime = 0.0
+
+
+def use(world_dir) -> None:
+    """Point the script (and, through lessonworld, the map) at another world's folder; None goes back to the default."""
+    global SCRIPT, _script, _mtime
+    new = DEFAULT_SCRIPT if world_dir is None else Path(world_dir) / "script.json"
+    with _lock:
+        if new != SCRIPT:
+            SCRIPT, _script, _mtime = new, {}, 0.0
 
 
 def _load() -> dict:
@@ -63,6 +82,9 @@ def _load() -> dict:
             _mtime = mtime
         except (OSError, ValueError) as exc:
             log.warning("lesson script unreadable, keeping the last good copy (%s)", exc)
+        else:
+            _script["_dir"] = str(SCRIPT.parent)                                               # where the seed scripts live
+            threading.Thread(target=lessonstubs.sync, args=(_script,), daemon=True).start()     # the Laptop's stub commands and seeds follow the script
     return _script
 
 
@@ -73,9 +95,21 @@ def script() -> dict:
 
 
 def flags(session: str) -> set[str]:
+    """The session's flags, plus whatever the Laptop's stub commands have set (see lessonstubs)."""
     with _lock:
-        return set((_read_state().get(session) or {}).get("flags") or [])
+        mine = set((_read_state().get(session) or {}).get("flags") or [])
+    return mine | lessonstubs.flags()
 
+
+def flag_times(session: str) -> dict[str, str]:
+    """When each flag was first set in this session (ISO time, from the logbook). Stub flags have no time and are absent."""
+    with _lock:
+        log = (_read_state().get(session) or {}).get("log") or []
+    out: dict[str, str] = {}
+    for e in log:
+        if isinstance(e, dict) and e.get("flag") and e["flag"] not in out:
+            out[e["flag"]] = e.get("t") or ""
+    return out
 
 def bump(session: str, key: str) -> int:
     """Count one more try under `key` for this session and return the new total."""
@@ -145,11 +179,19 @@ def on_action(session: str, value) -> list[dict] | None:
         script = _load()
         state = _read_state()
         mine = state.setdefault(session, {"flags": [], "used": {}})
-        flags = set(mine["flags"])
+        flags = set(mine["flags"]) | lessonstubs.flags()           # what the Laptop's stubs have set counts too
         act = (script.get("acts") or {}).get(key)
         beats: list[dict] | None = None
-        if act is not None:
-            beats = _play(act, key, mine, flags)
+        if kind == "choose":
+            beats = _choose(script, ident, flags)
+            if beats is None:
+                return []           # a stale or unknown choice (the script changed under the page): nothing to say
+            key = "chose:" + ident
+        elif act is not None:
+            played = _play(act, key, mine, flags)
+            if act.get("choices") and played and not any(b.get("choices") for b in played):
+                played = played[:-1] + [{**played[-1], "choices": act["choices"]}]     # the person's own topics ride on whatever they just said
+            beats = _dress(played, key, ident if act.get("ask") and kind == "talk" else None, flags)
         elif kind in SILENT:
             beats = []
         flags.add(key)
@@ -169,6 +211,8 @@ def _record(mine: dict, flags: set, session: str = "") -> None:
     fresh = sorted(flags - set(mine["flags"]))
     mine.setdefault("log", []).extend({"t": stamp, "flag": f} for f in fresh)
     mine["flags"] = sorted(flags)
+    if fresh:
+        threading.Thread(target=lessonstubs.release, args=(list(flags),), daemon=True).start()   # a started episode's folder comes out of the vault
     if fresh and listener is not None:
         listener(session, fresh, flags)
 
@@ -189,7 +233,7 @@ def quest_panels(session: str) -> list[dict]:
     someone gives them (their `given` flag), so the page shows nothing he has not been asked."""
     with _lock:
         script, mine = _load(), _read_state().get(session) or {}
-    flags = set(mine.get("flags") or [])
+    flags = set(mine.get("flags") or []) | lessonstubs.flags()
     quests = []
     for q in script.get("quests") or []:
         if q.get("given") not in flags:
@@ -223,12 +267,89 @@ def quest_panels(session: str) -> list[dict]:
 def _play(act: dict, key: str, mine: dict, flags: set) -> list[dict]:
     steps = act.get("steps") or []
     used = mine["used"].get(key, 0)
-    if used < len(steps) and set(steps[used].get("when") or []) <= flags:
+    if used < len(steps) and set(steps[used].get("when") or []) <= flags and not out_of_order(_load(), steps[used].get("set"), flags):
         step = steps[used]
         mine["used"][key] = used + 1
         flags.update(step.get("set") or [])
         return list(step.get("beats") or [])
     return list(act.get("repeat") or [])
+
+
+def _prereqs(script: dict) -> dict[str, set[str]]:
+    """For every step flag of a sequential quest (one without "order": "any"): the flags that must be set before it, the
+    quest's "given" flag and the step before it."""
+    out: dict[str, set[str]] = {}
+    for q in script.get("quests") or []:
+        if not isinstance(q, dict) or q.get("order") == "any":
+            continue
+        prev = q.get("given")
+        for st in q.get("steps") or []:
+            f = st.get("flag") if isinstance(st, dict) else None
+            if not isinstance(f, str):
+                continue
+            need = {x for x in (prev,) if isinstance(x, str)}
+            out.setdefault(f, set()).update(need)
+            prev = f
+    return out
+
+
+def out_of_order(script: dict, sets, flags: set) -> bool:
+    """True when something would set a quest step's flag before the quest is given or the step before it is done."""
+    pre, have = _prereqs(script), set(flags) | set(sets or [])       # a quest given and its first step done in one go is in order
+    for f in sets or []:
+        if f in pre and f not in flags and not pre[f] <= have:
+            return True
+    return False
+
+def _open_to(node: dict, flags: set) -> bool:
+    return set(node.get("needs") or []) <= flags and not set(node.get("unless") or []) & flags
+
+
+def _dress(beats: list[dict], base: str, ask: str | None, flags: set) -> list[dict]:
+    """Beats as the page gets them: a beat's "choices" become buttons whose ids carry the path to them (talk:ramon/sam),
+    only the choices whose needs are met and whose unless are not; the last beat carries "ask" (who can be asked
+    anything) when the talk act says "ask": true."""
+    out = []
+    for b in beats:
+        b = dict(b)
+        if isinstance(b.get("choices"), list):
+            b["choices"] = [{"id": f"{base}/{c['id']}", "label": str(c.get("label") or c["id"])[:80]}
+                            for c in b["choices"] if isinstance(c, dict) and c.get("id") and _open_to(c, flags)
+                            and not out_of_order(_load(), c.get("set"), flags)]
+            if not b["choices"]:
+                del b["choices"]
+        out.append(b)
+    if ask and out:
+        out[-1] = {**out[-1], "ask": ask}
+    return out
+
+
+def _choose(script: dict, path: str, flags: set) -> list[dict] | None:
+    """The beats of a chosen line in a dialogue tree. path is talk:<id>/<choice>/<choice>...; each choice lives in the
+    "choices" of a beat of its parent (the act's steps and repeat for the first). Its "set" flags are set; its own
+    "choices" (or those in its beats) are offered next. None when the path does not resolve or is not open."""
+    parts = path.split("/")
+    act = (script.get("acts") or {}).get(parts[0])
+    if not isinstance(act, dict) or len(parts) < 2:
+        return None
+    pool = [b for st in (act.get("steps") or []) for b in (st.get("beats") or [])] + list(act.get("repeat") or [])
+    if act.get("choices"):
+        pool.append({"choices": act["choices"]})
+    node = None
+    for seg in parts[1:]:
+        node = next((c for b in pool if isinstance(b, dict) for c in (b.get("choices") or [])
+                     if isinstance(c, dict) and c.get("id") == seg), None)
+        if node is None or not _open_to(node, flags) or out_of_order(script, node.get("set"), flags):
+            return None
+        pool = list(node.get("beats") or [])
+        if node.get("choices"):
+            pool = pool + [{"choices": node["choices"]}]
+    flags.update(node.get("set") or [])
+    beats = list(node.get("beats") or [{"text": "\u2026", "style": "narration"}])
+    if node.get("choices"):                                  # the next layer rides on the last beat
+        beats[-1] = {**beats[-1], "choices": node["choices"]}
+    who = parts[0].split(":", 1)[1] if parts[0].startswith("talk:") else None
+    return _dress(beats, path, who if act.get("ask") else None, flags)
 
 
 def on_typed(session: str, text: str) -> list[dict] | None:
@@ -246,8 +367,10 @@ def on_typed(session: str, text: str) -> list[dict] | None:
             except (KeyError, re.error) as exc:
                 log.warning("lesson script: bad typed rule (%s)", exc)
                 continue
-            have = set(mine["flags"])        # "when" and "unless" are flags; "room" is where the player last entered
+            have = set(mine["flags"]) | lessonstubs.flags()        # "when" and "unless" are flags; "room" is where the player last entered
             if not set(rule.get("when") or []) <= have or set(rule.get("unless") or []) & have:
+                continue
+            if out_of_order(_load(), rule.get("set"), have):    # a quest's later step typed early is not its turn yet
                 continue
             if rule.get("room") and mine.get("where") != rule["room"]:
                 continue

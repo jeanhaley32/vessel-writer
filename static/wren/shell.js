@@ -54,7 +54,11 @@
     const t = e.target.closest("[data-menu]");
     if (t) {
       const m = document.getElementById(t.dataset.menu);
-      if (m.hidden) { closeMenus(m); m.hidden = false; t.setAttribute("aria-expanded", "true"); if (m.id === "m-appearance") syncAppearance(); }
+      if (m.hidden) {
+        closeMenus(m);
+        if (m.classList.contains("top") && !t.closest(".menu")) m.style.right = Math.max(8, window.innerWidth - t.getBoundingClientRect().right) + "px";   // under its own button
+        m.hidden = false; t.setAttribute("aria-expanded", "true"); if (m.id === "m-appearance") syncAppearance();
+      }
       else closeMenus();
       e.stopPropagation(); return;
     }
@@ -135,13 +139,10 @@
     $("#wren-panel-tickets").hidden = !tk || tk.hidden;
   }
 
-  // "Hide sidebar" means the zen state on a desktop and the drawer on a phone, so the label follows whichever applies
-  const phone = window.matchMedia("(max-width: 640px)");
-  function renderSideLabel() {
-    const shown = phone.matches ? body.classList.contains("side-open") : !body.classList.contains("zen");
-    const item = $('#m-view [data-act="side"]');
-    const text = shown ? "Hide sidebar" : "Show sidebar";
-    if (item.firstChild.textContent !== text) item.firstChild.textContent = text;
+  // the View menu's two switches are ticked while their state is on: the sidebar hidden, full screen
+  function renderViewMenu() {
+    $('#m-view [data-act="side"]').setAttribute("aria-checked", String(body.classList.contains("zen")));
+    $('#m-view [data-act="full"]').setAttribute("aria-checked", String(body.classList.contains("writer-full")));
   }
 
   function renderViews() {
@@ -154,7 +155,7 @@
     $("#wren-feed").setAttribute("aria-expanded", String(!!window.vesselRail?.isOpen?.()));
   }
 
-  const renderAll = frame(() => { renderSideLabel(); renderViews(); renderMarks(); renderConn(); renderActivity(); $("#wren-save").textContent = statusEl.textContent || "—"; });
+  const renderAll = frame(() => { renderViewMenu(); renderViews(); renderMarks(); renderConn(); renderActivity(); $("#wren-save").textContent = statusEl.textContent || "—"; });
   new MutationObserver(renderAll).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class", "hidden", "data-conn", "data-state", "title"] });
   new MutationObserver(renderAll).observe(document.body, { childList: true });
   window.addEventListener("load", () => { renderAll(); syncAppearance(); });

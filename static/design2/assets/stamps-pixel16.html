@@ -1,0 +1,1330 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stamps, pixel16</title>
+<style>body{font:14px system-ui,sans-serif;margin:16px;background:#e9e4d6;color:#2b1d22}h1{font-size:20px}
+.grid{display:flex;flex-wrap:wrap;gap:10px}.c{background:#fff8;border:1px solid #0002;padding:6px;border-radius:4px}
+.c b{display:block;font-size:12px;margin-bottom:4px}.r{display:flex;gap:4px}canvas{image-rendering:pixelated;display:block}
+.err{color:#a00}</style>
+<h1>Stamps, pixel16</h1><p id="sum"></p><div class="grid" id="g"></div>
+<script>/* pixel16: the 16-bit pixel kit (tiles, objects, people, name tags), ported from the asset sheet static/design2/assets/a-pixel-16bit.html.
+   Art is drawn at native size (16 px tiles, 16 x 24 px people) and scaled by whole numbers with smoothing off. Light from the upper left.
+   lw.py puts this file into the explorer widget at the STYLE_PIXEL16 marker. */
+var PIX = (function () {
+"use strict";
+const T = 16;
+
+/* 23 colours per theme. Night is a designed palette swap, not an inversion:
+   cooler stone, deeper water, and the same warm gold so lamps and windows glow. */
+const PALETTE = {
+  light: { O:"#2b1d22", paper:"#f2ead6", skin:"#f0b98d", skinS:"#c98563",
+    grassL:"#7db552", grassM:"#4f8a3c", grassD:"#2f5e36",
+    stoneL:"#cbc4b2", stoneM:"#958e80", stoneD:"#615b52",
+    woodL:"#d08f50", woodM:"#975c33", woodD:"#5a341e",
+    waterL:"#86cbe0", waterM:"#3c86b0", navy:"#34466f", navyD:"#1f2944",
+    red:"#c2463a", redD:"#7e2a2a", gold:"#ecbd4c", goldD:"#a87428",
+    teal:"#2f8f8a", tealD:"#1d5c5e", night:false },
+  dark: { O:"#120c14", paper:"#dcd3c0", skin:"#d29a7a", skinS:"#9a6556",
+    grassL:"#4f7f52", grassM:"#2f5443", grassD:"#1b3430",
+    stoneL:"#9a95a2", stoneM:"#666274", stoneD:"#3e3b4e",
+    woodL:"#a3714c", woodM:"#6e4434", woodD:"#422622",
+    waterL:"#5a8db4", waterM:"#2b4c78", navy:"#2c3c66", navyD:"#171e38",
+    red:"#b0463f", redD:"#6c2531", gold:"#f4c65c", goldD:"#b37b30",
+    teal:"#36908f", tealD:"#1c4e57", night:true }
+};
+
+let C = PALETTE.light;          // active palette
+let G = null, OX = 0, OY = 0;   // active 2D context and tile origin, in native pixels
+const CACHE = new Map();        // outlined object layers and people sprites
+
+/* Switch theme. Clears cached sprites because they bake colours in. */
+function usePalette(name){ C = PALETTE[name] || PALETTE.light; CACHE.clear(); }
+
+/* ---------- pixel primitives (tile-local coordinates, palette keys) ---------- */
+function mk(w, h){ const c = document.createElement("canvas"); c.width = w; c.height = h; return c; }
+function R(x, y, w, h, k){ if (w <= 0 || h <= 0) return; G.fillStyle = C[k]; G.fillRect(OX + x, OY + y, w, h); }
+function P(x, y, k){ G.fillStyle = C[k]; G.fillRect(OX + x, OY + y, 1, 1); }
+function X(x, y){ G.clearRect(OX + x, OY + y, 1, 1); }
+function rgb(hex){ const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+
+/* Deterministic hash in [0,1): the same world pixel always gets the same pebble. */
+function hash(x, y, s){
+  let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul((s | 0) + 1, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+/* 4x4 ordered (Bayer) threshold, the classic hand-dither pattern. */
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+function bayer(x, y){ return (BAYER[(y & 3) * 4 + (x & 3)] + 0.5) / 16; }
+/* Smooth value noise on 8 px cells, seamless across tiles because it uses world pixels. */
+function noise(wx, wy, s){
+  const cx = Math.floor(wx / 8), cy = Math.floor(wy / 8), fx = wx / 8 - cx, fy = wy / 8 - cy;
+  const a = hash(cx, cy, s), b = hash(cx + 1, cy, s), c = hash(cx, cy + 1, s), d = hash(cx + 1, cy + 1, s);
+  const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+}
+/* Checkerboard dither of one colour over a rectangle. */
+function DI(x, y, w, h, k, ph){
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (((x + i + y + j + (ph | 0)) & 1) === 0) P(x + i, y + j, k);
+}
+/* Bresenham line, one pixel wide. */
+function line(x0, y0, x1, y1, k){
+  const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+  let e = dx + dy;
+  for (;;){
+    P(x0, y0, k);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * e;
+    if (e2 >= dy){ e += dy; x0 += sx; }
+    if (e2 <= dx){ e += dx; y0 += sy; }
+  }
+}
+/* Give every opaque shape a one-pixel dark outline (4-neighbour). */
+function outline(cv){
+  const w = cv.width, h = cv.height, c = cv.getContext("2d"), im = c.getImageData(0, 0, w, h), d = im.data;
+  const src = new Uint8ClampedArray(d), [r, g, b] = rgb(C.O);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
+    const i = (y * w + x) * 4;
+    if (src[i + 3]) continue;
+    const near = (x > 0 && src[i - 1]) || (x < w - 1 && src[i + 7]) || (y > 0 && src[i - w * 4 + 3]) || (y < h - 1 && src[i + w * 4 + 3]);
+    if (near){ d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255; }
+  }
+  c.putImageData(im, 0, 0);
+}
+
+/* ---------- ground tiles: fill the whole 16 x 16 cell ----------
+   options: variant (0|1), edges (bitmask N=1 E=2 S=4 W=8 of open sides), kerb, time */
+function fringe(e){            // grass creeping over the edge of a path
+  for (let i = 0; i < 16; i++){
+    const d = 1 + (hash(OX + i, OY, 40) > 0.5 ? 1 : 0) + (hash(OX, OY + i, 41) > 0.85 ? 1 : 0);
+    if (e & 1){ R(i, 0, 1, d, "grassM"); P(i, d, "stoneM"); }
+    if (e & 4){ R(i, 16 - d, 1, d, "grassM"); }
+    if (e & 8){ R(0, i, d, 1, "grassM"); P(d, i, "stoneM"); }
+    if (e & 2){ R(16 - d, i, d, 1, "grassM"); P(15 - d, i, "stoneM"); }
+  }
+}
+const GROUND = {
+  none(){},
+  floor(o){                    // polished corridor stone; variant 1 is terrazzo speckle
+    R(0, 0, 16, 16, "paper");
+    if (o.variant & 1) for (let y = 0; y < 15; y++) for (let x = 0; x < 15; x++){
+      const h = hash(OX + x, OY + y, 3);
+      if (h < 0.12) P(x, y, "stoneL"); else if (h < 0.14) P(x, y, "stoneM");
+    }
+    R(0, 15, 16, 1, "stoneL"); R(15, 0, 1, 16, "stoneL"); P(15, 15, "stoneM");
+    if (hash(OX, OY, 9) < 0.55){   // scuff from foot traffic
+      const sx = 2 + (hash(OX, OY, 4) * 9 | 0), sy = 3 + (hash(OX, OY, 5) * 9 | 0);
+      R(sx, sy, 3, 1, "stoneL"); P(sx + 3, sy + 1, "stoneL");
+    }
+  },
+  carpet(){                    // red pile with a gold diamond repeat and worn patches
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++){
+      const d = Math.abs(x - 7.5) + Math.abs(y - 7.5);
+      let k = "red";
+      if ((d >= 5 && d < 6) || d < 1.5) k = "gold"; else if (d > 13 || hash(OX + x, OY + y, 13) < 0.06) k = "redD";
+      P(x, y, k);
+    }
+  },
+  wood(){                      // four planks with staggered butt joints and grain
+    for (let p = 0; p < 4; p++){
+      const y = p * 4, j = (p * 5 + 3 + (hash(OX, OY + p, 2) * 4 | 0)) & 15;
+      R(0, y, 16, 3, "woodL"); R(0, y + 3, 16, 1, "woodD");
+      for (let x = 0; x < 16; x++) if (hash(OX + x, OY + y, 7) < 0.2) P(x, y + 1, "woodM");
+      R(j, y, 1, 3, "woodD");
+    }
+  },
+  wallTop(o){                  // the flat top of a wall; dark rim on open sides so rooms read
+    const e = o.edges | 0;
+    R(0, 0, 16, 16, "stoneL");
+    R(0, 7, 16, 1, "stoneM"); R(0, 15, 16, 1, "stoneM"); R(7, 0, 1, 7, "stoneM"); R(3, 8, 1, 7, "stoneM"); R(11, 8, 1, 7, "stoneM");
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++){
+      if (hash(OX + x, OY + y, 11) < 0.06) P(x, y, "stoneM");
+      else if (noise(OX + x, OY + y, 5) > 0.7 && bayer(x, y) < 0.45) P(x, y, "grassM");   // moss on the cap
+    }
+    if (e & 1) R(0, 0, 16, 1, "O"); if (e & 2) R(15, 0, 1, 16, "O");
+    if (e & 4) R(0, 15, 16, 1, "O"); if (e & 8) R(0, 0, 1, 16, "O");
+  },
+  wallFace(o){                 // the south face of a wall: coping, coursed blocks, moss at the foot
+    const e = o.edges | 0;
+    R(0, 0, 16, 16, "stoneM"); R(0, 0, 16, 2, "stoneL"); R(0, 2, 16, 1, "stoneD");
+    for (let c = 0; c < 3; c++){
+      const y = 3 + c * 4, off = (c & 1) ? 4 : 0;
+      R(0, y + 3, 16, 1, "stoneD");
+      if (off) R(0, y, 3, 1, "stoneL");
+      for (let x = off; x < 16; x += 8){ R(x, y, 1, 3, "stoneD"); R(x + 1, y, 4, 1, "stoneL"); }
+    }
+    for (let y = 11; y < 15; y++) for (let x = 0; x < 16; x++){
+      const m = noise(OX + x, OY + y, 8);
+      if (m > 0.5 && bayer(x, y) < (m - 0.5) * 2.6) P(x, y, y > 12 ? "grassD" : "grassM");
+    }
+    R(0, 15, 16, 1, "stoneD");
+    if (e & 1) R(0, 0, 16, 1, "O"); if (e & 2) R(15, 0, 1, 16, "O"); if (e & 8) R(0, 0, 1, 16, "O");
+  },
+  stairs(o){                   // four steps, treads polished in the middle, moss in the joints
+    const e = o.edges ?? 10;
+    for (let s = 0; s < 4; s++){
+      const y = s * 4;
+      R(0, y, 16, 2, "stoneL"); R(0, y + 2, 16, 1, "stoneM"); R(0, y + 3, 16, 1, "stoneD");
+      R(5, y, 6, 1, "paper");
+      if (hash(OX, OY + s, 3) < 0.6) P(1 + (hash(OX + s, OY, 1) * 13 | 0), y + 2, "grassM");
+    }
+    if (e & 8){ R(0, 0, 2, 16, "stoneM"); R(0, 0, 1, 16, "O"); }
+    if (e & 2){ R(14, 0, 2, 16, "stoneD"); R(15, 0, 1, 16, "O"); }
+  },
+  grass(o){                    // ordered-dither lawn; variant 1 is the lighter mown stripe
+    const v = o.variant & 1;
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++){
+      const wx = OX + x, wy = OY + y, n = noise(wx, wy, 1) * 0.6 + (v ? 0.2 : 0), b = bayer(wx, wy);
+      P(x, y, n > b + 0.2 ? "grassL" : (n < b - 0.6 ? "grassD" : "grassM"));
+    }
+    for (let k = 0; k < 2; k++){   // tufts: dark root, light blades
+      const tx = 1 + (hash(OX, OY, k + 50) * 12 | 0), ty = 3 + (hash(OY, OX, k + 60) * 11 | 0);
+      R(tx, ty, 3, 1, "grassD"); P(tx, ty - 1, "grassL"); P(tx + 2, ty - 1, "grassL"); P(tx + 1, ty - 2, "grassL");
+    }
+    if (v && hash(OX, OY, 70) < 0.5){
+      const fx = 2 + (hash(OX, OY, 71) * 11 | 0), fy = 2 + (hash(OX, OY, 72) * 11 | 0);
+      P(fx, fy, "paper"); P(fx + 1, fy + 1, "gold");
+    }
+  },
+  path(o){                     // gravel; grass fringe on open sides, stone kerb where it meets water
+    const k = o.kerb | 0;
+    R(0, 0, 16, 16, "stoneL");
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++){
+      const h = hash(OX + x, OY + y, 21);
+      if (h < 0.15) P(x, y, "stoneM"); else if (h < 0.19) P(x, y, "stoneD"); else if (h > 0.96) P(x, y, "paper");
+    }
+    fringe(o.edges | 0);
+    if (k & 8){ R(0, 0, 2, 16, "stoneD"); R(0, 0, 1, 16, "stoneM"); }
+    if (k & 2){ R(14, 0, 2, 16, "stoneD"); }
+    if (k & 4){ R(0, 14, 16, 2, "stoneD"); }
+  },
+  flowers(){                   // soil bed with a stone kerb and three kinds of bloom
+    R(0, 0, 16, 16, "woodD");
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if (hash(OX + x, OY + y, 12) < 0.2) P(x, y, "woodM");
+    R(0, 0, 16, 1, "stoneL"); R(0, 15, 16, 1, "stoneD");
+    const F = [[3, 3, "red"], [8, 2, "gold"], [13, 4, "paper"], [5, 8, "paper"], [10, 8, "red"], [3, 12, "gold"], [12, 12, "red"]];
+    for (const [x, y, k] of F){
+      P(x, y + 2, "grassD"); P(x - 1, y + 2, "grassM"); P(x + 1, y + 2, "grassM");
+      P(x, y - 1, k); P(x - 1, y, k); P(x + 1, y, k); P(x, y + 1, k); P(x, y, k === "gold" ? "redD" : "gold");
+    }
+  },
+  water(o){                    // two-frame shimmer; bank lip when the tile above is dry land
+    const f = (o.time | 0) & 1, e = o.edges | 0;
+    R(0, 0, 16, 16, "waterM");
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++)
+      if (noise(OX + x, (OY + y) * 2, 6) < 0.32 && bayer(x, y) < 0.5) P(x, y, "navy");
+    for (let k = 0; k < 4; k++){
+      const x = ((hash(OX, OY, k) * 14 | 0) + f * 2) & 15, y = 3 + (hash(OY, OX, k) * 12 | 0);
+      R(x, y, Math.min(3, 16 - x), 1, "waterL");
+    }
+    if (hash(OX, OY, f + 30) < 0.4) P(hash(OX + f, OY, 31) * 15 | 0, 4 + (hash(OY, OX + f, 32) * 11 | 0), "paper");
+    if (e & 1){ R(0, 0, 16, 1, "grassD"); R(0, 1, 16, 1, "stoneD"); DI(0, 2, 16, 2, "navy", 0); }
+  }
+};
+
+/* ---------- objects: ground + dithered shadow + cached, outlined sprite ---------- */
+const ANIM = new Set(["water", "lamp", "terminal"]);
+const SHADOW_KEY = { grass:"grassD", floor:"stoneM", path:"stoneM", wood:"woodD", carpet:"redD" };
+let SHK = null;
+function SH(x, y, w, h){ if (SHK) DI(x, y, w, h, SHK, 0); }
+
+const OBJ = {
+  tree: { ground:"grass", shadow(){ SH(3, 13, 12, 3); }, draw(){
+    R(7, 11, 2, 4, "woodM"); R(8, 11, 1, 4, "woodD"); R(6, 14, 4, 1, "woodM");
+    for (let y = 0; y < 13; y++) for (let x = 0; x < 16; x++){
+      const dx = x - 7.5, dy = y - 6, r = 5.2 + 0.6 * Math.sin(Math.atan2(dy, dx) * 5 + 1);
+      if (dx * dx + dy * dy > r * r) continue;
+      const lit = -(dx + dy) / (r * 1.3), b = bayer(x, y);
+      P(x, y, lit > 0.2 + b * 0.7 ? "grassL" : (lit < -0.35 - b * 0.5 ? "grassD" : "grassM"));
+    }
+  } },
+  hedge: { ground:"grass", shadow(){ SH(2, 14, 14, 2); }, draw(){
+    R(1, 3, 14, 11, "grassM");
+    for (let y = 3; y < 14; y++) for (let x = 1; x < 15; x++){
+      const b = bayer(x, y);
+      if (y < 7 && b < 0.6) P(x, y, "grassL");
+      else if (y > 7 && (b > 0.7 || (x > 11 && b > 0.35))) P(x, y, "grassD");
+    }
+    R(1, 7, 14, 1, "grassD"); P(4, 9, "grassL"); P(8, 10, "grassL"); P(6, 12, "grassL");
+  } },
+  column: { ground:"grass", shadow(){ SH(11, 12, 4, 3); }, draw(){
+    R(4, 1, 8, 2, "stoneL"); R(4, 3, 8, 1, "stoneM"); R(11, 1, 1, 3, "stoneM");     // capital
+    R(5, 4, 6, 9, "stoneL"); R(7, 4, 1, 9, "stoneM"); R(9, 4, 1, 9, "stoneM"); R(10, 4, 1, 9, "stoneD");   // fluted shaft
+    R(3, 13, 10, 2, "stoneM"); R(3, 13, 10, 1, "stoneL"); R(12, 13, 1, 2, "stoneD"); // plinth
+    P(5, 12, "grassM"); P(6, 12, "grassD"); P(4, 14, "grassM");                        // moss at the foot
+  } },
+  bench: { ground:"grass", shadow(){ SH(3, 13, 12, 2); }, draw(){
+    R(2, 4, 12, 1, "woodL"); R(2, 5, 12, 1, "woodM");                                 // backrest
+    R(3, 6, 1, 2, "navyD"); R(12, 6, 1, 2, "navyD");
+    R(2, 8, 12, 1, "woodL"); R(2, 9, 12, 1, "woodM"); R(2, 10, 12, 1, "woodL"); R(2, 11, 12, 1, "woodD");   // seat slats
+    R(3, 12, 1, 2, "navyD"); R(12, 12, 1, 2, "navyD"); P(6, 8, "paper");               // iron legs, a worn shine
+  } },
+  desk: { ground:"floor", shadow(){ SH(2, 14, 13, 2); }, draw(){
+    R(1, 4, 14, 4, "woodL"); R(1, 7, 14, 1, "woodM");                                 // worktop, lit
+    R(1, 8, 14, 6, "woodM"); R(13, 8, 1, 6, "woodD"); R(1, 13, 14, 1, "woodD");       // front panel in shade
+    R(3, 9, 4, 3, "woodD"); R(4, 10, 2, 1, "woodM"); R(8, 9, 4, 3, "woodD"); R(9, 10, 2, 1, "woodM");
+    R(3, 5, 3, 2, "paper"); P(5, 6, "stoneL"); P(11, 5, "gold"); P(11, 6, "goldD");     // forms and a bell
+  } },
+  shelf: { ground:"floor", shadow(){ SH(2, 15, 13, 1); }, draw(){
+    R(1, 1, 14, 14, "woodD"); R(1, 1, 14, 1, "woodM"); R(2, 2, 12, 12, "O");
+    const cols = ["red", "navy", "teal", "gold", "paper", "grassM", "redD", "woodL"];
+    for (let s = 0; s < 3; s++){
+      const y = 2 + s * 4;
+      R(2, y + 3, 12, 1, "woodM");
+      let x = 2;
+      while (x < 14){
+        const h = hash(x, s, 5), w = Math.min(h < 0.3 ? 2 : 1, 14 - x), ht = h < 0.55 ? 3 : 2;
+        R(x, y + 3 - ht, w, ht, cols[(hash(x, s, 9) * cols.length) | 0]);
+        x += w + (hash(x, s, 2) < 0.15 ? 1 : 0);
+      }
+    }
+  } },
+  table: { ground:"floor", shadow(){ SH(3, 12, 11, 3); }, draw(){
+    R(4, 10, 1, 4, "woodD"); R(11, 10, 1, 4, "woodD");
+    for (let y = 3; y < 11; y++) for (let x = 1; x < 15; x++){
+      const u = (x + 0.5 - 8) / 6.5, v = (y + 0.5 - 6.5) / 3.6;
+      if (u * u + v * v <= 1) P(x, y, y >= 9 ? "woodM" : "woodL");
+    }
+    R(4, 5, 3, 2, "paper"); R(9, 5, 2, 2, "red"); P(10, 6, "redD");                    // a printout and a mug
+  } },
+  terminal: { ground:"floor", anim:true, shadow(){ SH(2, 14, 13, 2); }, draw(o){
+    R(1, 9, 14, 5, "woodM"); R(1, 9, 14, 1, "woodL"); R(13, 10, 1, 4, "woodD");       // small desk
+    R(3, 1, 10, 8, "stoneL"); R(11, 1, 2, 8, "stoneM"); R(3, 8, 10, 1, "stoneM");     // beige CRT case
+    R(4, 2, 7, 5, "navyD"); R(5, 3, 2, 1, "teal"); R(8, 3, 2, 1, "teal"); R(5, 5, 3, 1, "teal");
+    if (!(o.frame & 1)) P(9, 5, "gold");                                               // blinking cursor
+    R(4, 10, 8, 2, "stoneM"); for (let x = 4; x < 12; x += 2) P(x, 10, "stoneL");      // keyboard
+    P(12, 7, "grassL");
+  } },
+  mopbucket: { ground:"floor", shadow(){ SH(3, 14, 11, 2); DI(12, 12, 3, 2, "waterL", 1); }, draw(){
+    line(13, 1, 10, 6, "woodL");                                                       // mop handle leaning in
+    R(3, 8, 9, 6, "gold"); R(10, 8, 2, 6, "goldD"); R(3, 7, 9, 1, "goldD"); R(4, 7, 7, 1, "waterL");
+    R(8, 6, 3, 2, "stoneL"); R(4, 5, 4, 2, "stoneM"); R(4, 5, 4, 1, "stoneL");          // strands and wringer
+    P(4, 14, "navyD"); P(10, 14, "navyD");                                             // casters
+  } },
+  lamp: { ground:"grass", anim:true, shadow(o){
+    SH(8, 14, 5, 2);
+    const f = (o.time | 0) & 1, r = (C.night ? 7 : 5) + f, a = C.night ? 0.85 : 0.4;   // dithered glow halo
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++){
+      const d = Math.hypot(x - 7.5, y - 3.5);
+      if (d > 2.5 && d < r && bayer(x, y) < (1 - d / r) * a) P(x, y, "gold");
+    }
+  }, draw(){
+    R(7, 6, 2, 8, "navyD"); P(7, 7, "navy"); P(7, 9, "navy"); P(7, 11, "navy");
+    R(6, 13, 4, 2, "navyD"); R(6, 13, 2, 1, "navy");
+    R(5, 1, 6, 1, "navyD"); R(5, 2, 1, 3, "navyD"); R(10, 2, 1, 3, "navyD"); R(5, 5, 6, 1, "navyD");
+    R(6, 2, 4, 3, "gold"); P(6, 2, "paper"); R(9, 2, 1, 3, "goldD");
+  } },
+  signpost: { ground:"grass", shadow(){ SH(8, 13, 6, 2); }, draw(){
+    R(7, 4, 2, 11, "woodM"); R(8, 4, 1, 11, "woodD");
+    R(3, 2, 9, 3, "woodL"); R(3, 4, 9, 1, "woodM"); R(12, 2, 1, 3, "woodL"); P(13, 3, "woodL"); R(4, 3, 6, 1, "woodD");
+    R(4, 6, 9, 3, "woodL"); R(4, 8, 9, 1, "woodM"); R(3, 6, 1, 3, "woodL"); P(2, 7, "woodL"); R(6, 7, 6, 1, "woodD");
+  } },
+  bicycle: { ground:"grass", outline:false, shadow(){ SH(2, 14, 13, 2); }, draw(){
+    const wheel = (cx, cy) => { for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++){
+      const d = Math.hypot(x, y);
+      if (d > 2.6 && d < 3.8) P(cx + x, cy + y, "O"); else if (d < 0.8) P(cx + x, cy + y, "stoneL");
+    } };
+    wheel(4, 11); wheel(12, 11);
+    line(4, 11, 7, 11, "red"); line(7, 11, 6, 7, "red"); line(6, 7, 10, 7, "red");
+    line(7, 11, 10, 7, "red"); line(10, 7, 12, 11, "red"); line(4, 11, 6, 7, "redD");
+    R(5, 6, 3, 1, "O"); P(10, 6, "O"); R(10, 5, 3, 1, "O"); P(7, 12, "stoneM");
+  } },
+  noticeboard: { ground:"wallFace", outline:false, draw(){
+    R(2, 3, 12, 10, "woodD"); R(3, 4, 10, 8, "woodL"); DI(3, 4, 10, 8, "woodM", 1);   // cork
+    R(4, 5, 3, 4, "paper"); R(4, 8, 3, 1, "stoneL"); P(5, 5, "red");
+    R(8, 5, 4, 2, "gold"); P(9, 5, "navy");
+    R(8, 8, 3, 3, "paper"); R(8, 9, 3, 1, "stoneM"); P(9, 8, "teal"); R(12, 8, 1, 2, "teal");
+    R(2, 13, 12, 1, "stoneD");
+  } },
+  whiteboard: { ground:"wallFace", outline:false, draw(){
+    R(1, 3, 14, 9, "stoneD"); R(2, 4, 12, 7, "paper"); R(13, 4, 1, 7, "stoneL"); R(2, 10, 12, 1, "stoneL");
+    R(3, 5, 4, 1, "teal"); P(8, 5, "red"); R(4, 7, 6, 1, "navy"); R(3, 9, 2, 1, "teal"); R(6, 9, 3, 1, "stoneM");
+    R(3, 12, 10, 1, "stoneM"); P(5, 12, "red"); P(7, 12, "teal"); P(8, 12, "navyD");   // marker tray
+  } },
+  window: { ground:"wallFace", outline:false, draw(){
+    const g = C.night ? "gold" : "waterL", gs = C.night ? "goldD" : "waterM";        // lit from inside at night
+    R(3, 3, 10, 10, "woodD"); R(4, 4, 8, 8, g); R(4, 7, 8, 1, "woodD"); R(7, 4, 2, 8, "woodD");
+    P(6, 6, gs); P(11, 6, gs); R(5, 11, 2, 1, gs); R(10, 11, 2, 1, gs);
+    if (!C.night){ P(4, 4, "paper"); P(5, 4, "paper"); P(9, 4, "paper"); }
+    R(2, 13, 12, 1, "stoneL"); R(2, 14, 12, 1, "stoneD");
+  } },
+  door: { ground:"wallFace", outline:false, draw(){
+    R(4, 3, 8, 1, "woodD"); R(3, 4, 10, 12, "woodD");
+    R(4, 5, 8, 11, "woodM"); R(5, 4, 6, 1, "woodM"); R(4, 5, 1, 11, "woodL");
+    R(7, 5, 1, 11, "woodD"); P(10, 10, "gold"); R(2, 15, 12, 1, "stoneL");
+  } },
+  doorOpen: { ground:"wallFace", outline:false, draw(){
+    const inside = C.night ? "goldD" : "O";
+    R(4, 3, 8, 1, "woodD"); R(3, 4, 10, 12, "woodD");
+    R(4, 5, 8, 11, inside); R(5, 4, 6, 1, inside);
+    R(6, 12, 6, 3, "stoneM"); DI(6, 12, 6, 2, inside, 0);                            // floor beyond
+    R(4, 5, 2, 11, "woodM"); R(4, 5, 1, 11, "woodL");                                // leaf swung inward
+    R(2, 15, 12, 1, "stoneL");
+  } }
+};
+
+/* Object pixels drawn once into a 16 x 16 layer, outlined, then cached per frame. */
+function layer(kind, def, o){
+  const f = def.anim ? ((o.time | 0) & 1) : 0, key = kind + "|" + f;
+  let cv = CACHE.get(key);
+  if (cv) return cv;
+  cv = mk(T, T);
+  const saved = [G, OX, OY];
+  G = cv.getContext("2d"); OX = 0; OY = 0;
+  def.draw({ frame:f });
+  if (def.outline !== false) outline(cv);
+  [G, OX, OY] = saved;
+  CACHE.set(key, cv);
+  return cv;
+}
+
+/* THE tile entry point. ctx is a native-resolution canvas; px, py are pixel coordinates.
+   o = { variant, edges, kerb, time } for ground kinds,
+       { ground, gopts, time } for objects (ground overrides the default under-tile). */
+function drawTile(ctx, kind, px, py, o = {}){
+  G = ctx; OX = px; OY = py;
+  const def = OBJ[kind];
+  if (!def){ (GROUND[kind] || GROUND.floor)(o); return; }
+  const g = o.ground || def.ground;
+  (GROUND[g] || GROUND.none)(o.gopts || {});
+  if (def.shadow){ SHK = SHADOW_KEY[g] || null; def.shadow(o); }
+  ctx.drawImage(layer(kind, def, o), px, py);
+}
+
+/* ---------- people: 16 x 24, built from parts, auto-outlined ---------- */
+const PEOPLE = [
+  { id:"player", name:"You", role:"Player", note:"Messy dark hair, teal hoodie with drawstrings, white sneakers, a red notebook.",
+    hair:["woodD","O"], hs:"messy", top:["teal","tealD"], ts:"hoodie", legs:["navy","navyD"], shoes:"paper", prop:"notebook" },
+  { id:"student", name:"Maya", role:"Student", note:"Ponytail, red sweater, backpack, and a lanyard with her ID card.",
+    hair:["woodM","woodD"], hs:"ponytail", top:["red","redD"], ts:"sweater", legs:["woodM","woodD"], shoes:"woodD", prop:"lanyard" },
+  { id:"instructor", name:"Tomás", role:"Instructor", note:"Curly hair and a beard, navy blazer, a coil of network cable over one shoulder.",
+    hair:["woodD","O"], hs:"curly", beard:true, top:["navy","navyD"], ts:"blazer", legs:["stoneD","O"], shoes:"woodD", prop:"cable" },
+  { id:"librarian", name:"Ruth", role:"Librarian", note:"Auburn bun, glasses, green cardigan, long skirt, a stack of three books.",
+    hair:["red","redD"], hs:"bun", glasses:true, top:["grassL","grassM"], ts:"cardigan", legs:["navy","navyD"], ls:"skirt", shoes:"woodD", prop:"books" },
+  { id:"clerk", name:"Dev", role:"Clerk", note:"Neat parting, white shirt, gold vest and red tie, clipboard. Usually seen behind the counter.",
+    hair:["navyD","O"], hs:"neat", top:["gold","goldD"], arms:["paper","stoneL"], ts:"vest", legs:["woodD","O"], shoes:"navyD", prop:"clipboard" },
+  { id:"janitor", name:"Sal", role:"Janitor", note:"Gold cap, teal coveralls, a mop taller than his head.",
+    hair:["woodM","woodD"], hs:"cap", cap:["gold","goldD"], top:["tealD","navyD"], ts:"coverall", legs:["tealD","navyD"], shoes:"woodD", prop:"mop" },
+  { id:"older", name:"Walt", role:"Retired professor", note:"Shorter and stooped, grey hair and moustache, flat cap, long grey coat, red thermos.",
+    hair:["stoneL","stoneM"], hs:"flatcap", cap:["woodM","woodD"], tache:true, short:1, top:["stoneM","stoneD"], ts:"coat", legs:["woodD","O"], shoes:"navyD", prop:"thermos" }
+];
+
+function legsFront(p, lt, step){
+  const n = 22 - lt, a = step === 0 ? 1 : 0, b = step === 1 ? 1 : 0, [L1, L2] = p.legs;
+  if (p.ls === "skirt"){
+    R(4, lt, 8, 2, L1); R(3, lt + 2, 10, n - 2, L1); R(10, lt, 2, 2, L2); R(11, lt + 2, 2, n - 2, L2); R(3, 21, 10, 1, L2);
+    R(5, 22, 2, 2 - a, p.shoes); R(9, 22, 2, 2 - b, p.shoes); return;
+  }
+  R(5, lt, 2, n - a, L1); R(9, lt, 2, n - b, L2); R(7, lt, 2, 1, L1);   // lifted foot rises a pixel
+  R(5, 22 - a, 2, 2, p.shoes); R(9, 22 - b, 2, 2, p.shoes);
+}
+function legsSide(p, lt, step){
+  const n = 22 - lt, [L1, L2] = p.legs;
+  if (p.ls === "skirt"){
+    R(5, lt, 6, n, L1); R(4, lt + 1, 8, n - 1, L1); R(10, lt, 2, n, L2);
+    if (step === 0){ R(4, 22, 3, 2, p.shoes); R(9, 22, 3, 2, p.shoes); } else R(7, 22, 4, 2, p.shoes);
+    return;
+  }
+  if (step === 0){ R(5, lt, 2, n, L2); R(4, 22, 3, 2, p.shoes); R(9, lt, 2, n, L1); R(9, 22, 3, 2, p.shoes); R(6, lt, 4, 1, L1); }
+  else { R(7, lt, 3, n, L1); R(9, lt, 1, n, L2); R(7, 22, 4, 2, p.shoes); }
+}
+function topDetail(p, back, ty){
+  const T2 = p.top[1];
+  switch (p.ts){
+    case "hoodie": if (back){ R(5, ty, 6, 3, T2); R(6, ty + 1, 4, 1, p.top[0]); }
+                   else { R(5, ty, 6, 1, T2); P(6, ty + 1, "paper"); P(9, ty + 1, "paper"); R(5, ty + 5, 6, 1, T2); } break;
+    case "sweater": if (back){ R(5, ty + 1, 6, 6, "navy"); R(9, ty + 1, 2, 6, "navyD"); R(5, ty + 1, 6, 1, "navyD"); }
+                    else { P(7, ty, "skin"); P(8, ty, "skinS"); R(4, ty, 1, 5, "navy"); R(11, ty, 1, 5, "navyD"); } break;
+    case "blazer": if (!back){ R(7, ty, 2, 7, "paper"); R(6, ty, 1, 4, T2); R(9, ty, 1, 4, T2); P(6, ty + 5, "gold"); } break;
+    case "cardigan": if (!back){ R(6, ty, 4, 6, "paper"); P(7, ty + 1, "gold"); } break;
+    case "vest": if (back) R(4, ty, 8, 1, "paper");
+                 else { R(7, ty, 2, 7, "paper"); R(7, ty + 1, 2, 4, "red"); P(8, ty + 4, "redD"); R(4, ty, 3, 1, "paper"); R(9, ty, 3, 1, "paper"); } break;
+    case "coverall": if (!back){ R(5, ty + 2, 6, 3, T2); R(5, ty, 1, 2, T2); R(10, ty, 1, 2, T2); P(6, ty + 3, "paper"); } break;
+    case "coat": R(7, ty + 1, 1, 8, T2); if (!back){ R(5, ty, 6, 1, T2); P(6, ty + 3, "navyD"); P(6, ty + 6, "navyD"); } break;
+  }
+}
+function hairFront(p, hx, hy){
+  const [H1, H2] = p.hair, cap = p.cap || ["woodM", "woodD"];
+  switch (p.hs){
+    case "messy":
+      R(hx - 1, hy - 1, 10, 4, H1); R(hx + 6, hy - 1, 3, 4, H2); X(hx - 1, hy - 1); X(hx + 8, hy - 1);
+      P(hx + 1, hy - 2, H1); P(hx + 4, hy - 2, H1); P(hx + 1, hy + 3, H1); P(hx + 3, hy + 3, H1);
+      R(hx - 1, hy + 3, 1, 2, H1); R(hx + 8, hy + 3, 1, 2, H2); break;
+    case "ponytail":
+      R(hx - 1, hy - 1, 10, 4, H1); R(hx + 6, hy - 1, 3, 4, H2); X(hx - 1, hy - 1); X(hx + 8, hy - 1);
+      R(hx - 1, hy + 3, 1, 3, H1); R(hx + 8, hy + 3, 1, 3, H2); R(hx + 9, hy + 2, 1, 4, H2); P(hx + 8, hy + 2, "teal"); P(hx + 2, hy + 3, H1); break;
+    case "bun":
+      R(hx - 1, hy, 10, 3, H1); R(hx + 6, hy, 3, 3, H2); X(hx - 1, hy); X(hx + 8, hy);
+      R(hx + 2, hy - 2, 4, 2, H1); R(hx + 4, hy - 2, 2, 2, H2); P(hx + 3, hy, H2);
+      R(hx - 1, hy + 3, 1, 4, H1); R(hx + 8, hy + 3, 1, 4, H2); break;
+    case "curly":
+      R(hx - 1, hy - 1, 10, 4, H1); R(hx - 2, hy, 1, 4, H1); R(hx + 9, hy, 1, 4, H2); R(hx + 6, hy - 1, 3, 4, H2);
+      P(hx + 1, hy - 2, H1); P(hx + 4, hy - 2, H1); P(hx + 7, hy - 2, H2); P(hx + 2, hy, H2); P(hx + 4, hy + 1, H2); break;
+    case "neat":
+      R(hx - 1, hy, 10, 2, H1); R(hx, hy - 1, 8, 1, H1); R(hx + 6, hy - 1, 2, 3, H2); P(hx + 2, hy - 1, H2); P(hx + 2, hy, H2);
+      R(hx - 1, hy + 2, 1, 3, H1); R(hx + 8, hy + 2, 1, 3, H2); break;
+    case "cap":
+      R(hx - 1, hy - 1, 10, 3, cap[0]); R(hx + 6, hy - 1, 3, 3, cap[1]); X(hx - 1, hy - 1); X(hx + 8, hy - 1);
+      R(hx - 1, hy + 2, 10, 1, cap[1]); P(hx + 3, hy, "paper"); R(hx - 1, hy + 3, 1, 2, H1); R(hx + 8, hy + 3, 1, 2, H2); break;
+    case "flatcap":
+      R(hx, hy - 1, 8, 1, cap[0]); R(hx - 1, hy, 10, 2, cap[0]); R(hx + 6, hy - 1, 3, 3, cap[1]); R(hx - 1, hy + 2, 10, 1, cap[1]);
+      R(hx - 1, hy + 3, 1, 3, H1); R(hx + 8, hy + 3, 1, 3, H2); break;
+  }
+}
+function headFront(p, hx, hy){
+  R(hx, hy, 8, 8, "skin"); R(hx + 7, hy + 1, 1, 7, "skinS"); R(hx + 1, hy + 7, 6, 1, "skinS");
+  R(hx + 2, hy + 4, 1, 2, "O"); R(hx + 5, hy + 4, 1, 2, "O");
+  if (p.glasses) R(hx + 1, hy + 4, 6, 1, "navyD");
+  if (p.beard){ R(hx, hy + 6, 8, 2, p.hair[0]); R(hx + 3, hy + 6, 2, 1, "skinS"); }
+  if (p.tache) R(hx + 2, hy + 6, 4, 1, p.hair[0]);
+  hairFront(p, hx, hy);
+}
+function headBack(p, hx, hy){
+  const [H1, H2] = p.hair, cap = p.cap || ["woodM", "woodD"];
+  R(hx, hy, 8, 8, "skin"); R(hx + 1, hy + 7, 6, 1, "skinS");
+  R(hx - 1, hy - 1, 10, 8, H1); R(hx + 6, hy - 1, 3, 8, H2); X(hx - 1, hy - 1); X(hx + 8, hy - 1);
+  switch (p.hs){
+    case "messy": P(hx + 1, hy - 2, H1); P(hx + 4, hy - 2, H1); P(hx + 6, hy - 2, H2); break;
+    case "ponytail": R(hx + 3, hy + 5, 2, 6, H1); P(hx + 3, hy + 5, "teal"); P(hx + 4, hy + 5, "teal"); break;
+    case "bun": R(hx + 2, hy - 2, 4, 3, H1); R(hx + 4, hy - 2, 2, 3, H2); break;
+    case "curly": R(hx - 2, hy, 1, 5, H1); R(hx + 9, hy, 1, 5, H2); P(hx + 1, hy - 2, H1); P(hx + 5, hy - 2, H1); break;
+    case "cap": R(hx - 1, hy - 1, 10, 3, cap[0]); R(hx + 6, hy - 1, 3, 3, cap[1]); X(hx - 1, hy - 1); X(hx + 8, hy - 1); R(hx + 2, hy + 2, 4, 1, cap[1]); break;
+    case "flatcap": R(hx - 1, hy - 1, 10, 3, cap[0]); R(hx + 6, hy - 1, 3, 3, cap[1]); R(hx - 1, hy + 2, 10, 1, cap[1]); break;
+  }
+}
+function headSide(p, hx, hy){
+  const [H1, H2] = p.hair, cap = p.cap || ["woodM", "woodD"];
+  R(hx, hy, 8, 8, "skin"); P(hx + 8, hy + 5, "skin"); R(hx + 1, hy + 7, 6, 1, "skinS"); P(hx + 3, hy + 5, "skinS");
+  R(hx + 6, hy + 4, 1, 2, "O");
+  if (p.glasses) R(hx + 5, hy + 4, 3, 1, "navyD");
+  if (p.beard){ R(hx + 3, hy + 6, 5, 2, H1); P(hx + 8, hy + 6, H1); }
+  if (p.tache) R(hx + 6, hy + 6, 3, 1, H1);
+  if (p.hs === "cap"){
+    R(hx - 1, hy + 2, 4, 3, H1); R(hx - 1, hy - 1, 9, 3, cap[0]); R(hx + 5, hy - 1, 3, 3, cap[1]); R(hx + 5, hy + 2, 5, 1, cap[1]); X(hx - 1, hy - 1); return;
+  }
+  if (p.hs === "flatcap"){
+    R(hx - 1, hy + 2, 3, 4, H1); R(hx, hy - 1, 7, 1, cap[0]); R(hx - 1, hy, 9, 2, cap[0]); R(hx + 5, hy, 3, 2, cap[1]); R(hx + 6, hy + 2, 3, 1, cap[1]); return;
+  }
+  R(hx - 1, hy - 1, 9, 3, H1); R(hx - 1, hy + 2, 4, 4, H1); R(hx + 4, hy - 1, 4, 2, H2); P(hx + 7, hy + 2, H1); X(hx - 1, hy - 1);
+  switch (p.hs){
+    case "messy": P(hx + 1, hy - 2, H1); P(hx + 4, hy - 2, H1); P(hx + 6, hy - 2, H2); break;
+    case "ponytail": R(hx - 2, hy + 2, 1, 5, H2); P(hx - 1, hy + 2, "teal"); break;
+    case "bun": R(hx - 3, hy - 1, 3, 3, H1); R(hx - 1, hy + 2, 3, 5, H1); break;
+    case "curly": R(hx - 2, hy - 1, 10, 4, H1); R(hx - 2, hy + 3, 5, 3, H1); P(hx + 1, hy - 2, H1); P(hx + 5, hy - 2, H1); break;
+  }
+}
+function propFront(p, ty, hy){
+  switch (p.prop){
+    case "notebook": R(12, ty + 5, 3, 4, "red"); R(14, ty + 5, 1, 4, "redD"); R(12, ty + 5, 1, 4, "paper"); break;
+    case "lanyard": P(6, ty, "teal"); P(9, ty, "teal"); P(6, ty + 1, "teal"); P(9, ty + 1, "teal"); R(7, ty + 2, 2, 3, "paper"); R(7, ty + 3, 2, 1, "teal"); break;
+    case "cable": R(3, ty, 2, 1, "gold"); R(2, ty + 1, 1, 4, "gold"); R(5, ty + 1, 1, 4, "goldD"); R(3, ty + 5, 2, 1, "goldD"); P(2, ty + 6, "paper"); break;
+    case "books":
+      R(3, ty + 2, 10, 2, "red"); R(3, ty + 3, 10, 1, "redD"); R(4, ty + 4, 8, 2, "navy"); R(4, ty + 5, 8, 1, "navyD");
+      R(3, ty + 6, 9, 2, "teal"); R(3, ty + 7, 9, 1, "tealD"); P(12, ty + 2, "paper"); P(11, ty + 4, "paper"); P(11, ty + 6, "paper");
+      P(2, ty + 5, "skin"); P(13, ty + 5, "skin"); break;
+    case "clipboard": R(11, ty + 3, 4, 5, "woodM"); R(12, ty + 4, 2, 3, "paper"); R(12, ty + 3, 2, 1, "stoneL"); break;
+    case "mop": R(14, hy + 2, 1, 18 - hy, "woodL"); R(13, 20, 2, 3, "stoneL"); P(12, 22, "stoneL"); P(14, 22, "stoneM"); P(13, ty + 4, "skin"); break;
+    case "thermos": R(12, ty + 4, 2, 4, "red"); R(13, ty + 4, 1, 4, "redD"); R(12, ty + 3, 2, 1, "stoneL"); break;
+  }
+}
+function propSide(p, ty, hy){
+  switch (p.prop){
+    case "notebook": R(9, ty + 5, 3, 3, "red"); R(11, ty + 5, 1, 3, "redD"); P(9, ty + 5, "paper"); break;
+    case "lanyard": P(9, ty, "teal"); P(10, ty + 1, "teal"); R(10, ty + 2, 1, 2, "paper"); break;
+    case "cable": R(6, ty, 3, 1, "gold"); R(5, ty + 1, 1, 3, "gold"); R(9, ty + 1, 1, 3, "goldD"); R(6, ty + 4, 3, 1, "goldD"); break;
+    case "books": R(9, ty + 2, 4, 2, "red"); R(9, ty + 4, 3, 2, "navy"); R(9, ty + 6, 4, 1, "teal"); P(12, ty + 3, "paper"); P(8, ty + 5, "skin"); break;
+    case "clipboard": R(10, ty + 3, 3, 5, "woodM"); R(11, ty + 4, 1, 3, "paper"); P(10, ty + 3, "stoneL"); break;
+    case "mop": R(13, hy + 2, 1, 18 - hy, "woodL"); R(12, 20, 3, 3, "stoneL"); P(13, 22, "stoneM"); P(12, ty + 4, "skin"); break;
+    case "thermos": R(10, ty + 4, 2, 4, "red"); R(10, ty + 3, 2, 1, "stoneL"); P(11, ty + 5, "redD"); break;
+  }
+}
+/* Assemble one pose. f: "down" | "up" | "side" (faces right). step: -1 stand, 0 or 1 walk frame. bob: 0 or 1. */
+function body(p, f, step, bob){
+  const sh = p.short | 0, hy = 3 + sh + bob, ty = hy + 8, lt = 19 + sh;   // head top, torso top, leg top (legs do not bob)
+  const [T1, T2] = p.top, [A1, A2] = p.arms || p.top, th = p.ts === "coat" ? Math.min(10, 22 - ty) : 8;
+  if (f === "side"){
+    legsSide(p, lt, step);
+    if (p.ts === "sweater"){ R(3, ty + 1, 2, 6, "navy"); R(3, ty + 6, 2, 1, "navyD"); }   // backpack
+    R(5, ty, 6, th, T1); R(9, ty, 2, th, T2); R(5, ty + th - 1, 6, 1, T2);
+    if (p.ts === "hoodie") R(4, ty, 2, 3, T2);
+    if (p.ts === "blazer" || p.ts === "vest" || p.ts === "cardigan") R(10, ty, 1, 2, "paper");
+    if (p.ts === "vest") P(10, ty + 2, "red");
+    if (p.ts === "coverall") P(8, ty + 3, "paper");
+    const ax = step === 0 ? 8 : 7;                                            // arm swings forward on the stride
+    R(7, ty + 1, 2, 3, A2); R(ax, ty + 4, 2, 2, A2); R(ax, ty + 6, 2, 1, "skin");
+    headSide(p, 4 + sh, hy);                                                  // the older man leans forward a pixel
+    propSide(p, ty, hy);
+    return;
+  }
+  legsFront(p, lt, step);
+  R(4, ty, 8, th, T1); R(10, ty, 2, th, T2); R(4, ty + th - 1, 8, 1, T2);
+  const hl = ty + 7 - (step === 1 ? 1 : 0), hr = ty + 7 - (step === 0 ? 1 : 0);
+  R(3, ty + 1, 1, hl - ty - 1, A1); P(3, hl, "skin"); R(12, ty + 1, 1, hr - ty - 1, A2); P(12, hr, "skinS");
+  topDetail(p, f === "up", ty);
+  if (f === "up"){ headBack(p, 4, hy); if (p.prop === "cable" || p.prop === "mop") propFront(p, ty, hy); }
+  else { headFront(p, 4, hy); propFront(p, ty, hy); }
+}
+/* Cached 16 x 24 sprite. facing: "down" | "up" | "right" | "left" (left mirrors right). */
+function personSprite(p, facing, step, bob){
+  const key = "P|" + p.id + "|" + facing + "|" + step + "|" + bob;
+  let cv = CACHE.get(key);
+  if (cv) return cv;
+  cv = mk(16, 24);
+  const saved = [G, OX, OY];
+  G = cv.getContext("2d"); OX = 0; OY = 0;
+  body(p, facing === "left" || facing === "right" ? "side" : facing, step, bob);
+  outline(cv);
+  [G, OX, OY] = saved;
+  if (facing === "left"){
+    const m = mk(16, 24), mc = m.getContext("2d");
+    mc.translate(16, 0); mc.scale(-1, 1); mc.drawImage(cv, 0, 0); cv = m;
+  }
+  CACHE.set(key, cv);
+  return cv;
+}
+/* Draw a person standing on tile (px, py): the sprite rises 8 px above the tile. */
+function drawPerson(ctx, p, px, py, facing, step, bob){ ctx.drawImage(personSprite(p, facing, step, bob), px, py - 8); }
+
+/* Name tag on the SCALED canvas so the text stays sharp and 14 px. bottom = tip of the pointer. */
+function drawNameTag(ctx, text, cx, bottom, accent){
+  ctx.font = 'bold 14px Verdana, "DejaVu Sans", sans-serif';
+  const w = Math.ceil(ctx.measureText(text).width) + 22, h = 22, x = Math.round(cx - w / 2), y = Math.round(bottom - h - 4);
+  cx = Math.round(cx);
+  ctx.fillStyle = C.O;
+  ctx.fillRect(x + 2, y, w - 4, h); ctx.fillRect(x, y + 2, w, h - 4);     // notched plate
+  ctx.fillRect(cx - 4, y + h, 8, 2); ctx.fillRect(cx - 2, y + h + 2, 4, 2); // stepped pointer
+  ctx.fillStyle = C.stoneD; ctx.fillRect(x + 2, y + 2, w - 4, 2);          // lit top bevel
+  ctx.fillStyle = C[accent] || C.gold; ctx.fillRect(x + 4, y + 7, 6, 8);   // clothing colour chip
+  ctx.fillStyle = C.paper; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  ctx.fillText(text, x + 14, y + h / 2 + 1);
+}
+
+/* ---------- stamps: furniture and fixtures of one or more tiles, drawn once into a w*16 x h*16 layer, outlined, cached ----------
+   S(id, w, h, draw [, {anim, outline:false}]): draw() uses the primitives above in stamp-local pixels (0..w*16, 0..h*16) and palette keys.
+   The art files in styles/stamps/pixel16/ are put in at the marker below by lw.py. */
+const STAMP = {};
+function S(id, w, h, draw, o){ STAMP[id] = Object.assign({ w:w, h:h, draw:draw }, o || {}); }
+function stampImg(id, frame){
+  const def = STAMP[id];
+  if (!def) return null;
+  const f = def.anim ? ((frame | 0) & 1) : 0, key = "stamp|" + id + "|" + f;
+  let cv = CACHE.get(key);
+  if (cv) return cv;
+  cv = mk(def.w * T, def.h * T);
+  const saved = [G, OX, OY];
+  G = cv.getContext("2d"); OX = 0; OY = 0;
+  try { def.draw({ frame:f, w:def.w * T, h:def.h * T }); if (def.outline !== false) outline(cv); }
+  catch (e){ cv = null; }
+  [G, OX, OY] = saved;
+  CACHE.set(key, cv);
+  return cv;
+}
+S("fixture-pillar", 1, 1, function(){
+  R(3, 1, 10, 2, "stoneL"); R(3, 3, 10, 1, "stoneM"); R(12, 1, 1, 3, "stoneM");
+  R(4, 4, 8, 9, "stoneL"); R(4, 4, 1, 9, "paper"); R(9, 4, 3, 9, "stoneM"); R(11, 4, 1, 9, "stoneD");
+  DI(8, 4, 1, 9, "stoneM", 0); R(6, 7, 2, 1, "stoneM"); R(6, 7, 1, 4, "stoneM");
+  R(3, 13, 10, 2, "stoneM"); R(3, 13, 10, 1, "stoneL"); R(12, 13, 1, 2, "stoneD");
+  P(5, 12, "grassM"); P(4, 14, "grassM"); P(6, 14, "grassD");
+});
+
+S("fixture-window", 1, 1, function(){
+  R(2, 1, 12, 10, "woodM"); R(2, 1, 12, 1, "woodL"); R(2, 10, 12, 1, "woodD");
+  R(3, 2, 10, 8, "waterL"); DI(3, 7, 10, 3, "waterM", 0);
+  R(7, 2, 2, 8, "woodM"); R(8, 2, 1, 8, "woodD"); R(3, 5, 10, 1, "woodM");
+  P(4, 3, "paper"); P(5, 3, "paper"); P(4, 4, "paper"); P(10, 3, "paper"); P(11, 3, "paper");
+  R(1, 11, 14, 1, "stoneL"); R(1, 12, 14, 1, "stoneM");
+});
+
+S("fixture-bin", 1, 1, function(){
+  R(6, 2, 4, 1, "stoneD"); R(3, 3, 10, 2, "stoneL"); R(3, 5, 10, 1, "stoneD"); R(12, 3, 1, 2, "stoneM");
+  R(4, 6, 8, 8, "stoneM"); R(4, 6, 1, 8, "stoneL"); R(5, 6, 1, 8, "stoneL"); R(11, 6, 1, 8, "stoneD");
+  R(4, 9, 8, 1, "stoneD"); R(6, 10, 4, 3, "teal"); P(7, 11, "paper"); P(8, 12, "paper"); P(9, 11, "tealD");
+  R(5, 14, 6, 1, "stoneD");
+});
+
+S("fixture-clock-wall", 1, 1, function(){
+  for (var y = 0; y < 16; y++) for (var x = 0; x < 16; x++){
+    var d = Math.hypot(x + 0.5 - 8, y + 0.5 - 7);
+    if (d < 4.5) P(x, y, x + y > 17 ? "stoneL" : "paper"); else if (d <= 5.6) P(x, y, "navyD");
+  }
+  P(8, 3, "navyD"); P(8, 10, "navyD"); P(4, 7, "navyD"); P(11, 7, "navyD");
+  line(8, 7, 8, 5, "navyD"); line(8, 7, 10, 8, "navyD"); P(8, 7, "red");
+});
+
+S("fixture-noticeboard", 2, 1, function(){
+  R(2, 2, 28, 11, "woodD"); R(2, 2, 28, 1, "woodL"); R(3, 3, 26, 9, "woodL"); DI(3, 3, 26, 9, "woodM", 1);
+  R(5, 4, 6, 7, "paper"); R(6, 6, 4, 1, "stoneL"); R(6, 8, 3, 1, "stoneL"); P(8, 4, "red");
+  R(13, 5, 5, 4, "gold"); R(14, 7, 3, 1, "goldD"); P(15, 5, "red");
+  R(20, 4, 5, 6, "paper"); R(21, 6, 3, 1, "teal"); R(21, 8, 3, 1, "stoneM"); P(22, 4, "navy");
+  R(26, 5, 2, 3, "teal"); P(26, 5, "paper"); R(13, 10, 6, 2, "paper"); R(14, 11, 4, 1, "stoneL");
+});
+
+S("fixture-radiator", 1, 1, function(){
+  R(1, 2, 14, 2, "paper"); R(1, 4, 14, 1, "stoneL"); R(12, 1, 2, 1, "red");
+  for (var x = 2; x < 14; x += 3){ R(x, 5, 2, 6, "paper"); R(x + 1, 5, 1, 6, "stoneL"); R(x + 2, 5, 1, 6, "stoneM"); }
+  R(1, 11, 14, 1, "stoneM"); R(3, 12, 2, 2, "stoneD"); R(11, 12, 2, 2, "stoneD");
+});
+
+S("fixture-lamp-caged", 1, 1, function(){
+  R(3, 3, 10, 8, "O"); X(3, 3); X(12, 3); X(3, 10); X(12, 10);
+  R(4, 4, 8, 6, "stoneM"); R(4, 4, 8, 1, "stoneL");
+  R(5, 5, 6, 4, "gold"); R(10, 5, 1, 4, "goldD"); P(5, 5, "paper");
+  R(7, 5, 1, 4, "stoneD"); R(9, 5, 1, 4, "stoneD"); R(5, 7, 6, 1, "stoneD");
+  DI(2, 11, 12, 1, "gold", 0); DI(3, 12, 10, 1, "gold", 1); DI(5, 13, 6, 1, "gold", 0);
+}, {outline:false});
+
+S("fixture-pipe-run", 3, 1, function(){
+  R(0, 2, 48, 4, "stoneM"); R(0, 2, 48, 1, "stoneL"); R(0, 5, 48, 1, "stoneD");
+  R(0, 7, 48, 3, "teal"); R(0, 7, 48, 1, "waterL"); R(0, 9, 48, 1, "tealD");
+  R(0, 11, 48, 2, "navy"); R(0, 12, 48, 1, "navyD");
+  R(36, 7, 2, 3, "gold"); R(30, 1, 2, 6, "stoneM"); R(30, 1, 1, 6, "stoneL");
+  R(14, 10, 5, 4, "stoneM"); R(14, 10, 5, 1, "stoneL"); P(16, 12, "gold");
+  for (var i = 0; i < 3; i++){ var bx = 7 + i * 16; R(bx, 1, 3, 12, "stoneD"); R(bx, 1, 1, 12, "stoneM"); }
+});
+
+S("fixture-mat", 2, 1, function(){
+  R(1, 3, 30, 10, "woodD"); R(1, 3, 30, 1, "woodM"); X(1, 3); X(30, 3); X(1, 12); X(30, 12);
+  R(3, 5, 26, 6, "navy"); DI(3, 5, 26, 6, "navyD", 0);
+  for (var x = 8; x < 24; x += 3) R(x, 7, 2, 2, "paper");
+}, {outline:false});
+
+S("fixture-water-fountain", 1, 1, function(){
+  R(5, 1, 6, 4, "stoneM"); R(5, 1, 6, 1, "stoneL"); R(10, 1, 1, 4, "stoneD"); P(6, 3, "red");
+  R(8, 3, 2, 1, "stoneD"); P(9, 4, "waterL");
+  R(3, 5, 10, 3, "stoneL"); R(3, 7, 10, 1, "stoneM"); R(12, 5, 1, 3, "stoneD");
+  R(4, 5, 8, 2, "stoneM"); R(4, 5, 8, 1, "stoneD"); P(5, 6, "O"); R(8, 6, 3, 1, "waterL"); P(9, 5, "waterL");
+  R(6, 8, 4, 5, "stoneM"); R(6, 8, 1, 5, "stoneL"); R(9, 8, 1, 5, "stoneD");
+  R(4, 13, 8, 2, "stoneM"); R(4, 13, 8, 1, "stoneL"); R(11, 13, 1, 2, "stoneD");
+});
+
+S("fixture-lamp-desk", 1, 1, function(){
+  R(2, 12, 7, 2, "navyD"); R(2, 12, 7, 1, "navy");
+  R(4, 9, 2, 3, "stoneM"); line(5, 9, 9, 5, "stoneM"); P(5, 9, "stoneL");
+  R(9, 2, 4, 1, "teal"); R(8, 3, 6, 1, "teal"); R(7, 4, 8, 1, "tealD"); P(9, 2, "waterL");
+  R(8, 5, 6, 1, "gold"); R(9, 6, 4, 1, "goldD");
+});
+
+S("fixture-umbrella-stand", 1, 1, function(){
+  R(4, 3, 3, 4, "red"); R(6, 3, 1, 4, "redD"); P(5, 2, "red"); P(5, 1, "stoneD");
+  line(8, 6, 9, 1, "navy"); line(9, 6, 10, 1, "navyD");
+  R(12, 4, 1, 3, "woodM"); R(12, 3, 2, 1, "woodL"); P(13, 4, "woodL");
+  R(3, 7, 10, 1, "stoneL"); R(3, 8, 10, 1, "stoneM");
+  R(4, 9, 8, 5, "stoneM"); R(4, 9, 1, 5, "stoneL"); R(10, 9, 2, 5, "stoneD"); R(4, 11, 8, 1, "goldD");
+  R(4, 14, 8, 1, "stoneD");
+});
+
+S("fixture-door-double", 2, 1, function(){
+  R(2, 1, 28, 15, "woodD"); R(2, 1, 28, 1, "woodM");
+  R(3, 3, 12, 12, "woodM"); R(17, 3, 12, 12, "woodM");
+  R(3, 3, 12, 1, "woodL"); R(17, 3, 12, 1, "woodL"); R(3, 3, 1, 12, "woodL"); R(17, 3, 1, 12, "woodL");
+  R(14, 4, 1, 11, "woodD"); R(28, 4, 1, 11, "woodD");
+  [5, 19].forEach(function(x){
+    R(x, 5, 8, 4, "woodM"); R(x, 5, 8, 1, "woodL"); R(x, 5, 1, 4, "woodL"); R(x, 8, 8, 1, "woodD"); R(x + 7, 5, 1, 4, "woodD");
+    R(x, 10, 8, 3, "woodM"); R(x, 10, 8, 1, "woodL"); R(x, 10, 1, 3, "woodL"); R(x, 12, 8, 1, "woodD"); R(x + 7, 10, 1, 3, "woodD");
+  });
+  R(13, 8, 1, 3, "gold"); P(13, 10, "goldD"); R(18, 8, 1, 3, "gold"); P(18, 10, "goldD");
+  R(2, 15, 28, 1, "stoneL"); R(3, 14, 12, 1, "woodD"); R(17, 14, 12, 1, "woodD");
+});
+
+S("fixture-whiteboard", 2, 1, function(){
+  R(1, 1, 30, 10, "stoneM"); R(1, 1, 30, 1, "stoneL"); R(1, 1, 1, 10, "stoneL"); R(1, 10, 30, 1, "stoneD"); R(30, 1, 1, 10, "stoneD");
+  R(2, 2, 28, 8, "paper"); R(2, 9, 28, 1, "stoneL"); R(29, 2, 1, 8, "stoneL");
+  R(4, 3, 9, 1, "teal"); R(4, 5, 16, 1, "navy"); R(4, 7, 6, 1, "red");
+  DI(14, 7, 5, 2, "stoneL", 0);
+  R(20, 3, 8, 5, "teal"); R(21, 4, 6, 3, "paper"); R(23, 5, 2, 1, "red");
+  R(3, 11, 26, 1, "stoneL"); R(3, 12, 26, 1, "stoneD");
+  R(6, 11, 3, 1, "red"); R(11, 11, 3, 1, "teal"); R(16, 11, 2, 1, "navyD"); R(23, 11, 4, 1, "stoneM");
+});
+
+S("fixture-stairs", 2, 2, function(){
+  R(1, 1, 2, 29, "stoneL"); R(2, 1, 1, 29, "stoneM"); R(29, 1, 2, 29, "stoneM"); R(30, 1, 1, 29, "stoneD");
+  for (let s = 0; s < 7; s++){
+    const y = 1 + s * 4;
+    R(3, y, 26, 2, "stoneL"); R(3, y + 2, 26, 1, "stoneM"); R(3, y + 3, 26, 1, "stoneD");
+    R(11, y, 10, 1, "paper");
+    if (s === 2 || s === 5) P(5 + s * 3, y + 2, "grassM");
+  }
+  R(3, 29, 26, 1, "stoneM");
+});
+
+S("fixture-lamp-floor", 1, 1, function(){
+  R(6, 1, 4, 1, "paper"); R(5, 2, 6, 2, "gold"); R(4, 4, 8, 3, "gold");
+  R(10, 2, 1, 2, "goldD"); R(11, 4, 1, 3, "goldD"); R(4, 7, 8, 1, "goldD");
+  DI(6, 3, 4, 4, "paper", 1); P(5, 2, "paper");
+  R(7, 8, 2, 5, "woodD"); P(7, 9, "woodM"); P(7, 11, "woodM"); P(10, 8, "goldD"); P(10, 9, "gold");
+  R(5, 13, 6, 2, "woodM"); R(5, 13, 6, 1, "woodL"); R(10, 13, 1, 2, "woodD");
+});
+
+S("street-lamp", 1, 1, function(a){
+  R(7, 1, 2, 1, "tealD"); R(6, 2, 4, 1, "tealD");
+  R(5, 3, 1, 3, "tealD"); R(10, 3, 1, 3, "tealD"); R(6, 3, 4, 3, "gold"); R(9, 3, 1, 3, "goldD");
+  P(a.frame ? 7 : 6, 3, "paper"); R(5, 6, 6, 1, "tealD");
+  R(6, 7, 4, 1, "teal"); R(7, 8, 2, 4, "tealD"); P(7, 9, "teal"); P(7, 11, "teal"); R(6, 9, 4, 1, "tealD");
+  R(6, 12, 4, 1, "tealD"); R(5, 13, 6, 2, "tealD"); R(5, 13, 3, 1, "teal");
+}, {anim:true});
+
+S("street-bench", 2, 1, function(){
+  R(3, 2, 26, 1, "woodL"); R(3, 3, 26, 1, "woodM"); R(3, 5, 26, 1, "woodL"); R(3, 6, 26, 1, "woodM");
+  R(4, 2, 1, 7, "navyD"); R(27, 2, 1, 7, "navyD"); R(14, 2, 4, 2, "gold"); R(14, 3, 4, 1, "goldD");
+  R(2, 9, 28, 1, "woodL"); R(2, 10, 28, 1, "woodM"); R(2, 11, 28, 1, "woodL"); R(2, 12, 28, 1, "woodD");
+  R(2, 7, 3, 1, "navyD"); R(27, 7, 3, 1, "navyD");
+  R(4, 13, 2, 2, "navyD"); R(26, 13, 2, 2, "navyD"); R(15, 13, 2, 1, "navyD");
+  R(9, 9, 2, 1, "paper"); P(21, 11, "paper");
+});
+
+S("street-bin", 1, 1, function(){
+  R(4, 5, 8, 9, "teal"); R(10, 5, 2, 9, "tealD"); R(4, 13, 8, 1, "tealD");
+  R(3, 3, 10, 2, "stoneM"); R(3, 3, 10, 1, "stoneL"); R(12, 3, 1, 2, "stoneD"); R(6, 2, 4, 1, "stoneM");
+  R(5, 7, 6, 2, "O"); P(7, 7, "paper"); R(7, 10, 2, 2, "paper"); P(8, 11, "stoneL");
+});
+
+S("street-puddle", 1, 1, function(a){
+  const rows = [[6, 4, 5], [4, 5, 9], [3, 6, 11], [2, 7, 12], [3, 8, 12], [3, 9, 11], [4, 10, 9], [6, 11, 5]];
+  rows.forEach(function(r){ R(r[0], r[1], r[2], 1, "waterM"); P(r[0], r[1], "waterL"); P(r[0] + r[2] - 1, r[1], "navy"); });
+  R(6, 4, 5, 1, "waterL"); R(6, 11, 5, 1, "navy");
+  R(5, 6, 3, 1, "waterL"); P(10, 7, "paper"); DI(9, 9, 3, 1, "navy", 0);
+  if (a.frame) R(7, 8, 4, 1, "waterL"); else R(6, 8, 6, 1, "waterL");
+}, {outline:false, anim:true});
+
+S("street-bike", 1, 1, function(){
+  [1, 9].forEach(function(x){
+    R(x + 1, 9, 4, 1, "stoneD"); R(x + 1, 14, 4, 1, "stoneD"); R(x, 10, 1, 4, "stoneD"); R(x + 5, 10, 1, 4, "stoneD");
+    R(x + 1, 10, 4, 4, "stoneL"); DI(x + 1, 10, 4, 4, "stoneM", 0); R(x + 2, 11, 2, 2, "stoneD");
+  });
+  line(3, 11, 5, 6, "redD"); line(5, 6, 10, 6, "red"); line(3, 11, 7, 11, "red");
+  line(7, 11, 5, 6, "red"); line(7, 11, 10, 7, "redD"); line(10, 6, 11, 11, "redD");
+  R(4, 5, 3, 1, "O"); R(10, 4, 3, 1, "O"); P(10, 5, "stoneD"); P(12, 5, "gold"); P(7, 12, "gold");
+});
+
+S("street-bollard", 1, 1, function(){
+  R(6, 3, 4, 1, "stoneL"); R(5, 4, 6, 1, "stoneM"); R(5, 5, 6, 8, "stoneM");
+  R(5, 5, 2, 8, "stoneL"); R(9, 5, 2, 8, "stoneD");
+  R(5, 7, 6, 2, "red"); R(9, 7, 2, 2, "redD"); P(6, 7, "paper");
+  R(4, 13, 8, 2, "stoneM"); R(4, 13, 8, 1, "stoneL"); R(10, 13, 2, 2, "stoneD");
+});
+
+S("street-manhole", 1, 1, function(){
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++){
+    const d = Math.hypot(x - 7.5, y - 7.5);
+    if (d >= 6.6) continue;
+    if (d >= 5.6) P(x, y, x + y < 15 ? "stoneL" : "stoneD");
+    else if (d >= 5 || (x + y) % 4 === 0) P(x, y, "stoneD");
+    else P(x, y, "stoneM");
+  }
+  R(6, 7, 4, 2, "stoneD"); R(7, 7, 2, 2, "O");
+}, {outline:false});
+
+S("street-bike-rack", 2, 1, function(){
+  [3, 13, 23].forEach(function(x){
+    R(x + 1, 5, 5, 1, "stoneL"); R(x + 1, 6, 5, 1, "stoneM"); P(x, 6, "stoneL"); P(x + 6, 6, "stoneM");
+    R(x, 7, 1, 7, "stoneL"); R(x + 6, 7, 1, 7, "stoneD"); P(x + 2, 5, "paper");
+    R(x - 1, 14, 3, 1, "stoneD"); R(x + 5, 14, 3, 1, "stoneD");
+  });
+});
+
+S("street-awning", 3, 1, function(){
+  R(1, 1, 46, 1, "stoneD");
+  for (var i = 0; i < 11; i++){
+    var x = 2 + i * 4, a = (i & 1) ? "paper" : "red", b = (i & 1) ? "stoneL" : "redD";
+    R(x, 2, 4, 3, a); R(x, 5, 4, 3, b); R(x, 8, 4, 1, a); R(x + 1, 9, 2, 1, a);
+  }
+  R(2, 2, 1, 6, "gold"); R(45, 2, 1, 6, "goldD");
+});
+
+S("street-car", 2, 1, function(){
+  R(10, 3, 12, 1, "teal"); R(9, 4, 14, 1, "teal"); R(8, 5, 16, 3, "teal");
+  R(10, 4, 5, 3, "waterL"); R(16, 4, 6, 3, "waterL"); R(10, 6, 5, 1, "waterM"); R(16, 6, 6, 1, "waterM");
+  P(10, 4, "paper"); P(16, 4, "paper");
+  R(2, 8, 28, 4, "teal"); R(2, 11, 28, 1, "tealD"); R(2, 12, 28, 1, "navyD");
+  R(15, 8, 1, 3, "tealD"); R(12, 9, 2, 1, "tealD"); R(18, 9, 2, 1, "tealD");
+  R(28, 8, 2, 2, "gold"); R(2, 8, 2, 2, "red"); R(1, 10, 1, 3, "stoneM"); R(30, 10, 1, 3, "stoneL");
+  [8, 24].forEach(function(cx){
+    for (var y = -3; y <= 3; y++) for (var x = -3; x <= 3; x++) if (x * x + y * y <= 10) P(cx + x, 11 + y, "navyD");
+    P(cx, 11, "stoneL"); P(cx - 1, 10, "stoneM");
+  });
+});
+
+S("nature-tree", 1, 1, function(){
+  R(7, 9, 2, 6, "woodM"); R(8, 9, 1, 6, "woodD"); R(6, 14, 4, 1, "woodM"); P(10, 14, "woodD"); P(6, 12, "woodD");
+  var B = [[5.5, 7, 4.3], [10.5, 7, 4.3], [7.5, 5, 4.2]];
+  for (var y = 0; y < 13; y++) for (var x = 0; x < 16; x++){
+    var m = 9, l = 0;
+    for (var i = 0; i < 3; i++){
+      var b = B[i], dx = (x + .5 - b[0]) / b[2], dy = (y + .5 - b[1]) / b[2], d = dx * dx + dy * dy;
+      if (d < m){ m = d; l = -(dx + dy) / 1.3; }
+    }
+    if (m >= 1) continue;
+    var q = bayer(x, y), h = hash(x, y, 5);
+    P(x, y, l > .2 + q * .7 || h < .08 ? "grassL" : (l < -.3 - q * .5 || h > .93 ? "grassD" : "grassM"));
+  }
+});
+
+S("nature-grass-tuft", 1, 1, function(){
+  function bl(x0, y0, x1, y1){
+    line(x0, y0, x1, y1, "grassD");
+    line(Math.round(x0 + (x1 - x0) * .6), Math.round(y0 + (y1 - y0) * .6), x1, y1, "grassM"); P(x1, y1, "grassL");
+  }
+  R(4, 13, 9, 1, "grassD"); DI(3, 14, 11, 1, "grassD", 0);
+  bl(8, 13, 8, 4); bl(7, 13, 5, 6); bl(9, 13, 11, 5); bl(6, 13, 2, 9); bl(10, 13, 14, 9); bl(5, 13, 4, 10);
+}, {outline:false});
+
+S("nature-reeds", 2, 1, function(){
+  var D = [[3, -1, 4], [7, 0, 8], [10, 1, 3], [13, 0, 7], [16, -1, 2], [19, 1, 6], [22, 0, 4], [25, -1, 8], [28, 1, 5]];
+  R(2, 14, 28, 1, "grassD"); DI(2, 13, 28, 1, "grassD", 0);
+  D.forEach(function(s, i){
+    var x = s[0], xt = x + s[1] * 2, t = s[2];
+    if (i % 3 == 1) line(x + 1, 14, x + s[1], 9, "grassD");
+    line(x, 14, xt, t, "grassM");
+    if (i % 2 == 0){ R(xt, t, 2, 3, "woodM"); P(xt, t, "woodL"); P(xt + 1, t + 2, "woodD"); }
+    else { P(xt, t, "grassL"); P(xt + 1, t + 1, "grassL"); }
+  });
+}, {outline:false});
+
+S("nature-leaf-pile", 1, 1, function(){
+  for (var y = 5; y < 15; y++) for (var x = 1; x < 16; x++){
+    var dx = (x + .5 - 8) / 6.3, dy = (y + .5 - 10.5) / 4.2;
+    if (dx * dx + dy * dy > 1) continue;
+    var l = -(dx + dy) * .5 - (y > 12 ? .3 : 0), h = hash(x, y, 3);
+    P(x, y, l > .15 ? (h < .5 ? "gold" : "woodL") : (l > -.25 ? (h < .4 ? "red" : (h < .7 ? "woodL" : "gold")) : (h < .5 ? "woodM" : "redD")));
+  }
+  P(5, 9, "goldD"); P(9, 8, "goldD"); P(7, 11, "goldD"); P(11, 11, "goldD"); P(6, 8, "paper");
+});
+
+S("nature-bush", 1, 1, function(){
+  var B = [[5.5, 9.5, 4.6], [10.5, 9, 4.7], [8, 7, 4.2]];
+  for (var y = 2; y < 14; y++) for (var x = 0; x < 16; x++){
+    var m = 9, l = 0;
+    for (var i = 0; i < 3; i++){
+      var b = B[i], dx = (x + .5 - b[0]) / b[2], dy = (y + .5 - b[1]) / b[2], d = dx * dx + dy * dy;
+      if (d < m){ m = d; l = -(dx + dy) / 1.3; }
+    }
+    if (m >= 1) continue;
+    var q = bayer(x, y);
+    P(x, y, l > .25 + q * .6 ? "grassL" : (l < -.2 - q * .5 || y > 12 ? "grassD" : "grassM"));
+  }
+  P(5, 9, "red"); P(10, 8, "red"); P(8, 11, "red"); P(12, 11, "redD"); P(6, 6, "redD");
+});
+
+S("nature-hedge", 3, 1, function(){
+  for (var x = 1; x < 47; x++){
+    var t = 2 + Math.round(Math.abs(x % 16 - 7.5) / 3.5), c = x % 16;
+    for (var y = t; y < 12; y++){
+      var q = bayer(x, y), k = "grassM";
+      if (y < t + 2 && q < .7) k = "grassL";
+      else if (c == 15 || (y > t + 1 && ((c > 10 && q > .35) || q > .7))) k = "grassD";
+      if (hash(x, y, 4) < .08 && k != "grassD") k = "grassL";
+      P(x, y, k);
+    }
+  }
+  R(1, 12, 46, 1, "stoneL"); R(1, 13, 46, 2, "stoneM"); R(1, 14, 46, 1, "stoneD");
+  R(16, 13, 1, 2, "stoneD"); R(32, 13, 1, 2, "stoneD"); R(46, 13, 1, 2, "stoneD");
+  P(8, 6, "paper"); P(22, 7, "gold"); P(27, 5, "paper"); P(40, 6, "paper"); P(14, 8, "gold");
+});
+
+S("nature-rock", 1, 1, function(){
+  for (var y = 5; y < 14; y++) for (var x = 1; x < 16; x++){
+    var dx = (x + .5 - 8) / 6.4, dy = (y + .5 - 9.6) / 4.4, r = 1 + .08 * Math.sin(Math.atan2(dy, dx) * 3 + .5);
+    if (dx * dx + dy * dy > r * r) continue;
+    var l = -(dx + dy), q = bayer(x, y);
+    P(x, y, l > .2 + q * .5 ? "stoneL" : (l < -.25 - q * .4 ? "stoneD" : "stoneM"));
+  }
+  line(8, 8, 9, 11, "stoneD"); P(6, 8, "paper"); P(7, 7, "paper"); P(5, 10, "grassM"); P(4, 11, "grassD"); P(11, 9, "stoneL");
+});
+
+S("nature-willow", 2, 2, function(){
+  R(14, 16, 4, 13, "woodM"); R(16, 16, 2, 13, "woodD"); R(14, 16, 1, 13, "woodL");
+  R(11, 28, 10, 2, "woodM"); R(18, 29, 3, 1, "woodD"); P(12, 27, "woodM");
+  for (var y = 1; y < 18; y++) for (var x = 2; x < 30; x++){
+    var dx = (x + .5 - 16) / 13.5, dy = (y + .5 - 9) / 8.2;
+    if (dx * dx + dy * dy > 1) continue;
+    var l = -(dx + dy) / 1.6, q = bayer(x, y);
+    P(x, y, l > .15 + q * .6 ? "grassL" : (l < -.3 - q * .5 ? "grassD" : "grassM"));
+  }
+  var E = [22, 25, 27, 24, 19, 25, 27, 24, 21];
+  E.forEach(function(e, i){
+    var x = 3 + i * 3;
+    for (var y = 11; y <= e; y++){
+      P(x, y, (y + i * 2) % 5 == 0 ? "grassL" : "grassM");
+      P(x + 1, y, (y + i) % 4 == 0 ? "grassM" : "grassD");
+    }
+    P(x, e, "grassL");
+  });
+});
+
+S("nature-flowerbed", 2, 1, function(){
+  R(1, 9, 30, 6, "stoneM"); R(1, 9, 30, 1, "stoneL"); R(1, 14, 30, 1, "stoneD"); R(30, 9, 1, 6, "stoneD");
+  R(10, 10, 1, 2, "stoneD"); R(20, 12, 1, 2, "stoneD"); R(26, 10, 1, 2, "stoneD"); R(5, 12, 1, 2, "stoneD");
+  R(2, 6, 28, 3, "grassM"); R(2, 8, 28, 1, "grassD"); DI(2, 7, 28, 1, "grassD", 0);
+  for (var x = 2; x < 30; x++) if (hash(x, 5, 6) < .4) P(x, 5, "grassM");
+  [[4, 4, "red"], [9, 2, "gold"], [14, 4, "paper"], [19, 3, "red"], [24, 2, "paper"], [28, 4, "gold"]].forEach(function(f){
+    var x = f[0], y = f[1], k = f[2];
+    R(x, y + 2, 1, 4 - y, "grassD");
+    P(x, y - 1, k); P(x - 1, y, k); P(x + 1, y, k); P(x, y + 1, k); P(x, y, k == "gold" ? "redD" : "gold");
+  });
+});
+
+S("nature-tree-big", 2, 2, function(){
+  R(13, 22, 6, 8, "woodM"); R(13, 22, 2, 8, "woodL"); R(17, 22, 2, 8, "woodD"); R(13, 24, 6, 1, "woodD");
+  R(10, 28, 3, 2, "woodM"); R(19, 28, 3, 2, "woodD"); R(11, 29, 10, 1, "woodM"); P(21, 29, "woodD");
+  var B = [[9, 15, 8], [23, 15, 8], [16, 9, 8.5], [16, 16, 8]];
+  for (var y = 0; y < 28; y++) for (var x = 0; x < 32; x++){
+    var m = 9, l = 0;
+    for (var i = 0; i < 4; i++){
+      var b = B[i], dx = (x + .5 - b[0]) / b[2], dy = (y + .5 - b[1]) / b[2], d = dx * dx + dy * dy;
+      if (d < m){ m = d; l = -(dx + dy) / 1.3 - (y > 19 ? .35 : 0); }
+    }
+    if (m >= 1) continue;
+    var q = bayer(x, y), h = hash(x, y, 5);
+    P(x, y, l > .2 + q * .7 || h < .06 ? "grassL" : (l < -.3 - q * .5 || h > .95 ? "grassD" : "grassM"));
+  }
+});
+
+S("furniture-chair", 1, 1, function(){
+  R(4, 2, 8, 6, "woodM"); R(4, 2, 8, 1, "woodL"); R(4, 2, 1, 6, "woodL"); R(11, 2, 1, 6, "woodD");
+  R(6, 3, 1, 4, "woodD"); R(9, 3, 1, 4, "woodD");
+  R(3, 8, 10, 4, "woodL"); R(3, 11, 10, 1, "woodD"); R(12, 8, 1, 3, "woodM");
+  R(4, 8, 8, 2, "red"); R(4, 10, 8, 1, "redD"); P(5, 8, "gold");
+  R(3, 12, 2, 3, "woodD"); R(11, 12, 2, 3, "woodD"); P(3, 12, "woodM");
+});
+
+S("furniture-desk-student", 1, 1, function(){
+  R(2, 2, 12, 6, "woodL"); R(13, 2, 1, 6, "woodM"); R(2, 8, 12, 1, "woodM");
+  R(4, 3, 5, 3, "red"); R(4, 3, 1, 3, "redD"); R(4, 6, 5, 1, "paper");
+  line(10, 5, 12, 3, "gold"); P(11, 6, "woodD");
+  R(3, 9, 1, 5, "navyD"); R(12, 9, 1, 5, "navyD");
+  R(4, 9, 8, 2, "woodD"); R(4, 9, 8, 1, "woodM");
+  R(5, 12, 6, 1, "woodL"); R(5, 13, 6, 1, "woodD");
+});
+
+S("furniture-bench", 2, 1, function(){
+  R(2, 5, 28, 3, "woodL"); R(2, 8, 28, 2, "woodM"); R(2, 10, 28, 1, "woodD"); R(29, 5, 1, 5, "woodM");
+  R(5, 6, 6, 1, "woodM"); R(14, 6, 5, 1, "woodM"); P(8, 5, "paper");
+  R(3, 11, 3, 3, "woodD"); R(26, 11, 3, 3, "woodD"); R(3, 11, 1, 3, "woodM"); R(26, 11, 1, 3, "woodM");
+  R(6, 12, 20, 1, "woodD");
+  R(20, 2, 6, 4, "navy"); R(20, 2, 6, 1, "navyD"); R(25, 3, 1, 3, "navyD"); P(22, 4, "gold");
+});
+
+S("furniture-table-long", 3, 1, function(){
+  R(1, 3, 46, 6, "woodL"); R(46, 3, 1, 6, "woodM");
+  DI(2, 3, 44, 1, "paper", 0);
+  R(12, 7, 6, 1, "woodM"); R(38, 7, 6, 1, "woodM"); R(22, 4, 4, 1, "woodM");
+  R(1, 9, 46, 2, "woodM"); R(1, 11, 46, 1, "woodD");
+  R(3, 12, 3, 3, "woodD"); R(42, 12, 3, 3, "woodD"); R(3, 12, 1, 3, "woodM"); R(6, 13, 36, 1, "woodD");
+  R(4, 4, 6, 4, "paper"); R(4, 7, 6, 1, "stoneL"); R(5, 5, 3, 1, "stoneM");
+  R(20, 4, 3, 3, "red"); R(20, 6, 3, 1, "redD"); P(23, 5, "redD");
+  R(29, 4, 6, 4, "teal"); R(29, 7, 6, 1, "tealD"); R(30, 5, 4, 1, "paper");
+});
+
+S("furniture-desk", 2, 1, function(){
+  R(1, 3, 30, 5, "woodL"); R(1, 8, 30, 1, "woodM"); R(3, 4, 26, 3, "navy");
+  R(1, 9, 30, 5, "woodM"); R(1, 14, 30, 1, "woodD");
+  R(2, 9, 8, 5, "woodD"); R(3, 10, 6, 3, "woodM"); P(5, 11, "gold");
+  R(22, 9, 8, 5, "woodD"); R(23, 10, 6, 3, "woodM"); P(26, 11, "gold");
+  R(10, 9, 12, 5, "woodD"); R(11, 10, 10, 3, "O");
+  R(5, 4, 6, 3, "paper"); R(5, 6, 6, 1, "stoneL");
+  R(14, 4, 5, 2, "red"); R(14, 6, 5, 1, "redD");
+  R(23, 4, 3, 3, "gold"); R(25, 4, 1, 3, "goldD"); P(24, 3, "gold");
+});
+
+S("furniture-stool", 1, 1, function(){
+  line(5, 9, 3, 14, "stoneM"); line(10, 9, 12, 14, "stoneD"); R(8, 9, 1, 5, "stoneD");
+  R(4, 12, 8, 1, "stoneL");
+  R(5, 4, 6, 1, "teal"); R(4, 5, 8, 2, "teal"); R(4, 7, 8, 1, "tealD"); R(5, 8, 6, 1, "tealD");
+  P(5, 5, "paper"); P(6, 5, "paper");
+});
+
+S("furniture-cabinet", 1, 1, function(){
+  R(3, 1, 10, 1, "stoneL"); R(3, 2, 10, 12, "stoneM"); R(3, 2, 1, 12, "stoneL"); R(12, 2, 1, 12, "stoneD");
+  R(4, 5, 8, 1, "stoneD"); R(4, 9, 8, 1, "stoneD"); R(3, 14, 10, 1, "stoneD");
+  R(6, 2, 4, 1, "paper"); R(7, 3, 2, 1, "stoneD");
+  R(6, 6, 4, 1, "paper"); R(7, 7, 2, 1, "stoneD");
+  R(6, 10, 4, 1, "paper"); R(7, 11, 2, 1, "stoneD");
+  P(10, 3, "goldD");
+});
+
+S("furniture-coat-rail", 1, 1, function(){
+  R(7, 2, 1, 11, "woodL"); R(8, 2, 1, 11, "woodD"); R(7, 1, 2, 1, "gold");
+  R(4, 3, 3, 1, "woodD"); R(9, 3, 3, 1, "woodD"); P(4, 2, "woodD"); P(11, 2, "woodD");
+  R(3, 4, 4, 8, "navy"); R(6, 4, 1, 8, "navyD"); R(3, 12, 4, 1, "navyD"); P(4, 4, "stoneL"); P(3, 7, "navyD");
+  R(9, 4, 2, 5, "red"); R(10, 4, 1, 5, "redD"); P(9, 9, "gold"); P(10, 9, "gold");
+  R(5, 13, 6, 2, "woodD"); R(5, 13, 6, 1, "woodM");
+});
+
+S("furniture-counter", 3, 1, function(){
+  R(1, 3, 46, 4, "woodL"); R(1, 7, 46, 1, "woodM");
+  R(2, 8, 44, 6, "woodM"); R(2, 14, 44, 1, "woodD");
+  R(4, 9, 12, 4, "woodD"); R(5, 10, 10, 2, "woodM");
+  R(18, 9, 12, 4, "woodD"); R(19, 10, 10, 2, "woodM");
+  R(32, 9, 12, 4, "woodD"); R(33, 10, 10, 2, "woodM");
+  R(8, 4, 3, 2, "gold"); R(10, 4, 1, 2, "goldD"); P(9, 3, "gold");
+  R(20, 3, 8, 3, "paper"); R(23, 3, 1, 3, "stoneL"); R(21, 4, 2, 1, "stoneM"); R(25, 4, 2, 1, "stoneM");
+  R(37, 4, 5, 2, "paper"); R(37, 5, 5, 1, "stoneL"); P(34, 4, "navy");
+});
+
+S("clutter-cup", 1, 1, function(){
+  R(6, 8, 5, 1, "woodD"); R(6, 9, 5, 4, "paper"); R(10, 9, 1, 4, "stoneL");
+  R(6, 10, 4, 1, "red");
+  P(11, 10, "stoneL"); P(12, 10, "stoneL"); P(12, 11, "stoneL"); P(11, 12, "stoneL");
+  R(5, 13, 7, 1, "stoneL"); R(6, 14, 5, 1, "stoneM");
+});
+
+S("clutter-papers", 1, 1, function(){
+  R(3, 4, 7, 8, "paper"); R(3, 11, 7, 1, "stoneL");
+  R(4, 5, 4, 1, "stoneM"); R(4, 7, 2, 1, "stoneM"); R(4, 9, 2, 1, "stoneM");
+  R(6, 6, 7, 8, "paper"); R(12, 6, 1, 8, "stoneL"); R(6, 13, 7, 1, "stoneL");
+  R(7, 8, 4, 1, "stoneM"); R(7, 10, 3, 1, "stoneM"); R(10, 11, 2, 2, "red"); P(7, 7, "stoneL");
+});
+
+S("clutter-pigeon", 1, 1, function(){
+  R(5, 7, 7, 4, "stoneM"); R(6, 6, 5, 1, "stoneM"); R(4, 8, 1, 2, "stoneM");
+  R(12, 8, 3, 2, "stoneD"); R(7, 7, 5, 3, "stoneD"); R(8, 8, 3, 1, "stoneM");
+  R(5, 10, 7, 1, "stoneD"); R(5, 9, 2, 1, "stoneL");
+  R(4, 6, 3, 2, "teal"); R(3, 4, 3, 3, "stoneM"); P(4, 5, "red"); P(2, 5, "gold");
+  R(6, 11, 1, 3, "redD"); R(9, 11, 1, 3, "redD"); R(5, 14, 2, 1, "redD"); R(8, 14, 2, 1, "redD");
+});
+
+S("clutter-bag", 1, 1, function(){
+  R(6, 2, 4, 1, "tealD"); P(5, 3, "tealD"); P(10, 3, "tealD");
+  R(3, 4, 10, 10, "teal"); R(3, 4, 10, 1, "waterL"); DI(3, 5, 1, 8, "waterL", 0);
+  R(12, 5, 1, 9, "tealD"); R(3, 13, 10, 1, "tealD"); R(3, 7, 10, 1, "tealD");
+  R(7, 7, 2, 2, "gold"); P(8, 8, "goldD");
+  R(5, 9, 6, 4, "tealD"); R(5, 9, 6, 1, "teal"); P(8, 10, "gold");
+  R(1, 13, 2, 1, "tealD");
+});
+
+S("clutter-box-stack", 2, 1, function(){
+  R(1, 8, 14, 7, "woodM"); R(1, 8, 14, 2, "woodL"); R(14, 8, 1, 7, "woodD"); R(1, 14, 14, 1, "woodD");
+  R(7, 8, 2, 7, "paper"); R(8, 10, 1, 5, "stoneL");
+  R(3, 2, 10, 6, "woodM"); R(3, 2, 10, 2, "woodL"); R(12, 2, 1, 6, "woodD"); R(3, 7, 10, 1, "woodD");
+  R(7, 2, 2, 5, "paper"); R(4, 5, 3, 2, "paper"); P(4, 5, "red");
+  R(17, 6, 14, 9, "woodM"); R(17, 6, 14, 2, "woodL"); R(30, 6, 1, 9, "woodD"); R(17, 14, 14, 1, "woodD");
+  R(19, 8, 1, 6, "woodD"); R(23, 6, 2, 3, "paper");
+  R(26, 9, 4, 4, "paper"); R(26, 9, 4, 1, "red"); R(27, 11, 2, 1, "stoneM");
+});
+
+S("clutter-box", 1, 1, function(){
+  R(2, 3, 12, 5, "woodL"); R(13, 3, 1, 5, "woodM"); R(2, 8, 12, 1, "woodD");
+  R(2, 9, 12, 5, "woodM"); R(2, 9, 1, 4, "woodL"); R(13, 9, 1, 5, "woodD"); R(2, 13, 12, 1, "woodD");
+  R(7, 3, 2, 8, "paper"); R(8, 5, 1, 6, "stoneL");
+  R(10, 10, 3, 2, "paper"); P(10, 10, "red"); P(11, 11, "stoneM");
+});
+
+S("clutter-umbrella", 1, 1, function(){
+  P(1, 11, "gold"); R(2, 10, 2, 2, "red");
+  R(4, 9, 6, 4, "red"); R(4, 12, 6, 1, "redD"); R(9, 10, 1, 3, "redD"); DI(5, 11, 4, 1, "redD", 0);
+  P(5, 9, "paper"); P(6, 9, "paper"); R(7, 9, 1, 4, "navy");
+  R(10, 10, 1, 3, "redD"); R(10, 11, 3, 1, "stoneM");
+  R(13, 11, 2, 1, "woodM"); P(14, 12, "woodM"); P(13, 13, "woodM");
+});
+
+S("sign-board", 1, 1, function(){
+  R(3, 2, 10, 11, "woodM"); R(3, 2, 10, 1, "woodL"); R(3, 2, 1, 11, "woodL"); R(12, 3, 1, 10, "woodD"); R(3, 12, 10, 1, "woodD");
+  R(4, 3, 8, 9, "tealD");
+  R(5, 4, 6, 1, "paper"); R(5, 6, 4, 1, "stoneL"); R(5, 8, 6, 1, "stoneL"); P(10, 6, "gold"); R(5, 10, 3, 1, "stoneM");
+  R(4, 13, 2, 2, "woodD"); R(10, 13, 2, 2, "woodD"); P(4, 13, "woodM"); P(10, 13, "woodM");
+});
+
+S("sign-arrow", 1, 1, function(){
+  R(7, 8, 2, 6, "stoneM"); R(7, 8, 1, 6, "stoneL"); R(8, 8, 1, 6, "stoneD");
+  R(5, 13, 6, 2, "stoneM"); R(5, 13, 6, 1, "stoneL");
+  R(2, 2, 11, 6, "navyD"); R(2, 2, 11, 1, "navy"); R(2, 2, 1, 6, "navy");
+  R(13, 3, 1, 4, "navyD"); P(14, 4, "navyD"); P(14, 5, "navyD");
+  R(4, 4, 6, 2, "paper"); R(10, 3, 1, 4, "paper"); R(11, 4, 1, 2, "paper");
+});
+
+S("sign-wet-floor", 1, 1, function(){
+  R(5, 1, 6, 3, "gold"); R(4, 4, 8, 5, "gold"); R(3, 9, 10, 5, "gold");
+  R(10, 1, 1, 3, "goldD"); R(11, 4, 1, 5, "goldD"); R(12, 9, 1, 5, "goldD"); R(3, 13, 10, 1, "goldD");
+  P(5, 1, "paper"); P(4, 4, "paper"); P(3, 9, "paper");
+  R(6, 3, 2, 2, "O"); line(7, 5, 8, 8, "O"); line(5, 6, 10, 6, "O"); line(8, 8, 11, 9, "O"); line(8, 8, 6, 10, "O");
+  R(4, 12, 8, 1, "waterM"); P(6, 12, "waterL"); P(9, 12, "waterL");
+});
+
+S("sign-plaque-brass", 1, 1, function(){
+  R(3, 3, 10, 8, "goldD"); R(4, 4, 8, 6, "gold"); R(4, 4, 8, 1, "paper");
+  R(5, 6, 6, 1, "woodM"); R(6, 8, 4, 1, "woodM");
+  P(3, 3, "gold"); P(12, 3, "gold"); P(3, 10, "woodD"); P(12, 10, "woodD");
+});
+
+S("books-shelf", 2, 1, function(){
+  R(1, 1, 30, 14, "woodD"); R(1, 1, 30, 1, "woodM"); R(2, 2, 28, 12, "O");
+  R(15, 2, 2, 12, "woodD"); R(15, 2, 1, 12, "woodM");
+  const cols = ["red", "navy", "teal", "gold", "paper", "grassM", "redD", "woodL"];
+  for (let s = 0; s < 3; s++){
+    const y = 2 + s * 4;
+    R(2, y + 3, 28, 1, "woodM");
+    let x = 2;
+    while (x < 30){
+      if (x >= 15 && x < 17){ x = 17; continue; }
+      const h = hash(x, s, 21), w = Math.min(h < 0.3 ? 2 : 1, (x < 15 ? 15 : 30) - x), ht = h < 0.5 ? 3 : 2;
+      R(x, y + 3 - ht, w, ht, cols[(hash(x, s, 23) * cols.length) | 0]);
+      if (ht === 3 && hash(x, s, 25) < 0.3) P(x, y + 1, "paper");
+      x += w + (hash(x, s, 24) < 0.15 ? 1 : 0);
+    }
+  }
+});
+
+S("books-trolley", 1, 1, function(){
+  R(2, 1, 12, 1, "stoneL"); R(2, 2, 1, 12, "stoneM"); R(13, 2, 1, 12, "stoneD");
+  R(3, 2, 10, 5, "woodD"); R(3, 9, 10, 3, "woodD");
+  R(3, 7, 10, 1, "woodL"); R(3, 8, 10, 1, "woodM"); R(3, 12, 10, 1, "woodL"); R(3, 13, 10, 1, "woodD");
+  R(3, 4, 2, 3, "red"); R(5, 3, 1, 4, "navy"); R(6, 4, 2, 3, "gold"); R(8, 3, 2, 4, "teal"); R(10, 5, 1, 2, "paper"); R(11, 4, 2, 3, "redD");
+  R(3, 9, 2, 3, "teal"); R(5, 10, 2, 2, "paper"); R(7, 9, 1, 3, "red"); R(8, 9, 2, 3, "gold"); R(10, 10, 2, 2, "navy"); R(12, 9, 1, 3, "redD");
+  R(3, 14, 2, 1, "navyD"); R(11, 14, 2, 1, "navyD");
+});
+
+S("books-pile", 1, 1, function(){
+  R(2, 12, 12, 1, "red"); R(3, 13, 11, 1, "paper"); R(2, 14, 12, 1, "redD"); P(2, 13, "redD"); P(6, 12, "gold");
+  R(3, 9, 10, 1, "teal"); R(4, 10, 9, 1, "paper"); R(3, 11, 10, 1, "tealD"); P(3, 10, "tealD");
+  R(2, 6, 9, 1, "gold"); R(3, 7, 8, 1, "paper"); R(2, 8, 9, 1, "goldD"); P(2, 7, "goldD");
+  R(4, 3, 7, 1, "navy"); R(5, 4, 6, 1, "paper"); R(4, 5, 7, 1, "navyD"); P(4, 4, "navyD");
+  P(13, 11, "red"); P(13, 12, "red");
+});
+
+S("books-shelf-tall", 1, 2, function(){
+  R(1, 1, 14, 30, "woodD"); R(1, 1, 14, 1, "woodM"); R(1, 2, 1, 29, "woodM"); R(2, 2, 12, 28, "O");
+  const cols = ["red", "navy", "teal", "gold", "paper", "grassM", "redD", "woodL"];
+  for (let s = 0; s < 7; s++){
+    const y = 2 + s * 4;
+    R(2, y + 3, 12, 1, "woodM");
+    let x = 2;
+    while (x < 14){
+      const h = hash(x, s, 31), w = Math.min(h < 0.3 ? 2 : 1, 14 - x), ht = h < 0.5 ? 3 : 2;
+      R(x, y + 3 - ht, w, ht, cols[(hash(x, s, 33) * cols.length) | 0]);
+      if (ht === 3 && hash(x, s, 35) < 0.3) P(x, y + 1, "gold");
+      x += w + (hash(x, s, 34) < 0.15 ? 1 : 0);
+    }
+  }
+});
+
+S("tech-cable-tray", 3, 1, function(){
+  R(1, 4, 46, 1, "stoneL"); R(1, 5, 46, 1, "stoneM"); R(1, 6, 46, 5, "stoneD");
+  for (var x = 5; x < 46; x += 8) R(x, 6, 1, 5, "stoneM");
+  R(2, 7, 44, 1, "red"); R(2, 8, 44, 1, "navy"); R(2, 9, 44, 1, "teal");
+  DI(2, 7, 44, 1, "redD", 0); P(9, 8, "gold"); P(33, 8, "gold");
+  R(1, 11, 46, 1, "stoneM"); R(1, 12, 46, 1, "stoneD");
+});
+
+S("tech-monitor", 1, 1, function(){
+  R(1, 2, 14, 9, "stoneL"); R(14, 2, 1, 9, "stoneM"); R(1, 10, 14, 1, "stoneM");
+  R(3, 4, 10, 5, "navyD"); R(4, 5, 4, 1, "teal"); R(4, 7, 6, 1, "tealD"); R(9, 5, 2, 1, "gold");
+  P(3, 4, "navy"); P(4, 4, "navy"); P(12, 10, "grassL");
+  R(6, 11, 4, 2, "stoneM"); R(6, 11, 1, 2, "stoneL"); R(4, 13, 8, 1, "stoneM"); R(4, 13, 3, 1, "stoneL");
+});
+
+S("tech-laptop", 1, 1, function(){
+  R(3, 1, 10, 7, "stoneD"); R(3, 1, 10, 1, "stoneM"); R(4, 2, 8, 5, "navyD");
+  R(5, 3, 4, 1, "teal"); R(5, 5, 6, 1, "tealD"); P(10, 3, "gold");
+  R(2, 8, 12, 5, "stoneL"); R(13, 8, 1, 5, "stoneM"); R(2, 12, 12, 1, "stoneM");
+  DI(3, 9, 9, 2, "stoneM", 0); R(6, 11, 4, 1, "stoneM");
+});
+
+S("lab-bench", 3, 1, function(){
+  R(1, 4, 46, 4, "stoneM"); R(1, 4, 46, 1, "stoneL"); R(1, 8, 46, 1, "stoneD");
+  R(1, 9, 46, 5, "woodM"); R(1, 13, 46, 1, "woodD");
+  for (var x = 3; x < 46; x += 15){ R(x, 10, 13, 3, "woodD"); R(x + 1, 11, 11, 1, "woodM"); P(x + 11, 10, "stoneL"); }
+  R(6, 2, 3, 5, "paper"); R(6, 4, 3, 3, "waterL");
+  R(12, 5, 4, 2, "paper"); P(13, 5, "red");
+  R(21, 2, 2, 2, "paper"); R(20, 4, 4, 1, "red"); R(19, 5, 6, 2, "red"); P(20, 5, "paper");
+  R(28, 5, 2, 2, "stoneD"); R(28, 4, 2, 1, "waterL"); R(28, 3, 2, 1, "gold");
+  R(35, 5, 7, 2, "woodL"); R(36, 3, 1, 2, "waterL"); R(38, 3, 1, 2, "gold"); R(40, 3, 1, 2, "red");
+});
+
+S("lab-trolley", 1, 1, function(){
+  R(3, 2, 10, 1, "stoneL"); R(3, 3, 1, 10, "stoneM"); R(12, 3, 1, 10, "stoneM");
+  R(4, 4, 3, 3, "waterL"); P(4, 4, "paper"); R(8, 5, 3, 2, "paper"); P(9, 5, "red");
+  R(2, 7, 12, 1, "stoneL"); R(2, 8, 12, 1, "stoneM");
+  R(4, 8, 8, 3, "woodM"); R(4, 8, 8, 1, "woodL");
+  R(2, 11, 12, 1, "stoneL"); R(2, 12, 12, 1, "stoneM");
+  R(3, 13, 2, 2, "navyD"); R(11, 13, 2, 2, "navyD");
+});
+
+S("lab-gas-cylinder", 1, 1, function(){
+  R(1, 4, 2, 10, "woodM"); R(1, 4, 1, 10, "woodL");
+  R(6, 1, 4, 1, "goldD"); R(7, 2, 2, 1, "stoneM"); R(6, 3, 4, 1, "teal");
+  R(5, 4, 6, 10, "teal"); R(9, 4, 2, 10, "tealD"); R(6, 5, 1, 7, "waterL");
+  R(5, 6, 6, 1, "gold"); R(5, 8, 6, 1, "paper"); P(8, 8, "red");
+  R(3, 10, 9, 1, "stoneM"); DI(3, 10, 9, 1, "stoneL", 0);
+  R(4, 14, 8, 1, "stoneD");
+});
+
+S("water-mooring-post", 1, 1, function(){
+  R(5, 3, 6, 10, "woodM"); R(5, 3, 2, 10, "woodL"); R(9, 3, 2, 10, "woodD"); R(6, 2, 4, 1, "woodL");
+  R(5, 5, 6, 2, "woodD"); DI(5, 5, 6, 2, "stoneL", 0); P(7, 9, "woodD"); P(7, 11, "woodD");
+  R(11, 8, 3, 1, "redD"); R(11, 11, 3, 1, "redD"); R(13, 9, 1, 2, "redD");
+  P(12, 12, "goldD"); P(12, 13, "goldD"); R(4, 13, 8, 1, "woodD");
+});
+
+S("water-duck", 1, 1, function(a){
+  var d = a.frame, f = a.frame;
+  R(9, 4 + d, 4, 5, "O"); R(12, 6 + d, 4, 2, "O");
+  R(4, 8 + d, 7, 1, "O"); R(3, 9 + d, 9, 3, "O"); R(4, 12 + d, 7, 1, "O");
+  P(2, 8 + d, "O"); P(3, 7 + d, "O"); P(3, 8 + d, "stoneD");
+  R(4, 9 + d, 7, 3, "stoneL"); R(4, 11 + d, 7, 1, "stoneM"); R(5, 10 + d, 4, 1, "stoneM");
+  P(7, 10 + d, "navy"); R(9, 10 + d, 2, 2, "woodM");
+  R(10, 5 + d, 2, 4, "teal"); R(10, 7 + d, 2, 1, "paper"); P(11, 5 + d, "O");
+  R(12, 6 + d, 3, 1, "gold");
+  R(2 + f, 14, 4, 1, "waterL"); R(8 - f, 14, 5, 1, "waterL"); R(5, 15, 3, 1, "waterL");
+}, { anim: true, outline: false });
+
+S("water-ducks", 1, 1, function(a){
+  var f = a.frame, s = 10 - f, y = 7 + f;
+  R(1, s, 5, 1, "O"); R(0, s + 1, 7, 3, "O"); R(1, s + 4, 5, 1, "O");
+  R(1, s + 1, 5, 3, "stoneL"); R(1, s + 3, 5, 1, "stoneM"); R(2, s + 1, 3, 1, "stoneM");
+  R(4, s + 1, 2, 2, "teal"); P(3, s + 2, "gold");
+  R(11, y - 3, 4, 4, "O"); R(14, y - 2, 2, 2, "O");
+  R(8, y, 5, 1, "O"); R(7, y + 1, 7, 3, "O"); R(8, y + 4, 5, 1, "O");
+  R(8, y + 1, 5, 3, "stoneL"); R(8, y + 3, 5, 1, "stoneM"); R(9, y + 2, 3, 1, "stoneM"); P(12, y + 2, "woodM");
+  R(12, y - 2, 2, 3, "teal"); P(13, y - 2, "O"); R(12, y, 2, 1, "paper"); P(14, y - 2, "gold");
+  R(1, 15, 5, 1, "waterL"); R(8 - f, 13, 5, 1, "waterL");
+}, { anim: true, outline: false });
+
+S("food-crate", 1, 1, function(){
+  R(2, 3, 3, 3, "red"); P(2, 3, "paper"); P(4, 5, "redD");
+  R(6, 2, 3, 3, "gold"); P(6, 2, "paper"); P(8, 4, "goldD");
+  R(10, 3, 3, 3, "red"); P(10, 3, "paper"); P(12, 5, "redD");
+  R(1, 5, 14, 1, "woodL"); R(1, 6, 14, 7, "woodM");
+  R(1, 8, 14, 1, "woodD"); R(1, 11, 14, 1, "woodD");
+  R(1, 6, 1, 7, "woodL"); R(14, 6, 1, 7, "woodD"); R(1, 13, 14, 1, "woodD");
+  P(3, 7, "stoneL"); P(12, 10, "stoneL");
+});
+
+S("food-basket", 1, 1, function(){
+  line(2, 7, 3, 3, "woodM"); line(3, 3, 6, 1, "woodM"); R(6, 1, 4, 1, "woodM");
+  line(9, 1, 12, 3, "woodD"); line(12, 3, 13, 7, "woodD");
+  R(4, 4, 5, 3, "gold"); P(5, 4, "goldD"); P(7, 4, "goldD");
+  R(9, 4, 3, 3, "red"); P(9, 4, "paper");
+  R(2, 7, 12, 2, "woodM"); R(2, 7, 12, 1, "woodL");
+  R(3, 9, 10, 4, "woodL"); DI(3, 9, 10, 4, "woodM", 0); R(12, 9, 1, 4, "woodD");
+  R(4, 13, 8, 1, "woodD");
+});
+
+S("church-pew", 3, 1, function(){
+  R(4, 3, 40, 1, "woodL"); R(4, 4, 40, 5, "woodM");
+  for (var x = 8; x < 44; x += 8) R(x, 5, 1, 3, "woodD");
+  R(10, 8, 3, 1, "red"); P(11, 8, "gold"); R(30, 8, 3, 1, "navy");
+  R(4, 9, 40, 1, "woodL"); R(4, 10, 40, 2, "woodM"); R(4, 12, 40, 1, "woodD");
+  R(1, 1, 3, 13, "woodM"); R(1, 1, 1, 13, "woodL"); R(2, 1, 1, 1, "woodL");
+  R(44, 1, 3, 13, "woodD"); R(44, 1, 1, 13, "woodM"); P(45, 1, "woodM");
+});
+
+
+return { T: T, PALETTE: PALETTE, usePalette: usePalette, drawTile: drawTile, stampImg: stampImg, STAMP: STAMP, personSprite: personSprite, drawNameTag: drawNameTag, PEOPLE: PEOPLE, OBJ: OBJ, GROUND: GROUND, ANIM: ANIM, mk: mk, getPalette: function () { return C; } };
+})();
+</script>
+<script>
+var META={"art-brass-cat": {"name": "Brass cat", "w": 1, "h": 1}, "art-crooked-panel": {"name": "Crooked wall panel", "w": 3, "h": 1}, "art-display-case": {"name": "Glass display case", "w": 1, "h": 2}, "art-duck-statues": {"name": "Duck family statues", "w": 2, "h": 1}, "art-gallery-window": {"name": "Gallery window", "w": 2, "h": 1}, "art-grasshopper-vane": {"name": "Grasshopper weathervane", "w": 1, "h": 1}, "art-hatch-shell": {"name": "Bandshell", "w": 4, "h": 2}, "art-lion-statue": {"name": "Marble lion", "w": 1, "h": 1}, "art-mall-statue": {"name": "Statue on a plinth", "w": 1, "h": 1}, "art-monument": {"name": "Stone monument", "w": 2, "h": 3}, "art-mural": {"name": "Wall mural", "w": 3, "h": 1}, "art-painting": {"name": "art painting", "w": 2, "h": 1}, "art-sacred-cod": {"name": "Carved codfish", "w": 1, "h": 1}, "art-sculpture-black-sail": {"name": "Black steel sail sculpture", "w": 3, "h": 3}, "art-sculpture-large": {"name": "art sculpture large", "w": 3, "h": 3}, "art-statue": {"name": "art statue", "w": 1, "h": 2}, "art-sundial": {"name": "Sundial", "w": 1, "h": 1}, "art-tower-model": {"name": "Tower model", "w": 1, "h": 1}, "art-urn": {"name": "Stone urn", "w": 1, "h": 1}, "art-wall-graffiti": {"name": "Wall scrawl", "w": 2, "h": 1}, "books-barrow": {"name": "Second-hand book barrow", "w": 3, "h": 1}, "books-card-catalogue": {"name": "Card catalogue", "w": 1, "h": 1}, "books-circulation-desk": {"name": "Circulation desk", "w": 2, "h": 2}, "books-conveyor": {"name": "Book sorting conveyor", "w": 3, "h": 1}, "books-globe": {"name": "Globe", "w": 1, "h": 1}, "books-ladder": {"name": "Library ladder", "w": 1, "h": 2}, "books-ladder-rolling": {"name": "Rolling library ladder", "w": 1, "h": 2}, "books-lectern": {"name": "Logbook lectern", "w": 1, "h": 1}, "books-lectern-dictionary": {"name": "Dictionary lectern", "w": 1, "h": 1}, "books-pile": {"name": "books pile", "w": 1, "h": 1}, "books-return-bin": {"name": "Returned-books bin", "w": 1, "h": 1}, "books-runbook-stand": {"name": "Runbook stand", "w": 1, "h": 1}, "books-shelf": {"name": "books shelf", "w": 2, "h": 1}, "books-shelf-tall": {"name": "books shelf tall", "w": 1, "h": 2}, "books-trolley": {"name": "books trolley", "w": 1, "h": 1}, "church-altar": {"name": "church altar", "w": 2, "h": 1}, "church-bell-turret": {"name": "Bell turret", "w": 1, "h": 1}, "church-candle-stand": {"name": "Candle stand", "w": 1, "h": 1}, "church-facade": {"name": "Church front", "w": 4, "h": 1}, "church-guest-book": {"name": "Guest book stand", "w": 1, "h": 1}, "church-light-patch": {"name": "Coloured light patch", "w": 2, "h": 1}, "church-light-pool": {"name": "Pool of daylight", "w": 2, "h": 2}, "church-metal-screen": {"name": "Shimmering metal screen", "w": 4, "h": 1}, "church-organ": {"name": "Pipe organ", "w": 3, "h": 1}, "church-pew": {"name": "church pew", "w": 3, "h": 1}, "church-pulpit": {"name": "Pulpit", "w": 1, "h": 1}, "clutter-bag": {"name": "clutter bag", "w": 1, "h": 1}, "clutter-baseball": {"name": "Baseball", "w": 1, "h": 1}, "clutter-blanket": {"name": "Picnic blanket", "w": 2, "h": 1}, "clutter-box": {"name": "clutter box", "w": 1, "h": 1}, "clutter-box-stack": {"name": "clutter box stack", "w": 2, "h": 1}, "clutter-box-tower": {"name": "Tower of supply boxes", "w": 1, "h": 1}, "clutter-cat": {"name": "clutter cat", "w": 1, "h": 1}, "clutter-chalk-dust": {"name": "Chalk dust and eraser", "w": 1, "h": 1}, "clutter-chalk-marks": {"name": "Chalk marks", "w": 1, "h": 1}, "clutter-coat-on-door": {"name": "Coat on a door", "w": 1, "h": 1}, "clutter-cup": {"name": "clutter cup", "w": 1, "h": 1}, "clutter-dog": {"name": "Dog", "w": 1, "h": 1}, "clutter-goose": {"name": "Goose", "w": 1, "h": 1}, "clutter-gull": {"name": "Seagull", "w": 1, "h": 1}, "clutter-jogger": {"name": "Jogger", "w": 1, "h": 1}, "clutter-kettle": {"name": "Kettle", "w": 1, "h": 1}, "clutter-leaves": {"name": "Fallen leaves", "w": 1, "h": 1}, "clutter-pallet-stack": {"name": "Pallet stack", "w": 2, "h": 1}, "clutter-papers": {"name": "clutter papers", "w": 1, "h": 1}, "clutter-pigeon": {"name": "clutter pigeon", "w": 1, "h": 1}, "clutter-rake": {"name": "Gravel rake", "w": 1, "h": 1}, "clutter-rope-coil": {"name": "Coil of rope", "w": 1, "h": 1}, "clutter-sheet-music": {"name": "Sheet of music", "w": 1, "h": 1}, "clutter-shoes": {"name": "Muddy shoes", "w": 1, "h": 1}, "clutter-skateboard": {"name": "Skateboard", "w": 1, "h": 1}, "clutter-squirrel": {"name": "Squirrel", "w": 1, "h": 1}, "clutter-umbrella": {"name": "clutter umbrella", "w": 1, "h": 1}, "fixture-acoustic-cloud": {"name": "Acoustic cloud panel", "w": 3, "h": 1}, "fixture-barometer": {"name": "Barometer", "w": 1, "h": 1}, "fixture-bin": {"name": "fixture bin", "w": 1, "h": 1}, "fixture-blackboard": {"name": "fixture blackboard", "w": 3, "h": 1}, "fixture-boot-scraper": {"name": "Boot scraper", "w": 1, "h": 1}, "fixture-ceiling-fan": {"name": "fixture ceiling fan", "w": 1, "h": 1}, "fixture-clock-ship": {"name": "Ship's clock", "w": 1, "h": 1}, "fixture-clock-wall": {"name": "fixture clock wall", "w": 1, "h": 1}, "fixture-convex-mirror": {"name": "Convex corner mirror", "w": 1, "h": 1}, "fixture-curtain": {"name": "Curtain", "w": 1, "h": 1}, "fixture-dome-light": {"name": "Pool of dome light", "w": 3, "h": 3}, "fixture-door-barred": {"name": "Barred door", "w": 1, "h": 1}, "fixture-door-blue": {"name": "Blue front door", "w": 1, "h": 1}, "fixture-door-double": {"name": "fixture door double", "w": 2, "h": 1}, "fixture-door-front": {"name": "Front door with brass knob", "w": 1, "h": 1}, "fixture-door-oak": {"name": "Oak door", "w": 1, "h": 1}, "fixture-door-steel": {"name": "Steel door", "w": 1, "h": 1}, "fixture-door-wedge": {"name": "Rubber door wedge", "w": 1, "h": 1}, "fixture-elevator": {"name": "Elevator doors", "w": 2, "h": 1}, "fixture-extinguisher": {"name": "Fire extinguisher", "w": 1, "h": 1}, "fixture-fire-bucket-rack": {"name": "Fire bucket rack", "w": 1, "h": 1}, "fixture-fire-extinguisher": {"name": "Fire extinguisher", "w": 1, "h": 1}, "fixture-fireplace": {"name": "fixture fireplace", "w": 2, "h": 1}, "fixture-first-aid-box": {"name": "First aid box", "w": 1, "h": 1}, "fixture-flag-stand": {"name": "Flag stand", "w": 1, "h": 1}, "fixture-floor-medallion": {"name": "Floor medallion", "w": 2, "h": 2}, "fixture-glass-partition": {"name": "Glass partition", "w": 3, "h": 1}, "fixture-honours-board": {"name": "Honours board", "w": 3, "h": 1}, "fixture-lamp-caged": {"name": "Caged ceiling lamp", "w": 1, "h": 1}, "fixture-lamp-desk": {"name": "fixture lamp desk", "w": 1, "h": 1}, "fixture-lamp-floor": {"name": "fixture lamp floor", "w": 1, "h": 1}, "fixture-lamp-sconce": {"name": "Wall sconce", "w": 1, "h": 1}, "fixture-lamp-street": {"name": "fixture lamp street", "w": 1, "h": 1}, "fixture-mat": {"name": "fixture mat", "w": 2, "h": 1}, "fixture-mirror-gilt": {"name": "Gilt mirror", "w": 1, "h": 1}, "fixture-noticeboard": {"name": "fixture noticeboard", "w": 2, "h": 1}, "fixture-pillar": {"name": "fixture pillar", "w": 1, "h": 1}, "fixture-pillar-leaning": {"name": "Leaning column", "w": 1, "h": 2}, "fixture-pillar-tilted": {"name": "Leaning column", "w": 1, "h": 1}, "fixture-pipe-run": {"name": "Overhead pipe run", "w": 3, "h": 1}, "fixture-projector-screen": {"name": "fixture projector screen", "w": 3, "h": 1}, "fixture-radiator": {"name": "fixture radiator", "w": 1, "h": 1}, "fixture-roller-door": {"name": "Loading roller door", "w": 3, "h": 1}, "fixture-rug": {"name": "fixture rug", "w": 3, "h": 2}, "fixture-shop-window": {"name": "Shop window", "w": 2, "h": 1}, "fixture-slate-wall": {"name": "Slate wall", "w": 4, "h": 1}, "fixture-stage-curtain": {"name": "Stage curtain", "w": 3, "h": 1}, "fixture-stairs": {"name": "fixture stairs", "w": 2, "h": 2}, "fixture-stairs-down": {"name": "Stairs down", "w": 2, "h": 2}, "fixture-umbrella-stand": {"name": "fixture umbrella stand", "w": 1, "h": 1}, "fixture-valve-wheel": {"name": "Valve wheel", "w": 1, "h": 1}, "fixture-vending-machine": {"name": "fixture vending machine", "w": 1, "h": 2}, "fixture-water-fountain": {"name": "fixture water fountain", "w": 1, "h": 1}, "fixture-whiteboard": {"name": "fixture whiteboard", "w": 2, "h": 1}, "fixture-window": {"name": "fixture window", "w": 1, "h": 1}, "fixture-window-blinking": {"name": "Blinking window", "w": 1, "h": 1}, "fixture-window-open": {"name": "Open window", "w": 1, "h": 1}, "food-basket": {"name": "food basket", "w": 1, "h": 1}, "food-bread-rack": {"name": "Bread rack", "w": 2, "h": 1}, "food-counter": {"name": "food counter", "w": 3, "h": 1}, "food-crate": {"name": "food crate", "w": 1, "h": 1}, "food-fish-slab": {"name": "Fishmonger slab", "w": 3, "h": 1}, "food-flour-bin": {"name": "Flour bin", "w": 1, "h": 1}, "food-microwave-stand": {"name": "Microwave and kettle stand", "w": 2, "h": 1}, "food-oven": {"name": "food oven", "w": 2, "h": 2}, "food-peel-rack": {"name": "Bread peel rack", "w": 2, "h": 1}, "food-popcorn-stand": {"name": "Popcorn stand", "w": 2, "h": 1}, "food-scales-brass": {"name": "Brass scales", "w": 1, "h": 1}, "food-stall": {"name": "food stall", "w": 3, "h": 2}, "furniture-armchair": {"name": "furniture armchair", "w": 1, "h": 1}, "furniture-beanbag": {"name": "Beanbag", "w": 1, "h": 1}, "furniture-bed": {"name": "furniture bed", "w": 1, "h": 2}, "furniture-bench": {"name": "furniture bench", "w": 2, "h": 1}, "furniture-cabinet": {"name": "furniture cabinet", "w": 1, "h": 1}, "furniture-card-catalogue": {"name": "Card catalogue", "w": 2, "h": 1}, "furniture-carrel": {"name": "Study carrel", "w": 1, "h": 1}, "furniture-chair": {"name": "furniture chair", "w": 1, "h": 1}, "furniture-clock-tall": {"name": "Tall case clock", "w": 1, "h": 2}, "furniture-club-table": {"name": "Club sign-up table", "w": 2, "h": 1}, "furniture-coat-rail": {"name": "furniture coat rail", "w": 1, "h": 1}, "furniture-conductor-podium": {"name": "Conductor's podium", "w": 1, "h": 1}, "furniture-couch": {"name": "furniture couch", "w": 2, "h": 1}, "furniture-counter": {"name": "furniture counter", "w": 3, "h": 1}, "furniture-desk": {"name": "furniture desk", "w": 2, "h": 1}, "furniture-desk-student": {"name": "furniture desk student", "w": 1, "h": 1}, "furniture-key-cabinet": {"name": "Key cabinet", "w": 1, "h": 1}, "furniture-mailbox-wall": {"name": "Club mailbox wall", "w": 3, "h": 1}, "furniture-music-stand": {"name": "Music stand", "w": 1, "h": 1}, "furniture-piano-grand": {"name": "Grand piano", "w": 2, "h": 2}, "furniture-seat-row": {"name": "Row of concert seats", "w": 3, "h": 1}, "furniture-stool": {"name": "furniture stool", "w": 1, "h": 1}, "furniture-table-long": {"name": "furniture table long", "w": 3, "h": 1}, "furniture-table-round": {"name": "furniture table round", "w": 2, "h": 2}, "furniture-wardrobe": {"name": "furniture wardrobe", "w": 1, "h": 1}, "lab-3d-printer": {"name": "3D printer", "w": 1, "h": 1}, "lab-bench": {"name": "lab bench", "w": 3, "h": 1}, "lab-display-case": {"name": "Display case of samples", "w": 2, "h": 1}, "lab-eyewash": {"name": "Eyewash station", "w": 1, "h": 1}, "lab-eyewash-station": {"name": "Eyewash and shower station", "w": 1, "h": 1}, "lab-frame-tarp": {"name": "Frame under tarp", "w": 3, "h": 2}, "lab-fume-hood": {"name": "lab fume hood", "w": 2, "h": 1}, "lab-furnace": {"name": "Glass-fronted furnace", "w": 2, "h": 1}, "lab-gas-cylinder": {"name": "Gas cylinder", "w": 1, "h": 1}, "lab-microscope": {"name": "lab microscope", "w": 1, "h": 1}, "lab-parts-drawers": {"name": "Parts drawers", "w": 1, "h": 1}, "lab-pegboard": {"name": "Tool pegboard", "w": 2, "h": 1}, "lab-prototype-shelf": {"name": "Prototype shelf", "w": 2, "h": 1}, "lab-robot": {"name": "lab robot", "w": 1, "h": 1}, "lab-robot-one-arm": {"name": "One-armed robot", "w": 1, "h": 1}, "lab-rock-display": {"name": "Rock sample display", "w": 2, "h": 1}, "lab-safety-cabinet": {"name": "Flammables cabinet", "w": 1, "h": 2}, "lab-sample-rack": {"name": "Sample rack", "w": 2, "h": 1}, "lab-sawhorse": {"name": "Sawhorse", "w": 2, "h": 1}, "lab-soldering-station": {"name": "Soldering station", "w": 1, "h": 1}, "lab-trolley": {"name": "lab trolley", "w": 1, "h": 1}, "nature-bush": {"name": "nature bush", "w": 1, "h": 1}, "nature-cow": {"name": "Cow", "w": 1, "h": 1}, "nature-flowerbed": {"name": "nature flowerbed", "w": 2, "h": 1}, "nature-grass-tuft": {"name": "nature grass tuft", "w": 1, "h": 1}, "nature-hammock": {"name": "Hammock between trees", "w": 3, "h": 1}, "nature-hay-bale": {"name": "Hay bale", "w": 1, "h": 1}, "nature-hedge": {"name": "nature hedge", "w": 3, "h": 1}, "nature-heron": {"name": "Heron", "w": 1, "h": 1}, "nature-ivy": {"name": "Ivy on wall", "w": 1, "h": 1}, "nature-ivy-panel": {"name": "Ivy on the wall", "w": 1, "h": 1}, "nature-leaf-pile": {"name": "Pile of leaves", "w": 1, "h": 1}, "nature-moss": {"name": "Moss patch", "w": 1, "h": 1}, "nature-picnic-blanket": {"name": "Picnic blanket", "w": 2, "h": 2}, "nature-plant-pot": {"name": "Potted plant", "w": 1, "h": 1}, "nature-pot-plant": {"name": "Potted plant", "w": 1, "h": 1}, "nature-reeds": {"name": "nature reeds", "w": 2, "h": 1}, "nature-rock": {"name": "nature rock", "w": 1, "h": 1}, "nature-tree": {"name": "nature tree", "w": 1, "h": 1}, "nature-tree-big": {"name": "nature tree big", "w": 2, "h": 2}, "nature-wildflowers": {"name": "Wildflowers", "w": 2, "h": 1}, "nature-willow": {"name": "nature willow", "w": 2, "h": 2}, "office-bell": {"name": "Desk bell", "w": 1, "h": 1}, "office-form-tray": {"name": "Tray of forms", "w": 1, "h": 1}, "office-paper-ream-stack": {"name": "Stack of paper reams", "w": 1, "h": 1}, "office-pigeonholes": {"name": "Pigeonholes", "w": 2, "h": 1}, "office-service-bell": {"name": "Service bell", "w": 1, "h": 1}, "office-ticket-dispenser": {"name": "Queue ticket dispenser", "w": 1, "h": 1}, "sign-arrow": {"name": "sign arrow", "w": 1, "h": 1}, "sign-bike-rack": {"name": "sign bike rack", "w": 2, "h": 1}, "sign-board": {"name": "sign board", "w": 1, "h": 1}, "sign-brass-label": {"name": "Brass door label", "w": 1, "h": 1}, "sign-building-directory": {"name": "Building directory", "w": 2, "h": 1}, "sign-building-numbers": {"name": "Building number plaques", "w": 2, "h": 1}, "sign-days-since-incident": {"name": "Days since incident board", "w": 1, "h": 1}, "sign-directory": {"name": "Building directory", "w": 1, "h": 1}, "sign-error-budget-chart": {"name": "Error budget chart", "w": 2, "h": 1}, "sign-floor-line": {"name": "Painted floor line", "w": 3, "h": 1}, "sign-lobby-directory": {"name": "Lobby directory", "w": 2, "h": 1}, "sign-nines-chart": {"name": "Table of nines", "w": 2, "h": 1}, "sign-plaque": {"name": "Wall plaque", "w": 1, "h": 1}, "sign-plaque-brass": {"name": "Brass name plate", "w": 1, "h": 1}, "sign-safety-rack": {"name": "Rack of orange safety signs", "w": 3, "h": 1}, "sign-severity-ladder": {"name": "Severity chart", "w": 2, "h": 1}, "sign-smoot-marks": {"name": "Painted length marks", "w": 1, "h": 1}, "sign-survey-stake": {"name": "Survey stake", "w": 1, "h": 1}, "sign-t-stop": {"name": "T stop sign", "w": 1, "h": 1}, "sign-tide-chart": {"name": "Tide chart", "w": 3, "h": 1}, "sign-tunnel-map": {"name": "Tunnel map", "w": 3, "h": 1}, "sign-wet-floor": {"name": "sign wet floor", "w": 1, "h": 1}, "sport-banner": {"name": "sport banner", "w": 3, "h": 1}, "sport-base": {"name": "Base", "w": 1, "h": 1}, "sport-bat-rack": {"name": "Bat rack", "w": 1, "h": 1}, "sport-bleachers": {"name": "sport bleachers", "w": 4, "h": 2}, "sport-dugout": {"name": "Dugout", "w": 4, "h": 1}, "sport-finish-line": {"name": "Painted finish line", "w": 1, "h": 2}, "sport-foul-pole": {"name": "Foul pole", "w": 1, "h": 2}, "sport-frisbee": {"name": "Frisbee", "w": 1, "h": 1}, "sport-green-monster": {"name": "Left-field wall", "w": 4, "h": 1}, "sport-home-plate": {"name": "Home plate", "w": 1, "h": 1}, "sport-light-tower": {"name": "Floodlight tower", "w": 1, "h": 2}, "sport-oars-leaning": {"name": "Oars leaning on a rail", "w": 1, "h": 1}, "sport-pitchers-mound": {"name": "Pitcher's mound", "w": 2, "h": 2}, "sport-red-seat": {"name": "Single red seat", "w": 1, "h": 1}, "sport-scoreboard": {"name": "Hand scoreboard", "w": 3, "h": 1}, "sport-slackline": {"name": "Slackline", "w": 3, "h": 1}, "street-a-frame-sign": {"name": "Sandwich board", "w": 1, "h": 1}, "street-awning": {"name": "street awning", "w": 3, "h": 1}, "street-barrier-arm": {"name": "Barrier arm", "w": 3, "h": 1}, "street-bench": {"name": "street bench", "w": 2, "h": 1}, "street-bike": {"name": "street bike", "w": 1, "h": 1}, "street-bike-rack": {"name": "street bike rack", "w": 2, "h": 1}, "street-bike-repair-post": {"name": "Bike repair post", "w": 1, "h": 1}, "street-bike-share-dock": {"name": "Bike share dock", "w": 2, "h": 1}, "street-bike-shelter": {"name": "Covered bike shelter", "w": 3, "h": 1}, "street-bin": {"name": "street bin", "w": 1, "h": 1}, "street-bollard": {"name": "street bollard", "w": 1, "h": 1}, "street-book-return-box": {"name": "Book return box", "w": 1, "h": 1}, "street-bookbinder-window": {"name": "Bookbinder's window", "w": 2, "h": 1}, "street-broom-cart": {"name": "Street sweeper's cart", "w": 2, "h": 1}, "street-brownstone-front": {"name": "Brownstone front", "w": 3, "h": 1}, "street-bunting": {"name": "Bunting", "w": 3, "h": 1}, "street-bus": {"name": "City bus", "w": 4, "h": 1}, "street-bus-stop": {"name": "street bus stop", "w": 2, "h": 1}, "street-busker": {"name": "Street musician", "w": 1, "h": 1}, "street-cafe-table": {"name": "Cafe table", "w": 1, "h": 1}, "street-car": {"name": "street car", "w": 2, "h": 1}, "street-cart": {"name": "street cart", "w": 2, "h": 1}, "street-chalkboard-specials": {"name": "Specials board", "w": 1, "h": 1}, "street-child-chalking": {"name": "Boy with chalk", "w": 1, "h": 1}, "street-construction-barrier": {"name": "Construction barrier", "w": 2, "h": 1}, "street-crosswalk": {"name": "Crosswalk", "w": 4, "h": 1}, "street-crosswalk-signal": {"name": "Walk signal post", "w": 1, "h": 1}, "street-door-arched": {"name": "Arched door in a wall", "w": 1, "h": 1}, "street-door-lamp": {"name": "Lamp over the door", "w": 1, "h": 1}, "street-drainpipe": {"name": "Drainpipe", "w": 1, "h": 1}, "street-farmers-stall": {"name": "Market stall", "w": 2, "h": 1}, "street-fence-rail": {"name": "Post and rail fence", "w": 3, "h": 1}, "street-flag-pole": {"name": "Flag pole", "w": 1, "h": 1}, "street-flood-gauge": {"name": "Flood gauge post", "w": 1, "h": 1}, "street-garden-gate": {"name": "Garden gate", "w": 2, "h": 1}, "street-gate-iron": {"name": "Iron college gate", "w": 2, "h": 1}, "street-gate-wall": {"name": "Gate in a wall", "w": 2, "h": 1}, "street-grate-drain": {"name": "Drain grate", "w": 1, "h": 1}, "street-hanging-sign": {"name": "Hanging shop sign", "w": 1, "h": 1}, "street-hanging-sign-clock": {"name": "Hanging clock sign", "w": 1, "h": 1}, "street-hotel-canopy": {"name": "Hotel canopy", "w": 3, "h": 1}, "street-hydrant": {"name": "Fire hydrant", "w": 1, "h": 1}, "street-iron-fence": {"name": "Iron fence", "w": 3, "h": 1}, "street-lamp": {"name": "street lamp", "w": 1, "h": 1}, "street-lantern-tall": {"name": "Tall lantern", "w": 1, "h": 1}, "street-library-front": {"name": "Library front", "w": 4, "h": 1}, "street-lifebuoy-post": {"name": "Lifebuoy post", "w": 1, "h": 1}, "street-mailbox": {"name": "Mailbox", "w": 1, "h": 1}, "street-manhole": {"name": "street manhole", "w": 1, "h": 1}, "street-milestone": {"name": "Milestone", "w": 1, "h": 1}, "street-newspaper-box": {"name": "Newspaper box", "w": 1, "h": 1}, "street-parking-meter": {"name": "Parking meter", "w": 1, "h": 1}, "street-planter": {"name": "Planter", "w": 1, "h": 1}, "street-postbox": {"name": "Post box", "w": 1, "h": 1}, "street-puddle": {"name": "street puddle", "w": 1, "h": 1}, "street-railing": {"name": "Iron railing", "w": 1, "h": 1}, "street-shopfront-window": {"name": "Shop window", "w": 2, "h": 1}, "street-shutter-shopfront": {"name": "Shop with shutters half down", "w": 1, "h": 1}, "street-signpost": {"name": "Signpost", "w": 1, "h": 1}, "street-skip": {"name": "Skip", "w": 3, "h": 2}, "street-smoot-marks": {"name": "Painted measure marks", "w": 1, "h": 1}, "street-steps": {"name": "Wide stone steps", "w": 4, "h": 1}, "street-steps-broad": {"name": "Broad stone steps", "w": 4, "h": 1}, "street-stile": {"name": "Stile", "w": 1, "h": 1}, "street-stone-columns": {"name": "Stone colonnade", "w": 4, "h": 1}, "street-tent": {"name": "Club tent", "w": 3, "h": 2}, "street-traffic-light": {"name": "Traffic light", "w": 1, "h": 1}, "street-turnstile": {"name": "Turnstile", "w": 1, "h": 1}, "tech-3d-printer": {"name": "3D printer", "w": 1, "h": 1}, "tech-alert-beacon": {"name": "Alert beacon", "w": 1, "h": 1}, "tech-cable-drum": {"name": "Cable drum", "w": 1, "h": 1}, "tech-cable-reel": {"name": "Cable reel", "w": 1, "h": 1}, "tech-cable-tangle": {"name": "Cable tangle", "w": 1, "h": 1}, "tech-cable-tray": {"name": "tech cable tray", "w": 3, "h": 1}, "tech-camera-pole": {"name": "Camera pole", "w": 1, "h": 1}, "tech-camera-wall": {"name": "Wall camera", "w": 1, "h": 1}, "tech-coin-telescope": {"name": "Coin telescope", "w": 1, "h": 1}, "tech-crash-cart": {"name": "Crash cart", "w": 1, "h": 1}, "tech-dish-antenna": {"name": "Dish antenna", "w": 2, "h": 2}, "tech-generator": {"name": "Backup generator", "w": 2, "h": 2}, "tech-junction-box": {"name": "Junction box", "w": 1, "h": 1}, "tech-keypad": {"name": "Door keypad", "w": 1, "h": 1}, "tech-laptop": {"name": "tech laptop", "w": 1, "h": 1}, "tech-metal-detector": {"name": "Security scanner", "w": 1, "h": 2}, "tech-mixing-desk": {"name": "Sound mixing desk", "w": 2, "h": 1}, "tech-monitor": {"name": "tech monitor", "w": 1, "h": 1}, "tech-pager": {"name": "Pager", "w": 1, "h": 1}, "tech-panel-amber": {"name": "Amber trace panel", "w": 2, "h": 1}, "tech-panel-big": {"name": "Big panel", "w": 4, "h": 1}, "tech-panel-green": {"name": "Green trace panel", "w": 2, "h": 1}, "tech-patch-panel": {"name": "tech patch panel", "w": 2, "h": 1}, "tech-phone-red": {"name": "tech phone red", "w": 1, "h": 1}, "tech-printer": {"name": "tech printer", "w": 1, "h": 1}, "tech-projection-table": {"name": "Projection game table", "w": 2, "h": 2}, "tech-rack": {"name": "tech rack", "w": 1, "h": 2}, "tech-rack-half-built": {"name": "Half-built rack", "w": 1, "h": 2}, "tech-router": {"name": "tech router", "w": 1, "h": 1}, "tech-screen-display": {"name": "Hanging info screen", "w": 2, "h": 1}, "tech-stage-light": {"name": "Stage light", "w": 1, "h": 1}, "tech-switch-wall": {"name": "Network switch", "w": 2, "h": 1}, "tech-telescope": {"name": "Brass telescope", "w": 1, "h": 1}, "tech-terminal": {"name": "tech terminal", "w": 1, "h": 1}, "tech-vent-fan-wall": {"name": "Wall vent fan", "w": 1, "h": 1}, "tech-wall-of-screens": {"name": "Wall of strange screens", "w": 3, "h": 1}, "tech-weather-display": {"name": "Weather display", "w": 2, "h": 1}, "tech-weather-screen": {"name": "Weather screen", "w": 1, "h": 1}, "transport-bus": {"name": "City bus", "w": 3, "h": 1}, "transport-elevator-door": {"name": "Elevator doors", "w": 2, "h": 1}, "transport-escalator": {"name": "Escalator", "w": 2, "h": 3}, "transport-forklift": {"name": "Forklift", "w": 2, "h": 2}, "transport-freight-lift": {"name": "Freight lift", "w": 2, "h": 2}, "transport-green-line-stop": {"name": "Trolley stop", "w": 2, "h": 1}, "transport-hand-truck": {"name": "Hand truck", "w": 1, "h": 1}, "transport-pallet-jack": {"name": "Pallet jack", "w": 2, "h": 1}, "transport-t-entrance": {"name": "Subway entrance", "w": 2, "h": 1}, "water-boat-punt": {"name": "water boat punt", "w": 3, "h": 1}, "water-boat-shed": {"name": "Boat shed", "w": 3, "h": 2}, "water-bridge-pier": {"name": "Bridge pier", "w": 2, "h": 2}, "water-bridge-rail": {"name": "water bridge rail", "w": 3, "h": 1}, "water-bridge-span": {"name": "Stone bridge", "w": 3, "h": 4}, "water-buoy": {"name": "Marker buoy", "w": 1, "h": 1}, "water-dock": {"name": "Boat dock", "w": 3, "h": 1}, "water-dock-pier": {"name": "Boat dock", "w": 3, "h": 1}, "water-driftwood": {"name": "Driftwood", "w": 1, "h": 1}, "water-duck": {"name": "Duck", "w": 1, "h": 1}, "water-ducks": {"name": "Ducks", "w": 1, "h": 1}, "water-floating-branch": {"name": "Floating branch", "w": 2, "h": 1}, "water-fountain": {"name": "water fountain", "w": 2, "h": 2}, "water-glint": {"name": "Sun glints", "w": 1, "h": 1}, "water-gull": {"name": "Gull", "w": 1, "h": 1}, "water-heron": {"name": "Heron", "w": 1, "h": 1}, "water-kayak": {"name": "Kayak", "w": 2, "h": 1}, "water-lily-pads": {"name": "Lily pads", "w": 2, "h": 1}, "water-mooring-post": {"name": "Mooring post", "w": 1, "h": 1}, "water-pond": {"name": "Pond", "w": 3, "h": 3}, "water-ripple": {"name": "Ripples", "w": 1, "h": 1}, "water-rowing-eight": {"name": "Racing eight", "w": 4, "h": 1}, "water-rowing-shell": {"name": "Rowing shell", "w": 4, "h": 1}, "water-sailboat": {"name": "Sailboat", "w": 3, "h": 1}, "water-steps-stone": {"name": "Stone river steps", "w": 2, "h": 1}, "water-swan-boat": {"name": "Swan boat", "w": 2, "h": 1}, "water-weir": {"name": "Weir", "w": 1, "h": 4}, "water-well": {"name": "water well", "w": 2, "h": 2}, "water-well-cover": {"name": "Iron well cover", "w": 2, "h": 2}}, K=PIX, N=16, Z=4, ids=Object.keys(K.STAMP).sort(), g=document.getElementById("g"), bad=[];
+function cell(id){
+  var d=K.STAMP[id], m=META[id]||{}, c=document.createElement("div"); c.className="c";
+  var t=document.createElement("b"); t.textContent=id+"  "+d.w+"x"+d.h+(m.w&&(m.w!==d.w||m.h!==d.h)?"  CATALOGUE SAYS "+m.w+"x"+m.h:""); c.appendChild(t);
+  var row=document.createElement("div"); row.className="r"; c.appendChild(row);
+  [["light","floor"],["light","grass"],["dark","floor"],["dark","grass"]].forEach(function(p){
+    K.usePalette(p[0]); var cv=document.createElement("canvas"), w=d.w*N, h=d.h*N; cv.width=w; cv.height=h; cv.style.width=w*Z+"px"; cv.style.height=h*Z+"px";
+    var x=cv.getContext("2d"); x.imageSmoothingEnabled=false;
+    for(var j=0;j<d.h;j++)for(var i=0;i<d.w;i++)K.drawTile(x,p[1],i*N,j*N,{variant:(i+j)&1});
+    var im=K.stampImg(id,0); if(im)x.drawImage(im,0,0); else {t.className="err"; bad.push(id);}
+    row.appendChild(cv);
+  });
+  g.appendChild(c);
+}
+ids.forEach(cell);
+document.getElementById("sum").textContent=ids.length+" stamps drawn"+(bad.length?"; failed to draw: "+bad.join(", "):"");
+</script>

@@ -1,4 +1,5 @@
-<!-- explorer: a Dwarf Fortress style tile map the player walks with arrow keys, WASD, a D-pad or by tapping a tile.
+<!-- explorer: a tile map the player walks with arrow keys, WASD, a D-pad or by tapping a tile. The map is the stage:
+     the place description, speech bubbles and story cards are drawn over it.
      data: {nonce, name, glyph, player:{x,y}, hud,
             map:["#####","#...#",...],                      equal-length rows; ' ' is void
             legend:{"c":{name,solid,opaque,cls}},            optional; merged over the defaults below
@@ -9,50 +10,159 @@
      floors (optional, replaces map/rooms/things): floors:[{id,name,map,rooms,things}], floor: id the player starts on.
        A thing of kind stairs has to:{floor,x,y}; stepping on it moves the player there. Thing and room ids are unique across floors.
      acts (once per event, always with at:[x,y]): {talk:id} {enter:id} {take:id} {frontier:id} {entered:roomId} {stairs:id}
+     messages from the page: others, key, restore, stage {on,pad}, goal {text,done,total}, story {seq,style,speaker,text}
+     messages to the page: action, keep, pos, open {which,tab}, escape, ready
      Patching data without a new nonce grows the map and keeps the player where they stand; a new nonce resets. -->
 <style>
-#vp{font:15px/1.15 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre;background:var(--side);border:1px solid var(--hair);border-radius:6px;padding:.3rem .4rem;overflow:hidden;outline:none;cursor:pointer;user-select:none}
-#vp:focus{border-color:var(--accent)}
-#vp div{height:1.15em}
-.t-wall{color:var(--ink-soft)} .t-floor{color:var(--hair)} .t-door{color:var(--accent)} .t-grass{color:var(--ok);opacity:.7}
-.t-water{color:#5b8fd6} .t-solid{color:var(--ink-soft)} .t-carpet{color:#a8704a} .t-npc{color:var(--accent);font-weight:700}
-.t-item{color:var(--ok);font-weight:700} .t-frontier{color:var(--bad);font-weight:700} .t-other{color:var(--accent);font-weight:700;background:var(--sel)} .t-me{color:var(--ink);font-weight:700;background:var(--sel)}
-.mem{opacity:.38}
-#pad,#pad2{display:grid;grid-template-columns:repeat(3,2.4rem);grid-template-rows:repeat(2,2rem);gap:.2rem;justify-content:center}
-#pad button,#pad2 button{padding:0;touch-action:manipulation;user-select:none;-webkit-user-select:none}
-#stage{position:relative}
-#pad2{display:none}
+html{font-size:16px}
+html,body{height:100%;overflow:hidden}
+body{display:block;min-height:420px;height:420px}
+html.stage body{height:100%;min-height:0}
+#st{position:relative;width:100%;height:100%;overflow:hidden;background:#1c2327;border-radius:6px;user-select:none;-webkit-user-select:none;
+  --tag:rgba(28,35,39,.82);--tag-ink:#f4f5f0;--gold-on-tag:#e2b45f;--panel:#f6f3ea;--panel-ink:#1c2327;--panel-soft:#4a5560;--line:#9aa39a;--gold:#8a5a00;--focus:#0b5fbf;--onacc:#ffffff;--accent:#0d6e63}
+#st.dark{--tag:rgba(230,233,228,.9);--tag-ink:#1c2327;--gold-on-tag:#8a5a00;--panel:#1c2429;--panel-ink:#e8e6dc;--panel-soft:#aeb7be;--line:#3b4a52;--gold:#e2b45f;--focus:#e2b45f;--onacc:#0d1a17;--accent:#5cd0b8}
+#cv{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none;cursor:pointer;touch-action:manipulation}
+#cv:focus-visible{box-shadow:inset 0 0 0 3px var(--focus)}
+.ov{position:absolute;font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--panel-ink)}
+#top{left:0;right:0;top:0;display:flex;align-items:center;gap:.7rem;background:rgba(20,26,30,.9);color:#f4f5f0;padding:5px 12px;font-size:14px;pointer-events:none}
+#top button{all:unset;display:flex;align-items:center;gap:.7rem;flex:1;min-width:0;cursor:pointer;pointer-events:auto;min-height:32px}
+#top button:focus-visible{outline:2px solid var(--gold-on-tag);outline-offset:2px}
+#top .gk{font:700 .8rem/1 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--gold-on-tag);flex:none}
+#top .gt{font:600 1.05rem/1.3 Georgia,"Iowan Old Style",serif;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#top .hd{flex:none;font-size:.875rem;opacity:.85;white-space:nowrap}
+#top[data-nogoal] #gb{display:none}
+#top #stylebtn{pointer-events:auto;flex:none;margin-left:auto;min-height:30px;padding:0 .7rem;border-radius:6px;border:1px solid #6b7780;background:transparent;color:#f4f5f0;font:600 .8rem system-ui,sans-serif;cursor:pointer}
+#top #stylebtn:focus-visible{outline:2px solid var(--gold-on-tag);outline-offset:2px}
+#top #mapbtn{pointer-events:auto;flex:none;margin-left:.5rem;min-height:30px;padding:0 .7rem;border-radius:6px;border:1px solid #6b7780;background:transparent;color:#f4f5f0;font:600 .8rem system-ui,sans-serif;cursor:pointer}
+#top #mapbtn.on{background:#5fd3cc;color:#1c2327;border-color:#5fd3cc}
+#mini{position:absolute;inset:0;z-index:6;background:rgba(20,26,30,.94);cursor:pointer;display:block}
+#mini[hidden]{display:none}
+#minibtns{position:absolute;right:12px;bottom:34px;z-index:7;display:flex;flex-direction:column;gap:6px}
+#minibtns[hidden]{display:none}
+#minibtns button{all:unset;width:38px;height:38px;border-radius:8px;background:rgba(20,26,30,.9);color:#f4f5f0;border:1px solid #6b7780;font:700 20px system-ui,sans-serif;text-align:center;cursor:pointer}
+#minibtns button:focus-visible{outline:2px solid #5fd3cc}
+#top #revbtn{pointer-events:auto;flex:none;margin-left:.5rem;min-height:30px;padding:0 .7rem;border-radius:6px;border:1px solid #6b7780;background:transparent;color:#f4f5f0;font:600 .8rem system-ui,sans-serif;cursor:pointer}
+#top #revbtn.on{background:#e2b45f;color:#1c2327;border-color:#e2b45f}
+#revbar{position:absolute;left:50%;bottom:62px;transform:translateX(-50%);display:flex;gap:.5rem;align-items:center;padding:.4rem .6rem;border-radius:8px;background:rgba(20,26,30,.92);color:#f4f5f0;font:600 .8rem system-ui,sans-serif;z-index:6;pointer-events:auto}
+#revbar[hidden],#revpop[hidden]{display:none}
+#revbar button,#revpop button{min-height:30px;padding:0 .7rem;border-radius:6px;border:1px solid #6b7780;background:transparent;color:inherit;font:inherit;cursor:pointer}
+#revbar button.go{background:#e2b45f;color:#1c2327;border-color:#e2b45f}
+#revpop{position:absolute;z-index:7;display:flex;flex-direction:column;gap:.35rem;padding:.5rem;border-radius:8px;background:rgba(20,26,30,.95);color:#f4f5f0;font:600 .8rem system-ui,sans-serif;min-width:11rem;pointer-events:auto}
+#revpop .nm{opacity:.85;font-weight:500}
+#revpop .row{display:flex;gap:.4rem}
+#revpop input{min-height:28px;border-radius:5px;border:1px solid #6b7780;background:#10161a;color:#f4f5f0;padding:0 .4rem;font:inherit}
+#top .hd+.hd{margin-left:auto}
+#top .hd:last-of-type{margin-left:auto}
+@media (max-width:560px){#hud{display:none}#top #gp{font-size:0}#top #gp::after{content:attr(data-s);font-size:.875rem}}
+#gb .gt::after{content:"  \203A";opacity:.7}
+#st.dark #card{border:1px solid #4a5a63}
+#plate{left:10px;bottom:10px;width:min(22rem,calc(100% - 20px));background:var(--panel);border:2px solid var(--gold);border-radius:8px;padding:.55rem .75rem .6rem;box-shadow:0 6px 18px rgba(0,0,0,.28)}
+#plate h2{margin:0;font:700 .8rem/1.2 system-ui,sans-serif;letter-spacing:.09em;text-transform:uppercase;color:var(--panel-soft)}
+#plate .nm{font:600 1.2rem/1.25 Georgia,"Iowan Old Style",serif;margin:.1rem 0 .25rem}
+#plate .ds{font:1rem/1.45 Georgia,"Iowan Old Style",serif;margin:0;white-space:pre-line}
+#plate h2,#plate .nm{padding-right:2rem}
+#plate .hr{margin:.45rem 0 0;display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;font-size:.875rem;color:var(--panel-soft)}
+#plate button.chip{font:600 .9rem system-ui,sans-serif;min-height:36px;padding:.2rem .7rem;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--panel-ink);cursor:pointer}
+#plate button.chip:hover{border-color:var(--accent)}
+#plateToggle{position:absolute;right:6px;top:4px;min-width:34px;min-height:34px;border:0;background:transparent;color:var(--panel-soft);font:700 1.1rem/1 system-ui,sans-serif;cursor:pointer;border-radius:6px}
+#plate.min .ds,#plate.min .hr{display:none}
+#st.pad #plate{width:calc(100% - 196px)}
+#st.pad #pad2{display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(2,48px);gap:6px}
+#plate.min{cursor:pointer}
+#st.pad #plate:not(.min){width:calc(100% - 20px);bottom:122px}
+#st.pad #plate:not(.min) .ds{max-height:26vh;overflow:auto}
+#plate.flash{animation:fl 1.2s ease-out}
+@keyframes fl{0%{box-shadow:0 0 0 4px var(--gold)}100%{box-shadow:0 6px 18px rgba(0,0,0,.28)}}
+#card{left:50%;top:44px;transform:translateX(-50%);width:min(40rem,calc(100% - 24px));background:#232d33;color:#f2f0e8;border-radius:10px;padding:.8rem 1.1rem .75rem;box-shadow:0 8px 24px rgba(0,0,0,.4);text-align:center}
+#article{left:50%;top:50%;transform:translate(-50%,-50%);width:min(40rem,calc(100% - 24px));max-height:calc(100% - 40px);display:flex;flex-direction:column;background:#f3efe2;color:#1d1b17;border-radius:3px;box-shadow:0 12px 34px rgba(0,0,0,.55),inset 0 0 0 1px rgba(0,0,0,.08)}
+#article .mast{display:flex;align-items:baseline;gap:.6rem;padding:.7rem 1rem .45rem;border-bottom:3px double #1d1b17}
+#article .mast b{font:900 1.6rem/1 "Courier New",Courier,monospace;letter-spacing:.04em}
+#article .mast span{font:600 .78rem/1.2 "Courier New",Courier,monospace;text-transform:uppercase;letter-spacing:.08em;color:#4d4739}
+#article .body{overflow:auto;padding:.8rem 1.1rem;font:1rem/1.55 Georgia,"Iowan Old Style",serif}
+#article .body h3{font:700 1.15rem/1.3 Georgia,serif;margin:.2rem 0 .6rem}
+#article .body p{margin:0 0 .7rem}
+#article .ft{display:flex;align-items:center;gap:.5rem;padding:.55rem 1rem;border-top:1px solid rgba(0,0,0,.18);font:.8rem/1.2 system-ui,sans-serif;color:#4d4739}
+#article .ft .sv{margin-right:auto}
+#article .ft button{font:600 .82rem/1 system-ui,sans-serif;padding:.45rem .8rem;border-radius:4px;border:1px solid #1d1b17;background:#fff;color:#1d1b17;cursor:pointer}
+#article .ft button:disabled{opacity:.35;cursor:default}
+#article .ft button.cl{background:#1d1b17;color:#fff}
+#transit{left:50%;top:50%;transform:translate(-50%,-50%);width:min(44rem,calc(100% - 24px));background:#f4f1e8;color:#1c2327;border-radius:8px;padding:.9rem 1.1rem 1rem;box-shadow:0 10px 30px rgba(0,0,0,.5);border-top:10px solid var(--tc,#00933c)}
+#transit .hdr{display:flex;align-items:center;gap:.6rem;font:700 1rem/1.2 Helvetica,Arial,sans-serif}
+#transit .bul{width:2rem;height:2rem;border-radius:50%;background:var(--tc,#00933c);color:#fff;display:grid;place-items:center;font:700 1.15rem/1 Helvetica,Arial,sans-serif;flex:none}
+#transit .dir{font:400 .85rem/1.2 Helvetica,Arial,sans-serif;color:#4b5559;margin-left:auto}
+#transit .strip{position:relative;display:flex;justify-content:space-between;margin:1.2rem .4rem .4rem;padding-top:.2rem}
+#transit .strip:before{content:"";position:absolute;left:.55rem;right:.55rem;top:.75rem;height:6px;background:var(--tc,#00933c);border-radius:3px}
+#transit .stop{position:relative;flex:1 1 0;display:flex;flex-direction:column;align-items:center;gap:.35rem;background:none;border:0;padding:0;font:600 .72rem/1.15 Helvetica,Arial,sans-serif;color:#1c2327;cursor:default;min-width:0}
+#transit .stop i{width:1.1rem;height:1.1rem;border-radius:50%;background:#fff;border:3px solid #1c2327;box-sizing:border-box;z-index:1}
+#transit .stop.pass i{width:.75rem;height:.75rem;margin:.18rem 0;border-width:2px;border-color:#6d777b}
+#transit .stop.pass{color:#6d777b;font-weight:400}
+#transit .stop.go{cursor:pointer}
+#transit .stop.go i{background:#fff;border-color:var(--tc,#00933c)}
+#transit .stop.sel i{background:var(--tc,#00933c);box-shadow:0 0 0 4px rgba(226,180,95,.9)}
+#transit .stop.here i{background:#1c2327}
+#transit .stop.lit i{background:#e2b45f;border-color:#1c2327}
+#transit .stop span{max-width:6.2rem;text-align:center;overflow-wrap:anywhere}
+#transit .stop:focus-visible{outline:2px solid #e2b45f;outline-offset:3px;border-radius:4px}
+#transit .msg{margin-top:.9rem;font:1rem/1.4 Georgia,"Iowan Old Style",serif;min-height:1.4em}
+#transit .rw{display:flex;gap:.5rem;justify-content:flex-end;margin-top:.7rem}
+#transit .rw button{font:600 .85rem/1 system-ui,sans-serif;padding:.5rem .9rem;border-radius:6px;border:1px solid #1c2327;background:#fff;color:#1c2327;cursor:pointer}
+#transit .rw button.ride{background:#1c2327;color:#fff}
+#card .k{font:700 .8rem/1 system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#e2b45f;margin-bottom:.3rem}
+#card.fail .k{color:#ff9a8a} #card.ok .k{color:#7fd49a}
+#card .t{font:1.12rem/1.5 Georgia,"Iowan Old Style",serif;max-height:38vh;overflow:auto;text-align:left;white-space:pre-wrap}
+#card .t.c{text-align:center}
+#card .t.n{margin-top:.6rem;font:1.05rem/1.5 Georgia,"Iowan Old Style",serif}
+#card .t.m{font:.95rem/1.45 ui-monospace,Menlo,Consolas,monospace}
+#card .ft{margin-top:.5rem;font:italic .95rem/1.4 Georgia,serif;color:#cfd3c9;text-align:left}
+#card kbd,#bubble kbd{margin-left:.5rem;font:600 .7rem system-ui,sans-serif;opacity:.7;border:1px solid currentColor;border-radius:4px;padding:0 .3rem}
+.chs{display:flex;flex-direction:column;gap:.35rem;margin-top:.55rem}
+.chs button{text-align:left;font:600 .88rem/1.3 system-ui,sans-serif;padding:.45rem .65rem;border-radius:6px;border:1px solid var(--panel-ink,#1c2327);background:transparent;color:inherit;cursor:pointer}
+.chs button:hover,.chs button:focus-visible{background:rgba(226,180,95,.25);outline:none}
+.chs button.ask{font-weight:400;font-style:italic;border-style:dashed}
+.chs button kbd{float:right;opacity:.6;font:.75rem/1.3 ui-monospace,monospace}
+#card .rw,#bubble .rw{display:flex;gap:.5rem;justify-content:center;margin-top:.5rem}
+#bubble .rw{justify-content:flex-end;margin-top:.35rem}
+#bubble .go{font:600 .9rem system-ui,sans-serif;min-height:36px;padding:.2rem .8rem;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--panel-ink);cursor:pointer}
+#card .go{margin-top:0;font:600 .9rem system-ui,sans-serif;min-height:36px;padding:.25rem .9rem;border-radius:6px;border:1px solid #6b7780;background:transparent;color:#f2f0e8;cursor:pointer}
+#bubble{width:min(21rem,calc(100% - 20px));background:var(--panel);border:2px solid var(--panel-ink);border-radius:10px;padding:.5rem .75rem .6rem;box-shadow:0 6px 18px rgba(0,0,0,.3);--tx:50%}
+#bubble::after{content:"";position:absolute;left:var(--tx);width:14px;height:14px;background:var(--panel);border:2px solid var(--panel-ink);border-top:0;border-left:0;transform:translateX(-50%) rotate(45deg);bottom:-9px}
+#bubble.notail::after{display:none}
+#bubble.below::after{bottom:auto;top:-9px;transform:translateX(-50%) rotate(225deg)}
+#bubble .who{display:flex;align-items:center;gap:.45rem;font:700 .8rem/1.2 system-ui,sans-serif;letter-spacing:.09em;text-transform:uppercase;color:var(--accent)}
+#bubble .pt{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;color:#fff;font:700 .85rem/1 Georgia,serif;flex:none}
+#bubble .ln{font:1rem/1.45 Georgia,"Iowan Old Style",serif;margin:.15rem 0 0;max-height:34vh;overflow:auto;white-space:pre-wrap}
+#bubble .x{position:absolute;right:2px;top:0;min-width:34px;min-height:34px;border:0;background:transparent;color:var(--panel-soft);font:700 1.1rem/1 system-ui,sans-serif;cursor:pointer}
+#pad2{right:10px;bottom:10px;display:none;grid-template-columns:repeat(3,3.2rem);grid-template-rows:repeat(2,3.2rem);gap:.3rem}
+#pad2 button{touch-action:none;user-select:none;-webkit-user-select:none;border:1px solid var(--line);background:rgba(246,243,234,.9);color:#1c2327;border-radius:10px;font-size:1.2rem;min-width:44px;min-height:44px;cursor:pointer}
+#st.dark #pad2 button{background:rgba(28,36,41,.9);color:#e8e6dc}
 @media (pointer:coarse){
-  #pad{display:none}
-  #pad2{display:flex;gap:.4rem;margin-top:.4rem}
-  #pad2 span{display:none}
-  #pad2 button{flex:1;height:3.1rem;font-size:1.2rem;border-radius:8px}
-  #pad2 button:active{background:var(--sel);border-color:var(--accent)}
-  #hint{max-width:100%!important;text-align:left!important}
+  #pad2{display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(2,48px);gap:6px}
+  #plate button.chip,#bubble .go,#card .go{min-height:44px}
+  #plateToggle,#bubble .x{min-width:44px;min-height:44px}
 }
-#look{min-height:2.6em}
-.fit #hint{display:none}
-.fit #vp{font-size:clamp(20px,calc((100vw - 1.6rem) / 11.4),30px)}
-.fit #look{height:4.1em;overflow:auto;min-height:0;font-size:13px;line-height:1.35}
-.fit #pad2 button{height:3.4rem}
-.fit .foot{margin:.15rem 0}
+#st.pad #pad2{display:grid}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){#plate.flash{animation:none}}
 </style>
-<div class="w">
-  <div class="foot"><span class="muted" id="loc"></span><span class="muted" id="hud"></span></div>
-  <div id="stage">
-    <div id="vp" tabindex="0" role="application" aria-label="Campus map. Arrow keys or WASD to walk."></div>
-    <div id="pad2">
-      <button data-d="-1,0" aria-label="move left">&#9664;</button><button data-d="0,-1" aria-label="move up">&#9650;</button><button data-d="0,1" aria-label="move down">&#9660;</button><button data-d="1,0" aria-label="move right">&#9654;</button>
-    </div>
+<div id="st">
+  <canvas id="cv" tabindex="0" role="application" aria-label="Campus map. Arrow keys or WASD to walk. Walk into a person to talk. Tap a tile to walk there."></canvas>
+  <span id="loc" hidden></span><div id="look" hidden></div>
+  <div id="top" class="ov" data-nogoal><button id="gb" type="button" aria-label="Open the quest log"><span class="gk">Goal</span><span class="gt" id="gt"></span></button><span class="hd" id="gp"></span><span class="hd" id="hud"></span><button id="stylebtn" type="button" aria-label="Change the art style"></button><button id="mapbtn" type="button" aria-label="Show the whole floor">Map</button><button id="revbtn" type="button" aria-label="Review the placed objects">Review</button></div><canvas id="mini" hidden aria-label="A map of the whole floor; tap a place to walk there, M to close"></canvas><div id="minibtns" hidden><button type="button" data-z="+" aria-label="Zoom in">+</button><button type="button" data-z="-" aria-label="Zoom out">−</button></div><div id="revbar" hidden></div><div id="revpop" hidden></div>
+  <section id="plate" class="ov" aria-label="Where you are">
+    <h2>You are in</h2>
+    <div class="nm" id="pn"></div>
+    <p class="ds" id="pd" aria-live="polite"></p>
+    <div class="hr" id="ph"></div>
+    <button id="plateToggle" type="button" aria-label="Fold the place description" aria-expanded="true">&minus;</button>
+  </section>
+  <div id="card" class="ov" role="status" hidden><div class="k" id="ck"></div><div class="t" id="ct"></div><div class="t n" id="cn" hidden></div><div class="ft" id="cf" hidden></div><div class="rw"><button class="go" id="cg" type="button">Got it</button><button class="go" id="cx" type="button" aria-label="Skip the rest">Skip</button></div></div>
+  <div id="article" class="ov" role="dialog" aria-label="Magazine article" hidden></div>
+  <div id="transit" class="ov" role="dialog" aria-label="Route map" hidden></div>
+  <div id="bubble" class="ov" role="status" hidden><div class="who" id="bw"></div><p class="ln" id="bl"></p><div class="rw"><button class="go" id="bn" type="button">Got it</button></div><button class="x" id="bx" type="button" aria-label="Skip the rest of the conversation">&times;</button></div>
+  <div id="pad2" class="ov">
+    <span></span><button data-d="0,-1" aria-label="move up">&#9650;</button><span></span>
+    <button data-d="-1,0" aria-label="move left">&#9664;</button><button data-d="0,1" aria-label="move down">&#9660;</button><button data-d="1,0" aria-label="move right">&#9654;</button>
   </div>
-  <div class="foot">
-    <div id="pad">
-      <span></span><button data-d="0,-1" aria-label="up">&#9650;</button><span></span>
-      <button data-d="-1,0" aria-label="left">&#9664;</button><button data-d="0,1" aria-label="down">&#9660;</button><button data-d="1,0" aria-label="right">&#9654;</button>
-    </div>
-    <div class="muted sp" id="hint" style="text-align:right;max-width:60%">Tap a tile to walk there, or use the arrows (hold to keep walking). On a keyboard: arrows or WASD.</div>
-  </div>
-  <div class="muted" id="look"></div>
 </div>
 <script>
 (function () {
@@ -69,75 +179,132 @@
     "]": {name: "shelf", solid: true, cls: "t-solid"},
     "o": {name: "table", solid: true, cls: "t-solid"},
     "^": {name: "stairs", cls: "t-door"},
+    "B": {name: "brick wall", solid: true, opaque: true, cls: "t-wall"}, "G": {name: "glass wall", solid: true, opaque: true, cls: "t-wall"}, "g": {name: "subway grate", cls: "t-floor"}, "b": {name: "tar roof", cls: "t-floor"},
+    "r": {name: "road", cls: "t-floor"}, "m": {name: "road", cls: "t-floor"}, "l": {name: "road", cls: "t-floor"}, "L": {name: "road", cls: "t-floor"},
+    "x": {name: "crosswalk", cls: "t-floor"}, "X": {name: "crosswalk", cls: "t-floor"}, "s": {name: "sidewalk", cls: "t-floor"},
     " ": {name: "void", solid: true, opaque: true, cls: "t-floor"}
   };
-  var R = 7, STEP_MS = 85, ACT_GAP = 1100;
-  var others = [], floorId = null, seenF = {}, pos = null, seen = {}, met = {}, pending = {}, taken = {}, entered = {}, walk = null, steps = 0, lastAct = 0, cell = null, nonce = null;
+  var STEP_MS = 85, ACT_GAP = 1100;
+  var others = [], floorId = null, seenF = {}, pos = null, seen = {}, met = {}, pending = {}, taken = {}, entered = {}, walk = null, steps = 0, lastAct = 0, nonce = null;
+  var stage = false, padOn = false, goalText = "";
 
   function d() { return lesson.data || {}; }
   function known(t) { return !!met[t.id] || (d().met || []).indexOf(t.id) >= 0 || t.kind !== "npc"; }
   function label(t) { return known(t) ? t.name : (t.alias || "someone"); }
-  function legend() { var l = {}, k, u = d().legend || {}; for (k in DEFAULTS) l[k] = DEFAULTS[k]; for (k in u) l[k] = Object.assign({}, l[k] || {}, u[k]); return l; }
+  // Names on the map stay short: "a student in an orientation T-shirt, holding a clipboard" becomes "a student".
+  function short(t) {
+    var s = label(t), cut = s.search(/,| in | with | holding | standing | carrying | set | at /);
+    if (cut > 2) s = s.slice(0, cut);
+    return s.length > 22 ? s.slice(0, 21).trimEnd() + "\u2026" : s;
+  }
+  // Stamps: furniture, fixtures and small details placed on a floor ("stamps": [ids], "decor": [[stamp index, x, y, flip]]).
+  // STAMPS is filled in when the widget is built: id -> [width, height, solid] in tiles.
+  var STAMPS = "__STAMPS__", DECK = null;
+  // Things that hang on a wall: set on the wall tile above them when they stand against a wall, and never in the way of walking.
+  var WALLMOUNT = {"nyc-sign-51st": 1, "street-door-lamp": 1, "street-hanging-sign": 1, "street-shopfront-window": 1, "tech-camera-wall": 1, "tech-keypad": 1, "tech-screen-display": 1, "tech-patch-panel": 1, "tech-phone-red": 1, "art-painting": 1, "art-wall-graffiti": 1, "fixture-extinguisher": 1, "furniture-key-cabinet": 1, "furniture-mailbox-wall": 1, "sign-building-directory": 1, "sign-lobby-directory": 1, "sign-plaque": 1, "sign-tunnel-map": 1, "sign-on-air": 1, "fixture-window": 1, "fixture-clock-wall": 1, "fixture-noticeboard": 1, "fixture-whiteboard": 1, "fixture-radiator": 1, "fixture-pipe-run": 1,
+    "tech-monitor-wall": 1, "tech-projector-screen": 1, "sign-banner-red": 1, "sign-exit": 1, "sign-room-number": 1, "sign-plaque-brass": 1, "tech-cable-tray": 1};
+  function stampDef(id) { return STAMPS[id] || [1, 1, 1]; }
+  function decor() {
+    if (DECK) return DECK;
+    var f = fl(), ids = f.stamps || [], out = {list: [], solid: {}, seat: {}, table: {}};
+    (f.decor || []).forEach(function (e) {
+      var id = ids[e[0]]; if (!id) return;
+      var df = stampDef(id), x, y;
+      out.list.push({id: id, x: e[1], y: e[2], w: df[0], h: df[1], f: e[3] || 0, p: e[4] || 0});
+      if (df[2] && !WALLMOUNT[id]) for (y = 0; y < df[1]; y++) for (x = 0; x < df[0]; x++) out.solid[(e[1] + x) + "," + (e[2] + y)] = 1;
+      var into = SEATS[id] ? out.seat : TABLES[id] ? out.table : null;
+      if (into) for (y = 0; y < df[1]; y++) for (x = 0; x < df[0]; x++) into[(e[1] + x) + "," + (e[2] + y)] = 1;
+    });
+    out.list.sort(function (a, b) { return (a.y + a.h) - (b.y + b.h); });
+    return (DECK = out);
+  }
+  var LG = null, LT = {};            // the merged legend, and the label tile of each room: both rebuilt when the data or the fog changes, not on every frame
+  function legend() { if (LG) return LG; var l = {}, k, u = d().legend || {}; for (k in DEFAULTS) l[k] = DEFAULTS[k]; for (k in u) l[k] = Object.assign({}, l[k] || {}, u[k]); return (LG = l); }
   function fl() {
-    var D = d(); if (!D.floors) return D;
+    var D = d(); if (!D.floors || !D.floors.length) return D;
     for (var i = 0; i < D.floors.length; i++) if (D.floors[i].id === floorId) return D.floors[i];
     return D.floors[0];
   }
-  function setFloor(id) { floorId = id; seen = seenF[id] = seenF[id] || {}; }
+  // Gates: things and tiles can wait for the script's flags (data.flags). A thing with "needs" shows once all of them are set;
+  // one with "hide" vanishes once any is set; a legend tile with "passWith" is solid until that flag is set (water, in a boat).
+  function flagset(f) { var a = d().flags || []; return a.indexOf(f) >= 0; }
+  function liveThing(t) { return (!t.needs || t.needs.every(flagset)) && (!t.hide || !t.hide.some(flagset)); }
+  var THK = null;
+  function things() { return THK || (THK = (fl().things || []).filter(liveThing)); }
+  function setFloor(id) { THK = null; floorId = id; DECK = null; seen = seenF[id] = seenF[id] || {}; }
   function tile(x, y) { var m = fl().map || []; return y >= 0 && y < m.length && x >= 0 && x < m[y].length ? m[y][x] : " "; }
-  function def(x, y) { return legend()[tile(x, y)] || {name: "?", cls: "t-floor"}; }
-  function thingAt(x, y) { var t = fl().things || []; for (var i = 0; i < t.length; i++) if (t[i].x === x && t[i].y === y && !taken[t[i].id]) return t[i]; return null; }
-  function blocked(x, y) { var t = thingAt(x, y); return !!def(x, y).solid || (!!t && t.kind === "npc"); }
+  function def(x, y) {
+    var l = legend()[tile(x, y)] || {name: "?", cls: "t-floor"};
+    return l.passWith && flagset(l.passWith) ? Object.assign({}, l, {solid: false, opaque: false}) : l;
+  }
+  function thingAt(x, y) { var t = things(); for (var i = 0; i < t.length; i++) if (t[i].x === x && t[i].y === y && !taken[t[i].id]) return t[i]; return null; }
+  function blocked(x, y) { var t = thingAt(x, y); return !!def(x, y).solid || (!!t && t.kind === "npc") || !!decor().solid[x + "," + y]; }
+  // Seats: walking into a chair, bench or pew sits you on it (facing the table beside it, if there is one); any step stands you up.
+  // A seat is never a route: paths go round it, and only a single deliberate step onto it sits you down.
+  var SEATS = {"furniture-chair": 1, "street-bistro-chair": 1, "street-bench": 1, "furniture-couch": 1, "church-pew": 1, "furniture-seat-row": 1,
+    "furniture-armchair": 1, "furniture-sofa-modern": 1, "furniture-stool": 1, "furniture-lounge-chair": 1, "sport-red-seat": 1, "furniture-beanbag": 1};
+  var TABLES = {"street-cafe-table": 1, "furniture-table-round": 1, "furniture-club-table": 1, "furniture-table-long": 1, "furniture-conference-table": 1,
+    "furniture-desk": 1, "furniture-desk-student": 1, "food-counter": 1, "furniture-counter": 1, "street-cafe-table-2": 1};
+  function sittable(x, y) { var t = thingAt(x, y); return !!decor().seat[x + "," + y] && !def(x, y).solid && !(t && t.kind === "npc"); }
+  function seated() { return !!decor().seat[pos.x + "," + pos.y]; }
   function roomAt(x, y) { var r = fl().rooms || []; for (var i = 0; i < r.length; i++) if (x >= r[i].x && x < r[i].x + r[i].w && y >= r[i].y && y < r[i].y + r[i].h) return r[i]; return null; }
 
-  function measure() {
-    var vp = $("#vp"), s = h("span", {text: "MMMMMMMMMM"});
-    s.style.cssText = "position:absolute;visibility:hidden;font:inherit";
-    vp.append(s); var r = s.getBoundingClientRect(); s.remove();
-    cell = {w: (r.width / 10) || 9, h: r.height || 17};
-  }
-  var fitPx = 0, keepTimer = null;
-  function rows() {
-    if (fitPx > 0 && cell) {
-      $("#look").style.height = "";
-      var vpEl = $("#vp"), chrome = document.body.getBoundingClientRect().height - vpEl.offsetHeight;
-      var r = Math.floor((fitPx - chrome - 26) / cell.h);
-      r = Math.max(5, Math.min(25, r));
-      return r % 2 ? r : r - 1;
-    }
-    return (window.matchMedia && matchMedia("(pointer:coarse)").matches) ? 7 : 13;
-  }
   function keep() {
     clearTimeout(keepTimer);
     keepTimer = setTimeout(function () {
       if (!pos || nonce === null) return;
-      parent.postMessage({lesson: "keep", state: {nonce: nonce, pos: pos, floor: floorId, seen: Object.keys(seen), met: met, entered: entered, taken: taken, steps: steps}}, "*");
+      var all = {}; seenF[floorId] = seen;
+      Object.keys(seenF).forEach(function (f) { all[f] = packSeen(seenF[f]); });
+      parent.postMessage({lesson: "keep", state: {nonce: nonce, pos: pos, floor: floorId, seenAll: all, met: met, entered: entered, taken: taken, steps: steps}}, "*");
     }, 500);
+  }
+  var keepTimer = null;
+  // The fog is kept as runs of seen tiles per row ("y": [[x0,x1],...]) so a big campus stays small in storage.
+  function packSeen(m) {
+    var rows = {}, k, p, y, x;
+    for (k in m) { p = k.split(","); x = +p[0]; y = +p[1]; (rows[y] = rows[y] || []).push(x); }
+    var out = {};
+    Object.keys(rows).forEach(function (yy) {
+      var xs = rows[yy].sort(function (a, b) { return a - b; }), runs = [], a = xs[0], b = xs[0];
+      for (var i = 1; i < xs.length; i++) { if (xs[i] === b + 1) b = xs[i]; else { runs.push([a, b]); a = b = xs[i]; } }
+      runs.push([a, b]); out[yy] = runs;
+    });
+    return out;
+  }
+  function unpackSeen(rows) {
+    var m = {};
+    Object.keys(rows || {}).forEach(function (yy) { rows[yy].forEach(function (r) { for (var x = r[0]; x <= r[1]; x++) m[x + "," + yy] = 1; }); });
+    return m;
   }
   addEventListener("message", function (e) {
     var m = e.data;
     if (e.source !== parent || !m) return;
-    if (m.lesson === "fit") {
-      var was = fitPx > 0;
-      fitPx = Number(m.px) || 0;
-      document.body.classList.toggle("fit", fitPx > 0);
-      if ((fitPx > 0) !== was) cell = null;
-      if (pos) render();
+    if (m.lesson === "stage") {
+      stage = !!m.on;
+      if (m.paper) { document.documentElement.style.setProperty("--paper", m.paper); readTheme(); }
+      if (m.style && m.style !== styleName) setStyle(m.style);
+      if (!!m.pad !== padOn) setPlate(!!m.pad);                  // on a phone the place description starts folded, out of the way of the pad
+      padOn = !!m.pad;
+      document.documentElement.classList.toggle("stage", stage);
+      $("#st").classList.toggle("pad", padOn);
+      sizeCanvas(); wantDraw();
     } else if (m.lesson === "others") {
       others = Array.isArray(m.others) ? m.others.slice(0, 8) : [];
-      if (pos) render();
+      if (pos) wantDraw();
+    } else if (m.lesson === "goal") {
+      var gt = String(m.text || ""); $("#gt").textContent = gt; $("#top").toggleAttribute("data-nogoal", !gt); goalText = gt;
+      $("#gp").textContent = m.total ? m.done + " of " + m.total + " done" : ""; $("#gp").dataset.s = m.total ? m.done + "/" + m.total : "";
+    } else if (m.lesson === "story") {
+      onStory(m);
     } else if (m.lesson === "restore" && m.state && m.state.nonce === nonce && nonce !== null) {
-      var st = m.state; pos = {x: st.pos.x, y: st.pos.y}; setFloor(st.floor || floorId); seen = seenF[floorId] = {};
-      (st.seen || []).forEach(function (k) { seen[k] = 1; });
+      var st = m.state; pos = {x: st.pos.x, y: st.pos.y};
+      seenF = {}; Object.keys(st.seenAll || {}).forEach(function (f) { seenF[f] = unpackSeen(st.seenAll[f]); });
+      setFloor(st.floor || floorId);
+      (st.seen || []).forEach(function (k) { seen[k] = 1; });          // the older, flat form
       met = st.met || {}; entered = st.entered || {}; taken = st.taken || {}; steps = st.steps || 0;
-      look(); render();
+      look(); camSnap = true; render();
     }
   });
-  function cols() {
-    var w = $("#vp").clientWidth - 14, n = Math.floor(w / cell.w);
-    n = Math.max(15, Math.min(41, n)); return n % 2 ? n : n - 1;
-  }
-
   function opaque(x, y) { return !!def(x, y).opaque; }
   function los(x0, y0, x1, y1) {
     var dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx - dy, x = x0, y = y0;
@@ -151,8 +318,8 @@
   }
   var vis = {};
   function look() {
-    vis = {};
-    var x, y;
+    vis = {}; LT = {};
+    var x, y, R = (function () { var rr = roomAt(pos.x, pos.y); return !rr || rr.w * rr.h > 80 ? 9 : 7; })();
     for (y = pos.y - R; y <= pos.y + R; y++) for (x = pos.x - R; x <= pos.x + R; x++) {
       if ((x - pos.x) * (x - pos.x) + (y - pos.y) * (y - pos.y) > R * R + 1) continue;
       if (los(pos.x, pos.y, x, y)) vis[x + "," + y] = 1;
@@ -162,96 +329,835 @@
     for (var k in vis) seen[k] = 1;
   }
 
-  function render() {
-    var data = d(); if (!fl().map || !pos) return;
-    if (!cell) measure();
-    var C = cols(), vp = $("#vp"), x0 = pos.x - (C - 1) / 2, ROWS = rows(), y0 = pos.y - (ROWS - 1) / 2, L = legend();
-    var things = {}; (fl().things || []).forEach(function (t) { if (!taken[t.id]) things[t.x + "," + t.y] = t; });
-    vp.textContent = "";
-    for (var j = 0; j < ROWS; j++) {
-      var row = h("div"), run = null, runCls = null;
-      for (var i = 0; i < C; i++) {
-        var x = x0 + i, y = y0 + j, key = x + "," + y, ch = " ", cls = "t-floor", vv = vis[key], sn = seen[key];
-        var who = null;
-        for (var o = 0; o < others.length; o++) if (others[o].x === x && others[o].y === y && (others[o].f || "") === (floorId || "")) who = others[o];
-        if (x === pos.x && y === pos.y) { ch = data.glyph || "@"; cls = "t-me"; }
-        else if (who && vv) { ch = String(who.name || "?").charAt(0).toUpperCase(); cls = "t-other"; }
-        else if (sn) {
-          var t = things[key], tl = L[tile(x, y)] || {};
-          if (t && (vv || t.kind === "door" || t.kind === "stairs")) { ch = t.ch || (t.kind === "frontier" ? "?" : "&"); cls = t.cls || "t-" + (t.kind || "item"); }
-          else { ch = tile(x, y); cls = tl.cls || "t-floor"; }
-          if (!vv) cls += " mem";
-        }
-        if (cls !== runCls) { run = h("span", {class: cls}); row.append(run); runCls = cls; }
-        run.textContent += ch;
+  /* ---------- palette ---------- */
+  var LIGHT = {grass: "#9dbb86", grass2: "#92b07c", path: "#dccfa6", wall: "#b5ad99", wall2: "#857d6d", floor: "#ebe6d8", floor2: "#e1dccd",
+    river: "#6d9ec3", river2: "#3f73a0", door: "#7a4a26", stairs: "#8e887a", col: "#f6f2e6", tree: "#c27a2b", tree2: "#7a4b16", screen: "#16262b", glow: "#5fd3cc",
+    label: "rgba(28,35,39,.88)", you: "#0d6e63", you2: "#e2b45f", head: "#f6f2e6", outline: "#1c2327", tag: "rgba(28,35,39,.82)", tagInk: "#f4f5f0", void: "#1c2327", carpet: "#c9a07a", prop: "#8a5f33"};
+  var DARK = {grass: "#3b5a36", grass2: "#35512f", path: "#6b6047", wall: "#3f4447", wall2: "#23282b", floor: "#2c3338", floor2: "#262d31",
+    river: "#1f4a6a", river2: "#5aa0d0", door: "#9a6336", stairs: "#6d777d", col: "#cfd3c9", tree: "#8a5a22", tree2: "#4a3010", screen: "#0a1316", glow: "#5fd3cc",
+    label: "rgba(235,238,233,.85)", you: "#5cd0b8", you2: "#e2b45f", head: "#e8dcc8", outline: "#0b0f11", tag: "rgba(230,233,228,.9)", tagInk: "#1c2327", void: "#0b0f11", carpet: "#6e4f3a", prop: "#6a4a2a"};
+  var P = LIGHT, dark = false;
+  var NPC_COLORS = ["#2f7d4a", "#7a4a9c", "#a8322d", "#8a6a1f", "#3d7ea6", "#5b6573"];
+  function parseLum(c) {
+    var m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c || ""), r, g, b;
+    if (m) { var s = m[1]; if (s.length === 3) s = s[0] + s[0] + s[1] + s[1] + s[2] + s[2]; r = parseInt(s.slice(0, 2), 16); g = parseInt(s.slice(2, 4), 16); b = parseInt(s.slice(4, 6), 16); }
+    else { m = /rgba?\(\s*(\d+)[ ,]+(\d+)[ ,]+(\d+)/.exec(c || ""); if (!m) return 1; r = +m[1]; g = +m[2]; b = +m[3]; }
+    return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  }
+  function readTheme() {
+    var paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
+    var wasDark = dark; dark = parseLum(paper) < 0.45;
+    P = dark ? DARK : LIGHT;
+    if (STY && (wasDark !== dark || !STY.themed)) { STY.setDark(dark); STY.themed = true; }
+    $("#st").classList.toggle("dark", dark);
+  }
+  function hash(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
+  function npcColor(t) { return NPC_COLORS[hash(String(t.id || t.name || "")) % NPC_COLORS.length]; }
+
+  /* ---------- art styles: pixel16 (16-bit pixel) and vga (painted 90s adventure); "flat" is the plain vector look ---------- */
+  /*STYLE_PIXEL16*/
+  /*STYLE_VGA*/
+  var STY = null, styleName = "pixel16", S = 3, facing = "down", walkStep = 0, lastMove = 0, tFrame = 0;
+  // our tile characters in the kits' own alphabet (both kits draw the same campus alphabet: # . , p ~ D S T ] o)
+  function kch(x, y) {
+    var c = tile(x, y);
+    switch (c) { case "#": case ".": case ",": case "~": case "T": case "]": case "o": case " ": case "r": case "l": case "L": case "m": case "s": case "x": case "X": case "B": case "G": case "g": case "b": return c;
+      case ":": return "."; case '"': return ","; case "'": return "p"; case "w": case "W": case "f": return "~"; case "+": return "D"; case "^": return "S"; case "=": return "o"; default: return "."; }
+  }
+  var APIX = {
+    name: "pixel16", native: 16, frames: 2, void: function () { return PIX.getPalette().O; },
+    setDark: function (d) { PIX.usePalette(d ? "dark" : "light"); this.cache = {}; this.sprites = {}; },
+    cache: {}, sprites: {},
+    kindAt: function (x, y, over) {
+      var at = function (i, j) { return (over && i === x && j === y) ? over : kch(i, j); }, ch = at(x, y), raw = over ? over : tile(x, y);
+      var open = function (i, j) { return "#DnwBG".indexOf(at(i, j)) < 0; };
+      var wallEdges = function () { return (open(x, y - 1) ? 1 : 0) | (open(x + 1, y) ? 2 : 0) | (open(x - 1, y) ? 8 : 0); };
+      var grassG = {variant: (x >> 1) & 1}, floorG = {variant: (x + y) & 1};
+      if (raw === ":") return ["carpet", {}];
+      if (raw === '"') return ["flowers", {}];
+      if (raw === "=") return ["desk", {gopts: floorG}];
+      switch (ch) {
+        case " ": return null;
+        case "#": return "#DnwBG".indexOf(at(x, y + 1)) >= 0 ? ["wallTop", {edges: wallEdges()}] : ["wallFace", {edges: wallEdges()}];
+        case ".": return ["floor", floorG];
+        case "r": { var rd = function (i, j) { return "rlLmxX".indexOf(at(i, j)) >= 0; }; return ["road", {edges: (rd(x, y - 1) ? 0 : 1) | (rd(x, y + 1) ? 0 : 4)}]; }
+        case "l": return ["roadline", {edges: 0}];
+        case "m": return ["roadline", {edges: 0, low: true}];
+        case "L": return ["roadline", {edges: 0, vertical: true}];
+        case "x": return ["crosswalk", {edges: 0}];
+        case "X": return ["crosswalk", {edges: 0, vertical: true}];
+        case "s": { var sk = 0; [[0, -1, 1], [1, 0, 2], [0, 1, 4], [-1, 0, 8]].forEach(function (a) { var n = at(x + a[0], y + a[1]); if ("rlLmxX".indexOf(n) >= 0) sk |= a[2]; }); return ["sidewalk", {kerb: sk}]; }
+        case "B": return "#DnwBG".indexOf(at(x, y + 1)) >= 0 ? ["wallTop", {edges: wallEdges()}] : ["brick", {edges: wallEdges()}];
+        case "G": return "#DnwBG".indexOf(at(x, y + 1)) >= 0 ? ["glassTop", {edges: wallEdges()}] : ["glass", {edges: wallEdges()}];
+        case "g": return ["grate", {kerb: 0}];
+        case "b": return ["tar", {}];
+        case ",": return ["grass", grassG];
+        case "p": { var k = 0; [[0, -1, 1], [1, 0, 2], [0, 1, 4], [-1, 0, 8]].forEach(function (a) { if (at(x + a[0], y + a[1]) === "~") k |= a[2]; }); return ["path", {edges: 0, kerb: k}]; }
+        case "~": return ["water", {edges: (at(x, y - 1) === "~" || at(x, y - 1) === " ") ? 0 : 1}];
+        case "S": return ["stairs", {edges: (at(x + 1, y) === "S" ? 0 : 2) | (at(x - 1, y) === "S" ? 0 : 8)}];
+        case "D": return ["doorOpen", {gopts: {edges: wallEdges()}}];
+        case "T": return ["tree", {gopts: grassG}];
+        case "o": return ["table", {gopts: floorG}];
+        case "]": return ["shelf", {gopts: floorG}];
+        default: return ["floor", floorG];
       }
-      vp.append(row);
-    }
-    var r = roomAt(pos.x, pos.y);
-    $("#loc").textContent = (r ? r.name : "Outside") + (d().floors && fl().name ? " · " + fl().name : "") + "  (" + pos.x + "," + pos.y + ")";
-    $("#hud").textContent = data.hud || "";
-    describe(r);
-    keep();
-    parent.postMessage({lesson: "pos", x: pos.x, y: pos.y, f: floorId || undefined}, "*");
+    },
+    tile: function (x, y, time, over) {
+      var key = (floorId || "") + "@" + x + "," + y + "|" + (over || "") + "|" + (time & 1), hit = this.cache[key];
+      if (hit !== undefined) return hit;
+      var kd = this.kindAt(x, y, over);
+      if (!kd) return (this.cache[key] = null);
+      var cvs = PIX.mk(16, 16), g = cvs.getContext("2d");
+      g.translate(-x * 16, -y * 16);                                   // drawn at its world position so the noise runs on across tile edges
+      var o = kd[1]; o.time = time & 1;
+      PIX.drawTile(g, kd[0], x * 16, y * 16, o);
+      return (this.cache[key] = cvs);
+    },
+    person: function (arch, dir, step, bob) {
+      var key = arch + "|" + dir + "|" + step + "|" + bob, hit = this.sprites[key];
+      if (hit) return hit;
+      var p = null; for (var i = 0; i < PIX.PEOPLE.length; i++) if (PIX.PEOPLE[i].id === arch) p = PIX.PEOPLE[i];
+      if (String(arch).indexOf("app:") === 0) p = PIX.personFrom(arch.slice(4));        // a person built from the writer's own spec
+      return (this.sprites[key] = PIX.personSprite(p || PIX.PEOPLE[1], dir, step, bob));
+    },
+    setTheme: function (t) { PIX.useTheme(t); this.cache = {}; this.sprites = {}; this.theme = t; },
+    theme: "",
+    stamp: function (id, time) { return (this.theme && PIX.stampImg(id + "@" + this.theme, time)) || PIX.stampImg(id, time); },
+    sprite: {w: 16, h: 24, dx: 0, dy: 8},                              // native size, and how far the sprite sits left of and above its tile
+    ink: function () { return PIX.getPalette().O; }, paper: function () { return PIX.getPalette().paper; }, accent: function () { return PIX.getPalette().gold; }
+  };
+  var AVGA = {
+    name: "vga", native: 32, frames: 4, void: function () { return VGA.getPalette().ink[0]; },
+    setDark: function (d) { VGA.setPalette(d ? "night" : "day"); this.cache = {}; },
+    cache: {},
+    bch: function (x, y, over) {
+      var c = over || tile(x, y);
+      switch (c) { case "#": case ".": case ",": case "~": case "T": case "]": case "o": case " ": return c;
+        case "'": return "p"; case "w": case "W": case "f": return "~"; case "+": return "D"; case "^": return "S"; case "G": case "B": return "#"; default: return "."; }
+    },
+    tile: function (x, y, time, over) {
+      var c = over || tile(x, y), f = time % 4, key = (floorId || "") + "@" + x + "," + y + "|" + (over || "") + "|" + f, hit = this.cache[key];
+      if (hit !== undefined) return hit;
+      var kind, variant = 0, bc = this.bch(x, y, over);
+      if (c === " ") return (this.cache[key] = null);
+      if (c === ":") kind = "carpet"; else if (c === '"') { kind = "flowers"; variant = (x * 7 + y * 13) & 3; }
+      else if (c === "=") { kind = "counter"; variant = 0; }
+      else { kind = VGA.KIND_OF[bc] || "floor";
+        if (bc === ".") variant = (x + y) & 1; else if (bc === ",") variant = Math.floor(VGA.h2(x, y, 77) * 4); else if (bc === "D") variant = 1; else variant = (x * 7 + y * 13) & 3; }
+      var nb = {n: this.bch(x, y - 1), s: this.bch(x, y + 1), e: this.bch(x + 1, y), w: this.bch(x - 1, y)};
+      var need = kind === "wall" || kind === "floor" || kind === "grass" || kind === "path" || kind === "water" || kind === "stairs";
+      return (this.cache[key] = VGA.tileImg(kind, variant, kind === "water" ? f : kind === "terminal" ? f & 1 : 0, need ? nb : null));
+    },
+    person: function (arch, dir, step, bob) { return VGA.spriteImg(VGA.PEOPLE[arch] ? arch : "student", dir === "up" ? "down" : dir === "right" ? "side" : dir, step, bob); },
+    sprite: {w: 24, h: 40, dx: -4, dy: 9},
+    ink: function () { return VGA.getPalette().ink[0]; }, paper: function () { return VGA.getPalette().stone[4]; }, accent: function () { return VGA.getPalette().gold[2]; }
+  };
+  var STYLES = {pixel16: APIX, vga: AVGA, flat: null};
+  function setStyle(name) {
+    styleName = STYLES.hasOwnProperty(name) ? name : "pixel16"; STY = STYLES[styleName];
+    if (STY) STY.setDark(dark);
+    sizeCanvas(true); camSnap = true; wantDraw();
+  }
+  function archFor(t, isYou) {
+    if (isYou) return "player";
+    if (t.app) return "app:" + t.app;
+    var txt = (String(t.alias || "") + " " + String(t.name || "") + " " + String(t.note || "")).toLowerCase();
+    if (/librarian|library|stack of books|shelv/.test(txt)) return "librarian";
+    if (/janitor|mop|cleaner|caretaker|custodian|porter/.test(txt)) return "janitor";
+    if (/instructor|teacher|professor|lecturer|dr\.|doctor|dean|lab |cable/.test(txt)) return "instructor";
+    if (/registrar|clerk|counter|desk|stamp|forms|dockmaster|rental|help ?desk|bedel|monitor/.test(txt)) return "clerk";
+    if (/older|elder|old woman|old man|thermos|bench|retired|grey/.test(txt)) return STY === AVGA ? "elder" : "older";
+    if (/student|volunteer|clipboard|orientation|ladder|screen/.test(txt)) return "student";
+    var pool = ["student", "instructor", "clerk", STY === AVGA ? "elder" : "older"];
+    return pool[hash(String(t.id || t.name || "")) % pool.length];
   }
 
+  /* ---------- canvas ---------- */
+  var cv = $("#cv"), ctx = cv.getContext("2d"), W = 0, H = 0, T = 36, dpr = 1;
+  var cam = {x: 0, y: 0}, camSnap = true, raf = 0;
+  var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function sizeCanvas(force) {
+    var nw = Math.max(60, Math.floor(window.innerWidth)), nh = Math.max(60, Math.floor(window.innerHeight)), nd = window.devicePixelRatio || 1;
+    if (!force && nw === W && nh === H && nd === dpr) return;            // nothing resized: do not throw the camera back to the player
+    W = nw; H = nh; dpr = nd;
+    var narrow = W < 600;
+    if (STY) {                                                            // a pixel kit scales by whole numbers only, to a tile of about 48 to 64 px
+      S = Math.max(1, Math.round((narrow ? 36 : 56) / STY.native));
+      if (STY.native === 16 && W >= 1900) S = 4;
+      T = STY.native * S;
+    } else T = Math.max(narrow ? 30 : 28, Math.min(narrow ? 44 : 46, Math.floor(Math.min(W / (narrow ? 10 : 20), H / (narrow ? 11 : 12)))));
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    camSnap = true;
+  }
+  function wantDraw() { if (!raf) raf = requestAnimationFrame(function () { raf = 0; draw(); }); }
+  function rrect(c, x, y, w, h, r) {
+    c.beginPath(); c.moveTo(x + r, y); c.lineTo(x + w - r, y); c.quadraticCurveTo(x + w, y, x + w, y + r); c.lineTo(x + w, y + h - r);
+    c.quadraticCurveTo(x + w, y + h, x + w - r, y + h); c.lineTo(x + r, y + h); c.quadraticCurveTo(x, y + h, x, y + h - r); c.lineTo(x, y + r); c.quadraticCurveTo(x, y, x + r, y); c.closePath();
+  }
+  function kindOf(ch) {
+    var l = legend()[ch] || {}, c = l.cls || "", n = (l.name || "").toLowerCase();
+    if (ch === "#" || ch === "B" || ch === "G" || c === "t-wall" || n === "wall") return "wall";
+    if (ch === "~" || c === "t-water" || n === "water") return "water";
+    if (ch === "T" || n === "tree") return "tree";
+    if (ch === "," || ch === '"' || c === "t-grass" || n === "grass" || n === "garden") return "grass";
+    if (ch === "+" || n === "door") return "door";
+    if (ch === "^" || n === "stairs") return "stairs";
+    if (ch === ":" || c === "t-carpet" || n === "carpet") return "carpet";
+    if (ch === "]" || n === "shelf") return "shelf";
+    if (ch === "=" || ch === "o" || c === "t-solid" || n === "desk" || n === "table") return "prop";
+    if (ch === " ") return "void";
+    return "floor";
+  }
+  function drawTile(ch, px, py, alt) {
+    var k = kindOf(ch);
+    switch (k) {
+      case "wall": ctx.fillStyle = P.wall; ctx.fillRect(px, py, T, T); ctx.fillStyle = P.wall2; ctx.fillRect(px, py + T / 2 - 0.5, T, 1);
+        ctx.fillRect(px + (alt ? T / 2 : T / 4) - 0.5, py, 1, T / 2); ctx.fillRect(px + (alt ? T / 4 : T * 3 / 4) - 0.5, py + T / 2, 1, T / 2); break;
+      case "grass": ctx.fillStyle = alt ? P.grass : P.grass2; ctx.fillRect(px, py, T, T);
+        ctx.fillStyle = "rgba(0,0,0,.12)"; ctx.fillRect(px + T * .3, py + T * .62, 2, 2); ctx.fillRect(px + T * .7, py + T * .28, 2, 2);
+        if (ch === '"') { ctx.fillStyle = "#e8c3d0"; ctx.fillRect(px + T * .5, py + T * .45, 3, 3); } break;
+      case "water": ctx.fillStyle = P.river; ctx.fillRect(px, py, T, T); ctx.strokeStyle = P.river2; ctx.lineWidth = 1.5; ctx.beginPath();
+        var yy = py + T * (alt ? .4 : .65); ctx.moveTo(px + T * .15, yy); ctx.quadraticCurveTo(px + T * .35, yy - T * .12, px + T * .5, yy); ctx.quadraticCurveTo(px + T * .65, yy + T * .12, px + T * .85, yy); ctx.stroke(); break;
+      case "tree": ctx.fillStyle = alt ? P.grass : P.grass2; ctx.fillRect(px, py, T, T); ctx.fillStyle = P.tree2; ctx.beginPath(); ctx.arc(px + T / 2 + 2, py + T / 2 + 2, T * .34, 0, 6.3); ctx.fill();
+        ctx.fillStyle = P.tree; ctx.beginPath(); ctx.arc(px + T / 2, py + T / 2, T * .32, 0, 6.3); ctx.fill(); break;
+      case "door": ctx.fillStyle = alt ? P.floor : P.floor2; ctx.fillRect(px, py, T, T); ctx.fillStyle = P.door; ctx.fillRect(px + T * .15, py + T * .1, T * .7, T * .8);
+        ctx.fillStyle = P.you2; ctx.fillRect(px + T * .62, py + T * .5, T * .1, T * .1); break;
+      case "stairs": ctx.fillStyle = alt ? P.floor : P.floor2; ctx.fillRect(px, py, T, T); ctx.fillStyle = P.stairs; for (var i = 0; i < 4; i++) ctx.fillRect(px + T * .15, py + T * (.15 + i * .2), T * .7, T * .08); break;
+      case "carpet": ctx.fillStyle = P.carpet; ctx.fillRect(px, py, T, T); ctx.fillStyle = "rgba(0,0,0,.08)"; ctx.fillRect(px, py + T - 2, T, 2); break;
+      case "shelf": ctx.fillStyle = P.wall; ctx.fillRect(px, py, T, T); ctx.fillStyle = P.prop; ctx.fillRect(px + T * .08, py + T * .08, T * .84, T * .84);
+        ctx.fillStyle = P.wall2; ctx.fillRect(px + T * .08, py + T * .4, T * .84, 1.5); ctx.fillRect(px + T * .08, py + T * .7, T * .84, 1.5); break;
+      case "prop": ctx.fillStyle = alt ? P.floor : P.floor2; ctx.fillRect(px, py, T, T); ctx.fillStyle = P.prop; rrect(ctx, px + T * .08, py + T * .26, T * .84, T * .5, T * .06); ctx.fill();
+        ctx.fillStyle = "rgba(0,0,0,.18)"; ctx.fillRect(px + T * .08, py + T * .66, T * .84, T * .1); break;
+      case "void": ctx.fillStyle = P.void; ctx.fillRect(px, py, T, T); break;
+      default: ctx.fillStyle = alt ? P.floor : P.floor2; ctx.fillRect(px, py, T, T);
+    }
+  }
+  var tags = [], occ = {}, tagBoxes = [];
+  function drawPerson(px, py, color, name, isYou, gx, gy) {
+    if (px < -T || px > W || py < -T || py > H) return;
+    occ[gx + "," + gy] = 1;
+    if (isYou) { ctx.fillStyle = P.you2; ctx.globalAlpha = .45; ctx.beginPath(); ctx.ellipse(px + T / 2, py + T * .88, T * .4, T * .14, 0, 0, 6.3); ctx.fill(); ctx.globalAlpha = 1; }
+    ctx.fillStyle = "rgba(0,0,0,.2)"; ctx.beginPath(); ctx.ellipse(px + T / 2, py + T * .9, T * .28, T * .07, 0, 0, 6.3); ctx.fill();
+    ctx.fillStyle = color; rrect(ctx, px + T * .28, py + T * .42, T * .44, T * .46, T * .1); ctx.fill();
+    if (isYou) { ctx.strokeStyle = P.you2; ctx.lineWidth = 2; ctx.stroke(); }
+    ctx.fillStyle = P.head; ctx.beginPath(); ctx.arc(px + T / 2, py + T * .3, T * .17, 0, 6.3); ctx.fill(); ctx.strokeStyle = P.outline; ctx.lineWidth = 1.2; ctx.stroke();
+    if (name) tags.push([px + T / 2, py, name, isYou, gx, gy, py + T]);
+  }
+  // A person drawn from the active kit's sprites: feet on the tile's bottom edge, the name tag above the head.
+  function drawActor(px, py, arch, dir, step, bob, name, isYou, gx, gy) {
+    var sp = STY.sprite, sw = sp.w * S, sh = sp.h * S, ax = px + (T - sw) / 2 + (sp.dx < 0 ? 0 : 0), ay = py + T - sh + (STY.native === 16 ? 0 : 0);
+    if (px < -sw || px > W || py < -sh || py > H) return;
+    occ[gx + "," + gy] = 1;
+    var img = STY.person(arch, dir, step, bob);
+    ctx.fillStyle = "rgba(0,0,0,.22)"; ctx.beginPath(); ctx.ellipse(px + T / 2, py + T - S * 2, T * .3, S * 1.6, 0, 0, 6.3); ctx.fill();
+    ctx.drawImage(img, Math.round(ax), Math.round(ay), sw, sh);
+    if (name) tags.push([px + T / 2, ay + S * 2, name, isYou, gx, gy, py + T]);
+  }
+  function pixelTag(x, y, w, h, name, isYou) {
+    var ink = STY.ink(), paper = STY.paper(), acc = STY.accent();
+    ctx.fillStyle = ink; ctx.fillRect(x + 2, y, w - 4, h); ctx.fillRect(x, y + 2, w, h - 4);
+    ctx.fillStyle = isYou ? acc : "rgba(255,255,255,.08)"; ctx.fillRect(x + 2, y + 2, w - 4, 2);
+    if (isYou) { ctx.fillStyle = acc; ctx.fillRect(x + 4, y + 7, 6, 8); }
+    ctx.fillStyle = paper; ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillText(name, x + (isYou ? 14 : 8), y + h / 2 + 1);
+  }
+  function tag(cx, py, name, isYou, gx, gy, bottom) {
+    ctx.font = STY ? 'bold 14px Verdana, "DejaVu Sans", sans-serif' : "600 14px system-ui,-apple-system,sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    var w = ctx.measureText(name).width + (STY ? (isYou ? 24 : 16) : 12), h = STY ? 22 : 20, x = Math.max(2, Math.min(cx - w / 2, W - w - 2));
+    // above the head, unless a person stands on the tile above: then below the feet, so neighbours never hide each other's names
+    var below = occ[gx + "," + (gy - 1)] && !occ[gx + "," + (gy + 1)];
+    var y = below ? Math.min(H - h - 2, (bottom || py + T) - 6) : Math.max(2, py - h - 2);
+    if (!isYou && y < 44) return;                                    // under the goal strip: the name would be half hidden
+    for (var tb = 0; tb < tagBoxes.length; tb++) {                       // two names side by side would overprint: the later one steps up
+      var o = tagBoxes[tb];
+      if (x < o.x + o.w && x + w > o.x && y < o.y + o.h && y + h > o.y) { y = o.y - h - 2; tb = -1; if (y < 44) return; }
+    }
+    tagBoxes.push({x: x, y: y, w: w, h: h});
+    if (STY) { pixelTag(Math.round(x), Math.round(y), Math.round(w), h, name, isYou); return; }
+    ctx.fillStyle = isYou ? P.you : P.tag; rrect(ctx, x, y, w, h, 5); ctx.fill();
+    ctx.fillStyle = isYou ? (dark ? "#0d1a17" : "#ffffff") : P.tagInk; ctx.fillText(name, x + w / 2, y + h / 2 + 0.5);
+  }
+  // Placeholder stamp art, by family, until a style's real sprites are in. A stamp is w x h tiles with its corner at (px, py).
+  var FAMILY = {furniture: "#8a5f33", fixture: "#9a9484", books: "#7a4a26", tech: "#3a4a52", lab: "#6a8a8a", sign: "#c9a24a", nature: "#4f7a3c", street: "#7a7a72", food: "#c98a3c", clutter: "#a89a82", art: "#b8b0a0", church: "#6a4a3a", sport: "#a83a3a", water: "#5a8ab0", office: "#8a8470", transport: "#6a6a78"};
+  var PADS = {};
+  function stampPads(id, im) {                       // transparent pixels (native) between a stamp's art and each edge of its box
+    var key = id + "|" + (STY ? STY.theme : ""); if (PADS[key]) return PADS[key];
+    var g = im.getContext("2d"), w = im.width, h = im.height, a = g.getImageData(0, 0, w, h).data, t = h, b = h, l = w, r = w, x, y;
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) if (a[(y * w + x) * 4 + 3] > 0) { t = Math.min(t, y); b = Math.min(b, h - 1 - y); l = Math.min(l, x); r = Math.min(r, w - 1 - x); }
+    return (PADS[key] = {t: t === h ? 0 : t, b: b, l: l, r: r});
+  }
+  function wallAt(x, y) { var c = tile(x, y); return c === "#" || c === "B" || c === "G"; }
+  function wallRun(x0, y, n) { for (var i = 0; i < n; i++) if (!wallAt(x0 + i, y)) return false; return true; }
+  function drawStamp(d, px, py) {
+    if (STY && STY.stamp) {
+      var sim = STY.stamp(d.id, tFrame);
+      if (sim) {
+        var k = T / 16;
+        if (WALLMOUNT[d.id]) { if (wallRun(d.x, d.y - 1, d.w)) py -= T; }                      // hangs on the wall tile above
+        else if (stampDef(d.id)[2]) {                                                            // furniture stands flush against a wall it touches
+          var pd = stampPads(d.id, sim), cap = 6;
+          if (wallRun(d.x, d.y - 1, d.w)) py -= Math.min(pd.t, cap) * k;
+          else if (wallRun(d.x, d.y + d.h, d.w)) py += Math.min(pd.b, cap) * k;
+          var colWall = function (xx) { for (var j = 0; j < d.h; j++) if (!wallAt(xx, d.y + j)) return false; return true; };
+          if (colWall(d.x - 1)) px -= Math.min(pd.l, cap) * k; else if (colWall(d.x + d.w)) px += Math.min(pd.r, cap) * k;
+        } if (d.f) { ctx.save(); ctx.translate(px + d.w * T, py); ctx.scale(-1, 1); ctx.drawImage(sim, 0, 0, d.w * T, d.h * T); ctx.restore(); } else ctx.drawImage(sim, px, py, d.w * T, d.h * T); return; }
+    }
+    var fam = String(d.id).split("-")[0], col = FAMILY[fam] || "#8a8470", w = d.w * T, h = d.h * T, m = Math.max(2, T * 0.08);
+    ctx.fillStyle = "rgba(0,0,0,.2)"; rrect(ctx, px + m, py + m + 2, w - 2 * m, h - 2 * m, 4); ctx.fill();
+    ctx.fillStyle = col; rrect(ctx, px + m, py + m, w - 2 * m, h - 2 * m, 4); ctx.fill();
+    ctx.strokeStyle = P.outline; ctx.lineWidth = 1.2; ctx.stroke();
+    if (T >= 30) { ctx.fillStyle = "rgba(255,255,255,.85)"; ctx.font = "600 " + Math.max(9, Math.round(T * 0.26)) + "px system-ui,sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(String(d.id).split("-").slice(1).join(" ").slice(0, Math.max(3, Math.floor(w / (T * 0.17)))), px + w / 2, py + h / 2); ctx.textAlign = "left"; }
+  }
+  function paintWater(px, py, t) {
+    if (STY) { var im = STY.tile(t.x, t.y, tFrame, "~"); if (im) { ctx.drawImage(im, px, py, T, T); return; } }
+    drawTile("~", px, py, (t.x + t.y) & 1);
+  }
+  // A signpost or a plaque the world lists as someone to talk to is drawn as the thing it is, not as a person.
+  function objectLike(t) { return /^(?:(?:a|an|the)\s+)?(?:[a-z]+\s+){0,2}(?:sign|signpost|plaque|notice|noticeboard|board|statue|well|fountain)(?:\s*$|\s+(?:set|leaning|standing|mounted|on|in|by|at|beside)\b|,)/i.test(String(label(t) || "")); }
+  function drawSign(px, py, name, gx, gy) {
+    occ[gx + "," + gy] = 1;
+    ctx.fillStyle = "rgba(0,0,0,.2)"; ctx.beginPath(); ctx.ellipse(px + T / 2, py + T * .9, T * .24, T * .06, 0, 0, 6.3); ctx.fill();
+    ctx.fillStyle = P.tree2; ctx.fillRect(px + T * .46, py + T * .35, T * .08, T * .55);
+    ctx.fillStyle = P.door; rrect(ctx, px + T * .2, py + T * .14, T * .6, T * .3, 3); ctx.fill(); ctx.strokeStyle = P.outline; ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.fillStyle = P.head; ctx.fillRect(px + T * .28, py + T * .24, T * .44, 2); ctx.fillRect(px + T * .28, py + T * .32, T * .3, 2);
+    if (name) tags.push([px + T / 2, py, name, false, gx, gy, py + T]);
+  }
+  // A thing may name a stamp as its look: the art stands on its tile (its bottom-left corner), so a tall sculpture rises above it.
+  function drawThingStamp(t, px, py, tagIt) {
+    var im = STY.stamp(t.look, tFrame); if (!im) return false;
+    var tw = im.width / 16, th = im.height / 16, x0 = px - (t.ldx || 0) * T, y0 = py - (th - 1) * T - (t.ldy || 0) * T;
+    ctx.drawImage(im, x0, y0, tw * T, th * T);
+    if (tagIt) { occ[t.x + "," + t.y] = 1; tags.push([x0 + tw * T / 2, y0, short(t), false, t.x, t.y, py + T]); }
+    return true;
+  }
+  function drawThing(t, px, py) {
+    if (t.kind === "npc" || t.kind === "portal") return;                 // people are drawn last, over the floor
+    if (t.look === "hidden") return;                                      // a bump or step target whose art the decor already draws (the taxi, a shelf)
+    if (t.look && t.look !== "buoy" && t.look !== "jetty" && STY && STY.stamp && drawThingStamp(t, px, py, false)) return;
+    if (t.look === "buoy") {
+      paintWater(px, py, t);
+      ctx.fillStyle = "rgba(0,0,0,.18)"; ctx.beginPath(); ctx.ellipse(px + T / 2, py + T * .78, T * .22, T * .07, 0, 0, 6.3); ctx.fill();
+      ctx.fillStyle = "#e8e2d0"; ctx.beginPath(); ctx.arc(px + T / 2, py + T * .55, T * .2, 0, 6.3); ctx.fill();
+      ctx.fillStyle = "#b8412f"; ctx.fillRect(px + T * .3, py + T * .49, T * .4, T * .08); ctx.strokeStyle = P.outline; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(px + T / 2, py + T * .55, T * .2, 0, 6.3); ctx.stroke();
+      return;
+    }
+    if (t.kind === "door") { drawTile("+", px, py, 0); return; }
+    if (t.look === "jetty") {
+      paintWater(px, py, t);
+      ctx.fillStyle = "#8a5a2e"; ctx.fillRect(px + T * .12, py + T * .3, T * .76, T * .46);
+      ctx.fillStyle = "rgba(0,0,0,.25)"; for (var pl = 1; pl < 4; pl++) ctx.fillRect(px + T * .12, py + T * (.3 + pl * .115), T * .76, 1.5);
+      ctx.strokeStyle = P.outline; ctx.lineWidth = 1.2; ctx.strokeRect(px + T * .12, py + T * .3, T * .76, T * .46);
+      return;
+    }
+    if (t.kind === "stairs") { drawTile("^", px, py, 0); return; }
+    if (t.kind === "frontier") {
+      ctx.fillStyle = P.door; ctx.fillRect(px + T * .46, py + T * .3, T * .08, T * .6); ctx.fillStyle = P.tagInk; ctx.strokeStyle = P.outline; ctx.lineWidth = 1.5;
+      rrect(ctx, px + T * .22, py + T * .12, T * .56, T * .34, 4); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = P.outline; ctx.font = "700 " + Math.round(T * .3) + "px system-ui,sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("?", px + T / 2, py + T * .3); return;
+    }
+    ctx.fillStyle = P.you2; ctx.strokeStyle = P.outline; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(px + T / 2, py + T * .6, T * .17, 0, 6.3); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = P.outline; ctx.font = "700 " + Math.round(T * .22) + "px system-ui,sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(t.ch || "*", px + T / 2, py + T * .61);
+  }
+  // A room's name goes on the seen tile of the room nearest its middle, so it shows even when the room's corner is out of sight.
+  function labelTile(r) {
+    var ck = (floorId || "") + "|" + r.id; if (ck in LT) return LT[ck];
+    return (LT[ck] = labelTile0(r));
+  }
+  function labelTile0(r) {
+    if (r.w * r.h > 2500) return seen[r.x + "," + r.y] ? [r.x, r.y] : null;
+    var cx = r.x + (r.w - 1) / 2, cy = r.y + (r.h - 1) / 2, best = null, bd = 1e9, x, y, dd;
+    for (y = r.y; y < r.y + r.h; y++) for (x = r.x; x < r.x + r.w; x++) {
+      if (!seen[x + "," + y]) continue;
+      dd = Math.abs(x - cx) * 0.5 + Math.abs(y - cy) + (y === r.y ? -0.4 : 0);
+      if (dd < bd) { bd = dd; best = [x, y]; }
+    }
+    return best;
+  }
+  function camTarget() {
+    var dy = padOn && !$("#plate").classList.contains("min") ? $("#plate").offsetHeight / 2 / T : 0;     // an open plate on a phone must not cover the player
+    return {x: pos.x + 0.5, y: pos.y + 0.5 + dy};
+  }
+  function scr(x, y) { return {x: W / 2 + (x - cam.x) * T, y: H / 2 + (y - cam.y) * T}; }
+  var lastRoomLabel = "";
+  var THEME = "";
+  function draw() {
+    if (!pos || !fl().map) return;
+    var wantTheme = String(d().theme || "");
+    if (wantTheme !== THEME) { THEME = wantTheme; if (STY && STY.setTheme) STY.setTheme(THEME); }
+    var tg = camTarget();
+    if (camSnap || reduce) { cam.x = tg.x; cam.y = tg.y; camSnap = false; }
+    else { cam.x += (tg.x - cam.x) * 0.3; cam.y += (tg.y - cam.y) * 0.3; if (Math.abs(tg.x - cam.x) < .01) cam.x = tg.x; if (Math.abs(tg.y - cam.y) < .01) cam.y = tg.y; }
+    if (STY) { var N = STY.native; cam.x = Math.round(cam.x * N) / N; cam.y = Math.round(cam.y * N) / N; tFrame = Math.floor(Date.now() / 450); }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H); ctx.imageSmoothingEnabled = !STY;
+    ctx.fillStyle = STY ? STY.void() : P.void; ctx.fillRect(0, 0, W, H);
+    var x0 = Math.floor(cam.x - W / 2 / T) - 1, x1 = Math.ceil(cam.x + W / 2 / T) + 1, y0 = Math.floor(cam.y - H / 2 / T) - 1, y1 = Math.ceil(cam.y + H / 2 / T) + 1;
+    var tmap = {}; things().forEach(function (t) { if (!taken[t.id]) tmap[t.x + "," + t.y] = t; });
+    var x, y, key, s;
+    for (y = y0; y <= y1; y++) for (x = x0; x <= x1; x++) {
+      key = x + "," + y; if (!seen[key]) continue;
+      s = scr(x, y); var px = Math.round(s.x), py = Math.round(s.y);
+      var t = tmap[key];
+      if (STY) { var img = STY.tile(x, y, tFrame, t && (t.look === "buoy" || t.look === "jetty") ? "~" : undefined); if (img) ctx.drawImage(img, px, py, T, T); } else drawTile(tile(x, y), px, py, (x + y) & 1);
+      if (t && (vis[key] || t.kind === "door" || t.kind === "stairs") && (!STY || t.look || (t.kind !== "door" && t.kind !== "stairs"))) drawThing(t, px, py);
+      if (!vis[key]) { ctx.fillStyle = dark ? "rgba(6,9,11,.55)" : "rgba(20,26,30,.42)"; ctx.fillRect(px, py, T, T); }
+    }
+    decor().list.forEach(function (dd) {
+      if (dd.x > x1 || dd.y > y1 || dd.x + dd.w < x0 || dd.y + dd.h < y0) return;
+      var anyV = false, anyS = false, xx, yy;
+      for (yy = 0; yy < dd.h; yy++) for (xx = 0; xx < dd.w; xx++) { var kk = (dd.x + xx) + "," + (dd.y + yy); if (vis[kk]) anyV = true; if (seen[kk]) anyS = true; }
+      if (!anyS) return;
+      var qd = scr(dd.x, dd.y); drawStamp(dd, Math.round(qd.x), Math.round(qd.y));
+      if (!anyV) { ctx.fillStyle = dark ? "rgba(6,9,11,.55)" : "rgba(20,26,30,.42)"; ctx.fillRect(Math.round(qd.x), Math.round(qd.y), dd.w * T, dd.h * T); }
+    });
+    marks().forEach(function (m) {
+      var q = scr(m.x, m.y), mx = q.x + T / 2, my = q.y - T * 1.05 + Math.sin(Date.now() / 300) * 3;     // above the name tag of whoever stands there
+      if (mx < -T || mx > W + T || my < -T || my > H + T) return;
+      drawMark(ctx, mx, my, Math.max(7, T * .18), m, d().focus === m.id);
+      if (m.label && d().focus === m.id) { ctx.font = "600 12px system-ui,-apple-system,sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "bottom"; ctx.lineWidth = 3; ctx.lineJoin = "round"; ctx.strokeStyle = "rgba(20,26,30,.85)"; ctx.fillStyle = "#f4f5f0"; ctx.strokeText(m.label, mx, my - T * .25); ctx.fillText(m.label, mx, my - T * .25); ctx.textAlign = "left"; ctx.textBaseline = "top"; }
+    });
+    // room names: the room you stand in first, then the nearest others; a name that would run over a person or another name is left out
+    var blocks = [{x: 0, y: 0, w: W, h: 44}], me0 = scr(pos.x, pos.y);
+    blocks.push({x: me0.x - 4, y: me0.y - 26, w: T + 8, h: T + 26});
+    things().forEach(function (t) { if (t.kind === "npc" && !taken[t.id] && vis[t.x + "," + t.y]) { var q0 = scr(t.x, t.y); blocks.push({x: q0.x - 4, y: q0.y - 26, w: T + 8, h: T + 26}); } });
+    ctx.font = "600 14px system-ui,-apple-system,sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top";
+    if ("letterSpacing" in ctx) ctx.letterSpacing = "1.5px";
+    var here = roomAt(pos.x, pos.y), labels = [];
+    (fl().rooms || []).forEach(function (r) { var at = labelTile(r); if (at) labels.push({r: r, at: at, d: (r === here ? -1e6 : 0) + Math.abs(at[0] - pos.x) + Math.abs(at[1] - pos.y)}); });
+    labels.sort(function (m, n) { return m.d - n.d; }).forEach(function (L) {
+      var q = scr(L.at[0], L.at[1]), txt = String(L.r.name || "").toUpperCase(), tw = ctx.measureText(txt).width;
+      if (tw > W * 0.7) return;
+      var lx = Math.max(6, Math.min(Math.round(q.x) + 6, W - tw - 6)), ly = Math.round(q.y) + 5, box = {x: lx - 4, y: ly - 2, w: tw + 8, h: 20};
+      if (ly < 40 || ly > H - 24 || q.x + T < 0 || q.x > W) return;
+      var tx2 = Math.floor(cam.x + (lx + tw - W / 2) / T); if (!seen[tx2 + "," + L.at[1]]) return;    // a name that would run out over ground you have not seen would not show
+      for (var i = 0; i < blocks.length; i++) { var k = blocks[i]; if (box.x < k.x + k.w && box.x + box.w > k.x && box.y < k.y + k.h && box.y + box.h > k.y) return; }
+      blocks.push(box);
+      if (STY) { ctx.lineJoin = "round"; ctx.lineWidth = 4; ctx.strokeStyle = "rgba(240,234,214,.8)"; ctx.strokeText(txt, lx, ly); ctx.fillStyle = STY.ink(); }     // dark ink with a pale rim: the kit's floors are light in both themes
+      else ctx.fillStyle = P.label;
+      ctx.fillText(txt, lx, ly);
+    });
+    if ("letterSpacing" in ctx) ctx.letterSpacing = "0px";
+    // people
+    things().forEach(function (t) {
+      if (t.kind !== "npc" || taken[t.id] || !vis[t.x + "," + t.y]) return;
+      var q = scr(t.x, t.y);
+      if (t.look === "hidden") return;                                  // a shelf or a sculpture the decor already draws: only the name and the bump are here
+      if (t.look && STY && STY.stamp && drawThingStamp(t, Math.round(q.x), Math.round(q.y), true)) return;       // scenery with its own art, not a person
+      if (objectLike(t)) drawSign(Math.round(q.x), Math.round(q.y), short(t), t.x, t.y);
+      else if (STY) {
+        var near = Math.abs(t.x - pos.x) + Math.abs(t.y - pos.y) === 1, dir = near ? (pos.x > t.x ? "right" : pos.x < t.x ? "left" : pos.y < t.y ? "up" : "down") : "down";
+        drawActor(Math.round(q.x), Math.round(q.y), archFor(t, false), dir, 0, (tFrame + hash(String(t.id))) & 1, short(t), false, t.x, t.y);
+      }
+      else drawPerson(Math.round(q.x), Math.round(q.y), npcColor(t), short(t), false, t.x, t.y);
+    });
+    for (var o = 0; o < others.length; o++) {
+      var w = others[o]; if ((w.f || "") !== (floorId || "") || !vis[w.x + "," + w.y]) continue;
+      var qo = scr(w.x, w.y);
+      if (STY) drawActor(Math.round(qo.x), Math.round(qo.y), "student", "down", 0, tFrame & 1, String(w.name || "?").slice(0, 14), false, w.x, w.y);
+      else drawPerson(Math.round(qo.x), Math.round(qo.y), "#7a4a9c", String(w.name || "?").slice(0, 14), false, w.x, w.y);
+    }
+    var me = scr(pos.x, pos.y);
+    var afloat = kindOf(tile(pos.x, pos.y)) === "water" && (legend()[tile(pos.x, pos.y)] || {}).passWith, bx = Math.round(me.x), by = Math.round(me.y), bu = T / 16;
+    // afloat: a boat in two layers. The inside and the back rim go down first, you are drawn sitting in it, then the near side goes over your legs.
+    function boatPart(front) {
+      function rect(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(Math.round(bx + (8 - w / 2 + x) * bu), Math.round(by + y * bu), Math.round(w * bu), Math.max(1, Math.round(h * bu))); }
+      var cx = 0;
+      if (!front) {
+        ctx.fillStyle = "rgba(0,0,0,.22)"; ctx.beginPath(); ctx.ellipse(bx + T / 2, by + 19.6 * bu, 15 * bu, 1.6 * bu, 0, 0, 6.3); ctx.fill();
+        rect(cx, 9, 28, 1.4, P.outline); rect(cx, 10.4, 26, 3, "#5b3a1c"); rect(cx, 12, 24, 3, "#3f2812");        // the far rim, then the dark inside
+      } else {
+        rect(cx, 11, 30, 1.4, P.outline); rect(cx, 12.4, 28, 1.6, "#c79a54"); rect(cx, 14, 28, 0.8, "#8f6430");   // near gunwale, lit top edge
+        rect(cx, 14.8, 28, 1.8, "#9a6a34"); rect(cx, 16.6, 26, 1.8, "#8a5a2e"); rect(cx, 18.4, 22, 1.4, "#6e4521");
+        rect(cx, 17.2, 28, 0.6, "#6e4521"); rect(cx, 19.8, 20, 0.8, P.outline);                              // plank seams, then the keel line
+        rect(cx - 14.4, 11.4, 1.8, 3.4, P.outline); rect(cx + 13.4, 11.4, 1.8, 3.4, P.outline);               // bow and stern posts
+      }
+    }
+    if (afloat) boatPart(false);
+    var onSeat = !afloat && seated();
+    var seat = afloat ? 3 * bu : onSeat ? 4 * bu : 0;
+    if (onSeat) { ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, Math.round(me.y + T * 0.8)); ctx.clip(); }   // seated: the legs are under the seat
+    if (STY) drawActor(Math.round(me.x), Math.round(me.y + seat), "player", facing, Date.now() - lastMove < 260 ? walkStep : 0, Date.now() - lastMove < 260 ? 0 : tFrame & 1, "You", true, pos.x, pos.y);
+    else drawPerson(Math.round(me.x), Math.round(me.y + seat), P.you, "You", true, pos.x, pos.y);
+    if (onSeat) ctx.restore();
+    if (afloat) boatPart(true);
+    if (steps === 0 && !padOn) {
+      ctx.font = "600 13px system-ui,-apple-system,sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      var ht = "Arrow keys or WASD to walk", hw = ctx.measureText(ht).width + 14, hx = Math.round(W / 2 - hw / 2), hy = 52;
+      ctx.fillStyle = "rgba(20,26,30,.8)"; rrect(ctx, hx, hy, hw, 22, 5); ctx.fill(); ctx.fillStyle = "#f4f5f0"; ctx.fillText(ht, hx + hw / 2, hy + 11.5); ctx.textAlign = "left";
+    }
+    revDraw();
+    tags.forEach(function (g) { tag(g[0], g[1], g[2], g[3], g[4], g[5], g[6]); }); tags = []; occ = {}; tagBoxes = [];       // names go on last, so a neighbour's body never hides one
+    placeBubble();
+    if (cam.x !== tg.x || cam.y !== tg.y) wantDraw();
+  }
+
+  /* ---------- the plate: where you are ---------- */
+  var plateRoom = null;
   function describe(r) {
     var lines = [], adj = [[0, -1], [0, 1], [-1, 0], [1, 0]];
     if (r && r.desc) lines.push(r.desc);
     adj.forEach(function (a) {
       var t = thingAt(pos.x + a[0], pos.y + a[1]);
-      if (t && t.kind === "npc") lines.push(label(t) + (known(t) && t.note ? ": " + t.note : "") + " (bump to talk)");
+      if (t && t.kind === "npc") lines.push(cap(label(t)) + (known(t) && t.note ? ": " + t.note : "") + (t.read ? " (bump to read)" : " (bump to talk)"));
     });
     var here = thingAt(pos.x, pos.y);
     if (here) {
       if (here.kind === "frontier" && pending[here.id]) lines.push("The door sticks. Something is being built on the other side.");
-      else if (here.name) lines.push(label(here) + (known(here) && here.note ? ": " + here.note : ""));
+      else if (here.name) lines.push(cap(label(here)) + (known(here) && here.note ? ": " + here.note : ""));
     }
-    var lk = $("#look"); lk.textContent = lines.join("  "); lk.style.height = "";
-    if (fitPx > 0) {      // the description takes whatever height the rows left over
-      var slack = fitPx - Math.ceil(document.documentElement.getBoundingClientRect().height);
-      if (slack > 0) lk.style.height = (lk.offsetHeight + slack - 2) + "px";
+    return lines.join("\n");
+  }
+  function compass(t) {
+    var dx = t.x - pos.x, dy = t.y - pos.y, ns = Math.abs(dy) * 2 >= Math.abs(dx) ? (dy < 0 ? "N" : "S") : "", ew = Math.abs(dx) * 2 >= Math.abs(dy) ? (dx < 0 ? "W" : "E") : "";
+    return (ns + ew) || "here";
+  }
+  function exitName(t) { var n = String(t.name || "exit").replace(/^(?:Door|Stairs|Way)\s+(?:to|up to|down to)\s+(?:the\s+)?/i, ""); return n.length > 24 ? n.slice(0, 23).trimEnd() + "\u2026" : n; }
+  function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
+  function renderPlate() {
+    var r = roomAt(pos.x, pos.y), name = r ? r.name : "Outside";
+    $("#pn").textContent = name;
+    var dtext = describe(r); $("#pd").textContent = dtext; $("#look").textContent = dtext;
+    $("#loc").textContent = name + (d().floors && fl().name ? " \u00b7 " + fl().name : "") + " (" + pos.x + "," + pos.y + ")";
+    $("#hud").textContent = [d().hud, d().floors && fl().name].filter(Boolean).join(" \u00b7 ");
+    var ph = $("#ph"); ph.textContent = "";
+    var near = things().filter(function (t) { return t.kind === "npc" && !taken[t.id] && vis[t.x + "," + t.y] && Math.max(Math.abs(t.x - pos.x), Math.abs(t.y - pos.y)) <= (t.look === "hidden" ? 2 : 8); }).slice(0, 4);
+    if (near.length) {
+      ph.append(h("span", {text: "Here:"}));
+      near.forEach(function (t) { ph.append(h("button", {class: "chip", type: "button", text: short(t), "aria-label": "Walk to " + label(t), onclick: function () { walkTo(t.x, t.y); cv.focus({preventScroll: true}); }})); });
     }
+    var ex = things().filter(function (t) { return (t.kind === "door" || t.kind === "stairs" || t.kind === "frontier" || t.kind === "portal") && !taken[t.id] && seen[t.x + "," + t.y] && Math.max(Math.abs(t.x - pos.x), Math.abs(t.y - pos.y)) <= 12; })
+      .sort(function (a, b) { return (Math.abs(a.x - pos.x) + Math.abs(a.y - pos.y)) - (Math.abs(b.x - pos.x) + Math.abs(b.y - pos.y)); }).slice(0, 3);
+    if (ex.length) {
+      ph.append(h("span", {text: "Exits:"}));
+      ex.forEach(function (t) { ph.append(h("button", {class: "chip", type: "button", text: compass(t) + " \u00b7 " + exitName(t), "aria-label": "Walk to " + (t.name || "the exit"), onclick: function () { walkTo(t.x, t.y); cv.focus({preventScroll: true}); }})); });
+    }
+    var key = r ? r.id : "-";
+    if (key !== plateRoom) { plateRoom = key; var p = $("#plate"); p.classList.remove("flash"); void p.offsetWidth; p.classList.add("flash"); }
+  }
+  function setPlate(min) {
+    var p = $("#plate"), b = $("#plateToggle"); p.classList.toggle("min", min);
+    b.textContent = min ? "+" : "\u2212"; wantDraw(); b.setAttribute("aria-expanded", String(!min)); b.setAttribute("aria-label", min ? "Show the place description" : "Fold the place description");
+  }
+  $("#plateToggle").addEventListener("click", function (e) { e.stopPropagation(); setPlate(!$("#plate").classList.contains("min")); });
+  $("#plate").addEventListener("click", function () { if (this.classList.contains("min")) setPlate(false); });
+  $("#gb").addEventListener("click", function () { parent.postMessage({lesson: "open", which: "sheet", tab: "Quests"}, "*"); });
+
+  function render() {
+    if (!fl().map || !pos) return;
+    readTheme();
+    renderPlate();
+    keep();
+    wantDraw();
+    parent.postMessage({lesson: "pos", x: pos.x, y: pos.y, f: floorId || undefined}, "*");
   }
 
+  /* ---------- story: speech bubbles and cards, played one at a time in the order they arrive ---------- */
+  var bubbleOf = null, storyQ = [], cur = null, curTimer = null, phTimer = null, curShown = 0, lastBump = {};
+  function plain(s) {
+    return String(s || "").replace(/```[a-z]*\n?/g, "").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/(^|[^*])\*([^*\n]+)\*/g, "$1$2").replace(/(^|\W)_([^_\n]+)_(?=\W|$)/g, "$1$2")
+      .replace(/`([^`\n]+)`/g, "$1").replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/^#+\s*/gm, "").replace(/^>\s?/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+  }
+  function reading(n) { return Math.max(6000, Math.min(26000, 3500 + n * 55)); }
+  function speakerThing(name) {
+    var n = String(name || "").toLowerCase(), best = null;
+    things().forEach(function (t) {
+      if (t.kind !== "npc" || taken[t.id]) return;
+      var a = String(t.name || "").toLowerCase(), b = String(t.alias || "").toLowerCase();
+      if (a === n || b === n || (n && a && (a.indexOf(n) >= 0 || (a.length > 2 && n.indexOf(a) >= 0)))) best = best || t;
+    });
+    return best;
+  }
+  function onStory(m) {
+    var text = plain(m.text); if (!text) return;
+    var st = m.style || "narration", it;
+    if (m.speaker) it = {kind: "speech", who: String(m.speaker), text: text};
+    else if (st === "summary") it = {kind: "ok", k: "Lesson complete", text: text};
+    else if (st === "success" || st === "failure" || st === "system") it = {kind: st === "success" ? "ok" : st === "failure" ? "fail" : "sys", k: st === "system" ? "Notice" : st === "success" ? "Passed" : "Not yet", text: text, mono: /\n {2,}|\d+ of \d+/.test(text)};
+    else it = {kind: "scene", text: text};
+    if (Array.isArray(m.choices) && m.choices.length) it.choices = m.choices.slice(0, 8);
+    if (m.ask) it.ask = String(m.ask);
+    if (cur && cur.placeholder) { clearTimeout(phTimer); cur = null; }          // the real line has arrived: it replaces the "..." shown on the bump
+    storyQ.push(it); if (storyQ.length > 12) storyQ.shift();
+    if (!cur) playNext(); else syncButtons();
+  }
+  function syncButtons() {
+    var more = storyQ.length, base = !cur ? "OK" : cur.kind === "scene" ? "Continue" : cur.kind === "ok" || cur.kind === "fail" ? "Back to it" : "OK";
+    var label = more ? "Next (" + more + ")" : base;
+    $("#cg").textContent = label; $("#bn").textContent = label; $("#cx").hidden = !more;
+    $("#cg").append(h("kbd", {text: "Enter"})); $("#bn").append(h("kbd", {text: "Enter"}));
+  }
+  function playNext() {
+    clearTimeout(curTimer); clearTimeout(phTimer);
+    cur = storyQ.shift() || null;
+    var card = $("#card"), bub = $("#bubble");
+    if (!cur) { card.hidden = true; bub.hidden = true; bubbleOf = null; return; }
+    curShown = Date.now();
+    if (cur.kind === "speech") {
+      var t = speakerThing(cur.who);
+      bubbleOf = t ? t.id : null;
+      if (t && !met[t.id]) { met[t.id] = 1; wantDraw(); }
+      card.hidden = true; bub.hidden = false;
+      var bw = $("#bw"), col = t ? npcColor(t) : P.you;
+      bw.textContent = ""; bw.append(h("span", {class: "pt", text: cur.who.replace(/^(?:Dr|Ms|Mr|Mrs)\.?\s*/, "").charAt(0).toUpperCase(), style: "background:" + col}), cur.who); bw.style.color = dark ? "#e8e6dc" : "#1c2327";
+      $("#bl").textContent = cur.text; $("#bl").scrollTop = 0;
+      placeBubble();
+    } else {
+      bubbleOf = null; bub.hidden = true; card.hidden = false;
+      card.className = "ov " + (cur.kind === "ok" ? "ok" : cur.kind === "fail" ? "fail" : "");
+      $("#ck").textContent = cur.k || ""; $("#ck").hidden = !cur.k;
+      var tx = $("#ct"), tail = "", body = cur.text, cut = body.lastIndexOf("\n\n"), cn = $("#cn");
+      if (cur.mono && cut > 0) { tail = body.slice(cut + 2); body = body.slice(0, cut); }          // the checker's output stays in columns; its kind sentence is plain writing
+      tx.textContent = body; tx.scrollTop = 0; cn.textContent = tail; cn.hidden = !tail;
+      var ft = $("#cf"); ft.hidden = !(cur.kind === "ok" || cur.kind === "fail") || cur.k === "Lesson complete";
+      ft.textContent = cur.kind === "fail" ? "Change one thing, save it, and type submit again." : cur.kind === "ok" ? (goalText ? "Next: " + goalText : "") : "";
+      tx.className = "t" + (cur.mono ? " m" : cur.text.length < 220 && cur.kind === "scene" ? " c" : "");
+    }
+    syncButtons();
+    drawChoices();
+    // A line stays until the player moves it on: nothing is dismissed by a timer while it could still be being read.
+  }
+  // Dialogue trees: a line that offers choices shows them as buttons under it (1-8 on the keyboard picks one), and someone who
+  // can be asked anything adds "Ask something else", which opens the story box with their name for the player's own question.
+  function drawChoices() {
+    document.querySelectorAll(".chs").forEach(function (n) { n.remove(); });
+    var it = cur; if (!it || (!it.choices && !it.ask) || storyQ.length) { $("#bn").hidden = false; $("#cg").hidden = false; return; }
+    var host = it.kind === "speech" ? $("#bubble") : $("#card"), box = h("div", {class: "chs"});
+    (it.choices || []).forEach(function (c, i) {
+      var b = h("button", {type: "button", text: c.label}); b.append(h("kbd", {text: String(i + 1)}));
+      b.addEventListener("click", function () { choose(c); }); box.append(b);
+    });
+    if (it.ask) {
+      var who = (thingById(it.ask) || {}).name || (it.kind === "speech" && it.who) || it.ask.charAt(0).toUpperCase() + it.ask.slice(1), a = h("button", {type: "button", class: "ask", text: "Ask " + who + " something else\u2026"});
+      a.addEventListener("click", function () { parent.postMessage({lesson: "prefill", text: "ask " + who + ": "}, "*"); playNext(); });
+      box.append(a);
+    }
+    host.querySelector(".rw").before(box);
+    $("#bn").hidden = it.kind === "speech" && !!(it.choices && it.choices.length); $("#cg").hidden = it.kind !== "speech" && !!(it.choices && it.choices.length);
+    placeBubble();
+  }
+  function choose(c) { act({choose: c.id, at: [pos.x, pos.y]}); playNext(); cv.focus({preventScroll: true}); }
+  function thingById(id) { var r = null; things().forEach(function (t) { if (t.id === id) r = t; }); return r; }
+  function skipAll() { storyQ = []; playNext(); }
+  function dropSpeech() { storyQ = storyQ.filter(function (x) { return x.kind !== "speech"; }); if (cur && cur.kind === "speech") playNext(); else syncButtons(); }
+  function advance() { if (cur && Date.now() - curShown > 350) playNext(); }
+  $("#cg").addEventListener("click", function () { playNext(); cv.focus({preventScroll: true}); });
+  $("#bn").addEventListener("click", function () { playNext(); cv.focus({preventScroll: true}); });
+  $("#bx").addEventListener("click", function () { skipAll(); cv.focus({preventScroll: true}); });
+  $("#cx").addEventListener("click", function () { skipAll(); cv.focus({preventScroll: true}); });
+  function placeBubble() {
+    var b = $("#bubble"); if (b.hidden) return;
+    var t = null, i, things = fl().things || [];
+    for (i = 0; i < things.length; i++) if (things[i].id === bubbleOf) t = things[i];
+    var bw = b.offsetWidth, bh = b.offsetHeight, left, top, below = false, tx = "50%", notail = false;
+    if (t && vis[t.x + "," + t.y]) {
+      var q = scr(t.x, t.y), cx = q.x + T / 2;
+      left = Math.max(10, Math.min(cx - bw / 2, W - bw - 10)); tx = Math.max(18, Math.min(bw - 18, cx - left)) + "px";
+      top = q.y - 26 - bh - 8;
+      if (top < 8) { top = q.y + T + 8; below = true; }
+    } else {
+      left = (W - bw) / 2; top = Math.max(8, H - bh - 150); tx = "-40px"; notail = true;
+    }
+    top = Math.min(top, H - bh - 8); b.classList.toggle("notail", notail);
+    b.style.left = left + "px"; b.style.top = Math.max(8, top) + "px"; b.style.setProperty("--tx", tx); b.classList.toggle("below", below);
+  }
+
+  // Acts go out one after another, at least ACT_GAP apart, because the server refuses a second one inside that gap.
+  var actNext = 0;
   function act(v) {
-    var go = function () { lastAct = Date.now(); send(v); };
-    var wait = ACT_GAP - (Date.now() - lastAct);
-    if (wait <= 0) go(); else setTimeout(go, wait);
+    var now = Date.now(), at = Math.max(now, actNext);
+    actNext = at + ACT_GAP;
+    if (at <= now) { lastAct = now; send(v); } else setTimeout(function () { lastAct = Date.now(); send(v); }, at - now);
+  }
+  // Where the player stands, for the script's room-scoped answers: only the latest room matters, so a fast walk
+  // sends one act when it settles, not one per room crossed.
+  var sentRoom = null, roomTimer = null;
+  function reportRoom() {
+    var r = roomAt(pos.x, pos.y), id = r ? r.id : "-";
+    if (id === sentRoom) { clearTimeout(roomTimer); return; }
+    clearTimeout(roomTimer);
+    roomTimer = setTimeout(function () {
+      var now = roomAt(pos.x, pos.y), cur = now ? now.id : "-";
+      if (cur !== sentRoom) { sentRoom = cur; act({room: cur, at: [pos.x, pos.y]}); }
+    }, 400);
   }
 
+  // A portal is an invisible rectangle that joins this floor to another where there is no stair to draw: a bridge, a street running on.
+  // Stepping into it carries the player to the matching tile of the destination rectangle {floor, x, y, w, h}.
+  function portalAt(x, y) {
+    var t = things();
+    for (var i = 0; i < t.length; i++) {
+      var q = t[i]; if (q.kind !== "portal" || taken[q.id]) continue;
+      if (x >= q.x && x < q.x + (q.w || 1) && y >= q.y && y < q.y + (q.h || 1)) return q;
+    }
+    return null;
+  }
+  function usePortal(q, x, y) {
+    var to = q.to, tw = to.w || q.w || 1, th = to.h || q.h || 1;
+    var nx = to.x + Math.floor((x - q.x) * tw / (q.w || 1)), ny = to.y + Math.floor((y - q.y) * th / (q.h || 1));
+    act({stairs: q.id, at: [x, y]});
+    clearInterval(walk); walk = null; jumped = true;
+    setFloor(to.floor); pos = {x: nx, y: ny}; look(); release(); camSnap = true;
+    var r2 = roomAt(pos.x, pos.y);
+    if (r2 && !entered[r2.id]) { entered[r2.id] = 1; if (r2.notify) act({entered: r2.id, at: [pos.x, pos.y]}); }
+  }
   function trigger(x, y) {
+    var pq = d().floors ? portalAt(x, y) : null;
+    if (pq && pq.to) { usePortal(pq, x, y); return; }
     var t = thingAt(x, y), r = roomAt(x, y), at = [x, y];
     if (r && r.notify && !entered[r.id]) { entered[r.id] = 1; act({entered: r.id, at: at}); }
     if (!t) return;
     if (t.kind === "door") act({enter: t.id, at: at});
     else if (t.kind === "item") { taken[t.id] = 1; act({take: t.id, at: at}); }
     else if (t.kind === "frontier" && !pending[t.id]) { pending[t.id] = 1; act({frontier: t.id, at: at}); }
+    else if (t.kind === "stairs" && t.transit && d().floors) { openTransit(t); }
     else if (t.kind === "stairs" && t.to && d().floors) {
       act({stairs: t.id, at: at});
-      setFloor(t.to.floor); pos = {x: t.to.x, y: t.to.y}; look();
-      var r2 = roomAt(pos.x, pos.y); if (r2 && !entered[r2.id]) entered[r2.id] = 1;
+      clearInterval(walk); walk = null; jumped = true;
+      setFloor(t.to.floor); pos = {x: t.to.x, y: t.to.y}; look(); release(); camSnap = true;      // a held key must not carry on back through the stairs
+      var r2 = roomAt(pos.x, pos.y);
+      if (r2 && !entered[r2.id]) { entered[r2.id] = 1; if (r2.notify) act({entered: r2.id, at: [pos.x, pos.y]}); }
     }
   }
 
+  // Articles: when the story opens a short piece (a 2600 article), the server puts it in the map's data and it is shown here, over
+  // the world, as a page you read and turn. The same piece stays in the Reader, and in the collection when the world keeps one.
+  var articleOn = null, articlePage = 0, lastArticle = null;
+  function openArticle(a) { clearInterval(walk); walk = null; release(); articleOn = a; articlePage = 0; drawArticle(); }
+  function drawArticle() {
+    var a = articleOn, el = $("#article"), pg = a.pages[articlePage] || [];
+    var m = /^(2600)\s+(.*?)\s+-\s+(.*)$/.exec(a.title || "");
+    el.innerHTML = '<div class="mast"><b></b><span></span></div><div class="body" tabindex="0"></div><div class="ft"><span class="sv"></span><button type="button" class="pv">Back</button><span class="pn"></span><button type="button" class="nx">Next</button><button type="button" class="cl">Close</button></div>';
+    el.querySelector(".mast b").textContent = m ? m[1] : (a.title || "");
+    el.querySelector(".mast span").textContent = m ? m[2] + " · " + m[3] : "";
+    var body = el.querySelector(".body");
+    pg.forEach(function (b) { var n = document.createElement(b.t === "h" ? "h3" : "p"); n.textContent = b.x || ""; body.appendChild(n); });
+    el.querySelector(".sv").textContent = a.collected ? "Added to your collection in the Book tab" : "Also open in the Book tab";
+    el.querySelector(".pn").textContent = (articlePage + 1) + " / " + a.pages.length;
+    var pv = el.querySelector(".pv"), nx = el.querySelector(".nx");
+    pv.disabled = articlePage === 0; nx.disabled = articlePage >= a.pages.length - 1;
+    pv.addEventListener("click", function () { articleTurn(-1); });
+    nx.addEventListener("click", function () { articleTurn(1); });
+    el.querySelector(".cl").addEventListener("click", closeArticle);
+    el.hidden = false; body.scrollTop = 0; body.focus({preventScroll: true});
+  }
+  function articleTurn(dir) { if (!articleOn) return; var n = articlePage + dir; if (n < 0 || n >= articleOn.pages.length) return; articlePage = n; drawArticle(); }
+  function closeArticle() { articleOn = null; $("#article").hidden = true; cv.focus({preventScroll: true}); wantDraw(); }
+
+  // Transit: a stairs thing with "transit" (a line, its colour, a direction and its stops) opens a strip map of the line, the way a
+  // game's fast-travel board does: you are here, the stations between, the ones you can get off at. Pick one and the train runs
+  // down the line, each station lit and announced as it passes, then you come up there. Escape or Stay steps you back off.
+  var transitOn = null, transitSel = -1, transitRiding = false;
+  function transitStops(t) { return (t.transit.stops || []).filter(function (s) { return s && s.name; }); }
+  function transitPickable(s) { return !s.pass && !s.here && s.floor; }
+  function openTransit(t) {
+    clearInterval(walk); walk = null; release();
+    transitOn = t; transitRiding = false;
+    var stops = transitStops(t); transitSel = -1;
+    for (var i = 0; i < stops.length; i++) if (transitPickable(stops[i])) { transitSel = i; break; }
+    drawTransit("Where to?");
+    var b = $("#transit .stop.sel") || $("#transit .rw button"); if (b) b.focus();
+  }
+  function drawTransit(msg) {
+    var t = transitOn, tr = t.transit, el = $("#transit"), stops = transitStops(t);
+    el.style.setProperty("--tc", tr.color || "#00933c");
+    var h = '<div class="hdr"><span class="bul"></span><span class="nm"></span><span class="dir"></span></div><div class="strip"></div><div class="msg" aria-live="polite"></div><div class="rw"></div>';
+    el.innerHTML = h;
+    el.querySelector(".bul").textContent = tr.line || "";
+    el.querySelector(".nm").textContent = tr.name || ("Lexington Avenue Local");
+    el.querySelector(".dir").textContent = tr.dir ? tr.dir + " trains" : "";
+    var strip = el.querySelector(".strip");
+    stops.forEach(function (s, i) {
+      var b = document.createElement("button"); b.type = "button";
+      b.className = "stop" + (s.pass ? " pass" : "") + (s.here ? " here" : "") + (transitPickable(s) ? " go" : "") + (i === transitSel ? " sel" : "");
+      b.innerHTML = "<i></i><span></span>"; b.querySelector("span").textContent = s.name + (s.here ? " (you are here)" : "");
+      if (!transitPickable(s) || transitRiding) b.tabIndex = -1;
+      b.addEventListener("click", function () { if (transitRiding || !transitPickable(s)) return; transitSel = i; drawTransit("Ride to " + s.name + "?"); });
+      b.addEventListener("dblclick", function () { if (!transitRiding && transitPickable(s)) { transitSel = i; rideTransit(); } });
+      strip.appendChild(b);
+    });
+    el.querySelector(".msg").textContent = msg || "";
+    var rw = el.querySelector(".rw");
+    if (!transitRiding) {
+      var stay = document.createElement("button"); stay.type = "button"; stay.textContent = "Stay here"; stay.addEventListener("click", closeTransit);
+      rw.appendChild(stay);
+      if (transitSel >= 0) { var go = document.createElement("button"); go.type = "button"; go.className = "ride"; go.textContent = "Ride to " + stops[transitSel].name; go.addEventListener("click", rideTransit); rw.appendChild(go); }
+    }
+    el.hidden = false;
+  }
+  function closeTransit() { transitOn = null; transitRiding = false; $("#transit").hidden = true; wantDraw(); }
+  function transitMove(dir) {
+    if (!transitOn || transitRiding) return;
+    var stops = transitStops(transitOn), i = transitSel;
+    for (var n = 0; n < stops.length; n++) { i += dir; if (i < 0 || i >= stops.length) return; if (transitPickable(stops[i])) { transitSel = i; drawTransit("Ride to " + stops[i].name + "?"); var b = $("#transit .stop.sel"); if (b) b.focus(); return; } }
+  }
+  function rideTransit() {
+    if (!transitOn || transitRiding || transitSel < 0) return;
+    var t = transitOn, stops = transitStops(t), dest = stops[transitSel], from = -1;
+    for (var i = 0; i < stops.length; i++) if (stops[i].here) from = i;
+    if (from < 0) from = 0;
+    transitRiding = true;
+    act({stairs: t.id, transit: dest.name, at: [pos.x, pos.y]});
+    var step = from < transitSel ? 1 : -1, k = from, quick = matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    drawTransit("Stand clear of the closing doors, please.");
+    function lightUpTo(j) { var bs = document.querySelectorAll("#transit .stop"); for (var q = 0; q < bs.length; q++) bs[q].classList.toggle("lit", step > 0 ? (q > from && q <= j) : (q < from && q >= j)); }
+    function next() {
+      k += step;
+      if (k === transitSel || quick) { lightUpTo(transitSel); $("#transit .msg").textContent = "This is " + dest.name + ". Doors opening."; setTimeout(arrive, quick ? 200 : 900); return; }
+      lightUpTo(k); $("#transit .msg").textContent = stops[k].name + (stops[k].pass ? ". The next stop is " + stops[k + step].name + "." : ".");
+      setTimeout(next, 650);
+    }
+    setTimeout(next, quick ? 50 : 900);
+    function arrive() {
+      closeTransit(); jumped = true;
+      setFloor(dest.floor); pos = {x: dest.x, y: dest.y}; look(); release(); camSnap = true;
+      var r2 = roomAt(pos.x, pos.y);
+      if (r2 && !entered[r2.id]) { entered[r2.id] = 1; if (r2.notify) act({entered: r2.id, at: [pos.x, pos.y]}); }
+      render(); reportRoom(); afterMove();
+    }
+  }
+  function afterMove() {
+    if (bubbleOf) {
+      var t = null, things = fl().things || [];
+      for (var i = 0; i < things.length; i++) if (things[i].id === bubbleOf) t = things[i];
+      if (!t || Math.abs(t.x - pos.x) + Math.abs(t.y - pos.y) > 5) dropSpeech();     // walked away from the talker: the Story keeps the rest
+    }
+  }
   function step(dx, dy) {
     var nx = pos.x + dx, ny = pos.y + dy, t = thingAt(nx, ny);
-    if (t && t.kind === "npc") { met[t.id] = 1; act({talk: t.id, at: [pos.x, pos.y]}); describe(roomAt(pos.x, pos.y)); return false; }
-    if (blocked(nx, ny)) return false;
+    if (t && t.kind === "npc") {
+      met[t.id] = 1; renderPlate(); wantDraw();
+      var nowMs = Date.now();
+      if (nowMs - (lastBump[t.id] || 0) > 2500) {             // a hammered key asks once, not once per press
+        lastBump[t.id] = nowMs; act({talk: t.id, at: [pos.x, pos.y]});
+        if (!cur || cur.kind === "speech") {
+          storyQ = storyQ.filter(function (x) { return x.kind !== "speech"; }); storyQ.unshift({kind: "speech", who: label(t), text: "\u2026", placeholder: true}); playNext();
+          phTimer = setTimeout(function () { if (cur && cur.placeholder) { cur.text = "(" + label(t) + " has nothing to say just now.)"; $("#bl").textContent = cur.text; } }, 4000);
+        }
+      }
+      return false;
+    }
+    if (Math.abs(dx) + Math.abs(dy) !== 1) return false;       // only single steps: a stale walk must never carry across stairs
+    var sit = blocked(nx, ny) && sittable(nx, ny);
+    if (blocked(nx, ny) && !sit) return false;
     pos = {x: nx, y: ny}; steps++;
-    look(); trigger(nx, ny); render();
+    facing = dx > 0 ? "right" : dx < 0 ? "left" : dy < 0 ? "up" : "down"; walkStep ^= 1; lastMove = Date.now();
+    if (sit) {
+      var tb = decor().table, ways = [[-1, 0, "left"], [1, 0, "right"], [0, -1, "up"], [0, 1, "down"]];
+      for (var wi = 0; wi < ways.length; wi++) if (tb[(nx + ways[wi][0]) + "," + (ny + ways[wi][1])]) { facing = ways[wi][2]; break; }
+      lastMove = 0;
+    }
+    look(); trigger(nx, ny); render(); reportRoom(); afterMove();
     return true;
   }
 
-  function path(tx, ty) {
+  function path(tx, ty, far) {
     var key = function (x, y) { return x + "," + y; }, q = [[pos.x, pos.y]], prev = {}, n = 0;
     prev[key(pos.x, pos.y)] = null;
-    while (q.length && n++ < 4000) {
+    while (q.length && n++ < (far ? 40000 : 4000)) {
       var c = q.shift();
       if (c[0] === tx && c[1] === ty) break;
       [[0, -1], [0, 1], [-1, 0], [1, 0]].forEach(function (a) {
         var x = c[0] + a[0], y = c[1] + a[1], k = key(x, y);
-        if (k in prev || !seen[k]) return;
+        if (k in prev || (!far && !seen[k]) || tile(x, y) === " ") return;
         if (blocked(x, y) && !(x === tx && y === ty)) return;
         prev[k] = c; q.push([x, y]);
       });
@@ -260,8 +1166,8 @@
     var out = []; for (var c2 = [tx, ty]; c2 && key(c2[0], c2[1]) !== key(pos.x, pos.y); c2 = prev[key(c2[0], c2[1])]) out.unshift(c2);
     return out;
   }
-  function walkTo(tx, ty) {
-    var p = path(tx, ty); if (!p || !p.length) return;
+  function walkTo(tx, ty, far) {
+    var p = path(tx, ty, far); if (!p || !p.length) return;
     clearInterval(walk);
     walk = setInterval(function () {
       var nx = p.shift();
@@ -271,12 +1177,13 @@
 
   function reset() {
     var s = d().player || {x: 1, y: 1};
-    seenF = {}; setFloor(d().floors ? (d().floor || d().floors[0].id) : null);
+    seenF = {}; setFloor(d().floors && d().floors.length ? (d().floor || d().floors[0].id) : null);
     pos = {x: s.x, y: s.y}; seen = {}; seenF[floorId] = seen; met = {}; pending = {}; taken = {}; entered = {}; steps = 0;
-    clearInterval(walk); walk = null; look();
+    clearInterval(walk); walk = null; look(); camSnap = true;
     var r0 = roomAt(pos.x, pos.y); if (r0) entered[r0.id] = 1;
   }
   function onData() {
+    LG = null; LT = {}; DECK = null; THK = null; if (STY) STY.cache = {};
     var n = d().nonce;
     if (nonce === null || n !== nonce) { nonce = n; reset(); }
     else {
@@ -286,34 +1193,291 @@
       look();
     }
     render();
+    var art = d().article;
+    if (art && art.n !== lastArticle) { var first = lastArticle === null && !window.__articleArmed; lastArticle = art.n; if (!first && art.pages && art.pages.length) openArticle(art); }
+    window.__articleArmed = true;                 // a page loaded after the article was sent does not reopen it
+    if (d().focus && d().focus !== lastFocus) { lastFocus = d().focus; miniToggle(true); }     // the tracker's "Show on map"
+    else if (!d().focus) lastFocus = null;
   }
+  var lastFocus = null;
 
-  var vp = $("#vp");
-  vp.addEventListener("click", function (e) {
-    vp.focus(); if (!cell) measure();
-    var rect = vp.getBoundingClientRect(), C = cols();
-    var cx = Math.floor((e.clientX - rect.left - 6) / cell.w), cy = Math.floor((e.clientY - rect.top - 5) / cell.h);
-    if (cx < 0 || cy < 0 || cx >= C || cy >= rows()) return;
-    walkTo(pos.x - (C - 1) / 2 + cx, pos.y - (rows() - 1) / 2 + cy);
+  cv.addEventListener("click", function (e) {
+    cv.focus({preventScroll: true});
+    var rect = cv.getBoundingClientRect(), sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+    if (review) {
+      var hit = revHit(Math.floor(cam.x + (sx - W / 2) / T), Math.floor(cam.y + (sy - H / 2) / T));
+      if (hit) revPop(hit, sx, sy); else { revSel = null; $("#revpop").hidden = true; }
+      wantDraw(); return;
+    }
+    walkTo(Math.floor(cam.x + (sx - W / 2) / T), Math.floor(cam.y + (sy - H / 2) / T));
   });
   var KEYS = {ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0], k: [0, -1], j: [0, 1], h: [-1, 0], l: [1, 0]};
+  // One hold engine for keys and pad buttons: a step now, then a steady repeat after a short delay until released.
+  // A step that does not move (a wall, or a person to talk to) ends the hold so it never repeats a blocked move.
+  var HOLD_DELAY = 260, HOLD_EVERY = 105, held = null, heldKey = null, jumped = false;
+  function release() { clearTimeout(held); clearInterval(held); held = null; heldKey = null; }
+  function hold(dx, dy, key) {
+    release(); heldKey = key || null; clearInterval(walk); jumped = false;
+    if (!step(dx, dy)) { heldKey = null; return; }
+    if (jumped) { release(); return; }                       // stairs moved the player: a held key must not walk on from the other side
+    held = setTimeout(function () {
+      held = setInterval(function () { jumped = false; if (!step(dx, dy) || jumped) release(); }, HOLD_EVERY);
+    }, HOLD_DELAY);
+  }
   addEventListener("keydown", function (e) {
+    if (cur && cur.choices && !storyQ.length && /^[1-8]$/.test(e.key) && e.target.tagName !== "INPUT") {
+      var pick = cur.choices[Number(e.key) - 1]; if (pick) { e.preventDefault(); choose(pick); return; }
+    }
+    if (articleOn) {                                   // the article has the keys while it is open
+      if (e.key === "Escape" || e.key === "Enter") { e.preventDefault(); closeArticle(); return; }
+      if (e.key === "ArrowLeft" || e.key === "a") { e.preventDefault(); articleTurn(-1); return; }
+      if (e.key === "ArrowRight" || e.key === "d" || e.key === " ") { e.preventDefault(); articleTurn(1); return; }
+      return;
+    }
+    if (transitOn) {                                   // the route map has the keys while it is open
+      if (e.key === "Escape") { e.preventDefault(); if (!transitRiding) closeTransit(); return; }
+      if (e.key === "ArrowLeft" || e.key === "ArrowUp" || e.key === "a" || e.key === "w") { e.preventDefault(); transitMove(-1); return; }
+      if (e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === "d" || e.key === "s") { e.preventDefault(); transitMove(1); return; }
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); rideTransit(); return; }
+      return;
+    }
+    if ((e.key === "m" || e.key === "M") && !e.ctrlKey && !e.metaKey && !e.altKey && e.target.tagName !== "INPUT") { e.preventDefault(); miniToggle(!miniOn); return; }
+    if (miniOn && e.key === "Escape") { miniToggle(false); return; }
+    if (e.key === "Escape") { if (cur) advance(); else parent.postMessage({lesson: "escape"}, "*"); return; }
+    if ((e.key === "Enter" || e.key === " ") && cur && e.target.tagName !== "BUTTON") { e.preventDefault(); advance(); return; }
     var m = KEYS[e.key]; if (!m || e.ctrlKey || e.metaKey || e.altKey) return;
-    e.preventDefault(); clearInterval(walk); step(m[0], m[1]);
+    e.preventDefault();
+    if (e.repeat) return;                         // the hold engine repeats, whatever the system's key repeat does
+    hold(m[0], m[1], e.key);
   });
-  var held = null;
-  function release() { clearTimeout(held); clearInterval(held); held = null; }
-  Array.prototype.forEach.call(document.querySelectorAll("#pad button, #pad2 button"), function (b) {
+  addEventListener("keyup", function (e) { if (heldKey && String(e.key).toLowerCase() === String(heldKey).toLowerCase()) release(); });
+  addEventListener("message", function (e) {       // the story input forwards an arrow key, down and up, when it is empty
+    var m = e.data, k = m && m.lesson === "key" && /^Arrow/.test(m.key) ? KEYS[m.key] : null;
+    if (e.source !== parent || !k) return;
+    if (m.down === false) { if (heldKey === "fwd:" + m.key) release(); return; }
+    hold(k[0], k[1], "fwd:" + m.key);
+  });
+  addEventListener("blur", release);
+  Array.prototype.forEach.call(document.querySelectorAll("#pad2 button"), function (b) {
     var m = b.dataset.d.split(",").map(Number);
-    function go() { clearInterval(walk); step(m[0], m[1]); }
+    b.style.touchAction = "none"; b.style.userSelect = "none"; b.style.webkitUserSelect = "none"; b.style.webkitTouchCallout = "none";
+    b.addEventListener("contextmenu", function (e) { e.preventDefault(); });
     b.addEventListener("pointerdown", function (e) {
-      e.preventDefault(); release(); go();
-      held = setTimeout(function () { held = setInterval(go, 110); }, 300);
+      e.preventDefault();
+      try { b.setPointerCapture(e.pointerId); } catch (x) {}   // a finger that drifts off the button keeps holding
+      hold(m[0], m[1], null);
     });
-    ["pointerup", "pointercancel", "pointerleave"].forEach(function (ev) { b.addEventListener(ev, release); });
-    b.addEventListener("click", function (e) { if (e.detail === 0) go(); });
+    ["pointerup", "pointercancel", "lostpointercapture"].forEach(function (ev) { b.addEventListener(ev, release); });
+    b.addEventListener("click", function (e) { if (e.detail === 0) hold(m[0], m[1], null), release(); });
   });
-  addEventListener("resize", function () { cell = null; render(); });
+  addEventListener("resize", function () { sizeCanvas(); wantDraw(); });
+  /* ---------- review mode: pin an object where it is, or report one that should not be there ---------- */
+  var review = false, REV = {pins: {}, reps: {}, sent: {}}, revSel = null;
+  try { var rv = JSON.parse(localStorage.getItem("lw_review") || "null"); if (rv) REV = {pins: rv.pins || {}, reps: rv.reps || {}, sent: rv.sent || {}}; } catch (e) {}
+  function revSave() { try { localStorage.setItem("lw_review", JSON.stringify(REV)); } catch (e) {} }
+  function revKey(dd) { return (floorId || "") + "|" + dd.x + "|" + dd.y + "|" + dd.id; }
+  function revPinned(dd) { return !!dd.p || !!REV.pins[revKey(dd)]; }
+  function revHit(tx, ty) {
+    var L = decor().list, best = null;
+    for (var i = 0; i < L.length; i++) {
+      var dd = L[i], top = (WALLMOUNT[dd.id] && wallRun(dd.x, dd.y - 1, dd.w)) ? dd.y - 1 : dd.y;
+      if (tx >= dd.x && tx < dd.x + dd.w && ty >= top && ty < dd.y + dd.h) best = dd;          // the later one is drawn in front
+    }
+    return best;
+  }
+  function revCounts() { return [Object.keys(REV.pins).filter(function (k) { return !REV.sent[k]; }).length, Object.keys(REV.reps).filter(function (k) { return !REV.sent[k]; }).length]; }
+  function revBar() {
+    var bar = $("#revbar"); bar.hidden = !review; if (!review) return;
+    var c = revCounts(); bar.textContent = "";
+    bar.append(h("span", {text: "Review: tap an object. " + c[0] + " to pin, " + c[1] + " to report"}));
+    bar.append(h("button", {type: "button", class: "go", text: "Send", onclick: revSend}));
+    bar.append(h("button", {type: "button", text: "Done", onclick: function () { revToggle(false); }}));
+  }
+  function revToggle(on) {
+    review = on; $("#revbtn").classList.toggle("on", on); revSel = null; $("#revpop").hidden = true; revBar(); wantDraw();
+  }
+  function revSend() {
+    var pins = [], reps = [], keyOf = {};
+    Object.keys(REV.pins).forEach(function (k) { if (!REV.sent[k]) { var p = k.split("|"); pins.push([+p[1], +p[2], p[3], p[0]]); keyOf[k] = 1; } });
+    Object.keys(REV.reps).forEach(function (k) { if (!REV.sent[k]) { var p = k.split("|"), r = roomAt(+p[1], +p[2]); reps.push([+p[1], +p[2], p[3], p[0], REV.reps[k], r ? r.id : ""]); keyOf[k] = 1; } });
+    if (!pins.length && !reps.length) return;
+    var chunk = [], size = 0, send1 = function () { if (chunk.length) act({review: chunk.slice()}); chunk = []; size = 0; };
+    pins.forEach(function (p) { chunk.push({pin: p}); size += 40; if (size > 1500) send1(); });
+    reps.forEach(function (r) { chunk.push({report: r}); size += 90 + String(r[4] || "").length; if (size > 1500) send1(); });
+    send1();
+    Object.keys(keyOf).forEach(function (k) { REV.sent[k] = 1; });
+    revSave(); revBar(); wantDraw();
+  }
+  function revPop(dd, sx, sy) {
+    var pop = $("#revpop"), k = revKey(dd), pinned = revPinned(dd), flagged = !!REV.reps[k];
+    revSel = dd; pop.textContent = "";
+    pop.append(h("div", {class: "nm", text: String(dd.id).replace(/-/g, " ") + (pinned ? " (pinned)" : "") + (flagged ? " (reported)" : "")}));
+    var row = h("div", {class: "row"});
+    row.append(h("button", {type: "button", text: pinned && !dd.p ? "Unpin" : "Pin", onclick: function () {
+      if (REV.pins[k]) { delete REV.pins[k]; delete REV.sent[k]; } else { REV.pins[k] = 1; delete REV.reps[k]; delete REV.sent[k]; }
+      revSave(); revSel = null; pop.hidden = true; revBar(); wantDraw();
+    }}));
+    row.append(h("button", {type: "button", text: flagged ? "Unreport" : "Report", onclick: function () {
+      if (REV.reps[k] !== undefined) { delete REV.reps[k]; delete REV.sent[k]; revSave(); revSel = null; pop.hidden = true; revBar(); wantDraw(); return; }
+      pop.textContent = "";
+      pop.append(h("div", {class: "nm", text: "What is wrong with it? (optional)"}));
+      var inp = h("input", {type: "text", maxlength: "80", placeholder: "in front of a door, too many, wrong room"});
+      var done = function () { REV.reps[k] = inp.value.slice(0, 80); delete REV.pins[k]; delete REV.sent[k]; revSave(); revSel = null; pop.hidden = true; revBar(); wantDraw(); };
+      inp.addEventListener("keydown", function (e) { e.stopPropagation(); if (e.key === "Enter") done(); if (e.key === "Escape") { pop.hidden = true; } });
+      pop.append(inp); pop.append(h("button", {type: "button", text: "Report it", onclick: done})); inp.focus();
+    }}));
+    pop.append(row);
+    pop.hidden = false;
+    var pw = 190, ph = 78, rect = cv.getBoundingClientRect();
+    pop.style.left = Math.max(6, Math.min(sx - pw / 2, W - pw - 6)) + "px"; pop.style.top = Math.max(40, Math.min(sy - ph - 14, H - ph - 6)) + "px";
+  }
+  function revDraw() {
+    if (!review) return;
+    decor().list.forEach(function (dd) {
+      var q = scr(dd.x, dd.y), mounted = WALLMOUNT[dd.id] && wallRun(dd.x, dd.y - 1, dd.w), x = Math.round(q.x), y = Math.round(q.y - (mounted ? T : 0));
+      if (x + dd.w * T < 0 || x > W || y + dd.h * T < 0 || y > H) return;
+      var k = revKey(dd), rep = REV.reps[k] !== undefined, pin = revPinned(dd);
+      if (!rep && !pin && revSel !== dd) return;
+      ctx.lineWidth = 2; ctx.strokeStyle = rep ? "#e25c4a" : pin ? "#e2b45f" : "#ffffff";
+      ctx.setLineDash(rep ? [4, 3] : []); ctx.strokeRect(x + 1, y + 1, dd.w * T - 2, dd.h * T - 2); ctx.setLineDash([]);
+      ctx.fillStyle = rep ? "#e25c4a" : "#e2b45f"; ctx.beginPath(); ctx.arc(x + 7, y + 7, 5, 0, 6.3); ctx.fill();
+    });
+  }
+  $("#revbtn").addEventListener("click", function () { revToggle(!review); cv.focus({preventScroll: true}); });
+
+  /* ---------- the whole-floor map: every tile small, room names, stairs, people, and where you are ---------- */
+  var miniOn = false, mini = $("#mini"), miniGeom = null;
+  function marks() { return (d().marks || []).filter(function (m) { return m && m.floor === floorId; }); }
+  function farMarks() { return (d().marks || []).filter(function (m) { return m && m.floor !== floorId; }); }
+  function floorName(id) { var D = d(); for (var i = 0; D.floors && i < D.floors.length; i++) if (D.floors[i].id === id) return D.floors[i].name || id; return id; }
+  function drawMark(g, x, y, r, m, focus) {
+    g.fillStyle = m.kind === "side" ? "#cfd6dc" : "#e2b45f"; g.strokeStyle = "rgba(20,26,30,.9)"; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y); g.closePath(); g.fill(); g.stroke();
+    if (focus) { g.strokeStyle = "#5fd3cc"; g.lineWidth = 3; g.beginPath(); g.arc(x, y, r * 1.7, 0, 6.3); g.stroke(); }
+  }
+  function miniColour(ch) {
+    switch (ch) {
+      case "#": case "B": case "G": return "#55606a"; case " ": return null;
+      case "r": case "l": case "L": case "m": return "#3a3d40"; case "x": case "X": return "#8a8d90"; case "s": case "g": return "#b9b4a6"; case "b": return "#4a4c4e";
+      case ",": case '"': case "T": return "#5f8f4a"; case "~": case "w": case "W": case "f": return "#3c86b0";
+      case "+": return "#a86a3a"; case "^": return "#e2b45f"; case ":": return "#b8604a"; case "'": return "#a39e90"; default: return "#e6e0d0";
+    }
+  }
+  // The floor map is the real tile art drawn whole at the kit's native size, panned by dragging and zoomed by wheel or the buttons,
+  // with room names, stairs, people, quest marks and the player drawn over it at screen size so they stay readable at any zoom.
+  var miniImg = null, miniZoom = 1, miniPan = {x: 0, y: 0}, miniDrag = null, MINI_TOP = 48, MINI_PAD = 16;
+  function buildMini() {
+    var f = fl(), m = f.map || []; if (!m.length) { miniImg = null; return; }
+    var wantTheme = String(d().theme || "");                                   // the map may open before the first frame has applied the world's theme
+    if (wantTheme !== THEME) { THEME = wantTheme; if (STY && STY.setTheme) STY.setTheme(THEME); }
+    var H0 = m.length, W0 = 0; m.forEach(function (r) { W0 = Math.max(W0, r.length); });
+    var N = STY ? STY.native : 8, c = document.createElement("canvas"); c.width = W0 * N; c.height = H0 * N;
+    var g = c.getContext("2d"); g.imageSmoothingEnabled = false;
+    g.fillStyle = STY ? STY.void() : P.void; g.fillRect(0, 0, c.width, c.height);
+    for (var y = 0; y < H0; y++) for (var x = 0; x < m[y].length; x++) {
+      if (STY) { var img = STY.tile(x, y, 0); if (img) g.drawImage(img, x * N, y * N, N, N); }
+      else { var col = miniColour(m[y][x]); if (col) { g.fillStyle = col; g.fillRect(x * N, y * N, N, N); } }
+    }
+    decor().list.forEach(function (dd) {
+      var im = STY && STY.stamp ? STY.stamp(dd.id, 0) : null, top = (WALLMOUNT[dd.id] && wallRun(dd.x, dd.y - 1, dd.w)) ? dd.y - 1 : dd.y;
+      if (im) g.drawImage(im, dd.x * N, top * N, dd.w * N, dd.h * N); else { g.fillStyle = "#7a5a3a"; g.fillRect(dd.x * N, dd.y * N, dd.w * N, dd.h * N); }
+    });
+    miniImg = {c: c, N: N, W0: W0, H0: H0, floor: floorId, style: styleName, theme: String(d().theme || "")};
+  }
+  function miniFit() {                     // open with the whole floor in view when it fits at full size, else full size centred on the player
+    var N = miniImg.N, fit = Math.min((W - 2 * MINI_PAD) / (miniImg.W0 * N), (H - MINI_TOP - MINI_PAD) / (miniImg.H0 * N));
+    miniZoom = fit >= 1 ? Math.min(2, Math.floor(fit * 2) / 2) : 1;
+    var s = N * miniZoom;
+    miniPan = {x: W / 2 - (pos ? pos.x + .5 : miniImg.W0 / 2) * s, y: MINI_TOP + (H - MINI_TOP) / 2 - (pos ? pos.y + .5 : miniImg.H0 / 2) * s};
+  }
+  function miniOrigin() {                  // where the map's top-left lands on screen: centred when it fits, else clamped so no void is dragged in
+    var N = miniImg.N, s = N * miniZoom, sw = miniImg.W0 * s, sh = miniImg.H0 * s;
+    var ox = sw <= W - 2 * MINI_PAD ? (W - sw) / 2 : Math.min(MINI_PAD, Math.max(W - MINI_PAD - sw, miniPan.x));
+    var oy = sh <= H - MINI_TOP - MINI_PAD ? MINI_TOP + (H - MINI_TOP - sh) / 2 : Math.min(MINI_TOP, Math.max(H - MINI_PAD - sh, miniPan.y));
+    miniPan = {x: ox, y: oy};
+    return {ox: ox, oy: oy, s: s};
+  }
+  function drawMini() {
+    if (!miniImg || miniImg.floor !== floorId || miniImg.style !== styleName || miniImg.theme !== String(d().theme || "")) { buildMini(); if (!miniImg) return; miniFit(); }
+    var f = fl(), o = miniOrigin(), ox = o.ox, oy = o.oy, s = o.s, N = miniImg.N;
+    mini.width = Math.round(W * dpr); mini.height = Math.round(H * dpr);
+    var g = mini.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H); g.imageSmoothingEnabled = miniZoom < 1;
+    g.drawImage(miniImg.c, 0, 0, miniImg.c.width, miniImg.c.height, ox, oy, miniImg.W0 * s, miniImg.H0 * s);
+    things().forEach(function (t) {
+      if (taken[t.id]) return;
+      var cx = ox + (t.x + .5) * s, cy = oy + (t.y + .5) * s;
+      if (t.kind === "stairs" || t.kind === "door" || t.kind === "portal") { g.fillStyle = "#e2b45f"; g.strokeStyle = "rgba(20,26,30,.9)"; g.lineWidth = 2; g.fillRect(cx - 6, cy - 6, 12, 12); g.strokeRect(cx - 6, cy - 6, 12, 12); }
+      else if (t.kind === "npc" && t.look !== "hidden") { g.fillStyle = known(t) ? "#c2463a" : "#8fa0ad"; g.strokeStyle = "rgba(20,26,30,.9)"; g.lineWidth = 2; g.beginPath(); g.arc(cx, cy, 5, 0, 6.3); g.fill(); g.stroke(); }
+    });
+    g.font = "600 12px system-ui,-apple-system,sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = "rgba(20,26,30,.85)"; g.fillStyle = "#f4f5f0";
+    var used = [];
+    (fl().rooms || []).forEach(function (r) {
+      if (r.w * r.h < 12 || !r.name) return;
+      var txt = String(r.name).toUpperCase(); if (txt.length > 28) txt = txt.slice(0, 27) + "…";
+      var cx = ox + (r.x + r.w / 2) * s, cy = oy + (r.y + r.h / 2) * s, tw = g.measureText(txt).width;
+      if (cx + tw / 2 < 0 || cx - tw / 2 > W || cy < MINI_TOP || cy > H) return;
+      if (tw > r.w * s + 24) return;                                                                  // the room is too small at this zoom for its name
+      if (used.some(function (u) { return Math.abs(u[0] - cx) < (u[2] + tw) / 2 + 6 && Math.abs(u[1] - cy) < 16; })) return;
+      used.push([cx, cy, tw]); g.strokeText(txt, cx, cy); g.fillText(txt, cx, cy);
+    });
+    marks().forEach(function (m) {
+      var mx = ox + (m.x + .5) * s, my = oy + (m.y + .5) * s; drawMark(g, mx, my, 9, m, d().focus === m.id);
+      if (m.label) { g.textAlign = "center"; g.textBaseline = "top"; g.font = "600 11px system-ui,-apple-system,sans-serif"; g.lineWidth = 3; g.strokeStyle = "rgba(20,26,30,.85)"; g.fillStyle = "#f4f5f0"; g.strokeText(m.label, mx, my + 11); g.fillText(m.label, mx, my + 11); }
+    });
+    miniGeom = {ox: ox, oy: oy, s: s, W0: miniImg.W0, H0: miniImg.H0};
+    if (pos) { var px = ox + (pos.x + .5) * s, py = oy + (pos.y + .5) * s; g.fillStyle = "#5fd3cc"; g.beginPath(); g.arc(px, py, 6, 0, 6.3); g.fill(); g.strokeStyle = "#f4f5f0"; g.lineWidth = 2; g.beginPath(); g.arc(px, py, 10, 0, 6.3); g.stroke(); }
+    g.fillStyle = "rgba(20,26,30,.92)"; g.fillRect(0, 0, W, MINI_TOP - 8);
+    g.textAlign = "left"; g.textBaseline = "top"; g.lineWidth = 3; g.strokeStyle = "rgba(20,26,30,.85)"; g.fillStyle = "#f4f5f0"; g.font = "600 14px system-ui,-apple-system,sans-serif";
+    var title = String(f.name || "");
+    g.fillText(title, MINI_PAD, 8);
+    g.font = "500 12px system-ui,-apple-system,sans-serif"; g.fillStyle = "#cfd6dc";
+    var hint = W < 600 ? "tap to walk there, drag to look around, + and − to zoom" : "tap a place to walk there · drag to look around · wheel, + and − to zoom · blue: you, gold: stairs, red: people you met, diamonds: quests · M closes";
+    g.fillText(hint, MINI_PAD, 26);
+    var fm = farMarks();
+    if (fm.length) { g.fillStyle = "rgba(20,26,30,.85)"; g.fillRect(0, H - 24, W, 24); g.fillStyle = "#f4f5f0"; g.font = "600 12px system-ui,-apple-system,sans-serif"; g.fillText("Elsewhere: " + fm.slice(0, 4).map(function (m) { return (m.label || "quest") + " (" + floorName(m.floor) + ")"; }).join("  ·  "), MINI_PAD, H - 19); }
+  }
+  function miniZoomTo(z, cx, cy) {         // zoom about a screen point so what is under the finger stays put
+    var o = miniOrigin(), nz = Math.max(0.35, Math.min(3, z)), k = nz / miniZoom;
+    miniPan = {x: cx - (cx - o.ox) * k, y: cy - (cy - o.oy) * k}; miniZoom = nz; drawMini();
+  }
+  function miniTravel(sx, sy) {
+    var gm = miniGeom; if (!gm) return false;
+    var tx = Math.floor((sx - gm.ox) / gm.s), ty = Math.floor((sy - gm.oy) / gm.s);
+    if (tx < 0 || ty < 0 || tx >= gm.W0 || ty >= gm.H0) return false;
+    var best = null, bd = 99;                                         // the tapped tile, or the nearest open one close by
+    for (var dy = -3; dy <= 3; dy++) for (var dx = -3; dx <= 3; dx++) {
+      var x = tx + dx, y = ty + dy, t = thingAt(x, y), dd = Math.abs(dx) + Math.abs(dy);
+      if (dd >= bd || tile(x, y) === " ") continue;
+      if ((t && (t.kind === "stairs" || t.kind === "door" || t.kind === "portal")) || !blocked(x, y)) { best = [x, y]; bd = dd; }
+    }
+    if (!best) return false;
+    miniToggle(false); cv.focus({preventScroll: true}); walkTo(best[0], best[1], true); return true;
+  }
+  function miniToggle(on) { miniOn = !!on; mini.hidden = !miniOn; $("#minibtns").hidden = !miniOn; $("#mapbtn").classList.toggle("on", miniOn); if (miniOn) { if (miniImg && miniImg.floor === floorId && miniImg.style === styleName) miniFit(); drawMini(); } }
+  mini.addEventListener("pointerdown", function (e) { miniDrag = {x: e.clientX, y: e.clientY, px: miniPan.x, py: miniPan.y, moved: false}; mini.setPointerCapture(e.pointerId); });
+  mini.addEventListener("pointermove", function (e) {
+    if (!miniDrag) return;
+    var dx = e.clientX - miniDrag.x, dy = e.clientY - miniDrag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 6) miniDrag.moved = true;
+    if (miniDrag.moved) { miniPan = {x: miniDrag.px + dx, y: miniDrag.py + dy}; drawMini(); }
+  });
+  mini.addEventListener("pointerup", function (e) {
+    var dr = miniDrag; miniDrag = null; if (!dr) return;
+    if (dr.moved) return;
+    var r = mini.getBoundingClientRect();
+    if (!miniTravel(e.clientX - r.left, e.clientY - r.top)) { miniToggle(false); cv.focus({preventScroll: true}); }
+  });
+  mini.addEventListener("pointercancel", function () { miniDrag = null; });
+  mini.addEventListener("wheel", function (e) { e.preventDefault(); var r = mini.getBoundingClientRect(); miniZoomTo(miniZoom * (e.deltaY < 0 ? 1.25 : 0.8), e.clientX - r.left, e.clientY - r.top); }, {passive: false});
+  $("#minibtns").addEventListener("click", function (e) { var b = e.target.closest("button"); if (!b) return; miniZoomTo(miniZoom * (b.dataset.z === "+" ? 1.5 : 1 / 1.5), W / 2, (H + MINI_TOP) / 2); });
+  $("#mapbtn").addEventListener("click", function () { miniToggle(!miniOn); cv.focus({preventScroll: true}); });
+  var STYLE_LABEL = {pixel16: "Art: Pixel", vga: "Art: Painted", flat: "Art: Flat"}, STYLE_NEXT = {pixel16: "vga", vga: "flat", flat: "pixel16"};
+  function styleLabel() { $("#stylebtn").textContent = STYLE_LABEL[styleName] || "Art"; }
+  $("#stylebtn").addEventListener("click", function () { var n = STYLE_NEXT[styleName] || "pixel16"; setStyle(n); parent.postMessage({lesson: "style", name: n}, "*"); cv.focus({preventScroll: true}); });
+  var baseSetStyle = setStyle; setStyle = function (n) { baseSetStyle(n); styleLabel(); };
+  setInterval(function () { if (STY && !reduce && pos) wantDraw(); }, 450);          // the water and the idle people move
+  sizeCanvas();
+  setStyle(styleName);
   lesson.onData = onData;
   onData();
   try { window.focus(); } catch (e) {}

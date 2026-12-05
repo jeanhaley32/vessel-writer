@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>First Morning</title>
+<style>
+:root{
+ --serif:ui-serif,Georgia,"Times New Roman",serif;
+ --ui:system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+ --mono:ui-monospace,Menlo,Consolas,"Liberation Mono",monospace;
+ --bg:#e4e8ec;--panel:#f4f6f8;--ink:#1b2733;--mute:#4a5663;--accent:#8a5200;--line:#9aa6b2;--focus:#0b5fbf;--pass:#1f6f3a;--fail:#a3281f;--dim:rgba(20,28,36,.78);
+ --t-wall:#3c4a58;--t-floor:#d9d4c7;--t-grass:#9ab86f;--t-path:#cfb98a;--t-water:#6f9fc4;--t-door:#8a5a2b;--t-col:#eceae2;--t-desk:#7d6650;--t-ink:#1b2733;--t-label:rgba(244,246,248,.85);
+}
+@media (prefers-color-scheme:dark){:root{
+ --bg:#101820;--panel:#182330;--ink:#e8e2d4;--mute:#aeb7c2;--accent:#e3a94b;--line:#3b4a5a;--focus:#7fb6ff;--pass:#6fd08c;--fail:#ff8a7a;--dim:rgba(4,8,12,.74);
+ --t-wall:#2a3542;--t-floor:#4b4b42;--t-grass:#3f5f33;--t-path:#6d5b3b;--t-water:#27496a;--t-door:#7a4b24;--t-col:#8d8b80;--t-desk:#5a4636;--t-ink:#e8e2d4;--t-label:rgba(16,24,32,.85);
+}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:16px/1.45 var(--ui);color:var(--ink);background:var(--bg);display:grid;grid-template-rows:48px 1fr;overflow:hidden;grid-template-columns:minmax(0,1fr)}
+button,input{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--line);border-radius:6px;min-height:44px;padding:0 14px;cursor:pointer}
+button:hover{border-color:var(--ink)}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+[hidden]{display:none!important}
+/* goal bar */
+#goal{display:flex;align-items:center;gap:12px;padding:0 12px;background:var(--panel);border-bottom:1px solid var(--line);font-size:15px}
+#goal .gl{font-weight:700;letter-spacing:.04em;text-transform:uppercase;font-size:13px;color:var(--accent);white-space:nowrap}
+#goalText{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:var(--serif);font-size:17px}
+#goal nav{display:flex;gap:6px}
+#goal nav button{min-height:36px;padding:0 10px;font-size:14px}
+/* stage */
+#stage{position:relative;display:grid;grid-template-columns:1fr 150px;min-height:0}
+#mapWrap{position:relative;display:flex;align-items:center;justify-content:center;min-height:0;overflow:hidden;background:var(--bg)}
+#map{display:block;border:1px solid var(--line)}
+#legend{padding:12px 10px;border-left:1px solid var(--line);background:var(--panel);font-size:14px;overflow:auto}
+#legend h2{font:700 13px var(--ui);letter-spacing:.04em;text-transform:uppercase;margin:0 0 8px;color:var(--mute)}
+#legend ul{list-style:none;margin:0;padding:0}
+#legend li{display:flex;align-items:center;gap:8px;margin:5px 0}
+#legend i{width:18px;height:18px;border:1px solid var(--line);flex:none}
+#legend .p{border-radius:50%}
+#legend kbd{font:13px var(--mono);border:1px solid var(--line);border-radius:3px;padding:0 4px}
+#legend p{color:var(--mute);margin:10px 0 0;font-size:14px}
+/* banner */
+#banner{position:absolute;left:12px;right:12px;bottom:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px;box-shadow:0 4px 18px rgba(0,0,0,.18)}
+#placeBtn{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;min-height:40px;padding:0 4px}
+#placeBtn b{font:700 19px var(--serif)}
+#placeBtn .k{color:var(--mute);font-size:14px;margin-left:auto}
+#placeDesc{font:17px/1.5 var(--serif);margin:4px 4px 8px;max-width:70ch}
+#here{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:14px;color:var(--mute);padding:0 4px 4px}
+#here button{min-height:32px;padding:0 10px;font-size:14px;border-radius:16px}
+#here .you{color:var(--accent);font-weight:700}
+/* d-pad */
+#pad{display:none;position:absolute;right:12px;bottom:160px;width:150px;height:150px}
+#pad button{position:absolute;width:48px;height:48px;padding:0;border-radius:8px;font-size:20px}
+#pad .u{left:51px;top:0}#pad .d{left:51px;bottom:0}#pad .l{left:0;top:51px}#pad .r{right:0;top:51px}
+/* dialogue scene */
+#scene{position:absolute;inset:0;z-index:20;display:grid;grid-template-columns:230px 1fr;gap:28px;padding:40px 48px;background:var(--dim);align-content:center}
+#scene .portrait{text-align:center}
+#scene .face{width:150px;height:150px;border-radius:50%;margin:0 auto 12px;display:grid;place-items:center;font:700 64px var(--serif);color:#fff;border:4px solid var(--panel);box-shadow:0 0 0 2px var(--line)}
+#scene h2{font:700 24px var(--serif);margin:0;color:#f4f6f8}
+#scene .role{color:#f4f6f8;font-size:15px;margin:4px 0 0}
+#scene .speech{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:22px 26px;max-width:760px;align-self:center}
+#spText{font:21px/1.5 var(--serif);margin:0 0 18px}
+#spText:before{content:"\201C"}#spText:after{content:"\201D"}
+#choices{display:grid;gap:8px}
+#choices button{text-align:left;font-size:17px;padding:8px 14px;display:flex;gap:12px;align-items:center}
+#choices button span{font:14px var(--mono);color:var(--mute);min-width:18px}
+#leave{position:absolute;right:16px;top:12px;color:#f4f6f8;background:transparent;border-color:#f4f6f8}
+#mini{position:absolute;right:16px;bottom:28px;border:2px solid #f4f6f8;background:var(--bg)}
+#miniL{position:absolute;right:16px;bottom:6px;font-size:13px;color:#f4f6f8}
+/* chapter card */
+#card{position:absolute;inset:0;z-index:30;display:grid;place-items:center;background:var(--dim);padding:24px}
+#card .c{background:var(--panel);border:1px solid var(--line);border-top:6px solid var(--accent);border-radius:8px;padding:28px 32px;max-width:720px;width:100%}
+#card h2{font:700 30px var(--serif);margin:0 0 6px}
+#card .ch{font:13px var(--ui);letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin:0 0 14px}
+#card p{font:19px/1.55 var(--serif);margin:0 0 22px}
+/* drawer */
+#drawer{position:fixed;top:48px;right:0;bottom:0;width:400px;z-index:25;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;transform:translateX(100%);transition:transform .22s ease;box-shadow:-6px 0 24px rgba(0,0,0,.2)}
+body.drawer #drawer{transform:none}
+#tabs{display:flex;border-bottom:1px solid var(--line)}
+#tabs button{flex:1;border:0;border-radius:0;background:none;border-bottom:3px solid transparent;font-size:14px;min-height:44px;padding:0 6px}
+#tabs button[aria-selected=true]{border-bottom-color:var(--accent);font-weight:700}
+.panel{padding:14px 16px;overflow:auto;flex:1}
+.panel h3{font:700 13px var(--ui);letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin:14px 0 8px}
+.panel h3:first-child{margin-top:0}
+#quests{list-style:none;margin:0;padding:0}
+#quests li{display:grid;grid-template-columns:24px 1fr;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:15px}
+#quests b{font-family:var(--serif);font-size:17px}
+#quests .st{display:inline-block;font-size:13px;color:var(--mute)}
+#quests .active .st{color:var(--accent);font-weight:700}
+#quests .done .st{color:var(--pass);font-weight:700}
+#quests .mk{font:700 18px var(--mono);text-align:center}
+#story{list-style:none;margin:0;padding:0;font:16px/1.5 var(--serif)}
+#story li{padding:6px 0;border-bottom:1px dotted var(--line)}
+#chat{list-style:none;margin:0;padding:0}
+#chat li{margin:0 0 10px;padding:10px 12px;border-radius:8px;background:var(--bg);border:1px solid var(--line);font-size:16px}
+#chat li small{display:block;font-size:13px;color:var(--mute);margin-bottom:2px}
+#chat li.me{background:transparent;border-style:dashed}
+#ladder{display:grid;gap:8px}
+#ladder .tier{padding:10px 12px;border-left:4px solid var(--accent);background:var(--bg);font-size:16px}
+#ladder .tier b{display:block;font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute)}
+#ladder pre{font:14px/1.4 var(--mono);white-space:pre-wrap;margin:6px 0 0}
+#cmd{display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
+#cmd input{flex:1;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);font-family:var(--mono);font-size:15px}
+#cmd label{position:absolute;left:-9999px}
+#check{font:14px/1.5 var(--mono);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px 14px;white-space:pre-wrap;margin:0}
+#check .hl{font:700 18px var(--ui);display:block;margin-bottom:8px}
+#cases{display:flex;gap:4px;margin:0 0 10px}
+#cases i{flex:1;height:16px;border-radius:3px;display:grid;place-items:center;font:700 11px var(--mono);color:#fff;font-style:normal}
+#cases .p{background:var(--pass)}#cases .f{background:var(--fail)}
+#check .kind{font:17px/1.4 var(--serif);display:block;margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
+#skills{list-style:none;margin:0;padding:0}
+#skills li{padding:8px 0;border-bottom:1px solid var(--line);font-size:15px}
+#skills .lv{float:right;color:var(--accent);font-weight:700}
+#skills .nw{color:var(--pass);font-weight:700;font-size:13px;margin-left:6px}
+/* about */
+#about{border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);max-width:460px;padding:20px 24px}
+#about::backdrop{background:rgba(0,0,0,.5)}
+#about p{font:16px/1.5 var(--ui);margin:0 0 14px}
+#phoneNav{display:none}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* phone */
+@media (max-width:700px){
+ body{grid-template-rows:48px 1fr 64px}
+ #goal{padding:0 8px;gap:8px}
+ #goal nav button{display:none}
+ #goal nav #aboutBtn{display:inline-block;font-size:13px;padding:0 8px}
+ #stage{grid-template-columns:1fr}
+ #legend{display:none;position:absolute;left:12px;top:12px;z-index:5;border:1px solid var(--line);border-radius:8px;max-height:60%}
+ #legend.show{display:block}
+ #banner{left:8px;right:8px;bottom:8px}
+ #placeBtn b{font-size:17px}
+ #placeDesc{font-size:16px}
+ #pad{display:block;right:8px}
+ body[data-screen=map] #drawer{display:none}
+ body:not([data-screen=map]) #stage{display:none}
+ body:not([data-screen=map]) #drawer{display:flex;transform:none;position:static;width:auto;border:0;box-shadow:none;grid-row:2;min-height:0}
+ #tabs{display:none}
+ #scene{grid-template-columns:1fr;padding:12px;gap:10px;align-content:start;overflow:auto}
+ #scene .portrait{display:grid;grid-template-columns:72px 1fr;gap:12px;text-align:left;align-items:center;margin-top:52px}
+ #scene .face{width:72px;height:72px;font-size:32px;margin:0}
+ #scene h2{font-size:20px}
+ #spText{font-size:18px}
+ #mini,#miniL{display:none}
+ #card{padding:12px}
+ #card .c{padding:20px}
+ #card h2{font-size:24px}
+ #card p{font-size:17px}
+ #phoneNav{display:flex;grid-row:3;background:var(--panel);border-top:1px solid var(--line);z-index:40}
+ #phoneNav button{flex:1;border:0;border-radius:0;background:none;min-height:64px;font-size:14px;border-top:3px solid transparent}
+ #phoneNav button[aria-current=page]{border-top-color:var(--accent);font-weight:700;color:var(--accent)}
+}
+</style>
+</head>
+<body data-screen="map">
+<header id="goal">
+ <span class="gl">Goal</span>
+ <span id="goalText" aria-live="polite"></span>
+ <nav aria-label="Tools">
+  <button id="hintBtn" title="Hint (H)">Hint</button>
+  <button id="drawerBtn" aria-expanded="false" title="Journal (J)">Journal</button>
+  <button id="keyBtn" aria-expanded="false">Key</button>
+  <button id="aboutBtn">About this design</button>
+ </nav>
+</header>
+
+<main id="stage">
+ <div id="mapWrap">
+  <canvas id="map" tabindex="0" role="img" aria-label="Campus map. Use arrow keys or WASD to walk, tap a tile to walk there, bump a person to talk."></canvas>
+  <div id="pad" aria-label="Walk">
+   <button class="u" data-m="0,-1" aria-label="Walk north">&#8593;</button>
+   <button class="l" data-m="-1,0" aria-label="Walk west">&#8592;</button>
+   <button class="r" data-m="1,0" aria-label="Walk east">&#8594;</button>
+   <button class="d" data-m="0,1" aria-label="Walk south">&#8595;</button>
+  </div>
+  <div id="banner">
+   <button id="placeBtn" aria-expanded="false" aria-controls="placeDesc"><b id="placeName"></b><span class="k">read the room (.)</span></button>
+   <p id="placeDesc" hidden></p>
+   <div id="here"></div>
+  </div>
+ </div>
+ <aside id="legend" aria-label="Map key">
+  <h2>Key</h2>
+  <ul>
+   <li><i style="background:var(--t-grass)"></i>Lawn</li>
+   <li><i style="background:var(--t-path)"></i>Path</li>
+   <li><i style="background:var(--t-floor)"></i>Floor</li>
+   <li><i style="background:var(--t-wall)"></i>Wall</li>
+   <li><i style="background:var(--t-door)"></i>Door</li>
+   <li><i style="background:var(--t-floor);background-image:repeating-linear-gradient(0deg,var(--t-ink) 0 2px,transparent 2px 6px)"></i>Stairs</li>
+   <li><i style="background:var(--t-water)"></i>River</li>
+   <li><i style="background:var(--t-desk)"></i>Desk</li>
+   <li><i class="p" style="background:#c2553a"></i>Person</li>
+   <li><i class="p" style="background:var(--accent)"></i>You</li>
+  </ul>
+  <p>Walk: <kbd>&#8593;&#8595;&#8592;&#8594;</kbd> or <kbd>WASD</kbd>. Tap a tile to walk there. Bump a person to talk.</p>
+  <p><kbd>.</kbd> read the room, <kbd>J</kbd> journal, <kbd>H</kbd> hint.</p>
+ </aside>
+
+ <section id="scene" hidden role="dialog" aria-modal="true" aria-labelledby="spName">
+  <div class="portrait"><div class="face" id="face" aria-hidden="true"></div><div><h2 id="spName"></h2><p class="role" id="spRole"></p></div></div>
+  <div class="speech"><p id="spText"></p><div id="choices"></div></div>
+  <button id="leave">Leave (Esc)</button>
+  <canvas id="mini" aria-hidden="true"></canvas><span id="miniL">where you stand</span>
+ </section>
+
+ <section id="card" hidden role="dialog" aria-modal="true" aria-labelledby="cardTitle">
+  <div class="c"><p class="ch" id="cardCh"></p><h2 id="cardTitle"></h2><p id="cardText"></p><button id="cardOk">Continue</button></div>
+ </section>
+</main>
+
+<aside id="drawer" aria-label="Journal drawer">
+ <div id="tabs" role="tablist">
+  <button role="tab" data-t="journal" aria-selected="true">Journal</button>
+  <button role="tab" data-t="rodin" aria-selected="false">Rodin</button>
+  <button role="tab" data-t="skills" aria-selected="false">Skills</button>
+  <button role="tab" data-t="handin" aria-selected="false">Hand-in</button>
+ </div>
+ <section class="panel" data-p="journal" role="tabpanel">
+  <h3>Errands</h3><ul id="quests"></ul>
+  <h3>The story so far</h3><ul id="story"></ul>
+ </section>
+ <section class="panel" data-p="rodin" role="tabpanel" hidden>
+  <h3>Rodin, out of character</h3>
+  <ul id="chat" aria-live="polite"></ul>
+  <h3>Hints, one step at a time</h3>
+  <div id="ladder"></div>
+  <button id="hintBtn2" style="margin-top:10px">Next hint</button>
+ </section>
+ <section class="panel" data-p="skills" role="tabpanel" hidden>
+  <h3>Character sheet</h3><ul id="skills"></ul>
+ </section>
+ <section class="panel" data-p="handin" role="tabpanel" hidden>
+  <h3>Last check</h3>
+  <pre id="check"></pre>
+  <p style="color:var(--mute);font-size:14px">Type <code>submit</code> again to re-run after you save.</p>
+ </section>
+ <form id="cmd"><label for="cmdIn">Command</label><input id="cmdIn" placeholder="submit · hint · request: <topic>" autocomplete="off"><button type="submit">Run</button></form>
+</aside>
+
+<nav id="phoneNav" aria-label="Screens">
+ <button data-s="map" aria-current="page">Map</button>
+ <button data-s="journal">Journal</button>
+ <button data-s="rodin">Rodin</button>
+ <button data-s="skills">Skills</button>
+ <button data-s="handin">Hand-in</button>
+</nav>
+
+<dialog id="about">
+ <p><b>Two modes.</b> Like Ultima's viewport giving way to a conversation. Walking owns the whole screen: map, a one-line place banner, a thin goal bar. Bumping a person swaps the stage for a dialogue scene with a portrait, a typeset speech box and numbered replies, while the map shrinks to a locator so you never lose your place. Narrative arrives as chapter cards between errands, read once and dismissed.</p>
+ <p>Description sits under the banner; dialogue is anchored to the speaker; story stands alone. Traded away: nothing is on screen at once except the current mode. Quests, skills, hints and hand-in live in a drawer you open on purpose, and Rodin's chat is behind a tab, not always beside you.</p>
+ <button id="aboutClose">Close</button>
+</dialog>
+
+<script>
+/* ---------- data ---------- */
+const MAP=[
+"########################################",
+"#::T:::T:#####:::::::::######::::::::::#",
+"#::T:::T:#####:::TTT:::######:TT:TT:TT:#",
+"####D#############D###############D#####",
+"#::::::::::::::::::::::::::::::::::::::#",
+"#::::::::::::::::::::::::::::::::::::S:#",
+"###################D####################",
+"###############:::::::::################",
+"###################D####################",
+"#.....|............=............|......#",
+"#.....|............=.....b......|......#",
+"#..................=...................#",
+"~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
+"~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"];
+const W=40,H=14,PASS=":.=DS";
+const PLACES=[
+ {n:"Hayden Library",x1:1,y1:1,x2:8,y2:2,d:"Tall stacks, green reading lamps and a terminal corner at the back. The ceiling is high enough to echo."},
+ {n:"Registrar's desk",x1:14,y1:1,x2:22,y2:2,d:"A long counter, a bell, a sign that says NEXT. Forms in six colours. Nobody is in the queue."},
+ {n:"Stata Center classroom",x1:29,y1:1,x2:38,y2:2,d:"Bright and half empty. Screens on every desk show the same login prompt. The walls lean at odd angles."},
+ {n:"Infinite Corridor",x1:1,y1:3,x2:38,y2:5,d:"A very long hallway under bare fluorescent tubes. Doors, notice boards and a faint smell of coffee. Somewhere, a floor polisher hums."},
+ {n:"Building 10",x1:1,y1:6,x2:38,y2:8,d:"The lobby under the Great Dome. Cool stone, a hush, and daylight coming down from a long way up. Doors north to the Corridor, south to the Court."},
+ {n:"Killian Court",x1:1,y1:9,x2:38,y2:11,d:"A wide lawn framed by tall limestone columns. Paths lead to the doors of Building 10 to the north and down to the river to the south. Someone has left a bicycle against a column."}];
+const LABELS=[["Hayden Library",1,2],["Registrar",14,2],["Stata classroom",29,2],["Infinite Corridor",14,5],["Building 10",15,7],["Killian Court",2,11],["The Charles",2,12]];
+const EXITS={
+ "Killian Court":[{l:"North door: Building 10",x:19,y:8}],
+ "Building 10":[{l:"North: Infinite Corridor",x:19,y:6},{l:"South: Killian Court",x:19,y:8}],
+ "Infinite Corridor":[{l:"West door: Hayden Library",x:4,y:3},{l:"Middle door: Registrar",x:18,y:3},{l:"East door: Stata classroom",x:34,y:3},{l:"South: Building 10",x:19,y:6}],
+ "Hayden Library":[{l:"Door: Infinite Corridor",x:4,y:3}],
+ "Registrar's desk":[{l:"Door: Infinite Corridor",x:18,y:3}],
+ "Stata Center classroom":[{l:"Door: Infinite Corridor",x:34,y:3}]};
+const PEOPLE=[
+ {id:"noor",name:"Noor",role:"Second year, Course 6. The student with the lanyard.",x:21,y:9,c:"#c2553a"},
+ {id:"brannigan",name:"Dr. Brannigan",role:"Lab classroom. Sets the first question.",x:33,y:1,c:"#2f6b8a"},
+ {id:"arkwright",name:"Ms. Arkwright",role:"Hayden Library. Keeps the terminal log.",x:4,y:1,c:"#5c7a2e"},
+ {id:"juno",name:"Juno",role:"Runs the corridor screens.",x:10,y:4,c:"#7a4f9e"},
+ {id:"dunmore",name:"Mr. Dunmore",role:"Help desk. Wants a report tool.",x:27,y:5,c:"#8a6a1e"},
+ {id:"okafor",name:"Mr. Okafor",role:"Facilities.",x:36,y:4,c:"#5a6470"}];
+const QUESTS=[
+ {id:"find",t:"Find the lab classroom",w:"Noor",d:"Through Building 10, out onto the Infinite Corridor and east to the Stata Center classroom.",s:"later"},
+ {id:"who",t:"Who is logged in?",w:"Dr. Brannigan",d:"Folder campus/01_who_is_logged_in. Write get_logged_in_users(), save, then type submit.",s:"later"},
+ {id:"log",t:"The Hayden terminal log",w:"Ms. Arkwright",d:"Count failed logins with the re module.",s:"later"},
+ {id:"screens",t:"The corridor screens",w:"Juno",d:"Load a settings file safely, with kind errors.",s:"later"},
+ {id:"report",t:"The help desk report tool",w:"Mr. Dunmore",d:"Teach argparse what the help desk will type.",s:"later"},
+ {id:"reg",t:"Visit the Registrar's desk",w:"Noor",d:"On the Infinite Corridor, where you ask for a course the campus does not teach yet.",s:"later"}];
+const HINTS=[
+ ["Nudge","Read what `who` prints, one line at a time."],
+ ["Pointer","Each line starts with the user name. Split on whitespace and take the first piece."],
+ ["Concept","Return sorted(set(names)) so each person appears once, in order."]];
+const ANSWER=`import subprocess
+
+def get_logged_in_users():
+    out = subprocess.run(["who"], capture_output=True, text=True).stdout
+    names = [line.split()[0] for line in out.splitlines() if line.strip()]
+    return sorted(set(names))`;
+const SKILLS=[{t:"subprocess: run a program and read its output",lv:0},{t:"sorting with sorted()",lv:0}];
+const CHAPTER1="Early autumn. The light is low and gold on Killian Court, and the Great Dome sits over the doors of Building 10 like it has been waiting for you. Behind you the Charles is flat and bright. A student with a lanyard is checking her phone and glancing your way.";
+
+/* ---------- state ---------- */
+const S={px:19,py:10,place:"",noor:null,visited:{},pass:null,tier:0,ans:false,walking:null};
+let V={ts:24,cols:W,cam:0};
+const $=id=>document.getElementById(id);
+const cv=$("map"),mini=$("mini"),wrap=$("mapWrap");
+const personAt=(x,y)=>PEOPLE.find(p=>p.x===x&&p.y===y);
+const placeAt=(x,y)=>PLACES.find(p=>x>=p.x1&&x<=p.x2&&y>=p.y1&&y<=p.y2);
+const walkable=(x,y)=>x>=0&&y>=0&&x<W&&y<H&&PASS.includes(MAP[y][x]);
+const isPhone=()=>matchMedia("(max-width:700px)").matches;
+
+/* ---------- drawing ---------- */
+function draw(){
+ const r=wrap.getBoundingClientRect(),Wp=Math.floor(r.width)-16,Hp=Math.floor(r.height)-16;
+ if(Wp<40||Hp<40)return;
+ let ts=Math.floor(Math.min(Wp/W,Hp/H)),cols=W;
+ if(ts<18){ts=Math.max(12,Math.min(20,Math.floor(Hp/H)));cols=Math.min(W,Math.floor(Wp/ts));}
+ const cam=Math.max(0,Math.min(W-cols,S.px-Math.floor(cols/2)));
+ V={ts,cols,cam};
+ const dpr=window.devicePixelRatio||1;
+ cv.width=cols*ts*dpr;cv.height=H*ts*dpr;cv.style.width=cols*ts+"px";cv.style.height=H*ts+"px";
+ const g=cv.getContext("2d");g.setTransform(dpr,0,0,dpr,0,0);
+ const cs=getComputedStyle(document.body),C=k=>cs.getPropertyValue("--t-"+k).trim();
+ for(let y=0;y<H;y++)for(let cx=0;cx<cols;cx++){
+  const x=cx+cam,t=MAP[y][x],X=cx*ts,Y=y*ts;
+  let bg=C("floor");
+  if(t==="#")bg=C("wall");else if(t==="."||t==="|"||t==="b")bg=C("grass");else if(t==="=")bg=C("path");else if(t==="~")bg=C("water");
+  else if(t==="D")bg=C("door");else if(t==="T")bg=C("desk");
+  g.fillStyle=bg;g.fillRect(X,Y,ts,ts);
+  g.strokeStyle="rgba(0,0,0,.08)";g.strokeRect(X+.5,Y+.5,ts-1,ts-1);
+  if(t==="~"){g.strokeStyle="rgba(255,255,255,.35)";g.beginPath();g.moveTo(X+2,Y+ts*.6);g.quadraticCurveTo(X+ts/2,Y+ts*.3,X+ts-2,Y+ts*.6);g.stroke();}
+  if(t==="|"){g.fillStyle=C("col");g.fillRect(X+ts*.3,Y+ts*.1,ts*.4,ts*.8);}
+  if(t==="S"){g.strokeStyle=C("ink");for(let i=1;i<4;i++){g.beginPath();g.moveTo(X+3,Y+i*ts/4);g.lineTo(X+ts-3,Y+i*ts/4);g.stroke();}}
+  if(t==="D"){g.fillStyle=C("col");g.beginPath();g.arc(X+ts*.7,Y+ts*.5,ts*.08,0,7);g.fill();}
+  if(t==="b"){g.strokeStyle=C("ink");g.lineWidth=1.5;g.beginPath();g.arc(X+ts*.3,Y+ts*.65,ts*.2,0,7);g.stroke();g.beginPath();g.arc(X+ts*.72,Y+ts*.65,ts*.2,0,7);g.stroke();g.lineWidth=1;}
+ }
+ g.font=`${Math.max(11,Math.round(ts*.5))}px ${cs.getPropertyValue("--ui")}`;g.textBaseline="middle";g.textAlign="left";
+ for(const [t,x,y] of LABELS){if(x<cam||x>cam+cols)continue;const X=(x-cam)*ts+3,Y=y*ts+ts/2,w=g.measureText(t).width+8;g.fillStyle=C("label");g.fillRect(X-2,Y-ts*.35,w,ts*.7);g.fillStyle=C("ink");g.fillText(t,X+2,Y);}
+ g.font=`700 ${Math.round(ts*.5)}px ${cs.getPropertyValue("--serif")}`;
+ for(const p of PEOPLE){if(p.x<cam||p.x>=cam+cols)continue;const X=(p.x-cam)*ts,Y=p.y*ts;g.fillStyle=p.c;g.beginPath();g.arc(X+ts/2,Y+ts/2,ts*.38,0,7);g.fill();g.strokeStyle="#fff";g.lineWidth=2;g.stroke();g.lineWidth=1;g.fillStyle="#fff";g.textAlign="center";g.fillText(initial(p),X+ts/2,Y+ts/2+1);g.textAlign="left";}
+ {const X=(S.px-cam)*ts,Y=S.py*ts,a=cs.getPropertyValue("--accent").trim();g.fillStyle=a;g.beginPath();g.arc(X+ts/2,Y+ts*.32,ts*.17,0,7);g.fill();g.beginPath();g.moveTo(X+ts*.25,Y+ts*.92);g.quadraticCurveTo(X+ts/2,Y+ts*.35,X+ts*.75,Y+ts*.92);g.fill();g.strokeStyle=C("ink");g.lineWidth=1.5;g.beginPath();g.arc(X+ts/2,Y+ts/2,ts*.46,0,7);g.stroke();g.lineWidth=1;}
+ if(!$("scene").hidden){mini.width=Math.round(cv.width/4);mini.height=Math.round(cv.height/4);mini.style.width=Math.round(cols*ts/4)+"px";mini.style.height=Math.round(H*ts/4)+"px";mini.getContext("2d").drawImage(cv,0,0,mini.width,mini.height);}
+}
+const initial=p=>p.name.replace(/^(Dr|Ms|Mr)\. /,"")[0];
+
+/* ---------- walking ---------- */
+function move(dx,dy){
+ const nx=S.px+dx,ny=S.py+dy,p=personAt(nx,ny);
+ if(p){stopWalk();talk(p);return false;}
+ if(!walkable(nx,ny))return false;
+ S.px=nx;S.py=ny;enterPlace();draw();return true;
+}
+function stopWalk(){if(S.walking){clearInterval(S.walking);S.walking=null;}}
+function bfs(tx,ty){
+ const key=(x,y)=>y*W+x,prev=new Map([[key(S.px,S.py),null]]),q=[[S.px,S.py]];
+ while(q.length){const [x,y]=q.shift();if(x===tx&&y===ty)break;
+  for(const [dx,dy] of [[0,-1],[0,1],[-1,0],[1,0]]){const nx=x+dx,ny=y+dy,k=key(nx,ny);
+   if(prev.has(k))continue;const goal=nx===tx&&ny===ty;if(!(walkable(nx,ny)&&(goal||!personAt(nx,ny))))continue;prev.set(k,[x,y]);q.push([nx,ny]);}}
+ if(!prev.has(key(tx,ty)))return null;
+ const path=[];let c=[tx,ty];while(c&&!(c[0]===S.px&&c[1]===S.py)){path.unshift(c);c=prev.get(key(c[0],c[1]));}return path;
+}
+function walkTo(tx,ty){
+ stopWalk();if(tx===S.px&&ty===S.py)return;
+ const path=bfs(tx,ty);if(!path){flash("No path there.");return;}
+ const step=()=>{const n=path.shift();if(!n){stopWalk();return;}if(!move(n[0]-S.px,n[1]-S.py))stopWalk();};
+ step();if(path.length)S.walking=setInterval(step,matchMedia("(prefers-reduced-motion:reduce)").matches?40:110);
+}
+function flash(t){const old=$("here").querySelector(".you");if(old)old.remove();const s=document.createElement("span");s.className="you";s.textContent=t;$("here").appendChild(s);}
+
+/* ---------- places and banner ---------- */
+function enterPlace(){
+ const p=placeAt(S.px,S.py);if(!p||p.n===S.place)return;
+ S.place=p.n;$("placeName").textContent=p.n;$("placeDesc").textContent=p.d;setDesc(false);renderHere();
+ const first=!S.visited[p.n];S.visited[p.n]=true;
+ if(p.n==="Stata Center classroom"&&first){setQ("find","done");setGoal("Talk to Dr. Brannigan.");card("Chapter 2","The lab classroom","The classroom is bright and half empty. Screens on every desk show the same login prompt. A man in a cardigan looks up from the front as if he has been expecting someone exactly your height.");}
+ if(p.n==="Registrar's desk"&&first){setQ("reg","done");card("Errand","The Registrar's desk","You ask for a course the campus does not teach yet. The clerk writes it down without blinking and says they will let you know. The bell on the counter does not ring.");if(q("find").s!=="done")setGoal("Now the lab classroom: east along the Infinite Corridor to the last door.");}
+}
+function setDesc(on){$("placeDesc").hidden=!on;$("placeBtn").setAttribute("aria-expanded",on);$("placeBtn").querySelector(".k").textContent=on?"fold (.)":"read the room (.)";}
+function renderHere(){
+ const h=$("here");h.innerHTML="";const lab=document.createElement("span");lab.textContent="Here:";h.appendChild(lab);
+ for(const p of PEOPLE){const pl=placeAt(p.x,p.y);if(pl&&pl.n===S.place){const b=document.createElement("button");b.textContent="Talk to "+p.name;b.onclick=()=>walkTo(p.x,p.y);h.appendChild(b);}}
+ for(const e of EXITS[S.place]||[]){const b=document.createElement("button");b.textContent=e.l;b.onclick=()=>walkTo(e.x,e.y);h.appendChild(b);}
+ if(S.place==="Killian Court"){const s=document.createElement("span");s.textContent="South: the Charles, no crossing";h.appendChild(s);}
+}
+
+/* ---------- goal, quests, journal ---------- */
+function setGoal(t){$("goalText").textContent=t;}
+const q=id=>QUESTS.find(x=>x.id===id);
+function setQ(id,s){const x=q(id);if(x.s==="done")return;x.s=s;renderQuests();if(s==="done")story(`Done: ${x.t}.`);}
+function renderQuests(){
+ const ul=$("quests");ul.innerHTML="";
+ for(const x of QUESTS){const li=document.createElement("li");li.className=x.s;const mk=x.s==="done"?"x":x.s==="active"?">":"-";const st=x.s==="done"?"done":x.s==="active"?"now":"later";
+  li.innerHTML=`<span class="mk" aria-hidden="true">${mk}</span><div><b>${x.t}</b> <span class="st">${st}</span><br>${x.w}: ${x.d}</div>`;ul.appendChild(li);}
+}
+function story(t){const li=document.createElement("li");li.textContent=t;$("story").appendChild(li);}
+
+/* ---------- chapter cards ---------- */
+const cards=[];
+function card(ch,title,text){cards.push({ch,title,text});if($("scene").hidden&&$("card").hidden)nextCard();}
+function nextCard(){
+ const c=cards.shift();if(!c){$("card").hidden=true;cv.focus();return;}
+ stopWalk();$("cardCh").textContent=c.ch;$("cardTitle").textContent=c.title;$("cardText").textContent=c.text;$("card").hidden=false;$("cardOk").focus();
+ story(`${c.ch}. ${c.title}: ${c.text}`);
+}
+$("cardOk").onclick=nextCard;
+
+/* ---------- dialogue ---------- */
+let cur=null;
+function talk(p){
+ cur=p;$("face").textContent=initial(p);$("face").style.background=p.c;$("spName").textContent=p.name;$("spRole").textContent=p.role;
+ $("scene").hidden=false;TALK[p.id]();draw();
+}
+function say(text,choices){
+ $("spText").textContent=text;const c=$("choices");c.innerHTML="";
+ choices.forEach((ch,i)=>{const b=document.createElement("button");const n=document.createElement("span");n.textContent=i+1;b.appendChild(n);b.appendChild(document.createTextNode(ch.l));b.onclick=ch.go;c.appendChild(b);});
+ story(`${cur.name}: ${text}`);
+ (c.firstChild||$("leave")).focus();
+}
+function leaveScene(){$("scene").hidden=true;cur=null;cv.focus();if(cards.length)nextCard();}
+$("leave").onclick=leaveScene;
+const bye={l:"Thanks.",go:leaveScene};
+const TALK={
+ noor(){
+  const lab={l:"The lab classroom.",go(){S.noor="lab";setQ("find","active");setGoal("Follow Noor: through Building 10, out onto the Infinite Corridor and east to the Stata Center classroom.");
+   say("Lab first, then. Keep up.",[{l:"Let's go.",go(){leaveScene();card("Chapter 1","First morning","Noor pockets her phone and sets off for the doors under the Dome. You follow her across the gold lawn, the river at your back.");}}]);}};
+  const reg={l:"The Registrar's desk.",go(){S.noor="reg";setQ("reg","active");setQ("find","active");setGoal("Through Building 10 to the Infinite Corridor. The Registrar's desk is behind the middle door.");
+   say("Registrar it is. Middle door on the Corridor. Ask them for anything; they love being asked for a course they don't have yet.",[{l:"Let's go.",go(){leaveScene();card("Chapter 1","First morning","Noor laughs at something on her phone and walks you toward the Dome. 'Registrar first. Then I will show you the lab, and the lab will show you a question.'");}}]);}};
+  const who={l:"Who are you?",go(){say("Second year. Course 6. I get paid to point new people at the right door, which is mostly this.",[lab,reg]);}};
+  if(S.noor)say(S.noor==="lab"?"Through the Dome, onto the Corridor, east to the last door. You cannot miss it; the building leans.":"Middle door on the Corridor for the Registrar. The lab is the last door east.",[bye]);
+  else say("Hey. First day? I'm Noor. I'll walk you in, but I only know the way to the lab classroom. Do you want that, or the Registrar's desk first?",[lab,reg,who]);
+ },
+ brannigan(){
+  if(q("who").s==="done")return say("Your name is on the board. Hayden Library next; Ms. Arkwright has a log that frightens her.",[bye]);
+  if(q("who").s==="active")return say("Still the same small question. Save, then type submit. I will wait.",[bye]);
+  const start=()=>{setQ("who","active");setGoal("Write get_logged_in_users() in campus/01_who_is_logged_in, save, then type submit.");rodin("New errand from Dr. Brannigan. When you want a nudge, press H or type hint.");};
+  say("Ah. You are the new one. Today's question is a small one: who is logged in on this machine? Write get_logged_in_users() in campus/01_who_is_logged_in, save it, and type submit.",
+   [{l:"I'll do it.",go(){start();leaveScene();}},{l:"Where do I write it?",go(){start();say("In your editor. The folder is campus/01_who_is_logged_in. Save, then come back here and type submit.",[bye]);}}]);
+ },
+ arkwright(){
+  if(q("log").s!=="later")return say("Still counting? Failed is the word to look for.",[bye]);
+  const start=()=>{setQ("log","active");if(q("who").s==="done")setGoal("Count the failed logins in the Hayden terminal log with the re module.");};
+  say("The terminal log is a mess. Count the failed logins for me, would you? The re module will do it.",
+   [{l:"On it.",go(){start();leaveScene();}},{l:"What is re?",go(){start();say("Regular expressions. Patterns for text. A line that says FAILED is a pattern, and re.findall counts them for you.",[bye]);}}]);
+ },
+ juno(){
+  if(q("screens").s!=="later")return say("The screens are still blank. No stack traces, please. Kind errors.",[bye]);
+  say("The corridor screens die whenever the settings file goes missing. Load it safely, and when it is not there, say so kindly instead of crashing.",
+   [{l:"I can do that.",go(){setQ("screens","active");leaveScene();}},{l:"What counts as kind?",go(){setQ("screens","active");say("One sentence, in English, that says which file and what to do. Not forty lines of traceback.",[bye]);}}]);
+ },
+ dunmore(){
+  if(q("report").s!=="later")return say("The help desk types fast and badly. Make the flags forgiving.",[bye]);
+  say("The help desk needs a report tool. Teach argparse what they will type: a date range, a user name, and help text they will actually read.",
+   [{l:"Understood.",go(){setQ("report","active");leaveScene();}}]);
+ },
+ okafor(){say("Mr. Okafor nods at the ceiling and goes back to his mop.",[{l:"Leave him to it.",go:leaveScene}]);}
+};
+
+/* ---------- Rodin, hints, hand-in, skills ---------- */
+function rodin(t,me){const li=document.createElement("li");li.className=me?"me":"";const sm=document.createElement("small");sm.textContent=me?"you":"Rodin";li.appendChild(sm);li.appendChild(document.createTextNode(t));$("chat").appendChild(li);li.scrollIntoView({block:"nearest"});}
+function hint(){
+ openDrawer("rodin");
+ if(q("who").s==="later"){rodin("Hints unlock once someone has set you a question. Noor is on the lawn.");return;}
+ if(S.tier<HINTS.length){const [k,t]=HINTS[S.tier++];const d=document.createElement("div");d.className="tier";const b=document.createElement("b");b.textContent=k;d.appendChild(b);d.appendChild(document.createTextNode(t));$("ladder").appendChild(d);}
+ if(S.tier>=HINTS.length&&!$("ansBtn")&&!S.ans){const b=document.createElement("button");b.id="ansBtn";b.textContent="Show the answer (locked)";
+  b.onclick=()=>{if(b.dataset.c){S.ans=true;b.remove();const d=document.createElement("div");d.className="tier";const h=document.createElement("b");h.textContent="Answer";d.appendChild(h);d.appendChild(document.createTextNode("Read it, then type it yourself."));const pre=document.createElement("pre");pre.textContent=ANSWER;d.appendChild(pre);$("ladder").appendChild(d);}else{b.dataset.c="1";b.textContent="Really show it? Press again to confirm.";}};
+  $("ladder").appendChild(b);}
+ $("hintBtn2").hidden=S.tier>=HINTS.length;
+}
+function submit(){
+ if(q("who").s==="later"){rodin("Nothing to check yet. Dr. Brannigan sets the first question in the Stata Center classroom.");openDrawer("rodin");return;}
+ S.pass=S.pass===null?false:!S.pass;renderCheck();openDrawer("handin");
+ if(S.pass&&q("who").s!=="done"){setQ("who","done");SKILLS.forEach(s=>{s.lv=1;s.nw=true;});renderSkills();setGoal("Find Ms. Arkwright in Hayden Library.");
+  card("Chapter 3","Three more desks","Dr. Brannigan reads your output, nods once, and writes your name on the board. 'Hayden Library next. Ms. Arkwright has a log that frightens her.' Two skills on your sheet went up a level.");}
+}
+function renderCheck(){
+ const c=$("check");
+ if(S.pass===null){c.innerHTML='<span class="hl">No check yet</span>Save in the editor, then type submit.';return;}
+ const bar=S.pass?"ppppp":"ppfpf";
+ c.innerHTML=`<span class="hl">${S.pass?"5 of 5 cases pass":"3 of 5 cases pass"}</span><div id="cases" role="img" aria-label="${S.pass?"five pass":"three pass, two fail"}">${[...bar].map(b=>`<i class="${b}">${b==="p"?"ok":"x"}</i>`).join("")}</div>`+
+  (S.pass?`campus/01_who_is_logged_in/get_logged_in_users\nall cases: names once, in order\n<span class="kind">Clean. Every name, once, in order. Dr. Brannigan will want to see this.</span>`:
+  `FAIL  names that arrive in a different order than they sort\n  input (who):\n    zed   pts/0  10.1.4.50\n    amy   pts/1  10.1.4.51\n    bob2\n    bob\n  expected ['amy','bob','bob2','zed']\n  but got  ['zed','amy','bob2','bob']\n<span class="kind">Close. The names are all there, they just need sorting. sorted() gives you a list.</span>`);
+}
+function renderSkills(){$("skills").innerHTML=SKILLS.map(s=>`<li>${s.t}<span class="lv">level ${s.lv}</span>${s.nw?'<span class="nw">new</span>':""}</li>`).join("");}
+$("cmd").onsubmit=e=>{e.preventDefault();const v=$("cmdIn").value.trim();$("cmdIn").value="";if(!v)return;rodin(v,true);
+ if(v==="submit")submit();else if(v==="hint")hint();else if(/^request:/i.test(v)){const t=v.slice(8).trim();rodin(`Noted: ${t||"that"}. I will work it into the next errand and say so when it appears.`);}
+ else rodin("I know submit, hint and request: <topic>. Walking happens on the map.");};
+
+/* ---------- drawer, tabs, phone screens ---------- */
+function openDrawer(tab){
+ if(isPhone()){setScreen(tab||"journal");return;}
+ document.body.classList.add("drawer");$("drawerBtn").setAttribute("aria-expanded","true");if(tab)showTab(tab);
+}
+function closeDrawer(){document.body.classList.remove("drawer");$("drawerBtn").setAttribute("aria-expanded","false");}
+function showTab(t){document.querySelectorAll("#tabs [role=tab]").forEach(b=>b.setAttribute("aria-selected",b.dataset.t===t));document.querySelectorAll(".panel").forEach(p=>p.hidden=p.dataset.p!==t);}
+function setScreen(s){document.body.dataset.screen=s;document.querySelectorAll("#phoneNav button").forEach(b=>{if(b.dataset.s===s)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");});if(s!=="map")showTab(s);else{draw();cv.focus();}}
+document.querySelectorAll("#tabs [role=tab]").forEach(b=>b.onclick=()=>showTab(b.dataset.t));
+document.querySelectorAll("#phoneNav button").forEach(b=>b.onclick=()=>setScreen(b.dataset.s));
+$("drawerBtn").onclick=()=>document.body.classList.contains("drawer")?closeDrawer():openDrawer();
+$("hintBtn").onclick=hint;$("hintBtn2").onclick=hint;
+$("placeBtn").onclick=()=>setDesc($("placeDesc").hidden);
+$("keyBtn").onclick=()=>{const on=$("legend").classList.toggle("show");$("keyBtn").setAttribute("aria-expanded",on);};
+$("aboutBtn").onclick=()=>$("about").showModal();$("aboutClose").onclick=()=>$("about").close();
+document.querySelectorAll("#pad button").forEach(b=>b.onclick=()=>{const [dx,dy]=b.dataset.m.split(",").map(Number);stopWalk();move(dx,dy);});
+cv.addEventListener("click",e=>{const r=cv.getBoundingClientRect();walkTo(Math.floor((e.clientX-r.left)/V.ts)+V.cam,Math.floor((e.clientY-r.top)/V.ts));});
+
+/* ---------- keys ---------- */
+const KEYS={ArrowUp:[0,-1],w:[0,-1],ArrowDown:[0,1],s:[0,1],ArrowLeft:[-1,0],a:[-1,0],ArrowRight:[1,0],d:[1,0]};
+document.addEventListener("keydown",e=>{
+ const typing=/INPUT|TEXTAREA/.test(e.target.tagName);
+ if(e.key==="Escape"){if(!$("card").hidden)nextCard();else if(!$("scene").hidden)leaveScene();else if(document.body.classList.contains("drawer"))closeDrawer();return;}
+ if(typing)return;
+ if(!$("card").hidden){if(e.key==="Enter"||e.key===" "){e.preventDefault();nextCard();}return;}
+ if(!$("scene").hidden){const n=parseInt(e.key,10);const b=$("choices").children[n-1];if(b){e.preventDefault();b.click();}return;}
+ const k=KEYS[e.key.length===1?e.key.toLowerCase():e.key];
+ if(k){e.preventDefault();stopWalk();move(k[0],k[1]);return;}
+ if(e.key===".")setDesc($("placeDesc").hidden);
+ else if(e.key.toLowerCase()==="j")document.body.classList.contains("drawer")?closeDrawer():openDrawer("journal");
+ else if(e.key.toLowerCase()==="h")hint();
+});
+
+/* ---------- boot ---------- */
+new ResizeObserver(()=>draw()).observe(wrap);
+matchMedia("(prefers-color-scheme:dark)").addEventListener("change",()=>draw());
+renderQuests();renderSkills();renderCheck();
+setGoal("Talk to the student with the lanyard on Killian Court.");
+rodin("Out of character here. Say hint when you want a step, request: <topic> when you want something taught.");
+enterPlace();draw();
+card("Chapter 1","First morning",CHAPTER1);
+</script>
+</body>
+</html>

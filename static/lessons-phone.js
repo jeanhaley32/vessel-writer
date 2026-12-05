@@ -38,6 +38,7 @@ for (const s of SCREENS) {
 const mapTabButton = () => [...$("tabs").querySelectorAll("button")].find((b) => MAP_TAB.test(b.textContent.trim()));
 
 function syncTabs() {
+  if (document.body.classList.contains("stage")) return;     // the map is the stage, not a tab: the sheet keeps every tab
   const tabs = [...$("tabs").querySelectorAll("button")];
   const mt = mapTabButton();
   document.body.dataset.maptab = mt ? "1" : "";
@@ -80,7 +81,7 @@ function apply() {
 function show(id) {
   screen = id;
   write("lessons_screen", id);
-  unread[id === "map" ? "story" : id] = false;
+  if (id === "story" || id === "chat") unread[id] = false;      // the map screen leaves a Story badge standing
   if (id === "chat" && $("ooc").hidden) $("ooc-toggle").click();
   if (id === "chat") $("ooc").querySelector(".unread").hidden = true;
   apply();
@@ -91,7 +92,7 @@ $("phone-toggle").addEventListener("click", () => { on = !on; write(PREF, on ? "
 // A new story line badges Story while you are elsewhere; a new side-chat line badges Chat.
 new MutationObserver(() => {
   if (!on) return;
-  if (screen !== "story" && screen !== "map") { unread.story = true; apply(); }
+  if (screen !== "story") { unread.story = true; apply(); }
 }).observe($("entries"), { childList: true });
 new MutationObserver(() => {
   if (!on || screen === "chat") return;

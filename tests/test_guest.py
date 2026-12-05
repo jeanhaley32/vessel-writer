@@ -94,7 +94,7 @@ class GuestPageTest(unittest.TestCase):
             page = guest.request("GET", "/")[1]
             self.assertIn('id="wren-view-lessons"', page)
             self.assertIn("#rail, #lesson-btn, .board-clear, .board-delete, #wren-view-lessons, #wren-view-terminal, "
-                          "#wren-panel-terminal, #wren-activity { display: none !important; }", page)
+                          "#wren-panel-terminal, #wren-tab-terminal, #wren-activity { display: none !important; }", page)
         finally:
             guest.stop()
         owner = Server()

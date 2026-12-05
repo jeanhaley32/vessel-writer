@@ -77,6 +77,7 @@ const commentField = StateField.define({
 });
 
 let active = null;            // {view, path, items, stream, bubble, meta, queue, lastEdit}
+const streamListeners = [];   // other views of the same comments (Wren's margin) read this stream instead of opening one
 
 // A quote captured from the rendered reading view (compose.js
 // openComposerForSelection) has its internal newlines collapsed to single
@@ -628,7 +629,11 @@ export function commentsAttach(view, path) {
   view.dom.addEventListener("mouseleave", onLeave);
   try {
     const stream = new EventSource("api/comments/stream");
-    stream.onmessage = (e) => { try { receive(JSON.parse(e.data)); } catch (_) {} };
+    stream.onmessage = (e) => {
+      let event;
+      try { event = JSON.parse(e.data); receive(event); } catch (_) {}
+      for (const fn of event ? streamListeners : []) { try { fn(event); } catch (err) { console.error("comment stream listener failed", err); } }
+    };
     stream.onerror = () => {};
     active.stream = stream;
   } catch (_) {}
@@ -665,6 +670,13 @@ window.vesselComments = {
   composePreview(path) { return composeCommentFromPreview(path); },
   get composing() { return !!composer; },
   get bubbleText() { return active && active.bubble && !active.bubble.hidden ? active.bubble.textContent : null; },
+  // Where each placed comment is now, read from the field, so the spans follow every edit.
+  get spans() {
+    if (!active) return [];
+    const live = new Map(active.view.state.field(commentField).items.map((c) => [c.id, c]));
+    return active.items.map((c) => live.get(c.id) || c).map(({ id, from, to, hidden }) => ({ id, from, to, hidden: !!hidden }));
+  },
+  listen(fn) { streamListeners.push(fn); },
   hover(id) {
     const el = active && active.view.dom.querySelector('[data-comment="' + id + '"]');
     if (!el) return false;

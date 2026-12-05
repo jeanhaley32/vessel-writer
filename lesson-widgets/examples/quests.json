@@ -1,0 +1,56 @@
+{
+ "nonce": 1,
+ "main": [
+  {
+   "id": "ep1",
+   "title": "The flyer",
+   "giver": "Dutch",
+   "status": "open",
+   "progress": "1 of 3",
+   "text": "Someone pinned a flyer in Midtown. Dutch wants to know what it says and who put it there.",
+   "objectives": [
+    {"text": "Read the flyer and tell Dutch what it says", "done": true, "at": {"npc": "dutch"}},
+    {"text": "Find the copy shop and ask who printed it", "done": false, "at": {"floor": "midtown", "room": "m_copyshop"}},
+    {"text": "Bring the printer's name back to Dutch", "done": false, "at": {"npc": "dutch"}}
+   ],
+   "next": {"text": "Find the copy shop and ask who printed it", "at": {"floor": "midtown", "room": "m_copyshop"}}
+  },
+  {
+   "id": "ep2",
+   "title": "The locked door",
+   "giver": "Pell",
+   "status": "open",
+   "progress": "0 of 2",
+   "text": "Pell cannot get into the archive.",
+   "objectives": [
+    {"text": "Ask Pell what is wrong", "done": false, "at": null},
+    {"text": "Look for the key", "done": false, "at": null}
+   ],
+   "next": {"text": "Ask Pell what is wrong", "at": null}
+  }
+ ],
+ "side": [
+  {
+   "id": "sq_cat",
+   "title": "A missing cat",
+   "giver": "Bedel",
+   "status": "open",
+   "progress": "0 of 1",
+   "text": "The bedel's cat has not come home.",
+   "objectives": [
+    {"text": "Check the courtyard", "done": false, "at": {"floor": "ground", "room": "courtyard"}}
+   ],
+   "next": {"text": "Check the courtyard", "at": {"floor": "ground", "room": "courtyard"}}
+  },
+  {
+   "id": "sq_tea",
+   "title": "Tea for the dean",
+   "giver": "Dean",
+   "status": "done",
+   "progress": "1 of 1",
+   "text": "",
+   "objectives": [{"text": "Bring tea", "done": true, "at": null}],
+   "next": null
+  }
+ ]
+}

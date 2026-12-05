@@ -1,15 +1,37 @@
 // vessel-writer — distraction-free editor + inline file management (no dialogs).
 import {
   Y, EditorView, EditorState, keymap, defaultKeymap, history as cmHistory, historyKeymap,
-  indentWithTab, markdown, syntaxHighlighting, defaultHighlightStyle, yCollab,
+  indentWithTab, markdown, syntaxHighlighting, defaultHighlightStyle, HighlightStyle, Decoration, ViewPlugin, yCollab,
   Awareness, encodeAwarenessUpdate, applyAwarenessUpdate,
 } from "./vendor/editor/vessel-editor.bundle.mjs";
 import { storedTheme } from "./theme.js?v=th1";
-import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=cmt12";
+import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=cmt13";
 import { imageExtensions } from "./images.js?v=brd9";
 import { authorshipExtension } from "./authorship.js?v=brd9";
 
 const $ = (s) => document.querySelector(s);
+
+// The Wren page shows the markdown source in the page's typeface: heading lines carry their level for the stylesheet
+// (m12-type.css), and the markup takes the muted ink instead of the default highlight's bold underline and fixed colours.
+const wren = document.body.classList.contains("wren");
+const wrenHighlight = wren && HighlightStyle.define(defaultHighlightStyle.specs.map((spec) =>
+  spec.fontWeight === "bold" && spec.textDecoration === "underline" ? { tag: spec.tag, textDecoration: "none" }
+    : spec.color ? { ...spec, color: "var(--ink-soft)" } : spec));
+function headingLines(view) {
+  const lines = [];
+  let fenced = false;
+  for (let n = 1; n <= view.state.doc.lines; n++) {
+    const line = view.state.doc.line(n);
+    if (/^ {0,3}(```|~~~)/.test(line.text)) { fenced = !fenced; continue; }
+    const level = !fenced && /^ {0,3}(#{1,6})[ \t]/.exec(line.text);
+    if (level) lines.push(Decoration.line({ class: "cm-md-h" + level[1].length }).range(line.from));
+  }
+  return Decoration.set(lines);
+}
+const wrenHeadings = wren && ViewPlugin.fromClass(class {
+  constructor(view) { this.decorations = headingLines(view); }
+  update(u) { if (u.docChanged) this.decorations = headingLines(u.view); }
+}, { decorations: (plugin) => plugin.decorations });
 const editor = $("#editor"), pathInput = $("#path"), statusEl = $("#status"), treeEl = $("#tree"), toastEl = $("#toast");
 
 let current = null;          // open document path
@@ -451,7 +473,8 @@ async function buildEditor(path, content, yseed, session, writer) {
         keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
         EditorView.lineWrapping,
         markdown(),
-        syntaxHighlighting(defaultHighlightStyle),
+        syntaxHighlighting(wren ? wrenHighlight : defaultHighlightStyle),
+        ...(wren ? [wrenHeadings] : []),
         yCollab(ytext, awareness),
         ...(() => { try { return commentExtensions(); } catch (e) { console.error("comment layer unavailable", e); return []; } })(),
         imageExtensions((msg) => toast(msg)),
@@ -727,6 +750,7 @@ async function openHistory() {
       versions.forEach((v, i) => {
         const row = document.createElement("button");
         row.className = "vrow" + (i === 0 && !previewing ? " is-current" : "");
+        row.dataset.at = v.at; row.dataset.words = v.words ?? "";     // for pages that draw the list their own way (static/wren/m13-details.js)
         row.innerHTML = `<span class="vwhen">${fmtWhen(v.at)}</span>` +
           (i === 0 ? '<span class="vtag">current</span>' :
            (previewing && previewing.hash === v.hash ? '<span class="vtag">viewing</span>' : ""));
@@ -911,14 +935,17 @@ async function annotatePreviewComments() {
     else { collapsed += ch; collapsedMap.push(i); lastWasSpace = false; }
   }
 
+  const found = [];
   for (const c of quoted) {
     const needle = c.quote.replace(/\s+/g, " ").trim();
     if (!needle) continue;
     const at = collapsed.indexOf(needle);
     if (at === -1) continue;
-    const startIdx = collapsedMap[at];
-    const endIdx = collapsedMap[at + needle.length - 1];
-    highlightRange(map[startIdx], map[endIdx], c.id);
+    found.push({ start: collapsedMap[at], end: collapsedMap[at + needle.length - 1], id: c.id });
+  }
+  // Wrapping a match splits its text node, so the last match goes first and every earlier match's offsets stay valid.
+  for (const f of found.sort((a, b) => b.start - a.start)) {
+    try { highlightRange(map[f.start], map[f.end], f.id); } catch (_) { /* overlaps a match already wrapped; skip it */ }
   }
 }
 
@@ -1208,6 +1235,7 @@ window.vesselWriter = {
   openDoc,
   createFile,
   currentPath: () => current,
+  getContent,
   setMode,
   onDocOpened(fn) { docOpenedHandlers.push(fn); },
   // the tree's own operations, for a document list that draws its own row menu (static/wren/m3-doclist.js)

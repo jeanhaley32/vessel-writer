@@ -1,0 +1,51 @@
+/* Wren m10-goto-chat: the "Go to a document or ticket" field in the top bar (and at the top of the phone drawer), and the
+   chat's message times, unread marks and receipt lines. */
+
+/* ---- go to ---- */
+.wren-goto { position: relative; margin-left: auto; display: flex; align-items: center; gap: var(--s-2); width: 300px; height: 28px; padding: 0 var(--s-2); border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); color: var(--ink-3); }
+.wren-goto:focus-within { border-color: var(--accent); color: var(--ink); }
+.wren-goto + .push { margin-left: 0; }
+.wren-goto .i { flex: none; cursor: text; }
+.wren-goto input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); font: var(--fs-2)/1 var(--ui-font); text-overflow: ellipsis; }
+.wren-goto input::placeholder { color: var(--ink-3); opacity: 1; }
+.wren-goto:focus-within kbd { display: none; }
+
+.wren-goto-list { position: absolute; z-index: 410; top: calc(100% + var(--s-1)); right: 0; width: max(100%, 360px); max-width: calc(100vw - 16px); max-height: min(420px, calc(100dvh - 80px)); overflow-y: auto; margin: 0; padding: var(--s-2); list-style: none; color: var(--ink); font-size: var(--fs-2); background: var(--surface); border: 1px solid var(--rule); border-radius: var(--r); box-shadow: 0 12px 32px -12px var(--shadow); }
+.wren-goto-list[hidden] { display: none; }
+.wren .topbar:has(.wren-goto-list:not([hidden])) { z-index: 405; }   /* the page bar (z-index 150) would otherwise draw over the list */
+.goto-h { padding: var(--s-1) var(--s-2); font-size: var(--fs-1); color: var(--ink-3); }
+.goto-h:not(:first-child) { margin-top: var(--s-2); border-top: 1px solid var(--rule); padding-top: var(--s-2); }
+.goto-row { display: flex; align-items: baseline; gap: var(--s-2); padding: var(--s-2); border-radius: var(--r); cursor: pointer; }
+.goto-row.active { background: var(--bg); }
+.goto-row[aria-selected="true"] .goto-label { font-weight: 600; }
+.goto-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goto-id { flex: none; font: var(--fs-1) ui-monospace, Menlo, monospace; color: var(--ink-3); }
+.goto-sub { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-size: var(--fs-1); color: var(--ink-3); }
+.goto-empty { padding: var(--s-2); font-size: var(--fs-1); color: var(--ink-3); }
+
+@media (max-width: 1100px) { .wren-goto { width: 190px; } }
+@media (max-width: 980px) and (min-width: 761px) {
+  /* the field folds to its icon; clicking it, or Ctrl K, opens it */
+  .wren-goto { width: auto; }
+  .wren-goto kbd { display: none; }
+  .wren-goto input { flex: none; width: 0; }
+  .wren-goto input::placeholder { color: transparent; }
+  .wren-goto:focus-within input { width: 200px; }
+  .wren-goto:focus-within input::placeholder { color: var(--ink-3); }
+}
+@media (max-width: 760px) {
+  #sidebar > .wren-goto { flex: none; width: auto; margin: var(--s-3) var(--s-3) 0; height: 36px; }
+  #sidebar > .wren-goto kbd { display: none; }
+  #sidebar > .wren-goto .wren-goto-list { left: 0; right: 0; width: auto; max-height: min(420px, 60dvh); }
+}
+
+/* ---- chat: time on the name line, unread mark, receipt lines ---- */
+body.wren #wren-chat #chat-panel .msg { position: relative; }
+body.wren #wren-chat #chat-panel .msg[data-time]::after { content: attr(data-time); position: absolute; top: 0; right: 0; font: 400 var(--fs-1)/1.6 var(--ui-font); color: var(--ink-3); }
+body.wren #wren-chat #chat-panel .msg.receipt { font: var(--fs-1)/1.4 var(--ui-font); color: var(--ink-3); }
+body.wren #wren-chat #chat-panel .msg.receipt::before, body.wren #wren-chat #chat-panel .msg.receipt::after { display: none; }
+
+.wren .panels button { position: relative; }
+.wren-unread { position: absolute; top: 6px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.wren-unread[hidden] { display: none; }
+#wren-chat-pill.unread { border-color: var(--accent); }

@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Plan Drawing Kit</title>
+<style>
+:root{--ground:#eef2f4;--paper:#ffffff;--ink:#1d2a36;--ink2:#4f6475;--hair:#c5d1d9;--poche:#d3dce2;--grass:#e3ebe6;--water:#d9e6ee;--accent:#b4380a;--onAccent:#ffffff;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;--sans:"Helvetica Neue",Helvetica,Arial,sans-serif}
+@media (prefers-color-scheme:dark){:root{--ground:#121a21;--paper:#19242d;--ink:#d8e3ea;--ink2:#93a8b8;--hair:#2a3843;--poche:#2c3b47;--grass:#15211e;--water:#13232f;--accent:#ff8a4c;--onAccent:#121a21}}
+html,body{background-color:var(--ground);color:var(--ink)}
+body{margin:0;font:16px/1.55 var(--sans)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+.mono,code{font-family:var(--mono)}
+code{font-size:.95em}
+header{border-bottom:2px solid var(--ink);padding:28px 0 14px}
+.eyebrow{margin:0;font:600 14px var(--mono);color:var(--ink2);letter-spacing:.06em;text-transform:uppercase}
+h1{margin:4px 0 0;font:700 30px/1.15 var(--mono);letter-spacing:.04em;text-transform:uppercase}
+section{padding:28px 0;border-bottom:1px solid var(--hair)}
+h2{display:flex;align-items:center;gap:12px;margin:0 0 14px;font:700 20px var(--mono);text-transform:uppercase;letter-spacing:.04em}
+h2 .no{display:inline-block;min-width:34px;padding:2px 6px;border:2px solid var(--ink);text-align:center;font-size:16px}
+.lede{max-width:62ch;margin:0 0 18px}
+.small,figcaption,.lbl{font:14px/1.4 var(--mono);color:var(--ink2)}
+.lbl{margin:0 0 8px;font-weight:600;text-transform:uppercase;letter-spacing:.05em}
+.pals{display:grid;gap:16px;grid-template-columns:1fr}
+@media (min-width:760px){.pals{grid-template-columns:1fr 1fr}}
+.pal{padding:14px;border:2px solid}
+.pal h3{margin:0 0 10px;font:700 16px var(--mono);text-transform:uppercase}
+.sws{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px 12px}
+.sw{display:grid;grid-template-columns:34px 1fr;gap:0 10px;align-items:center;font:14px/1.3 var(--mono)}
+.sw i{width:34px;height:34px;border:1px solid;grid-row:span 2}
+table{border-collapse:collapse;margin-top:16px;font:14px var(--mono)}
+th,td{border:1px solid var(--hair);padding:4px 10px;text-align:left}
+th{color:var(--ink2);font-weight:600}
+.grid{display:grid;gap:12px}
+.tiles{grid-template-columns:repeat(auto-fill,minmax(168px,1fr))}
+.people{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
+figure{margin:0;padding:8px;background:var(--paper);border:1px solid var(--hair)}
+figcaption{margin-top:6px}
+figcaption b{color:var(--ink);font-weight:600}
+canvas{display:block;max-width:100%;height:auto}
+.scroll{overflow-x:auto;border:1px solid var(--hair);background:var(--ground)}
+.scroll canvas{max-width:none}
+.atoms{display:grid;gap:22px;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));align-items:start}
+.atom.wide{grid-column:1/-1}
+.bubble{position:relative;margin-bottom:14px;padding:10px 14px;background:var(--paper);border:2px solid var(--ink);max-width:360px}
+.bubble::after{content:"";position:absolute;left:30px;bottom:-10px;width:16px;height:16px;background:var(--paper);border-right:2px solid var(--ink);border-bottom:2px solid var(--ink);transform:rotate(45deg)}
+.bubble .who{display:block;font:600 14px var(--mono);color:var(--ink2);border-bottom:1px solid var(--hair);padding-bottom:4px;margin-bottom:6px}
+.bubble p,.card p{margin:0}
+.card{background:var(--paper);border:2px solid var(--ink)}
+.card .tb{display:grid;grid-template-columns:1fr 1fr 1.3fr;border-bottom:1px solid var(--ink);font-size:14px;color:var(--ink2);text-transform:uppercase}
+.card .tb span{padding:4px 8px;border-right:1px solid var(--ink)}
+.card .tb span:last-child{border-right:0}
+.card h4{margin:12px 14px 4px;font:700 18px var(--sans)}
+.card p{padding:0 14px 14px}
+.plate{display:flex;align-items:stretch;background:var(--paper);border:2px solid var(--ink)}
+.plate>div{flex:1;padding:8px 12px;border-right:1px solid var(--ink)}
+.plate .k{display:block;font-size:14px;color:var(--ink2);text-transform:uppercase}
+.plate strong{font:700 20px var(--sans)}
+.plate .ref{display:flex;align-items:center;gap:8px;padding:0 12px;font-size:14px}
+.goal{display:flex;flex-wrap:wrap;align-items:center;background:var(--paper);border-top:2px solid var(--ink);border-bottom:1px solid var(--ink)}
+.goal .gk{align-self:stretch;display:flex;align-items:center;padding:8px 12px;background:var(--accent);color:var(--onAccent);font-weight:700;font-size:14px;text-transform:uppercase}
+.goal .gt{flex:1;min-width:200px;padding:8px 14px}
+.goal .gp{display:flex;align-items:center;gap:5px;padding:8px 12px;font-size:14px}
+.goal .gp i{width:12px;height:12px;border:2px solid var(--ink)}
+.goal .gp i.on{background:var(--ink)}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.btn{min-height:44px;padding:0 18px;font:600 16px var(--sans);color:var(--ink);background:var(--paper);border:2px solid var(--ink);border-radius:0;cursor:pointer}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--onAccent)}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;font:700 14px var(--mono);text-transform:uppercase;background:var(--paper)}
+.badge.pass{border:2px solid var(--ink);color:var(--ink)}
+.badge.notyet{border:2px dashed var(--accent);color:var(--accent)}
+.badge svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.2}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.ring{outline:2px solid var(--accent);outline-offset:3px}
+.wire{max-width:72ch}
+footer{padding:20px 0 40px}
+</style>
+<script>
+/* ================= PLAN KIT — lift this block into explorer.html =================
+   All drawing happens in a 40-unit tile space. drawTile/drawPerson scale it to T px.
+   Line weights: heavy (cut) = 2, light = 1; real width = weight * sqrt(T/40). */
+const PAL = {
+  light: {ground:'#eef2f4', paper:'#ffffff', ink:'#1d2a36', ink2:'#4f6475', hair:'#c5d1d9',
+          poche:'#d3dce2', grass:'#e3ebe6', water:'#d9e6ee', accent:'#b4380a', onAccent:'#ffffff'},
+  dark:  {ground:'#121a21', paper:'#19242d', ink:'#d8e3ea', ink2:'#93a8b8', hair:'#2a3843',
+          poche:'#2c3b47', grass:'#15211e', water:'#13232f', accent:'#ff8a4c', onAccent:'#121a21'}
+};
+const ROLES = {ground:'drafting ground', paper:'sheet, cards, floors', ink:'primary ink: cut lines, text',
+  ink2:'second ink: hatch, notes', hair:'grid hairline, joints', poche:'poche: cut stone fill',
+  grass:'lawn tint', water:'water tint', accent:'signal: you, doors, actions', onAccent:'text on signal'};
+let P = PAL.light;   // active palette
+let K = 1;           // stroke compensation for the current scale
+let RM = false;      // reduced motion: freeze shimmer, bob and walk
+
+/* ---------- primitives ---------- */
+function rng(s){return function(){s=(s+0x6D2B79F5)|0;let t=Math.imul(s^(s>>>15),1|s);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296;};}
+function rgba(hex,a){const n=parseInt(hex.slice(1),16);return 'rgba('+(n>>16)+','+((n>>8)&255)+','+(n&255)+','+a+')';}
+function pen(c,col,w,dash){c.strokeStyle=col;c.lineWidth=(w||1)*K;c.setLineDash(dash?dash.map(d=>d*K):[]);c.lineCap='round';c.lineJoin='round';}
+function line(c,...p){c.beginPath();c.moveTo(p[0],p[1]);for(let i=2;i<p.length;i+=2)c.lineTo(p[i],p[i+1]);c.stroke();}
+function rr(c,x,y,w,h,r){c.beginPath();c.moveTo(x+r,y);c.arcTo(x+w,y,x+w,y+h,r);c.arcTo(x+w,y+h,x,y+h,r);c.arcTo(x,y+h,x,y,r);c.arcTo(x,y,x+w,y,r);c.closePath();}
+function box(c,x,y,w,h,fill){if(fill){c.fillStyle=fill;c.fillRect(x,y,w,h);}c.strokeRect(x,y,w,h);}
+function circ(c,x,y,r,fill){c.beginPath();c.arc(x,y,r,0,Math.PI*2);if(fill){c.fillStyle=fill;c.fill();}c.stroke();}
+function dot(c,x,y,r,col){c.fillStyle=col;c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fill();}
+/* 45-degree hatch clipped to a rect; lines sit on tile-local x+y=k*gap so they meet across tiles */
+function hatch(c,x,y,w,h,gap,col,dir){c.save();c.beginPath();c.rect(x,y,w,h);c.clip();pen(c,col,1);c.beginPath();
+  for(let s=-80;s<=120;s+=gap){if(dir<0){c.moveTo(s,0);c.lineTo(s+80,80);}else{c.moveTo(s,0);c.lineTo(s-80,80);}}
+  c.stroke();c.restore();}
+function stipple(c,x,y,w,h,n,seed,col,r){const R=rng(seed);c.fillStyle=col;for(let i=0;i<n;i++){c.beginPath();c.arc(x+R()*w,y+R()*h,(r||0.7)*K,0,Math.PI*2);c.fill();}}
+function waves(c,x,y,w,amp,len,ph){c.beginPath();for(let i=0;i<=w;i+=2){const yy=y+Math.sin(i/len*Math.PI*2+ph)*amp;if(i)c.lineTo(x+i,yy);else c.moveTo(x+i,yy);}c.stroke();}
+/* heavy cut line on exposed edges; bits N1 E2 S4 W8; inset 1 so neighbours cannot paint over it */
+function edges(c,b){pen(c,P.ink,2);if(b&1)line(c,0,1,40,1);if(b&2)line(c,39,0,39,40);if(b&4)line(c,0,39,40,39);if(b&8)line(c,1,0,1,40);}
+function cut(c,x,y,w,h){c.fillStyle=P.poche;c.fillRect(x,y,w,h);hatch(c,x,y,w,h,5,P.ink2,1);}
+/* wall face seen in 3/4: ashlar coursing, joints staggered on a 20-unit bond */
+function face(c,x,y,w,h){c.fillStyle=P.paper;c.fillRect(x,y,w,h);pen(c,P.ink2,1);const rows=[y,y+9,y+18,y+h];
+  for(let i=0;i<3;i++){const y0=rows[i],y1=rows[i+1];if(i)line(c,x,y0,x+w,y0);
+    for(let jx=(i%2?4:14);jx<40;jx+=20)if(jx>x&&jx<x+w)line(c,jx,y0,jx,y1);}}
+function doorBase(c){cut(c,0,0,6,12);cut(c,34,0,6,12);face(c,0,12,6,28);face(c,34,12,6,28);
+  c.fillStyle=P.paper;c.fillRect(6,0,28,40);pen(c,P.ink,2);line(c,6,0,6,40);line(c,34,0,34,40);
+  line(c,0,12,6,12);line(c,34,12,40,12);line(c,0,39,6,39);line(c,34,39,40,39);}
+
+/* ---------- tiles: each draws one 40x40 cell; v = variant, t = seconds ---------- */
+const TILES = {
+  floor(c,v){c.fillStyle=(v||0)%2?P.ground:P.paper;c.fillRect(0,0,40,40);pen(c,P.hair,1);c.strokeRect(0.5,0.5,39,39);},
+  carpet(c){c.fillStyle=P.paper;c.fillRect(0,0,40,40);hatch(c,0,0,40,40,4,P.hair,1);hatch(c,0,0,40,40,4,P.hair,-1);
+    pen(c,P.ink2,1,[2,3]);c.strokeRect(3,3,34,34);},
+  wood(c){c.fillStyle=P.paper;c.fillRect(0,0,40,40);pen(c,P.ink2,1);
+    for(let i=0;i<5;i++){const y=i*8,j=(i%2?9:25)+(i*3)%5;if(i)line(c,0,y,40,y);line(c,j,y,j,y+8);}
+    pen(c,P.hair,1);for(let i=0;i<5;i++)line(c,3+i*6,i*8+4,10+i*6,i*8+4);},
+  wall(c,v){cut(c,0,0,40,40);edges(c,v==null?15:v);},
+  wallFace(c,v){const b=v==null?15:v;cut(c,0,0,40,12);face(c,0,12,40,28);pen(c,P.ink,2);line(c,0,12,40,12);line(c,0,39,40,39);edges(c,b&11);},
+  window(c,v){const b=v==null?15:v;cut(c,0,0,40,12);face(c,0,12,40,28);
+    c.fillStyle=P.water;c.fillRect(9,16,22,18);pen(c,P.ink,1.5);c.strokeRect(9,16,22,18);line(c,20,16,20,34);
+    pen(c,P.ink2,1);line(c,7,36,33,36);
+    c.fillStyle=P.paper;c.fillRect(8,0,24,12);pen(c,P.ink,1);line(c,8,5,32,5);line(c,8,7.5,32,7.5);
+    pen(c,P.ink,2);line(c,8,0,8,12);line(c,32,0,32,12);line(c,0,12,8,12);line(c,32,12,40,12);line(c,0,39,40,39);edges(c,b&11);},
+  door(c){doorBase(c);pen(c,P.ink,1.5);box(c,6,9,28,4,P.paper);dot(c,30,11,1.5,P.accent);
+    pen(c,P.ink2,1,[1.5,2.5]);c.beginPath();c.arc(6,13,26,0,Math.PI/2);c.stroke();},
+  doorOpen(c){doorBase(c);pen(c,P.ink,1.5);box(c,6,12,3,27,P.paper);
+    pen(c,P.accent,1.5);c.beginPath();c.arc(6,12,27,0,Math.PI/2);c.stroke();pen(c,P.ink2,1,[2,2]);line(c,9,12,34,12);},
+  stairs(c,v){const b=v==null?26:v;c.fillStyle=P.paper;c.fillRect(0,0,40,40);pen(c,P.ink,1);
+    for(let i=0;i<7;i++)line(c,0,3+i*5.7,40,3+i*5.7);pen(c,P.ink,2);if(b&8)line(c,1,0,1,40);if(b&2)line(c,39,0,39,40);
+    if(b&16){pen(c,P.accent,1.5);line(c,20,37,20,5);line(c,16,10,20,5,24,10);}},
+  grass(c,v){v=v||0;c.fillStyle=P.grass;c.fillRect(0,0,40,40);stipple(c,0,0,40,40,v%2?22:14,31+v*17,P.ink2,0.7);
+    const R=rng(97+v*13);pen(c,P.ink2,1);for(let i=0;i<(v%2?4:2);i++){const x=5+R()*30,y=6+R()*28;line(c,x-2.5,y+1.5,x,y-2,x+2.5,y+1.5);}},
+  path(c,v){v=v||0;c.fillStyle=P.paper;c.fillRect(0,0,40,40);const R=rng(53+v*11);pen(c,P.ink2,0.8);
+    for(let i=0;i<8;i++){c.beginPath();c.arc(3+R()*34,3+R()*34,0.8+R()*1.2,0,Math.PI*2);c.stroke();}
+    stipple(c,0,0,40,40,18,71+v*5,P.ink2,0.55);},
+  flowers(c){rr(c,4,4,32,32,6);c.fillStyle=P.paper;c.fill();pen(c,P.ink,1.5);c.stroke();const R=rng(5);
+    for(let i=0;i<6;i++){const x=10+R()*20,y=10+R()*20;pen(c,P.ink2,1);
+      for(let k=0;k<5;k++){const a=k*1.2566;c.beginPath();c.arc(x+Math.cos(a)*2.4,y+Math.sin(a)*2.4,1.3,0,Math.PI*2);c.stroke();}
+      dot(c,x,y,1.1,P.accent);}},
+  water(c,v,t){c.fillStyle=P.water;c.fillRect(0,0,40,40);const ph=RM?0:(Math.floor((t||0)*2)%2)*Math.PI;
+    pen(c,P.ink2,1);for(let i=0;i<3;i++)waves(c,0,7+i*13,40,1.5,20,ph+i*2.1);},
+  tree(c){const cx=20,cy=18;c.beginPath();for(let i=0;i<11;i++){const a=i/11*Math.PI*2;c.arc(cx+Math.cos(a)*13,cy+Math.sin(a)*13,4.8,a-1.5,a+1.5);}
+    c.closePath();c.fillStyle=P.paper;c.fill();pen(c,P.ink,1.5);c.stroke();pen(c,P.ink2,1);
+    for(let i=0;i<6;i++){const a=i/6*Math.PI*2+0.3;line(c,cx+Math.cos(a)*3.5,cy+Math.sin(a)*3.5,cx+Math.cos(a)*9,cy+Math.sin(a)*9);}
+    dot(c,cx,cy,2,P.ink);},
+  hedge(c){c.fillStyle=P.paper;c.fillRect(3,9,34,22);hatch(c,3,9,34,22,4,P.hair,1);hatch(c,3,9,34,22,4,P.hair,-1);
+    pen(c,P.ink,1.5);c.beginPath();for(let x=3;x<36;x+=6.8){c.moveTo(x,9);c.quadraticCurveTo(x+3.4,3.5,x+6.8,9);c.moveTo(x,31);c.quadraticCurveTo(x+3.4,36.5,x+6.8,31);}
+    c.stroke();line(c,3,9,3,31);line(c,37,9,37,31);},
+  column(c){pen(c,P.ink,1);box(c,6,6,28,28,P.paper);c.save();c.beginPath();c.arc(20,20,10,0,Math.PI*2);c.clip();
+    c.fillStyle=P.poche;c.fillRect(0,0,40,40);hatch(c,0,0,40,40,4,P.ink2,1);c.restore();
+    pen(c,P.ink,2);circ(c,20,20,10);pen(c,P.ink2,1,[1.5,2]);circ(c,20,20,13);},
+  bench(c){pen(c,P.ink,1.5);box(c,5,14,30,13,P.paper);pen(c,P.ink2,1);line(c,5,18.5,35,18.5);line(c,5,23,35,23);
+    pen(c,P.ink,2.2);line(c,5,13,35,13);pen(c,P.ink,1.5);box(c,2,11,3,17,P.paper);box(c,35,11,3,17,P.paper);},
+  desk(c){pen(c,P.ink,1.5);box(c,2,6,36,18,P.paper);pen(c,P.ink2,1);line(c,2,10,38,10);
+    pen(c,P.ink,1.5);rr(c,14,27,12,9,2.5);c.fillStyle=P.paper;c.fill();c.stroke();line(c,15,37,25,37);},
+  shelf(c){pen(c,P.ink,1.5);box(c,1,2,38,12,P.paper);pen(c,P.ink,1);line(c,13.7,2,13.7,14);line(c,26.3,2,26.3,14);
+    const R=rng(9);pen(c,P.ink2,1);for(let x=3;x<38;x+=2.3){if(Math.abs(x-13.7)<1.3||Math.abs(x-26.3)<1.3)continue;line(c,x,13,x,13-(5+R()*5));}},
+  table(c){pen(c,P.ink,1.5);for(const a of [0.4,2.5,4.6]){c.save();c.translate(20,20);c.rotate(a);rr(c,-4.5,-17,9,5,1.5);
+      c.fillStyle=P.paper;c.fill();c.stroke();c.restore();}
+    circ(c,20,20,10,P.paper);pen(c,P.ink2,1);circ(c,20,20,7.5);},
+  whiteboard(c){pen(c,P.ink,2);box(c,4,1.5,32,4.5,P.paper);pen(c,P.ink,1);line(c,6,8.5,34,8.5);
+    c.fillStyle=P.accent;c.fillRect(27,7,4,1.6);pen(c,P.ink2,1,[2,2.5]);line(c,4,6,1,14);line(c,36,6,39,14);},
+  lamp(c){const g=c.createRadialGradient(20,20,2,20,20,20);g.addColorStop(0,rgba(P.accent,0.3));g.addColorStop(1,rgba(P.accent,0));
+    c.fillStyle=g;c.fillRect(0,0,40,40);pen(c,P.accent,1,[1.5,2.5]);circ(c,20,20,15);
+    pen(c,P.ink,1.5);circ(c,20,20,5,P.paper);line(c,16.5,16.5,23.5,23.5);line(c,23.5,16.5,16.5,23.5);},
+  sign(c){pen(c,P.ink,2);line(c,20,17,20,35);dot(c,20,36,2,P.ink);pen(c,P.ink,1.5);
+    c.beginPath();c.moveTo(6,5);c.lineTo(29,5);c.lineTo(35,11);c.lineTo(29,17);c.lineTo(6,17);c.closePath();
+    c.fillStyle=P.paper;c.fill();c.stroke();pen(c,P.ink2,1);line(c,9,9.5,24,9.5);line(c,9,12.5,20,12.5);dot(c,31,11,1.3,P.accent);},
+  bicycle(c){pen(c,P.ink,1.5);circ(c,10,27,7);circ(c,30,27,7);dot(c,10,27,1.2,P.ink);dot(c,30,27,1.2,P.ink);
+    line(c,10,27,19,27,15,17,10,27);line(c,19,27,27,17,30,27);line(c,15,17,27,17);line(c,27,17,26,13,29,12);
+    pen(c,P.ink,2.4);line(c,12.5,15.5,17.5,15.5);dot(c,19,27,1.6,P.accent);},
+  bucket(c){pen(c,P.ink,1.5);circ(c,17,23,10,P.paper);pen(c,P.ink2,1);circ(c,17,23,7.5);waves(c,11,23,12,0.9,6,0);
+    pen(c,P.ink,1.5);box(c,25,13,10,8,P.paper);pen(c,P.ink2,1);line(c,27,15.5,33,15.5);line(c,27,18.5,33,18.5);
+    for(const q of [[9,31],[25,31],[9,15]])dot(c,q[0],q[1],1.3,P.ink);},
+  terminal(c){pen(c,P.ink2,1);box(c,2,3,36,34,P.paper);pen(c,P.ink,1.5);box(c,8,6,24,15,P.ink);
+    pen(c,P.ground,1.2);line(c,11,10,13.5,12,11,14);c.fillStyle=P.accent;c.fillRect(15.5,13,3.5,1.6);
+    pen(c,P.ink,1.5);line(c,20,21,20,25);box(c,10,25,20,7,P.paper);pen(c,P.hair,1);
+    for(let x=13.4;x<30;x+=3.4)line(c,x,25,x,32);line(c,10,28.5,30,28.5);},
+  notice(c){pen(c,P.ink,1.5);box(c,3,1.5,34,9,P.poche);stipple(c,3,1.5,34,9,26,3,P.ink2,0.5);pen(c,P.ink,1);
+    box(c,6,3,7,6,P.paper);box(c,16,2.5,6,7,P.paper);box(c,25,3.5,8,5,P.paper);
+    dot(c,9.5,3.5,1.1,P.accent);dot(c,19,3,1.1,P.accent);dot(c,29,4,1.1,P.accent);}
+};
+/* objects draw no ground; this is the default ground under each */
+const BASE = {flowers:'grass',tree:'grass',hedge:'grass',column:'grass',bench:'grass',sign:'grass',bicycle:'path',
+  desk:'floor',shelf:'floor',table:'floor',whiteboard:'floor',lamp:'floor',bucket:'floor',terminal:'floor',notice:'floor'};
+
+function drawTile(c,kind,px,py,T,variant,time){const u=T/40;c.save();c.translate(px,py);c.scale(u,u);K=1/Math.sqrt(u);
+  TILES[kind](c,variant,time||0);c.restore();}
+function drawCell(c,kind,px,py,T,variant,time){if(BASE[kind])drawTile(c,BASE[kind],px,py,T,variant,time);drawTile(c,kind,px,py,T,variant,time);}
+
+/* ---------- people: silhouettes differ by build, hair, body fill pattern and a prop ---------- */
+const PEOPLE = {
+  player:    {tag:'You',        body:'accent', hair:'short',   sw:15, hw:13, yt:16, yb:28},
+  student:   {tag:'Mira',       body:'paper',  hair:'pony',    sw:14, hw:12, yt:17, yb:28, props:['backpack','lanyard']},
+  instructor:{tag:'Mr. Okafor', body:'ink2',   hair:'crop',    sw:17, hw:14, yt:14, yb:28, props:['cable']},
+  librarian: {tag:'Ms. Lund',   body:'hatch',  hair:'bun',     sw:14, hw:19, yt:16, yb:33, props:['books']},
+  clerk:     {tag:'Rosa',       body:'ink',    hair:'headset', sw:16, hw:14, yt:16, yb:28, props:['counter']},
+  janitor:   {tag:'Sal',        body:'stipple',hair:'cap',     sw:17, hw:16, yt:16, yb:29, props:['mop']},
+  elder:     {tag:'Walt',       body:'rib',    hair:'flatcap', sw:15, hw:15, yt:18, yb:29, stoop:2, props:['thermos','cane']}
+};
+function hair(c,kind,x,y,side,back){
+  const top=fill=>{c.beginPath();c.arc(x,y,6,Math.PI,0);c.closePath();c.fillStyle=fill;c.fill();c.stroke();};
+  pen(c,P.ink,1.5);
+  if(back){c.beginPath();c.arc(x,y,6,0,Math.PI*2);c.fillStyle=(kind==='cap'||kind==='flatcap')?P.ink:P.ink2;c.fill();c.stroke();}
+  else if(kind!=='cap'&&kind!=='flatcap')top(P.ink2);
+  if(kind==='pony'){if(side)circ(c,x-6.5,y+1,2.2,P.ink2);else if(back)circ(c,x,y+5,2,P.ink2);else circ(c,x+6.2,y-3,1.8,P.ink2);}
+  if(kind==='bun')circ(c,x+(side?-3:0),y-6.5,2.6,P.ink2);
+  if(kind==='cap'){if(!back)top(P.ink);pen(c,P.ink,2.2);if(side)line(c,x,y,x+9,y);else line(c,x-6.5,y,x+6.5,y);}
+  if(kind==='flatcap'){c.beginPath();c.ellipse(x,y-3,7.2,3.2,0,0,Math.PI*2);c.fillStyle=P.ink2;c.fill();c.stroke();
+    pen(c,P.ink,2);if(side)line(c,x+3,y-1.5,x+9,y-0.5);else line(c,x-5,y-0.5,x+5,y-0.5);}
+  if(kind==='headset'){pen(c,P.ink,1.4);c.beginPath();c.arc(x,y,7.5,Math.PI*1.1,Math.PI*1.9);c.stroke();
+    if(side){box(c,x-2,y-1.5,3,4,P.ink);pen(c,P.accent,1.2);line(c,x,y+2.5,x+4.5,y+4.5);}
+    else{box(c,x-8.2,y-1.5,2.5,4,P.ink);box(c,x+5.7,y-1.5,2.5,4,P.ink);if(!back){pen(c,P.accent,1.2);line(c,x+7,y+2.5,x+2.5,y+4.8);}}}
+  if(kind==='crop'&&!back){pen(c,P.ink,1);if(side)line(c,x+1,y+0.5,x+6,y+0.5);
+    else{circ(c,x-2.4,y+1,1.7);circ(c,x+2.4,y+1,1.7);line(c,x-0.7,y+1,x+0.7,y+1);}}
+}
+/* facing: down | up | left | right. frame: 0 or 1 = walk step, -1 = idle (bobs). Returns the head-top point in canvas px. */
+function drawPerson(c,who,px,py,T,facing,frame,time){
+  const p=PEOPLE[who],u=T/40,side=facing==='left'||facing==='right',back=facing==='up',props=p.props||[];
+  const f=RM?-1:frame,bob=(!RM&&frame<0&&Math.floor((time||0)*2)%2)?-0.8:0;
+  const st=p.stoop||0,yt=p.yt,yb=p.yb,hx=20+(side?1.5+st:0),hy=yt-5+(side?st*0.6:st*0.5);
+  c.save();c.translate(px,py);c.scale(u,u);K=1/Math.sqrt(u);
+  if(facing==='left'){c.translate(40,0);c.scale(-1,1);}
+  c.fillStyle=rgba(P.ink,0.14);c.beginPath();c.ellipse(20,37,10,2.6,0,0,Math.PI*2);c.fill();
+  c.translate(0,bob);
+  pen(c,P.ink,3.2);                                   // legs
+  if(side){const s=f>0?3:f===0?-3:0;line(c,20,yb,20+s,36);line(c,20,yb,20-s,36);}
+  else{line(c,17,yb,17,36-(f>0?2:0));line(c,23,yb,23,36-(f===0?2:0));}
+  if(props.includes('backpack')&&side){pen(c,P.ink,1.5);rr(c,11.5,yt+2,5,10,1.5);c.fillStyle=P.ink2;c.fill();c.stroke();}
+  const tw=side?10:p.sw,bw=side?(p.hw>15?14:10):p.hw;
+  const tp=()=>{c.beginPath();c.moveTo(20-tw/2,yt+3);c.quadraticCurveTo(20-tw/2,yt,20,yt);c.quadraticCurveTo(20+tw/2,yt,20+tw/2,yt+3);
+    c.lineTo(20+bw/2,yb);c.lineTo(20-bw/2,yb);c.closePath();};
+  tp();c.fillStyle={accent:P.accent,ink:P.ink,ink2:P.ink2}[p.body]||P.paper;c.fill();   // torso
+  if(p.body==='hatch'||p.body==='stipple'||p.body==='rib'){c.save();tp();c.clip();
+    if(p.body==='hatch')hatch(c,0,0,40,40,3,P.ink2,1);
+    else if(p.body==='stipple')stipple(c,8,yt,24,yb-yt,46,7,P.ink2,0.6);
+    else{pen(c,P.ink2,1);for(let y=yt+3;y<yb;y+=2.5)line(c,0,y,40,y);}
+    c.restore();}
+  tp();pen(c,P.ink,1.5);c.stroke();
+  const a=f>0?1.5:f===0?-1.5:0;pen(c,P.ink,2.6);      // arms swing with the step
+  if(side)line(c,20,yt+3,21+a*1.5,yb-1);
+  else{line(c,20-tw/2+0.5,yt+3,20-tw/2-1.5,yb-2+a);line(c,20+tw/2-0.5,yt+3,20+tw/2+1.5,yb-2-a);}
+  pen(c,P.ink,1.5);circ(c,hx,hy,6,P.paper);           // head, face, hair
+  if(!back){if(side){dot(c,hx+3.4,hy+0.6,0.9,P.ink);pen(c,P.ink,1);line(c,hx+5.8,hy+1,hx+7,hy+2.4);}
+    else{dot(c,hx-2.2,hy+1,0.9,P.ink);dot(c,hx+2.2,hy+1,0.9,P.ink);}}
+  hair(c,p.hair,hx,hy,side,back);
+  if(props.includes('backpack')){if(back){pen(c,P.ink,1.5);rr(c,14,yt+2,12,11,2.5);c.fillStyle=P.ink2;c.fill();c.stroke();}
+    else if(!side){pen(c,P.ink2,1.6);line(c,15.5,yt+1,15.5,yt+9);line(c,24.5,yt+1,24.5,yt+9);}}
+  if(props.includes('lanyard')&&!back){pen(c,P.accent,1.2);
+    if(side)line(c,hx-1,yt+0.5,23.5,yt+7);else line(c,17.5,yt+0.5,20,yt+7,22.5,yt+0.5);
+    pen(c,P.ink,1);box(c,side?22:18.3,yt+7,3.4,4.2,P.paper);}
+  if(props.includes('cable')){const sx=side?18:20-tw/2+2,sy=yt+4;pen(c,P.ink,1.1);
+    for(let i=0;i<3;i++){c.beginPath();c.ellipse(sx-1+i*0.9,sy+i*0.8,3.6,5.4,0.3,0,Math.PI*2);c.stroke();}
+    pen(c,P.ink,1);line(c,sx-1,sy+6,sx-3,yb+3);c.fillStyle=P.accent;c.fillRect(sx-4.5,yb+3,3,3.5);}
+  if(props.includes('books')&&!back){const bx=side?22:13.5,by=yt+5,fills=[P.ink2,P.paper,P.accent];pen(c,P.ink,1);
+    [[0,0,13],[1,3,11],[-0.5,6,13.5]].forEach((b,i)=>box(c,bx+(side?0:b[0]),by+b[1],side?7:b[2],3,fills[i]));}
+  if(props.includes('mop')){const mx=side?27:30;pen(c,P.ink,1.6);line(c,mx+2,yt-6,mx-2,36);
+    pen(c,P.ink2,1);for(let k=-3;k<=3;k++)line(c,mx-2,35,mx-2+k*1.3,39.5);}
+  if(props.includes('cane')&&!back){const cx=side?25.5:12;pen(c,P.ink,1.5);line(c,cx,yb-3,cx-1,36);
+    c.beginPath();c.arc(cx+1.5,yb-3,1.5,Math.PI,Math.PI*2);c.stroke();}
+  if(props.includes('thermos')&&!back){const tx=side?21:26,ty=yb-7;pen(c,P.ink,1.2);rr(c,tx,ty,4,8,1.2);
+    c.fillStyle=P.ink2;c.fill();c.stroke();c.fillStyle=P.accent;c.fillRect(tx+0.5,ty-1.8,3,1.8);}
+  if(props.includes('counter')){pen(c,P.ink,1.5);box(c,1,27,38,11,P.paper);hatch(c,1,30.5,38,7.5,5,P.hair,1);
+    pen(c,P.ink2,1);line(c,1,30.5,39,30.5);dot(c,33,28.8,1.3,P.accent);}
+  c.restore();
+  return {x:px+(facing==='left'?40-hx:hx)*u, y:py+(hy-6+bob)*u};
+}
+/* name tag as a drawing annotation: dot on the head, 45-degree leader, shelf, label on the shelf */
+function drawTag(c,label,ax,ay,col,maxX){c.save();c.font='600 14px '+getComputedStyle(document.documentElement).getPropertyValue('--mono');
+  const w=c.measureText(label).width+8,left=maxX&&ax+18+w>maxX,d=left?-1:1;
+  const x1=ax+d*3,y1=ay-1,x2=x1+d*12,y2=y1-14,x3=x2+d*w,tx=left?x3:x2;
+  c.setLineDash([]);c.strokeStyle=col;c.lineWidth=1.25;c.beginPath();c.moveTo(x1,y1);c.lineTo(x2,y2);c.lineTo(x3,y2);c.stroke();
+  c.fillStyle=col;c.beginPath();c.arc(x1,y1,2.2,0,Math.PI*2);c.fill();
+  c.fillStyle=rgba(P.paper,0.9);c.fillRect(tx,y2-19,w,18);c.fillStyle=col;c.textAlign='left';c.fillText(label,tx+4,y2-5);c.restore();}
+/* ================= end of PLAN KIT ================= */
+</script>
+</head>
+<body>
+<header class="wrap">
+  <p class="eyebrow">Lessons map assets · direction D</p>
+  <h1>Plan Drawing Kit</h1>
+</header>
+<main class="wrap">
+  <section aria-labelledby="h-dir">
+    <h2 id="h-dir"><span class="no">01</span> Direction and palette</h2>
+    <p class="lede">The campus drawn as a plan: cut stone is hatched, lawn is stippled, water is drawn as wave lines, doors show their swing. Two inks do all the drawing and one signal colour marks the things that matter: you, open doors, things to act on. People are annotated like parts on a drawing, with a leader line and label.</p>
+    <div class="pals" id="pals"></div>
+    <table id="contrast" aria-label="Contrast ratios for text pairs, computed from the palette on this page"></table>
+  </section>
+
+  <section aria-labelledby="h-tiles">
+    <h2 id="h-tiles"><span class="no">02</span> Tile set</h2>
+    <p class="small">Each tile at 1x (40 px) and 3x (120 px). Objects are shown on their default ground.</p>
+    <div class="grid tiles" id="tiles"></div>
+  </section>
+
+  <section aria-labelledby="h-people">
+    <h2 id="h-people"><span class="no">03</span> People</h2>
+    <p class="small">Left column: 1x facing down and side. Right: 3x walking down, with name tag, and walking side.</p>
+    <div class="grid people" id="people"></div>
+  </section>
+
+  <section aria-labelledby="h-ui">
+    <h2 id="h-ui"><span class="no">04</span> UI atoms</h2>
+    <div class="atoms">
+      <div class="atom"><h3 class="lbl">Speech bubble</h3>
+        <div class="bubble"><span class="who">Mr. Okafor</span><p>Every program you start becomes a process. Type <code>ps</code> to see which ones are awake right now.</p></div></div>
+      <div class="atom"><h3 class="lbl">Story card</h3>
+        <article class="card"><div class="tb mono"><span>Lesson 3</span><span>Linux</span><span>Sheet 2 of 5</span></div>
+          <h4>The log that kept growing</h4>
+          <p>Sal says the basement server is filling its disk. Find the biggest file under <code>/var/log</code> and tell him its name.</p></article></div>
+      <div class="atom"><h3 class="lbl">Place plate</h3>
+        <div class="plate"><div><span class="k">You are in</span><strong>Killian Court</strong></div>
+          <span class="ref mono"><svg width="18" height="22" viewBox="0 0 18 22" aria-hidden="true"><path d="M9 1 L15 15 L9 11 L3 15 Z" fill="currentColor"/><text x="9" y="21.5" font-size="7" text-anchor="middle" fill="currentColor" font-family="monospace">N</text></svg>Grid C-7</span></div></div>
+      <div class="atom wide"><h3 class="lbl">Goal strip</h3>
+        <div class="goal"><span class="gk mono">Goal</span><span class="gt">Talk to Mr. Okafor at the whiteboard</span>
+          <span class="gp mono" aria-label="1 of 3 steps done"><i class="on"></i><i></i><i></i> 1/3</span></div></div>
+      <div class="atom"><h3 class="lbl">Buttons</h3>
+        <div class="row"><button class="btn primary" type="button">Run code</button><button class="btn" type="button">Ask for a hint</button></div></div>
+      <div class="atom"><h3 class="lbl">Result badges</h3>
+        <div class="row"><span class="badge pass"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 7.5 L5.5 11 L12 3"/></svg>Passed</span>
+          <span class="badge notyet"><svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5" stroke-dasharray="2.5 2"/></svg>Not yet</span></div></div>
+      <div class="atom"><h3 class="lbl">Focus ring</h3>
+        <div class="row"><span class="btn ring" style="display:inline-flex;align-items:center">Focused control</span></div>
+        <p class="small">Every control on this page shows it on keyboard focus.</p></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-scene">
+    <h2 id="h-scene"><span class="no">05</span> Sample scene, 28 by 12 at 2x</h2>
+    <div class="scroll" tabindex="0" role="region" aria-label="Sample scene, scrolls sideways">
+      <canvas id="scene" role="img" aria-label="Plan of Killian Court at 2x: a stippled lawn edged with trees, four columns, two benches and a bicycle, a gravel path from the river up three stair treads to the open door of Building 10, a hatched stone building with a dashed dome outline above. Inside, the start of the Infinite Corridor with notice boards and whiteboards on the north wall. Mr. Okafor, Rosa behind her counter and Ms. Lund are inside; Sal with a mop stands by the steps; Mira walks on the lawn; Walt with a thermos stands by the east bench; you are on the path facing the building. A dimension line gives the building as 22 m and the lawn as 20 m, with a scale bar and north arrow."></canvas>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-wire">
+    <h2 id="h-wire"><span class="no">06</span> How to wire this into the widget</h2>
+    <div class="wire">
+      <p>Tiles: <code>drawTile(ctx, kind, px, py, T, variant, time)</code>, lines scale with √(T/40). Variant is a pattern seed for floor, grass and path; an edge mask for wall, wallFace and window (N1 E2 S4 W8, set bits get the heavy cut line); for stairs the mask plus 16 for the arrow. Objects draw no ground: draw <code>BASE[kind]</code> or the cell's ground first, or call <code>drawCell</code>. People: <code>drawPerson(ctx, who, px, py, T, facing, frame, time)</code>, frame 0/1 walks, −1 idles; it returns the head point for <code>drawTag(ctx, label, x, y, colour, maxX)</code>.</p>
+      <p class="mono" style="font-size:14px"># wall (wallFace if the cell below is open) · . floor · , grass · p path · ~ water · D doorOpen · S stairs · c column · b bicycle · B bench · T tree · n notice · w whiteboard · t terminal · o table · ] shelf</p>
+    </div>
+  </section>
+</main>
+<footer class="wrap small">Everything above is drawn from the script in this file. No images, fonts or libraries.</footer>
+
+<script>
+(function(){
+  const mqDark=matchMedia('(prefers-color-scheme: dark)'),mqRM=matchMedia('(prefers-reduced-motion: reduce)');
+  const MONO=getComputedStyle(document.documentElement).getPropertyValue('--mono');
+  /* resize only when needed: reallocating a large canvas every frame is wasteful */
+  function sizeCanvas(cv,w,h){const d=Math.min(window.devicePixelRatio||1,2),W=Math.round(w*d),H=Math.round(h*d);
+    if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H;cv.style.width=w+'px';}
+    const c=cv.getContext('2d');c.setTransform(d,0,0,d,0,0);c.clearRect(0,0,w,h);return c;}
+  function groundGrid(c,w,h,step){c.fillStyle=P.ground;c.fillRect(0,0,w,h);c.strokeStyle=P.hair;c.lineWidth=1;c.setLineDash([]);
+    c.beginPath();for(let x=0.5;x<w;x+=step){c.moveTo(x,0);c.lineTo(x,h);}for(let y=0.5;y<h;y+=step){c.moveTo(0,y);c.lineTo(w,y);}
+    c.globalAlpha=0.5;c.stroke();c.globalAlpha=1;}
+  function cropMarks(c,x,y,s){c.strokeStyle=P.ink2;c.lineWidth=1;c.setLineDash([]);c.beginPath();
+    [[x,y,1,1],[x+s,y,-1,1],[x,y+s,1,-1],[x+s,y+s,-1,-1]].forEach(q=>{const a=q[0],b=q[1],dx=q[2],dy=q[3];
+      c.moveTo(a-dx*3,b);c.lineTo(a-dx*9,b);c.moveTo(a,b-dy*3);c.lineTo(a,b-dy*9);});c.stroke();}
+
+  /* ---- 01 palette and contrast ---- */
+  function lum(hex){const n=parseInt(hex.slice(1),16);return [n>>16,(n>>8)&255,n&255].map(v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4);})
+    .reduce((s,v,i)=>s+v*[0.2126,0.7152,0.0722][i],0);}
+  function ratio(a,b){const x=lum(a),y=lum(b);return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05);}
+  function buildPalette(){
+    const host=document.getElementById('pals');host.textContent='';
+    ['light','dark'].forEach(name=>{const pal=PAL[name],div=document.createElement('div');div.className='pal';
+      div.style.background=pal.ground;div.style.color=pal.ink;div.style.borderColor=pal.ink;
+      let h='<h3>'+name+'</h3><div class="sws">';
+      Object.keys(ROLES).forEach(k=>{h+='<div class="sw"><i style="background:'+pal[k]+';border-color:'+pal.ink2+'"></i><span>'+pal[k]+' '+k+'</span><span style="color:'+pal.ink2+'">'+ROLES[k]+'</span></div>';});
+      div.innerHTML=h+'</div>';host.appendChild(div);});
+    const pairs=[['ink','ground','body text'],['ink','paper','card text'],['ink2','ground','captions'],['ink2','paper','notes on cards'],
+      ['accent','ground','signal text'],['accent','paper','"Not yet" badge'],['onAccent','accent','primary button, goal label']];
+    let t='<caption class="small" style="text-align:left;padding-bottom:4px">Contrast, computed live (WCAG 2 formula, needs 4.5:1)</caption><tr><th>Pair</th><th>Use</th><th>Light</th><th>Dark</th></tr>';
+    pairs.forEach(p=>{t+='<tr><td>'+p[0]+' on '+p[1]+'</td><td>'+p[2]+'</td>';
+      ['light','dark'].forEach(n=>{const r=ratio(PAL[n][p[0]],PAL[n][p[1]]);t+='<td>'+r.toFixed(2)+':1 '+(r>=4.5?'pass':'FAIL')+'</td>';});t+='</tr>';});
+    document.getElementById('contrast').innerHTML=t;}
+
+  /* ---- 02 tiles ---- */
+  const SHEET=[['floor',0,'floor A'],['floor',1,'floor B'],['carpet'],['wood','','wood floor'],['wall',15,'stone wall, top'],
+    ['wallFace',15,'stone wall, face'],['window',15,'window in wall'],['door','','door, closed'],['doorOpen','','door, open'],['stairs',26],
+    ['grass',0,'grass A'],['grass',1,'grass B'],['path',0,'path, gravel'],['flowers','','flower bed'],['water','','water (2 frames)'],
+    ['tree'],['hedge'],['column','','stone column'],['bench'],['desk','','desk, counter'],['shelf','','bookshelf'],['table'],
+    ['whiteboard','','whiteboard on wall'],['lamp','','lamp, light spill'],['sign','','signpost'],['bicycle'],['bucket','','mop bucket'],
+    ['terminal'],['notice','','notice board']];
+  const tileCtx=[];
+  SHEET.forEach(s=>{const fig=document.createElement('figure'),cv=document.createElement('canvas'),cap=document.createElement('figcaption');
+    const label=s[2]||s[0];cv.setAttribute('role','img');cv.setAttribute('aria-label','Tile '+label+', drawn at 1x and 3x');
+    cap.innerHTML='<b>'+s[0]+'</b> '+(s[2]&&s[2]!==s[0]?'· '+s[2]:'');fig.append(cv,cap);document.getElementById('tiles').appendChild(fig);
+    tileCtx.push([cv,s]);});
+  function drawTiles(t,animOnly){tileCtx.forEach(e=>{const s=e[1];if(animOnly&&s[0]!=='water')return;
+    const v=s[1]===''?undefined:s[1],c=sizeCanvas(e[0],184,136);
+    groundGrid(c,184,136,8);cropMarks(c,8,48,40);cropMarks(c,56,8,120);drawCell(c,s[0],8,48,40,v,t);drawCell(c,s[0],56,8,120,v,t);});}
+
+  /* ---- 03 people ---- */
+  const CAST=[['player','the player: signal-colour jacket'],['student','student: ponytail, backpack, lanyard and badge'],
+    ['instructor','instructor: tall, glasses, coiled cable over one shoulder'],['librarian','librarian: bun, long hatched skirt, stack of books'],
+    ['clerk','clerk: headset, behind a counter'],['janitor','janitor: cap, stippled overalls, mop'],['elder','older person: flat cap, stoop, cane, thermos']];
+  const peopleCtx=[];
+  CAST.forEach(p=>{const fig=document.createElement('figure'),cv=document.createElement('canvas'),cap=document.createElement('figcaption');
+    cv.setAttribute('role','img');cv.setAttribute('aria-label',PEOPLE[p[0]].tag+', '+p[1]+'. Shown facing down and side at 1x and 3x.');
+    cap.innerHTML='<b>'+PEOPLE[p[0]].tag+'</b> · '+p[1];fig.append(cv,cap);document.getElementById('people').appendChild(fig);peopleCtx.push([cv,p[0]]);});
+  function drawPeople(t){const f=RM?-1:Math.floor(t*3)%2;peopleCtx.forEach(e=>{const c=sizeCanvas(e[0],312,172),who=e[1];
+    groundGrid(c,312,172,8);drawPerson(c,who,4,70,40,'down',-1,t);drawPerson(c,who,4,124,40,'right',-1,t);
+    const a=drawPerson(c,who,52,46,120,'down',f,t);drawPerson(c,who,186,46,120,'right',f,t);
+    drawTag(c,PEOPLE[who].tag,a.x,a.y,who==='player'?P.accent:P.ink,312);});}
+
+  /* ---- 05 scene ---- */
+  const MAP=['TTTTTTTTTTTTTTTTTTTTTTTTTTTT','T,,,,,,,,,,,,,,,,,,,,,,,,,,T','T,,,,,,,###########,,,,,,,,T','T,,,,,,,#nw.....wn#,,,,,,,,T',
+    'T,,,,,,,#.........#,,,,,,,,T','T,,,,,,,######D#####,,,,,,,T','T,,,,,,,,,,,SSS,,,,,,,,,,,,T','T,,c,B,,,,,,ppp,,,,,,B,c,,,T',
+    'T,,,,,,,,,,,ppp,,,,,,,,,,b,T','T,,c,,,,,,,,ppp,,,,,,,,c,,,T','T,,,,,,,,,,,ppp,,,,,,,,,,,,T','~~~~~~~~~~~~ppp~~~~~~~~~~~~~'];
+  const KIND={'.':'floor',',':'grass',p:'path','~':'water',D:'doorOpen',c:'column',b:'bicycle',B:'bench',T:'tree',
+    n:'notice',w:'whiteboard',t:'terminal',o:'table',']':'shelf'};
+  const CASTPOS=[['player',13,8,'up'],['student',6,8,'right',1],['instructor',11,4,'down'],['clerk',14,3,'down'],
+    ['librarian',16,4,'left'],['janitor',15,7,'left'],['elder',22,8,'left']];
+  const T=80,M=72,MB=96,MR=28,SW=28*T+M+MR,SH=12*T+M+MB;
+  const at=(r,c)=>(MAP[r]||'')[c]||' ',isWall=ch=>ch==='#'||ch==='D';
+  function sceneCell(r,col){const ch=at(r,col),seed=(r*31+col*17)%6;
+    if(ch==='#'){const b=(isWall(at(r-1,col))?0:1)|(isWall(at(r,col+1))?0:2)|(isWall(at(r+1,col))?0:4)|(isWall(at(r,col-1))?0:8);
+      return [(r+1<MAP.length&&!isWall(at(r+1,col)))?'wallFace':'wall',b];}
+    if(ch==='S'){const l=at(r,col-1)==='S',rt=at(r,col+1)==='S';return ['stairs',(l?0:8)|(rt?0:2)|(l&&rt?16:0)];}
+    if(ch==='.')return ['floor',(r+col)%2];
+    return [KIND[ch],seed];}
+  function note(c,text,x,y,size,align){c.save();const s=size||14;c.font='600 '+s+'px '+MONO;c.textAlign=align||'left';
+    const w=c.measureText(text).width,bx=align==='center'?x-w/2:align==='right'?x-w:x;
+    c.fillStyle=rgba(P.paper,0.88);c.fillRect(bx-5,y-s,w+10,s+6);c.fillStyle=P.ink;c.fillText(text,x,y);c.restore();}
+  function tick(c,x,y){pen(c,P.ink,2);line(c,x-6,y+6,x+6,y-6);}
+  function drawScene(t){const c=sizeCanvas(document.getElementById('scene'),SW,SH);
+    groundGrid(c,SW,SH,T/4);
+    for(let r=0;r<12;r++)for(let col=0;col<28;col++){const ch=at(r,col),x=M+col*T,y=M+r*T,kv=sceneCell(r,col);
+      const base=',cbBT'.includes(ch)?'grass':'.ntow]'.includes(ch)?'floor':null;
+      if(base&&base!==kv[0])drawTile(c,base,x,y,T,base==='grass'?(r*31+col*17)%6:(r+col)%2,t);
+      drawTile(c,kv[0],x,y,T,kv[1],t);}
+    K=1;pen(c,P.ink,2);c.strokeRect(M,M,28*T,12*T);
+    const dx=M+14*T,dy=M+4*T;pen(c,P.ink2,1.5,[10,7]);circ(c,dx,dy,1.55*T);      // dome above, dashed (overhead)
+    pen(c,P.ink2,1,[14,4,2,4]);line(c,dx-1.9*T,dy,dx+1.9*T,dy);line(c,dx,dy-1.9*T,dx,dy+1.9*T);
+    note(c,'BUILDING 10',M+8*T+4,M+1.6*T,16);note(c,'DOME ABOVE, DASHED',M+16.3*T,M+1.6*T,14);
+    note(c,'KILLIAN COURT',M+1.4*T,M+3.3*T,18);note(c,'CHARLES RIVER',M+2*T,M+11.62*T,14);note(c,'STEPS',M+11.85*T,M+6.62*T,14,'right');
+    note(c,'INFINITE CORRIDOR',M+12.1*T,M+4.86*T,14);pen(c,P.ink,1.5);line(c,M+14.25*T,M+4.8*T,M+15.6*T,M+4.8*T);
+    line(c,M+15.6*T-8,M+4.8*T-5,M+15.6*T,M+4.8*T,M+15.6*T-8,M+4.8*T+5);
+    const f=RM?-1:Math.floor(t*3)%2,anchors=[];
+    CASTPOS.forEach(p=>anchors.push([p[0],drawPerson(c,p[0],M+p[1]*T,M+p[2]*T-8,T,p[3],p[4]?f:-1,t)]));
+    anchors.forEach(a=>drawTag(c,PEOPLE[a[0]].tag,a[1].x,a[1].y,a[0]==='player'?P.accent:P.ink,SW-MR));
+    K=1;const x1=M+8*T,x2=M+19*T,yd=M-34;                                        // dimensions
+    pen(c,P.ink2,1,[4,4]);line(c,x1,yd-8,x1,M+2*T-4);line(c,x2,yd-8,x2,M+2*T-4);
+    pen(c,P.ink,1.25);line(c,x1-12,yd,x2+12,yd);tick(c,x1,yd);tick(c,x2,yd);
+    c.fillStyle=P.ink;c.font='600 14px '+MONO;c.textAlign='center';c.fillText('22.0 m · 11 tiles',(x1+x2)/2,yd-8);
+    const xv=M-34,y1=M+T,y2=M+11*T;pen(c,P.ink2,1,[4,4]);line(c,xv-8,y1,M+T,y1);line(c,xv-8,y2,M+T,y2);
+    pen(c,P.ink,1.25);line(c,xv,y1-12,xv,y2+12);tick(c,xv,y1);tick(c,xv,y2);
+    c.save();c.translate(xv-8,(y1+y2)/2);c.rotate(-Math.PI/2);c.fillStyle=P.ink;c.fillText('20.0 m · lawn to river',0,0);c.restore();
+    const sy=M+12*T+30;[[0,1],[1,2],[2,4]].forEach((s,i)=>{c.fillStyle=i%2?P.paper:P.ink;c.fillRect(M+s[0]*T,sy,(s[1]-s[0])*T,8);});
+    c.strokeStyle=P.ink;c.lineWidth=1.25;c.setLineDash([]);c.strokeRect(M,sy,4*T,8);c.fillStyle=P.ink;
+    [[0,'0'],[1,'2'],[2,'4'],[4,'8 m']].forEach(q=>c.fillText(q[1],M+q[0]*T,sy+28));
+    c.textAlign='left';c.fillText('SCALE  1 TILE = 2 m',M+4*T+28,sy+10);
+    c.textAlign='right';c.fillText('SHEET D-01 · KILLIAN COURT · BUILDING 10 · INFINITE CORRIDOR',SW-MR-60,sy+10);
+    const nx=SW-MR-24,ny=sy+4;pen(c,P.ink,1.25);circ(c,nx,ny,16);c.fillStyle=P.ink;c.beginPath();c.moveTo(nx,ny-14);c.lineTo(nx+6,ny+8);
+    c.lineTo(nx,ny+3);c.lineTo(nx-6,ny+8);c.closePath();c.fill();c.textAlign='center';c.fillText('N',nx,ny+36);}
+
+  /* ---- theme, motion, loop ---- */
+  function drawAll(t,animOnly){RM=mqRM.matches;drawTiles(t,animOnly);drawPeople(t);drawScene(t);}
+  function applyTheme(){P=mqDark.matches?PAL.dark:PAL.light;const root=document.documentElement;
+    Object.keys(P).forEach(k=>root.style.setProperty('--'+k,P[k]));buildPalette();drawAll(performance.now()/1000,false);}
+  mqDark.addEventListener('change',applyTheme);mqRM.addEventListener('change',()=>drawAll(0,false));
+  applyTheme();
+  let last=0;
+  function loop(ts){const t=ts/1000;if(!mqRM.matches&&t-last>=0.16){last=t;drawAll(t,true);}requestAnimationFrame(loop);}
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

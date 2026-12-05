@@ -1,0 +1,1512 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Living Text</title>
+<script>
+/* Set the colour mode before first paint so there is no flash. */
+(function () {
+  var dark = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches;
+  document.documentElement.setAttribute('data-mode', dark ? 'dark' : 'light');
+})();
+</script>
+<style>
+/* ==========================================================================
+   LIVING TEXT. Two colours (ink and paper) plus one accent.
+   Light = "Paper": blue-black ink on cool off-white, viridian accent.
+   Dark  = "Phosphor": pale-green glow on near-black, amber accent.
+   ========================================================================== */
+:root {
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Charter, "Bitstream Charter", Georgia, serif;
+  --mono: ui-monospace, "JetBrains Mono", "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+
+  --bg: #f2f3ee;
+  --panel: #e5e8df;
+  --ink: #15202b;
+  --muted: #40505c;
+  --rule: #a3ad9f;
+  --accent: #0a6a5a;
+  --bar-bg: #15202b;
+  --bar-fg: #f2f3ee;
+  --bar-dim: #c3ccd3;
+  --t1: rgba(21, 32, 43, .09);
+  --t2: rgba(21, 32, 43, .18);
+  --ta: rgba(10, 106, 90, .13);
+  --hatch: rgba(21, 32, 43, .50);
+  --glow: none;
+  color-scheme: light;
+}
+:root[data-mode="dark"] {
+  --bg: #07110a;
+  --panel: #0d1c12;
+  --ink: #c6f6d0;
+  --muted: #8dcb9d;
+  --rule: #2c6a44;
+  --accent: #ffb84d;
+  --bar-bg: #c6f6d0;
+  --bar-fg: #07110a;
+  --bar-dim: #1a4a2a;
+  --t1: rgba(198, 246, 208, .08);
+  --t2: rgba(198, 246, 208, .16);
+  --ta: rgba(255, 184, 77, .13);
+  --hatch: rgba(198, 246, 208, .42);
+  --glow: 0 0 6px rgba(198, 246, 208, .28);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font: 1.125rem/1.7 var(--serif);
+  text-shadow: var(--glow);
+  -webkit-text-size-adjust: 100%;
+}
+:root[data-mode="dark"] body::after {
+  /* faint scanlines, decoration only */
+  content: "";
+  position: fixed; inset: 0; pointer-events: none; z-index: 90;
+  background: repeating-linear-gradient(0deg, rgba(0,0,0,.16) 0 1px, transparent 1px 3px);
+  opacity: .35;
+}
+button { font: inherit; color: inherit; }
+code, kbd, pre { font-family: var(--mono); }
+code { font-size: .88em; background: var(--t1); padding: .05em .3em; border-radius: 2px; }
+kbd { font-size: .8125rem; border: 1px solid currentColor; border-radius: 3px; padding: 0 .35em; margin-left: .3em; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.bar :focus-visible { outline-color: var(--bar-fg); }
+.skip { position: absolute; left: 8px; top: -60px; z-index: 100; background: var(--ink); color: var(--bg); padding: .5em 1em; font: 600 .9375rem var(--mono); }
+.skip:focus { top: 8px; }
+
+/* ---------- Status line (the Infocom bar) ---------- */
+.bar {
+  flex: none;
+  background: var(--bar-bg);
+  color: var(--bar-fg);
+  display: grid;
+  grid-template-columns: minmax(150px, 215px) minmax(0, 1fr) auto auto;
+  gap: 0 28px;
+  align-items: center;
+  padding: 10px 20px;
+  text-shadow: none;
+  position: relative;
+  z-index: 30;
+}
+.bar .lbl {
+  display: block;
+  font: 700 .875rem/1 var(--mono);
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--bar-dim);
+  margin-bottom: 4px;
+}
+.bar .val { display: block; font: 600 1.0625rem/1.35 var(--serif); }
+.bar .goalc .val { font-size: 1.125rem; }
+.bar .goalc { border-left: 2px solid var(--bar-dim); padding-left: 24px; }
+.progrow { display: flex; align-items: center; gap: 10px; }
+.segs { display: inline-flex; gap: 4px; align-items: center; }
+.sq { width: 14px; height: 14px; border: 2px solid var(--bar-fg); display: inline-block; }
+.sq.circle { border-radius: 50%; }
+.sq.done { background: var(--bar-fg); }
+.sq.gap { width: 6px; border: 0; }
+.bar .small { font-size: 1rem; white-space: nowrap; }
+.barbtns { display: flex; gap: 8px; }
+.bbtn {
+  min-height: 40px; padding: 0 .8em; background: transparent; color: var(--bar-fg);
+  border: 2px solid var(--bar-fg); border-radius: 2px; cursor: pointer;
+  font: 600 .875rem var(--mono); white-space: nowrap;
+}
+.bbtn:hover { background: var(--bar-fg); color: var(--bar-bg); }
+.bbtn .short { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .bar .goalc.pulse .val { animation: goalpulse 1.6s ease-out; }
+  @keyframes goalpulse { from { background: var(--bar-fg); color: var(--bar-bg); } to { background: transparent; color: var(--bar-fg); } }
+}
+
+/* ---------- Stage ---------- */
+.stage { flex: 1; min-height: 0; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); }
+.col { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+#scroll { flex: 1; overflow-y: auto; padding: 30px 28px 14px; overscroll-behavior: contain; }
+#scroll:focus { outline: none; }
+.column { max-width: 33em; margin: 0 auto; padding-bottom: 28px; }
+
+.rail { display: contents; }
+.inset { display: none; }
+.quiet { display: none; }
+
+/* ---------- Story typography ---------- */
+.intro { margin-bottom: 2.2em; }
+.kicker { font: 700 .875rem/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 0 0 .6em; }
+.intro h1 { font: 700 2.1rem/1.1 var(--serif); letter-spacing: -.01em; margin: 0 0 .35em; }
+.obj { font-style: italic; margin: 0 0 1em; }
+.howto { margin: 0; padding: .7em 1em; border-left: 4px solid var(--accent); background: var(--panel); font-size: 1rem; line-height: 1.6; }
+.turn { margin: 0 0 1.35em; }
+.turn.echo-turn { margin-bottom: .55em; }
+.turn p { margin: 0 0 .8em; }
+.scene {
+  font: 700 .9375rem/1.2 var(--mono); letter-spacing: .12em; text-transform: uppercase;
+  margin: 1.8em 0 .8em; padding-bottom: .5em; border-bottom: 2px solid var(--ink);
+}
+.echo {
+  display: inline-block; margin: 0; padding: .3em .8em .3em .7em;
+  font: 500 .9375rem/1.5 var(--mono); background: var(--panel);
+  border-left: 4px solid var(--accent); color: var(--ink);
+}
+.echo .p { color: var(--accent); font-weight: 700; margin-right: .5em; }
+.note { font: .9375rem/1.55 var(--mono); color: var(--muted); border-top: 1px dashed var(--rule); padding-top: .5em; }
+.aside { font-style: italic; }
+.say { margin: .9em 0; padding-left: 1em; border-left: 3px solid var(--ink); }
+.say .who { font: 700 .875rem/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; display: block; margin-bottom: .3em; }
+.say p { margin: 0; }
+.exits { font: .9375rem/1.9 var(--mono); border-top: 1px solid var(--rule); padding-top: .55em; margin-top: 1em; }
+.exits .k { font-weight: 700; text-transform: uppercase; letter-spacing: .1em; margin-right: .6em; color: var(--muted); }
+.exits .sepdot { margin: 0 .5em; color: var(--muted); }
+
+.lk {
+  display: inline; font: inherit; color: var(--accent); background: none; border: 0;
+  padding: .38em .08em; margin: 0; cursor: pointer; text-align: inherit;
+  text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .2em;
+  border-radius: 2px;
+}
+.lk:hover { background: var(--ta); }
+.lk.goal { font-weight: 700; background: var(--ta); }
+.lk.goal::before { content: "\25B8\00a0"; text-decoration: none; display: inline-block; }
+.exits .lk { font-family: var(--mono); font-size: .9375rem; }
+
+/* ---------- Check block ---------- */
+.check { margin: 1.1em 0 1.3em; border: 2px solid var(--ink); background: var(--panel); font: .9375rem/1.55 var(--mono); }
+.check .hd { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3em 1em; background: var(--ink); color: var(--bg); padding: .5em .9em; text-shadow: none; }
+.check.pass .hd { background: var(--accent); color: var(--bg); }
+.check .hd strong { font-size: 1rem; }
+.cases { list-style: none; display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin: .8em .9em .4em; padding: 0; }
+.cases li { border: 2px solid var(--ink); text-align: center; padding: .2em 0; font-weight: 700; background: var(--bg); }
+.cases li.p { background: var(--accent); border-color: var(--accent); color: var(--bg); text-shadow: none; }
+.cases li.f { background-image: repeating-linear-gradient(45deg, var(--hatch) 0 2px, transparent 2px 7px); }
+.check pre { margin: 0; padding: .4em .9em .9em; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.check .kind { margin: 0; padding: .75em .9em .8em; border-top: 1px solid var(--rule); font: 1.0625rem/1.55 var(--serif); }
+.check .skillup { margin: 0; padding: 0 .9em .8em; color: var(--muted); }
+
+/* ---------- Hint block ---------- */
+.hint { margin: 1em 0 1.3em; border-left: 4px solid var(--accent); padding: .1em 0 .1em 1em; }
+.hint .tier { font: 700 .875rem/1.2 var(--mono); letter-spacing: .08em; text-transform: uppercase; margin: 0 0 .4em; display: flex; flex-wrap: wrap; gap: .2em 1em; }
+.hint .tn { color: var(--accent); }
+.hint .htext { margin: 0 0 .5em; font-size: 1.125rem; }
+.pips { list-style: none; display: flex; flex-wrap: wrap; gap: .2em 1em; margin: 0 0 .4em; padding: 0; font: .875rem/1.4 var(--mono); color: var(--muted); }
+.pips li.on { color: var(--ink); font-weight: 700; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: .6em; }
+.fine { font: .875rem/1.5 var(--mono); color: var(--muted); margin: .5em 0 0; }
+.confirm { font: .9375rem/1.5 var(--mono); width: 100%; margin: 0 0 .2em; }
+pre.code { background: var(--panel); border: 1px solid var(--rule); padding: .8em 1em; margin: .5em 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9375rem; line-height: 1.55; }
+
+.btn {
+  min-height: 44px; padding: 0 1em; background: var(--bg); color: var(--ink);
+  border: 2px solid var(--ink); border-radius: 2px; cursor: pointer;
+  font: 600 .9375rem/1 var(--mono); text-shadow: none;
+}
+.btn:hover { background: var(--t2); }
+.btn.primary { background: var(--ink); color: var(--bg); }
+.btn.primary:hover { background: var(--accent); border-color: var(--accent); }
+.btn[aria-disabled="true"] { border-style: dashed; color: var(--muted); }
+
+/* ---------- Dock (command line) ---------- */
+.dock { flex: none; border-top: 2px solid var(--ink); background: var(--bg); padding: 10px 28px 12px; }
+.dock-inner { max-width: 33em; margin: 0 auto; }
+.try { margin: 0 0 6px; font: .875rem/1.5 var(--mono); color: var(--muted); min-height: 1.5em; }
+.try code { background: transparent; border: 1px solid var(--rule); font-size: .875rem; color: var(--ink); }
+.try.flash { color: var(--ink); font-weight: 700; }
+.cmdrow { display: flex; align-items: center; border: 2px solid var(--ink); background: var(--bg); }
+.cmdrow:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+.cmdrow .prompt { padding: 0 .1em 0 .8em; font: 700 1.0625rem var(--mono); color: var(--accent); }
+.cmdrow input { flex: 1; min-width: 0; height: 48px; padding: 0 .6em; background: transparent; color: var(--ink); border: 0; outline: 0; font: 500 1.0625rem var(--mono); text-shadow: var(--glow); }
+.cmdrow input::placeholder { color: var(--muted); opacity: 1; }
+.cmdrow .btn { border: 0; border-left: 2px solid var(--ink); border-radius: 0; height: 48px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
+.chip {
+  min-height: 40px; padding: 0 .85em; background: var(--bg); color: var(--ink);
+  border: 1.5px solid var(--ink); border-radius: 999px; cursor: pointer;
+  font: 600 .875rem/1 var(--mono); text-shadow: none;
+}
+.chip:hover { background: var(--t2); }
+.chips .vsep { width: 1px; align-self: stretch; background: var(--rule); margin: 0 4px; }
+.keys { margin: 8px 0 0; font: .875rem/1.5 var(--mono); color: var(--muted); }
+
+/* ---------- Sheets (map, margin) ---------- */
+.sheet {
+  position: absolute; z-index: 20; top: 0; bottom: 0; right: 0; width: min(560px, 100%);
+  background: var(--bg); border-left: 2px solid var(--ink);
+  box-shadow: -8px 0 24px rgba(0, 0, 0, .18);
+  display: flex; flex-direction: column;
+}
+.sheet[hidden] { display: none; }
+.sheet-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px; border-bottom: 2px solid var(--ink); background: var(--panel); min-height: 56px; }
+.sh-title { margin: 0; font: 700 1rem/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+.sheet-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; }
+.sheet-body h3 { font: 700 .875rem/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; margin: 1.4em 0 .6em; color: var(--muted); }
+.xbtn { min-height: 44px; padding: 0 1em; background: var(--bg); border: 2px solid var(--ink); border-radius: 2px; font: 600 .9375rem var(--mono); cursor: pointer; text-shadow: none; }
+.xbtn:hover { background: var(--t2); }
+.tabs { display: flex; gap: 4px; }
+.tabs button { min-height: 44px; padding: 0 .9em; background: transparent; border: 2px solid transparent; border-bottom-color: transparent; font: 600 .9375rem var(--mono); cursor: pointer; color: var(--ink); text-shadow: none; }
+.tabs button[aria-selected="true"] { border-color: var(--ink); background: var(--bg); text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 6px; text-decoration-color: var(--accent); }
+.tabs button:hover { background: var(--t1); }
+
+/* ---------- Map ---------- */
+.map {
+  display: grid; grid-template-columns: repeat(40, var(--cw)); grid-auto-rows: var(--ch);
+  width: max-content; max-width: 100%;
+  font-family: var(--mono); font-size: var(--mfs); line-height: 1;
+  border: 1px solid var(--ink); background: var(--bg); user-select: none; -webkit-user-select: none;
+  text-shadow: none;
+}
+.map .c { display: flex; align-items: center; justify-content: center; position: relative; color: var(--muted); }
+.map .c b { display: flex; align-items: center; justify-content: center; font-weight: 700; }
+.c.wall { background-color: var(--t1); background-image: repeating-linear-gradient(135deg, var(--hatch) 0 1px, transparent 1px 4px); color: transparent; }
+.c.floor { color: var(--muted); }
+.c.corr { background: var(--t1); color: var(--muted); }
+.c.lawn { background: var(--ta); color: var(--muted); }
+.c.river { background: var(--t2); color: var(--ink); }
+.c.door { color: var(--ink); font-weight: 700; background: var(--panel); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.c.dome { background: var(--ta); color: var(--ink); font-weight: 700; }
+.c.fix b { width: calc(var(--ch) - 3px); height: calc(var(--ch) - 3px); border: 2px solid var(--ink); color: var(--ink); background: var(--bg); }
+.c.per b { width: calc(var(--ch) - 3px); height: calc(var(--ch) - 3px); border: 2px solid var(--ink); border-radius: 50%; color: var(--ink); background: var(--bg); }
+.c.me b { width: calc(var(--ch) - 1px); height: calc(var(--ch) - 1px); background: var(--accent); color: var(--bg); border-radius: 3px; }
+.c.route { color: var(--accent); font-weight: 700; }
+.c.goal { box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent); font-weight: 700; z-index: 1; }
+.c.goal b { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+.map:not(.sample) .c.floor, .map:not(.sample) .c.corr, .map:not(.sample) .c.lawn, .map:not(.sample) .c.door, .map:not(.sample) .c.route, .map:not(.sample) .c.per, .map:not(.sample) .c.fix { cursor: pointer; }
+
+.inset .map { --cw: 8.4px; --ch: 17px; --mfs: 14px; }
+.map.big { --cw: 12px; --ch: 24px; --mfs: 19px; }
+.map.sample { --cw: 24px; --ch: 24px; --mfs: 15px; grid-template-columns: var(--cw); border: 0; }
+.routecap { font: .9375rem/1.5 var(--mono); margin: .7em 0 0; }
+.legend { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin: 0; padding: 0; list-style: none; font: .875rem/1.3 var(--mono); }
+.legend li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.legend .names { grid-column: 1 / -1; color: var(--muted); }
+.map.big + .routecap { font-size: 1rem; }
+.places { display: flex; flex-wrap: wrap; gap: 6px; }
+.dpad { display: none; grid-template-columns: repeat(3, 56px); grid-auto-rows: 56px; gap: 6px; margin: 1em auto 0; justify-content: center; }
+.dpad button { background: var(--bg); border: 2px solid var(--ink); border-radius: 4px; font: 700 1.25rem var(--mono); cursor: pointer; text-shadow: none; }
+.dpad button:hover { background: var(--t2); }
+.dpad .mid { display: flex; align-items: center; justify-content: center; font: 700 1rem var(--mono); color: var(--muted); }
+
+/* ---------- Margin contents ---------- */
+.qgroup { font: 700 .875rem/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin: 1.2em 0 .5em; }
+.qgroup:first-child { margin-top: 0; }
+.qlist { list-style: none; padding: 0; margin: 0; }
+.q { border: 2px solid var(--ink); padding: .6em .8em; margin-bottom: 8px; background: var(--bg); }
+.q.done { border-style: solid; border-color: var(--rule); }
+.q.unmet { border-style: dashed; border-color: var(--rule); }
+.q.now { border-width: 3px; background: var(--ta); }
+.q p { margin: 0; }
+.q .qh { display: flex; flex-wrap: wrap; gap: .1em .7em; align-items: baseline; }
+.q .st { font: 700 .875rem/1.4 var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+.q.now .st { color: var(--accent); }
+.q .qt { font-weight: 700; font-size: 1.0625rem; line-height: 1.35; }
+.q .qg { font: .875rem/1.5 var(--mono); color: var(--muted); margin-top: .2em; }
+.q .qb { font-size: 1rem; line-height: 1.5; margin-top: .3em; }
+.skill { border: 2px solid var(--ink); padding: .6em .8em; margin-bottom: 8px; }
+.skill .sn { font-weight: 700; font-size: 1.0625rem; margin: 0; }
+.skill .sd { margin: .1em 0 .4em; font-size: 1rem; line-height: 1.5; }
+.skill .lv { font: 700 .875rem/1 var(--mono); letter-spacing: .04em; display: flex; flex-wrap: wrap; align-items: center; gap: .3em .8em; }
+.skill .lv .pp { letter-spacing: .1em; font-size: 1rem; }
+.chat { list-style: none; margin: 0 0 12px; padding: 0; }
+.chat li { margin: 0 0 .8em; font-size: 1.0625rem; line-height: 1.55; }
+.chat .who { display: block; font: 700 .875rem/1.2 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.chat .me .who { color: var(--accent); }
+.oc { font: .875rem/1.5 var(--mono); color: var(--muted); margin: 0 0 1em; }
+.rform { display: flex; border: 2px solid var(--ink); }
+.rform:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+.rform input { flex: 1; min-width: 0; height: 48px; padding: 0 .7em; border: 0; outline: 0; background: transparent; color: var(--ink); font: 500 1rem var(--mono); }
+.rform input::placeholder { color: var(--muted); opacity: 1; }
+.rform .btn { border: 0; border-left: 2px solid var(--ink); border-radius: 0; height: 48px; }
+
+/* ---------- Bottom nav (phone) ---------- */
+.nav { display: none; }
+.nav button {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  min-height: 60px; background: var(--bg); border: 0; border-right: 1px solid var(--rule);
+  font: 600 .875rem/1 var(--mono); color: var(--ink); cursor: pointer; text-shadow: none;
+}
+.nav button:last-child { border-right: 0; }
+.nav button svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.nav button[aria-current="true"] { background: var(--ink); color: var(--bg); }
+.nav .cnt { position: absolute; top: 6px; right: calc(50% - 30px); font: 700 .75rem/1 var(--mono); border: 1.5px solid currentColor; border-radius: 99px; padding: 2px 5px; background: var(--bg); color: var(--ink); }
+
+/* ---------- Dialog ---------- */
+dialog { max-width: min(34em, calc(100vw - 32px)); border: 2px solid var(--ink); background: var(--bg); color: var(--ink); padding: 1.2em 1.4em 1.3em; font-size: 1.0625rem; line-height: 1.6; }
+dialog::backdrop { background: rgba(0, 0, 0, .55); }
+dialog h2 { font: 700 1.25rem/1.2 var(--serif); margin: 0 0 .5em; }
+dialog p { margin: 0 0 .8em; }
+
+/* ---------- Wide: map inset + quiet margin ---------- */
+@media (min-width: 1180px) {
+  .stage { grid-template-columns: minmax(0, 1fr) 392px; }
+  .rail { display: flex; flex-direction: column; gap: 14px; overflow-y: auto; padding: 16px; border-left: 2px solid var(--ink); background: var(--panel); min-height: 0; }
+  .inset { display: block; background: var(--bg); border: 2px solid var(--ink); padding: 10px 10px 12px; }
+  .inset-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .inset-head h2 { margin: 0; font: 700 .9375rem/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+  .inset .legend { margin-top: 10px; }
+  .inset .chip { min-height: 36px; }
+  #marginSheet { position: static; width: auto; box-shadow: none; border: 2px solid var(--ink); z-index: auto; }
+  #marginSheet .sheet-body { overflow: visible; }
+  .quiet { display: block; margin: 0; font: .9375rem/1.55 var(--mono); color: var(--muted); padding: 0 4px; }
+  .quiet[hidden] { display: none; }
+}
+@media (min-width: 700px) {
+  .phone-only { display: none !important; }
+}
+
+/* ---------- Phone: one screen at a time ---------- */
+@media (max-width: 699px) {
+  body { font-size: 1.0625rem; }
+  .bar { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "where btns" "goal goal" "prog prog"; gap: 8px 12px; padding: 8px 14px 10px; }
+  .bar .where { grid-area: where; }
+  .bar .goalc { grid-area: goal; border-left: 0; padding-left: 0; border-top: 1px solid var(--bar-dim); padding-top: 8px; }
+  .bar .prog { grid-area: prog; }
+  .barbtns { grid-area: btns; }
+  .bar .lbl { margin-bottom: 2px; }
+  .bar .goalc .val { font-size: 1.0625rem; }
+  .bbtn { min-height: 44px; min-width: 44px; }
+  .bbtn .long { display: none; }
+  .bbtn .short { display: inline; }
+  #scroll { padding: 18px 16px 8px; }
+  .intro h1 { font-size: 1.7rem; }
+  .dock { padding: 8px 12px 10px; }
+  .keys, .wide-only { display: none !important; }
+  .chip { min-height: 44px; }
+  .sheet { width: 100%; border-left: 0; box-shadow: none; }
+  .map.big { --cw: calc((100vw - 34px) / 40); --ch: 21px; --mfs: 14px; }
+  .sheet-body { padding: 14px 16px 20px; }
+  .dpad { display: grid; }
+  .nav { display: grid; grid-template-columns: repeat(4, 1fr); flex: none; border-top: 2px solid var(--ink); background: var(--bg); padding-bottom: env(safe-area-inset-bottom); position: relative; z-index: 40; }
+  .lk { padding: .45em .1em; }
+  .legend { grid-template-columns: 1fr; }
+}
+@media (pointer: coarse) {
+  .chip, .btn, .xbtn, .tabs button { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#cmd">Skip to the command line</a>
+
+<header class="bar" aria-label="Status line">
+  <div class="where cell"><span class="lbl">Where</span><span class="val" id="where"></span></div>
+  <div class="goalc cell"><span class="lbl">Goal</span><span class="val" id="goal" aria-live="polite"></span></div>
+  <div class="prog cell">
+    <span class="lbl">Done</span>
+    <div class="progrow"><span class="segs" id="segs" aria-hidden="true"></span><span class="val small" id="progText"></span></div>
+  </div>
+  <div class="barbtns">
+    <button type="button" class="bbtn" id="themeBtn"></button>
+    <button type="button" class="bbtn" id="aboutBtn" aria-label="About this design"><span class="long">About this design</span><span class="short" aria-hidden="true">?</span></button>
+  </div>
+</header>
+
+<div class="stage" id="stage">
+  <div class="col">
+    <main id="scroll" tabindex="-1" aria-label="Story">
+      <div class="column" id="story" role="log" aria-live="polite" aria-relevant="additions"></div>
+    </main>
+    <form class="dock" id="cmdForm" autocomplete="off" aria-label="Command line">
+      <div class="dock-inner">
+        <p class="try" id="try"></p>
+        <div class="cmdrow">
+          <label class="sr" for="cmd">Type a command</label>
+          <span class="prompt" aria-hidden="true">&gt;</span>
+          <input id="cmd" type="text" enterkeyhint="go" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="e.g. talk to Noor">
+          <button class="btn primary" type="submit">Enter</button>
+        </div>
+        <div class="chips" aria-label="Quick commands">
+          <button type="button" class="chip" data-cmd="look">Look</button>
+          <button type="button" class="chip wide-only" data-cmd="hint">Hint<kbd>H</kbd></button>
+          <button type="button" class="chip" data-cmd="submit">Submit</button>
+          <button type="button" class="chip" id="reqChip">request: &hellip;</button>
+          <span class="vsep wide-only" aria-hidden="true"></span>
+          <button type="button" class="chip wide-only" data-open="map">Map<kbd>M</kbd></button>
+          <button type="button" class="chip wide-only" data-open="quests">Quests<kbd>Q</kbd></button>
+          <button type="button" class="chip wide-only" data-open="skills">Skills<kbd>K</kbd></button>
+          <button type="button" class="chip wide-only" data-open="rodin">Rodin<kbd>R</kbd></button>
+        </div>
+        <p class="keys">Arrow keys or WASD walk. Press <kbd>/</kbd> to jump to this line. Esc closes panels.</p>
+      </div>
+    </form>
+  </div>
+
+  <aside class="rail" aria-label="Map and margin">
+    <section class="inset" aria-label="Map inset">
+      <div class="inset-head">
+        <h2>Map</h2>
+        <button type="button" class="chip" data-open="map">Open larger<kbd>M</kbd></button>
+      </div>
+      <div class="map" id="mapInset" role="img"></div>
+      <p class="routecap" id="routeCap"></p>
+      <ul class="legend" id="legendInset"></ul>
+    </section>
+
+    <section class="sheet" id="marginSheet" aria-label="Margin" hidden>
+      <div class="sheet-head">
+        <div class="tabs" role="tablist" aria-label="Margin">
+          <button type="button" role="tab" id="tab-quests" aria-controls="pane-quests" data-tab="quests">Quests</button>
+          <button type="button" role="tab" id="tab-skills" aria-controls="pane-skills" data-tab="skills">Skills</button>
+          <button type="button" role="tab" id="tab-rodin" aria-controls="pane-rodin" data-tab="rodin">Rodin</button>
+        </div>
+        <button type="button" class="xbtn" data-close="margin">Close</button>
+      </div>
+      <div class="sheet-body">
+        <div role="tabpanel" id="pane-quests" aria-labelledby="tab-quests" tabindex="0"></div>
+        <div role="tabpanel" id="pane-skills" aria-labelledby="tab-skills" tabindex="0" hidden></div>
+        <div role="tabpanel" id="pane-rodin" aria-labelledby="tab-rodin" hidden>
+          <p class="oc">Rodin, out of character. Ask about the exercise you have open. The answer stays locked unless you ask for it.</p>
+          <ul class="chat" id="chat" aria-live="polite"></ul>
+          <form class="rform" id="rodinForm" autocomplete="off">
+            <label class="sr" for="rodinIn">Ask Rodin</label>
+            <input id="rodinIn" type="text" placeholder="e.g. what does sorted() do?">
+            <button type="submit" class="btn primary">Ask</button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <p class="quiet" id="quiet">The margin is quiet until you ask for it. <kbd>Q</kbd> quests, <kbd>K</kbd> skills, <kbd>R</kbd> Rodin.</p>
+  </aside>
+
+  <section class="sheet" id="mapSheet" role="dialog" aria-label="Map, larger" hidden>
+    <div class="sheet-head">
+      <h2 class="sh-title">Map</h2>
+      <button type="button" class="xbtn" data-close="map">Close</button>
+    </div>
+    <div class="sheet-body">
+      <div class="map big" id="mapBig" role="img"></div>
+      <p class="routecap" id="routeCap2"></p>
+      <div class="dpad" aria-label="Walk">
+        <span></span><button type="button" data-step="0,-1" aria-label="Walk north">&uarr;</button><span></span>
+        <button type="button" data-step="-1,0" aria-label="Walk west">&larr;</button><span class="mid" aria-hidden="true">walk</span><button type="button" data-step="1,0" aria-label="Walk east">&rarr;</button>
+        <span></span><button type="button" data-step="0,1" aria-label="Walk south">&darr;</button><span></span>
+      </div>
+      <h3>Key</h3>
+      <ul class="legend" id="legendBig"></ul>
+      <h3>Walk to</h3>
+      <div class="places" id="places"></div>
+    </div>
+  </section>
+</div>
+
+<nav class="nav" aria-label="Screens">
+  <button type="button" data-nav="map" aria-label="Map">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/></svg>Map
+  </button>
+  <button type="button" data-nav="quests" aria-label="Quests">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12"/><path d="M3 6l1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/></svg>Quests
+  </button>
+  <button type="button" data-nav="hint" aria-label="Hint">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.6 2.6 0 1 1 3.6 2.4c-.8.4-1.1 1-1.1 1.8M12 17h.01"/></svg>Hint<span class="cnt" id="hintCnt">0/3</span>
+  </button>
+  <button type="button" data-nav="ask" aria-label="Ask Rodin">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>Ask
+  </button>
+</nav>
+
+<dialog id="about" aria-labelledby="aboutTitle">
+  <h2 id="aboutTitle">About this design</h2>
+  <p>The idea: the story is the interface. Every person, exit and thing in the prose is a link that acts like a typed command. The goal lives in a permanent status line, and checks and hints arrive inline as part of the telling.</p>
+  <p>Traded away: the map is a secondary aid, so you lose at-a-glance place. There are no dashboards for experts, and a long session makes a long scroll. Reading links is slower than clicking tiles.</p>
+  <p><button type="button" class="btn primary" id="aboutClose">Close</button></p>
+</dialog>
+
+<script>
+'use strict';
+/* =====================================================================
+   FAKE DATA. Everything the mockup knows lives in this block.
+   ===================================================================== */
+
+/*  Tiles:  # wall   . indoor floor   = corridor   , lawn   ~ river
+            + door   ^ Great Dome     R registrar desk   S corridor screens
+    People are drawn from PEOPLE, not from this grid.
+    Ruler:     0         1         2         3
+               0123456789012345678901234567890123456789 */
+/*  Each row is four 10-tile groups; the | marks are stripped on load. */
+const MAP = [
+  '##########|##########|##########|##########',
+  '#####^^^^^|##########|########..|.........#',
+  '##########|##########|########..|.........#',
+  '##........|...#######|########..|.........#',
+  '##........|...###RRR#|###S.S####|###+######',
+  '##........|...+======|==========|=========#',
+  '##........|...#######|+#########|###+######',
+  '#######++#|#####.....|......##..|.........#',
+  '#,,,,,,,,,|,,,,#.....|......##..|.........#',
+  '#,,,,,,,,,|,,,,#.....|......##..|.........#',
+  '#,,,,,,,,,|,,,,#.....|......##..|.........#',
+  '#,,,,,,,,,|,,,,######|##########|##########',
+  '#~~~~~~~~~|~~~~~~~~~~|~~~~~~~~~~|~~~~~~~~~#',
+  '#~~~~~~~~~|~~~~~~~~~~|~~~~~~~~~~|~~~~~~~~~#'
+].map(r => r.replace(/\|/g, ''));
+const W = 40, H = MAP.length;
+
+const PEOPLE = [
+  { id: 'noor',      name: 'Noor',          ch: 'N', x: 6,  y: 9 },
+  { id: 'okafor',    name: 'Mr. Okafor',    ch: 'O', x: 4,  y: 5 },
+  { id: 'juno',      name: 'Juno',          ch: 'J', x: 24, y: 4 },
+  { id: 'arkwright', name: 'Ms. Arkwright', ch: 'A', x: 19, y: 9 },
+  { id: 'brannigan', name: 'Dr. Brannigan', ch: 'B', x: 33, y: 2 },
+  { id: 'dunmore',   name: 'Mr. Dunmore',   ch: 'D', x: 33, y: 9 }
+];
+const P = Object.fromEntries(PEOPLE.map(p => [p.id, p]));
+
+const ROOMS = {
+  court:    { name: 'Killian Court',          anchor: [8, 9] },
+  bldg10:   { name: 'Building 10',            anchor: [7, 5] },
+  corridor: { name: 'The Infinite Corridor',  anchor: [15, 5] },
+  hayden:   { name: 'Hayden Library',         anchor: [20, 8] },
+  stata:    { name: 'Stata Center classroom', anchor: [33, 3] },
+  help:     { name: 'Stata Center help desk', anchor: [33, 8] }
+};
+const PLACE_CMD = {
+  court: 'Killian Court', bldg10: 'Building 10', corridor: 'the Infinite Corridor',
+  hayden: 'Hayden Library', stata: 'the Stata Center classroom', help: 'the help desk',
+  registrar: "the Registrar's desk"
+};
+/* [key, word, place id or null, label] */
+const EXITS = {
+  court:    [['n', 'north', 'bldg10', 'Building 10'], ['s', 'south', null, 'the Charles (water, no way across)']],
+  bldg10:   [['s', 'south', 'court', 'Killian Court'], ['e', 'east', 'corridor', 'the Infinite Corridor']],
+  corridor: [['w', 'west', 'bldg10', 'Building 10'], ['n', 'north', 'stata', 'the Stata Center classroom'],
+             ['s', 'south', 'hayden', 'Hayden Library'], ['se', 'south-east', 'help', 'the help desk']],
+  hayden:   [['n', 'north', 'corridor', 'the Infinite Corridor']],
+  stata:    [['s', 'south', 'corridor', 'the Infinite Corridor']],
+  help:     [['n', 'north', 'corridor', 'the Infinite Corridor']]
+};
+const DIR_STEP = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] };
+
+const SEQ = ['lab', 'brannigan', 'arkwright', 'juno', 'dunmore', 'registrar'];
+const Q = {
+  lab: { id: 'lab', kind: 'errand', title: 'Find the lab classroom', giver: 'Noor',
+    goal: 'Through Building 10, out onto the Infinite Corridor and east to the Stata Center classroom.',
+    brief: 'Through Building 10, out onto the Infinite Corridor and east to the Stata Center classroom.' },
+  brannigan: { id: 'brannigan', kind: 'program', title: 'Who is logged in?', giver: 'Dr. Brannigan', person: 'brannigan',
+    meet: 'Meet Dr. Brannigan in the Stata Center classroom.',
+    goal: 'Who is logged in? In the folder campus/01_who_is_logged_in, write get_logged_in_users(), save, then type submit.',
+    brief: 'Folder campus/01_who_is_logged_in: write get_logged_in_users(), save, then type submit.' },
+  arkwright: { id: 'arkwright', kind: 'program', title: 'The Hayden terminal log', giver: 'Ms. Arkwright', person: 'arkwright',
+    meet: 'Meet Ms. Arkwright in Hayden Library.',
+    goal: 'The Hayden terminal log: count failed logins with the re module, then type submit.',
+    brief: 'Count failed logins with the re module.' },
+  juno: { id: 'juno', kind: 'program', title: 'The corridor screens', giver: 'Juno', person: 'juno',
+    meet: 'Meet Juno at the corridor screens on the Infinite Corridor.',
+    goal: 'The corridor screens: load a settings file safely, with kind errors, then type submit.',
+    brief: 'Load a settings file safely, with kind errors.' },
+  dunmore: { id: 'dunmore', kind: 'program', title: 'The help desk report tool', giver: 'Mr. Dunmore', person: 'dunmore',
+    meet: 'Meet Mr. Dunmore at the Stata Center help desk.',
+    goal: 'The help desk report tool: teach argparse what the help desk will type, then type submit.',
+    brief: 'Teach argparse what the help desk will type.' },
+  registrar: { id: 'registrar', kind: 'errand', title: "Visit the Registrar's desk", giver: 'Noor',
+    goal: "Visit the Registrar's desk on the Infinite Corridor, where you ask for a course the campus does not teach yet.",
+    brief: 'On the Infinite Corridor: where you ask for a course the campus does not teach yet.' }
+};
+
+const TIERS = [
+  { label: 'Nudge',   text: 'Read what `who` prints, one line at a time.' },
+  { label: 'Pointer', text: 'Each line starts with the user name. Split on whitespace and take the first piece.' },
+  { label: 'Concept', text: 'Return sorted(set(names)) so each person appears once, in order.' }
+];
+const ANSWER_CODE =
+'import subprocess\n\n' +
+'def get_logged_in_users():\n' +
+'    out = subprocess.run(["who"], capture_output=True, text=True).stdout\n' +
+'    names = [line.split()[0] for line in out.splitlines()]\n' +
+'    return sorted(set(names))';
+
+const LEGEND = [
+  ['me',    '@', 'You are here'],
+  ['per',   'N', 'A person (round, with their initial)'],
+  ['door',  '+', 'A door. Walk through to change room'],
+  ['wall',  '',  'Wall. You cannot walk here'],
+  ['corr',  '=', 'Infinite Corridor floor'],
+  ['floor', '·', 'Indoor floor'],
+  ['lawn',  ',', 'Lawn on Killian Court'],
+  ['river', '≈', 'The Charles. No way across'],
+  ['dome',  '^', 'Great Dome, over Building 10'],
+  ['fix',   'R', "Boxed letter: R Registrar's desk, S corridor screens"],
+  ['route', '•', 'Route to your goal'],
+  ['goal',  '×', 'Your goal (a ring when it is a person or desk)']
+];
+const LEGEND_NAMES = 'People: N Noor, O Mr. Okafor, J Juno, A Ms. Arkwright, B Dr. Brannigan, D Mr. Dunmore.';
+
+/* =====================================================================
+   STATE
+   ===================================================================== */
+const S = {
+  x: 9, y: 10, room: 'court', announced: null,
+  visited: {}, met: {}, done: {},
+  hint: 0, submits: 0, sorted: 1, sortedNew: false,
+  margin: null, mapOpen: false,
+  chat: [{ who: 'Rodin', text: "I'm Rodin, out of character. Ask me about the exercise you have open." }],
+  hist: [], hi: 0, theme: 0
+};
+const THEMES = ['auto', 'light', 'dark'];
+const THEME_LABEL = { auto: 'Theme: auto', light: 'Theme: paper', dark: 'Theme: phosphor' };
+
+/* =====================================================================
+   HELPERS
+   ===================================================================== */
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const md = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+const mqReduce = matchMedia('(prefers-reduced-motion: reduce)');
+const mqDark = matchMedia('(prefers-color-scheme: dark)');
+const mqNarrow = matchMedia('(max-width: 1179px)');
+const mqPhone = matchMedia('(max-width: 699px)');
+
+const tileAt = (x, y) => (y < 0 || y >= H || x < 0 || x >= W) ? '#' : MAP[y][x];
+const personAt = (x, y) => PEOPLE.find(p => p.x === x && p.y === y);
+const walkable = (x, y) => '.=,+'.indexOf(tileAt(x, y)) >= 0 && !personAt(x, y);
+
+function roomAt(x, y) {
+  if (y >= 8 && y <= 11 && x >= 1 && x <= 13) return 'court';
+  if (x >= 2 && x <= 12 && y >= 3 && y <= 6) return 'bldg10';
+  if ((x === 7 || x === 8) && y === 7) return 'bldg10';
+  if (y === 5 && x >= 13) return 'corridor';
+  if (y === 4 && x >= 23 && x <= 25) return 'corridor';
+  if (x >= 15 && x <= 25 && y >= 7 && y <= 10) return 'hayden';
+  if (x === 20 && y === 6) return 'hayden';
+  if (x >= 28 && x <= 38 && y >= 1 && y <= 3) return 'stata';
+  if (x === 33 && y === 4) return 'stata';
+  if (x >= 28 && x <= 38 && y >= 7 && y <= 10) return 'help';
+  if (x === 33 && y === 6) return 'help';
+  return 'court';
+}
+
+/* ---------- quests and the goal ---------- */
+const goalQuest = () => SEQ.map(id => Q[id]).find(q => !S.done[q.id]);
+function known(q) {
+  if (q.id === 'lab') return true;
+  if (q.id === 'registrar') return !!S.met.noor;
+  return !!S.met[q.person];
+}
+function questState(q) {
+  if (S.done[q.id]) return 'done';
+  if (q === goalQuest()) return 'now';
+  return known(q) ? 'open' : 'unmet';
+}
+function goalText(q) {
+  if (!q) return 'Every quest is done. The morning is yours.';
+  if (q.kind === 'program' && !S.met[q.person]) return q.meet;
+  return q.goal;
+}
+function goalTarget() {
+  const q = goalQuest();
+  if (!q) return null;
+  if (q.id === 'lab') return { kind: 'tile', x: 33, y: 3, label: 'the Stata Center classroom' };
+  if (q.id === 'registrar') return { kind: 'desk', x: 17, y: 4, label: "the Registrar's desk" };
+  if (q.kind === 'program' && !S.met[q.person]) {
+    const p = P[q.person];
+    return { kind: 'person', x: p.x, y: p.y, person: p.id, label: p.name };
+  }
+  return null;
+}
+
+/* ---------- path finding (breadth first) ---------- */
+function findPath(tx, ty, adjacent) {
+  const start = { x: S.x, y: S.y };
+  const key = (x, y) => y * W + x;
+  const ok = (x, y) => adjacent ? (Math.abs(x - tx) + Math.abs(y - ty) === 1) : (x === tx && y === ty);
+  if (ok(start.x, start.y)) return [];
+  const prev = new Map();
+  prev.set(key(start.x, start.y), null);
+  const queue = [start];
+  const steps = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+  while (queue.length) {
+    const c = queue.shift();
+    for (const d of steps) {
+      const nx = c.x + d[0], ny = c.y + d[1], k = key(nx, ny);
+      if (prev.has(k) || !walkable(nx, ny)) continue;
+      prev.set(k, c);
+      if (ok(nx, ny)) {
+        const path = [{ x: nx, y: ny }];
+        let b = c;
+        while (b && !(b.x === start.x && b.y === start.y)) {
+          path.unshift({ x: b.x, y: b.y });
+          b = prev.get(key(b.x, b.y));
+        }
+        return path;
+      }
+      queue.push({ x: nx, y: ny });
+    }
+  }
+  return null;
+}
+function route() {
+  const g = goalTarget();
+  if (!g) return null;
+  return { g: g, path: findPath(g.x, g.y, g.kind !== 'tile') };
+}
+/* which link in the prose is the next step toward the goal */
+function goalCmd() {
+  const r = route();
+  if (!r || !r.path) return null;
+  const g = r.g;
+  const here = S.room;
+  for (const c of r.path) {
+    const rm = roomAt(c.x, c.y);
+    if (rm !== here) return 'room:' + rm;
+  }
+  if (g.kind === 'person') return 'talk to ' + g.label;
+  if (g.kind === 'desk') return 'room:registrar';
+  return null;
+}
+
+/* =====================================================================
+   RENDER: status line, maps, margin
+   ===================================================================== */
+function renderStatus() {
+  $('#where').textContent = ROOMS[S.room].name;
+  const q = goalQuest();
+  const gEl = $('#goal');
+  const txt = goalText(q);
+  if (gEl.textContent !== txt) {
+    gEl.textContent = txt;
+    const cell = gEl.closest('.goalc');
+    cell.classList.remove('pulse'); void cell.offsetWidth; cell.classList.add('pulse');
+  }
+  const progs = SEQ.map(id => Q[id]).filter(q2 => q2.kind === 'program');
+  const errs = SEQ.map(id => Q[id]).filter(q2 => q2.kind === 'errand');
+  const pd = progs.filter(q2 => S.done[q2.id]).length;
+  const ed = errs.filter(q2 => S.done[q2.id]).length;
+  let segs = '';
+  progs.forEach(q2 => { segs += '<span class="sq' + (S.done[q2.id] ? ' done' : '') + '"></span>'; });
+  segs += '<span class="sq gap"></span>';
+  errs.forEach(q2 => { segs += '<span class="sq circle' + (S.done[q2.id] ? ' done' : '') + '"></span>'; });
+  $('#segs').innerHTML = segs;
+  const t = 'Programs ' + pd + ' of ' + progs.length + ', errands ' + ed + ' of ' + errs.length;
+  $('#progText').textContent = pd + '/' + progs.length + ' programs, ' + ed + '/' + errs.length + ' errands';
+  $('#progText').setAttribute('aria-label', t);
+  $('#hintCnt').textContent = S.hint + '/3';
+}
+
+function cellHTML(x, y, pathSet, g) {
+  const t = MAP[y][x];
+  const p = personAt(x, y);
+  const isMe = x === S.x && y === S.y;
+  let kind = 'floor', inner = '', title = '';
+  if (isMe) { kind = 'me'; inner = '<b>@</b>'; title = 'You'; }
+  else if (p) { kind = 'per'; inner = '<b>' + p.ch + '</b>'; title = p.name; }
+  else {
+    switch (t) {
+      case '#': kind = 'wall'; break;
+      case '.': kind = 'floor'; inner = '·'; break;
+      case '=': kind = 'corr'; inner = '='; break;
+      case ',': kind = 'lawn'; inner = ','; break;
+      case '~': kind = 'river'; inner = '≈'; title = 'The Charles'; break;
+      case '+': kind = 'door'; inner = '+'; title = 'Door'; break;
+      case '^': kind = 'dome'; inner = '^'; title = 'The Great Dome'; break;
+      case 'R': kind = 'fix'; inner = '<b>R</b>'; title = "Registrar's desk"; break;
+      case 'S': kind = 'fix'; inner = '<b>S</b>'; title = 'Corridor screens'; break;
+    }
+  }
+  let cls = 'c ' + kind;
+  if (!isMe && !p && pathSet.has(y * W + x)) {
+    cls += ' route';
+    if (kind !== 'door' && kind !== 'fix') inner = '•';
+  }
+  if (g && !isMe) {
+    if (g.kind === 'tile' && g.x === x && g.y === y) { cls += ' goal'; inner = '×'; }
+    if (g.kind === 'person' && p && p.id === g.person) cls += ' goal';
+    if (g.kind === 'desk' && t === 'R') cls += ' goal';
+  }
+  return '<i class="' + cls + '" data-x="' + x + '" data-y="' + y + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + inner + '</i>';
+}
+function routeCaption() {
+  const q = goalQuest();
+  if (!q) return 'Nothing left on the list.';
+  const r = route();
+  if (!r) return 'No route. This goal is done in VS Code: write the program, save, then type submit.';
+  if (!r.path) return 'No walkable route to ' + r.g.label + '.';
+  if (r.path.length === 0) {
+    return r.g.kind === 'person' ? 'You are next to ' + r.g.label + '. Click their name or bump into them.' : 'You are at ' + r.g.label + '.';
+  }
+  return 'Route to ' + r.g.label + ': ' + r.path.length + ' step' + (r.path.length === 1 ? '' : 's') + ', drawn as dots.';
+}
+function renderMaps() {
+  const r = route();
+  const pathSet = new Set(r && r.path ? r.path.map(c => c.y * W + c.x) : []);
+  const g = r ? r.g : null;
+  let html = '';
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) html += cellHTML(x, y, pathSet, g);
+  const label = 'Campus map. You are in ' + ROOMS[S.room].name + '. ' + routeCaption();
+  [['#mapInset', true], ['#mapBig', S.mapOpen]].forEach(pair => {
+    const el = $(pair[0]);
+    if (!pair[1]) return;
+    el.innerHTML = html;
+    el.setAttribute('aria-label', label);
+  });
+  $('#routeCap').textContent = routeCaption();
+  $('#routeCap2').textContent = routeCaption();
+}
+function sampleHTML(kind, ch) {
+  let inner = ch;
+  if (kind === 'me' || kind === 'per' || kind === 'fix') inner = '<b>' + ch + '</b>';
+  const extra = kind === 'goal' ? ' goal' : '';
+  return '<span class="map sample" aria-hidden="true"><i class="c ' + (kind === 'goal' ? 'floor' : kind) + extra + '">' + inner + '</i></span>';
+}
+function renderLegends() {
+  const items = LEGEND.map(l => '<li>' + sampleHTML(l[0], l[1]) + '<span>' + esc(l[2]) + '</span></li>').join('') +
+    '<li class="names">' + esc(LEGEND_NAMES) + '</li>';
+  $('#legendInset').innerHTML = items;
+  $('#legendBig').innerHTML = items;
+  $('#places').innerHTML = ['court', 'bldg10', 'corridor', 'registrar', 'hayden', 'stata', 'help']
+    .map(id => '<button type="button" class="chip" data-cmd="go to ' + esc(PLACE_CMD[id]) + '">' + esc(id === 'registrar' ? "Registrar's desk" : (ROOMS[id] ? ROOMS[id].name : PLACE_CMD[id])) + '</button>').join('');
+}
+
+function renderQuests() {
+  const groups = [['Programs to hand in', 'program'], ['Errands', 'errand']];
+  const word = { now: 'Now', open: 'Open', done: 'Done', unmet: 'Not met yet' };
+  const glyph = { now: '▸', open: '○', done: '✓', unmet: '–' };
+  let html = '';
+  groups.forEach(gr => {
+    html += '<p class="qgroup">' + gr[0] + '</p><ul class="qlist">';
+    SEQ.map(id => Q[id]).filter(q => q.kind === gr[1]).forEach(q => {
+      const st = questState(q);
+      const body = st === 'unmet' ? 'Set by ' + q.giver + '. Go and find them.' : q.brief;
+      html += '<li class="q ' + st + '"><p class="qh"><span class="st"><span aria-hidden="true">' + glyph[st] + '</span> ' + word[st] + '</span><span class="qt">' + esc(q.title) + '</span></p>' +
+        '<p class="qg">From ' + esc(q.giver) + '</p><p class="qb">' + esc(body) + '</p></li>';
+    });
+    html += '</ul>';
+  });
+  $('#pane-quests').innerHTML = html;
+}
+function pips(n) { let s = ''; for (let i = 0; i < 5; i++) s += i < n ? '■' : '□'; return s; }
+function renderSkills() {
+  const skills = [
+    { n: 'subprocess', d: 'Run a program and read its output.', lv: 1, isNew: false },
+    { n: 'Sorting with sorted()', d: 'Put a list in order.', lv: S.sorted, isNew: S.sortedNew }
+  ];
+  $('#pane-skills').innerHTML = skills.map(s =>
+    '<div class="skill"><p class="sn">' + esc(s.n) + '</p><p class="sd">' + esc(s.d) + '</p>' +
+    '<p class="lv"><span>Level ' + s.lv + '</span><span class="pp" aria-hidden="true">' + pips(s.lv) + '</span>' + (s.isNew ? '<span>Just went up</span>' : '') + '</p></div>').join('');
+}
+function renderChat() {
+  $('#chat').innerHTML = S.chat.map(m =>
+    '<li class="' + (m.who === 'You' ? 'me' : 'rod') + '"><span class="who">' + esc(m.who) + '</span>' + md(m.text) + '</li>').join('');
+}
+function renderAll() {
+  renderStatus();
+  renderMaps();
+  renderQuests();
+  renderSkills();
+  renderChat();
+}
+
+/* =====================================================================
+   SHEETS: map drawer + margin
+   ===================================================================== */
+let lastFocus = null;
+function applySheets() {
+  $('#mapSheet').hidden = !S.mapOpen;
+  $('#marginSheet').hidden = !S.margin;
+  $('#quiet').hidden = !!S.margin;
+  ['quests', 'skills', 'rodin'].forEach(t => {
+    const sel = S.margin === t;
+    $('#tab-' + t).setAttribute('aria-selected', sel ? 'true' : 'false');
+    $('#tab-' + t).tabIndex = sel ? 0 : -1;
+    $('#pane-' + t).hidden = !sel;
+  });
+  const cur = n => n ? 'true' : 'false';
+  $('[data-nav="map"]').setAttribute('aria-current', cur(S.mapOpen));
+  $('[data-nav="quests"]').setAttribute('aria-current', cur(S.margin === 'quests' || S.margin === 'skills'));
+  $('[data-nav="ask"]').setAttribute('aria-current', cur(S.margin === 'rodin'));
+  if (S.mapOpen) renderMaps();
+}
+function openMap() {
+  lastFocus = document.activeElement;
+  S.mapOpen = true;
+  if (mqNarrow.matches) S.margin = null;
+  applySheets();
+  setTimeout(() => { const b = $('[data-close="map"]'); if (b) b.focus(); }, 0);
+}
+function closeMap() {
+  S.mapOpen = false; applySheets();
+  if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
+}
+function openMargin(tab) {
+  lastFocus = document.activeElement;
+  S.margin = tab;
+  if (mqNarrow.matches) S.mapOpen = false;
+  applySheets();
+  setTimeout(() => { const t = $('#tab-' + tab); if (t) t.focus(); }, 0);
+}
+function closeMargin() {
+  S.margin = null; applySheets();
+  if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
+}
+function closeSheets() {
+  if (S.mapOpen) { closeMap(); return true; }
+  if (S.margin) { closeMargin(); return true; }
+  return false;
+}
+
+/* =====================================================================
+   STORY OUTPUT
+   ===================================================================== */
+const storyEl = $('#story');
+const scrollEl = $('#scroll');
+function scrollEnd() {
+  requestAnimationFrame(() => {
+    scrollEl.scrollTo({ top: scrollEl.scrollHeight, behavior: mqReduce.matches ? 'auto' : 'smooth' });
+  });
+}
+function say(html, cls) {
+  const d = document.createElement('div');
+  d.className = 'turn' + (cls ? ' ' + cls : '');
+  d.innerHTML = html;
+  storyEl.appendChild(d);
+  scrollEnd();
+  return d;
+}
+function echo(text) {
+  say('<p class="echo"><span class="p" aria-hidden="true">&gt;</span><span class="sr">You typed: </span>' + esc(text) + '</p>', 'echo-turn');
+}
+const DEFAULT_TRY = 'You can type: <code>look</code> <code>north</code> <code>talk to Noor</code> <code>hint</code> <code>submit</code> <code>request: topic</code>';
+let flashTimer = null;
+function flash(msg) {
+  const el = $('#try');
+  el.textContent = msg; el.classList.add('flash');
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { el.innerHTML = DEFAULT_TRY; el.classList.remove('flash'); }, 3200);
+}
+
+/* inline links that act like typed commands */
+function lk(cmd, text, place) {
+  const gc = goalCmd();
+  const isGoal = gc && (gc === cmd || (place && gc === 'room:' + place));
+  return '<button type="button" class="lk' + (isGoal ? ' goal' : '') + '" data-cmd="' + esc(cmd) + '">' + text + '</button>';
+}
+const go = (place, text) => lk('go to ' + PLACE_CMD[place], text, place);
+const talk = (id, text) => lk('talk to ' + P[id].name, text || esc(P[id].name));
+
+function exitsHTML(id) {
+  const parts = EXITS[id].map(e => {
+    const label = e[1] + ': ' + e[3];
+    return e[2] ? lk('go ' + e[1], esc(label), e[2]) : lk('look at charles', esc(label));
+  });
+  return '<p class="exits"><span class="k">Exits</span>' + parts.join('<span class="sepdot" aria-hidden="true">/</span> ') + '</p>';
+}
+function peopleHere(id) {
+  return PEOPLE.filter(p => roomAt(p.x, p.y) === id).map(p => talk(p.id));
+}
+
+function roomFull(id) {
+  switch (id) {
+    case 'court':
+      return '<p>It is early on an autumn morning on Killian Court. Over the doors of ' + go('bldg10', 'Building 10') + ', ' +
+        lk('look at dome', 'the Great Dome') + ' holds the first light. Behind you ' + lk('look at charles', 'the Charles') +
+        ' lies flat and bright. A student with a lanyard, ' + talk('noor') + ', waits for you.</p>';
+    case 'bldg10':
+      return '<p>Inside the doors of Building 10 the daylight stops and the lobby begins: tall, cool, smelling of floor wax. The Great Dome is somewhere above, though from in here it is only a high round ceiling. ' +
+        talk('okafor') + ' nods at the ceiling and goes back to his mop. East, the ' + go('corridor', 'Infinite Corridor') +
+        ' begins. Behind you are the doors back to ' + go('court', 'Killian Court') + '.</p>';
+    case 'corridor':
+      return '<p>The Infinite Corridor runs east further than the light reaches, one long straight line of doors and noticeboards. Just along it is the ' +
+        go('registrar', "Registrar's desk") + ', and past that ' + talk('juno') + ' is standing by the ' + lk('look at screens', 'corridor screens') +
+        ', which scroll lines of text nobody has finished reading. South, a door opens on ' + go('hayden', 'Hayden Library') +
+        '. Farther east a north door opens on the ' + go('stata', 'Stata Center classroom') + ' and a south door on the ' + go('help', 'help desk') +
+        '. West is ' + go('bldg10', 'Building 10') + ' again.</p>';
+    case 'hayden':
+      return '<p>Hayden Library is hushed. Rows of terminals glow at the long tables. ' + talk('arkwright') +
+        ' sits at the one that is still scrolling a terminal log, a pencil behind her ear. The door north returns to the ' +
+        go('corridor', 'Infinite Corridor') + '.</p>';
+    case 'stata':
+      return '<p>The Stata Center classroom has angled walls, a long table and a whiteboard with half a diagram still on it. ' +
+        talk('brannigan') + ' stands at the front with a marker, waiting for someone to arrive. The door south leads back to the ' +
+        go('corridor', 'Infinite Corridor') + '.</p>';
+    case 'help':
+      return '<p>The help desk at the Stata Center is a counter, a rack of printed sheets and a phone that is not ringing. ' +
+        talk('dunmore') + ' looks up. The door north leads back to the ' + go('corridor', 'Infinite Corridor') + '.</p>';
+  }
+  return '';
+}
+function roomShort(id) {
+  const ppl = peopleHere(id);
+  return '<p>You are back in ' + esc(ROOMS[id].name) + '.' + (ppl.length ? ' Here: ' + ppl.join(', ') + '.' : '') + '</p>';
+}
+function arrive(id, forceFull) {
+  const first = !S.visited[id];
+  S.visited[id] = true;
+  S.announced = id;
+  say('<h2 class="scene">' + esc(ROOMS[id].name) + '</h2>' + ((first || forceFull) ? roomFull(id) : roomShort(id)) + exitsHTML(id));
+  if (id === 'stata' && !S.done.lab) complete('lab');
+}
+
+/* =====================================================================
+   MOVEMENT
+   ===================================================================== */
+let walkTimer = null;
+function stopWalk() { if (walkTimer) { clearInterval(walkTimer); walkTimer = null; } }
+function walkPath(path, done) {
+  stopWalk();
+  const finish = () => {
+    S.room = roomAt(S.x, S.y);
+    renderAll();
+    if (S.room !== S.announced) arrive(S.room);
+    if (done) done();
+  };
+  if (!path || !path.length) { finish(); return; }
+  if (mqReduce.matches) {
+    const l = path[path.length - 1];
+    S.x = l.x; S.y = l.y; finish(); return;
+  }
+  let i = 0;
+  walkTimer = setInterval(() => {
+    const c = path[i++];
+    S.x = c.x; S.y = c.y; S.room = roomAt(c.x, c.y);
+    renderAll();
+    if (i >= path.length) { stopWalk(); finish(); }
+  }, 70);
+}
+function step(dx, dy) {
+  stopWalk();
+  const nx = S.x + dx, ny = S.y + dy, t = tileAt(nx, ny), p = personAt(nx, ny);
+  if (p) { dialogue(p); return; }
+  if (t === 'R') { registrar(); return; }
+  if (t === 'S') { flash('The corridor screens. Juno is beside them.'); return; }
+  if (t === '~') { flash('The Charles. There is no way across.'); return; }
+  if (t === '^') { flash('The Great Dome is a roof. You cannot walk on it.'); return; }
+  if (!walkable(nx, ny)) { flash('A wall. Look for a door, marked +, or click an exit.'); return; }
+  S.x = nx; S.y = ny; S.room = roomAt(nx, ny);
+  renderAll();
+  if (S.room !== S.announced) arrive(S.room);
+}
+function tapTile(x, y) {
+  const p = personAt(x, y);
+  if (p) { talkTo(p); return; }
+  const t = tileAt(x, y);
+  if (t === 'R') { goToPlace('registrar'); return; }
+  if (!walkable(x, y)) { flash('You cannot walk there.'); return; }
+  const path = findPath(x, y, false);
+  if (!path) { flash('No way to walk there.'); return; }
+  walkPath(path);
+}
+function goToPlace(id) {
+  if (id === 'registrar') {
+    const path = findPath(17, 4, true);
+    if (!path) { flash('No way to reach the desk.'); return; }
+    walkPath(path, () => registrar());
+    return;
+  }
+  const a = ROOMS[id].anchor;
+  if (S.x === a[0] && S.y === a[1]) { say('<p class="aside">You are already in ' + esc(ROOMS[id].name) + '.</p>'); return; }
+  const path = findPath(a[0], a[1], false);
+  if (!path) { flash('No way to walk there.'); return; }
+  walkPath(path);
+}
+function talkTo(p) {
+  const near = Math.abs(p.x - S.x) + Math.abs(p.y - S.y) === 1;
+  if (near) { dialogue(p); return; }
+  const path = findPath(p.x, p.y, true);
+  if (!path) { flash('No way to reach ' + p.name + '.'); return; }
+  walkPath(path, () => dialogue(p));
+}
+
+/* =====================================================================
+   PEOPLE, QUESTS, SKILLS
+   ===================================================================== */
+function noteGoal(before) {
+  const q = goalQuest();
+  const now = goalText(q);
+  if (now !== before) {
+    say('<p class="note"><span aria-hidden="true">▸</span> New goal: ' + esc(now) + '</p>');
+  }
+}
+function complete(id) {
+  const before = goalText(goalQuest());
+  S.done[id] = true;
+  say('<p class="note"><span aria-hidden="true">✓</span> Done: ' + esc(Q[id].title) + '</p>');
+  noteGoal(before);
+  renderAll();
+}
+function line(who, text) {
+  return '<div class="say"><span class="who">' + esc(who) + '</span><p>“' + esc(text) + '”</p></div>';
+}
+function dialogue(p) {
+  const before = goalText(goalQuest());
+  const first = !S.met[p.id];
+  S.met[p.id] = true;
+  let html = '';
+  switch (p.id) {
+    case 'noor':
+      if (first) html = line('Noor', "Morning. I'm Noor. Today you walk the campus, meet the people who set the work, and hand in four small programs. First, find the lab classroom: through Building 10, out onto the Infinite Corridor and east to the Stata Center classroom. And when you pass the Registrar's desk, go and ask for a course the campus doesn't teach yet.");
+      else if (!S.done.lab) html = line('Noor', 'The Stata Center classroom is east along the Infinite Corridor, through Building 10. Anything underlined will walk you there if you click it.');
+      else html = line('Noor', 'You found it. Go and see who set the work.');
+      break;
+    case 'okafor':
+      html = '<p class="aside">Mr. Okafor nods at the ceiling and goes back to his mop.</p>';
+      break;
+    case 'brannigan':
+      if (S.done.brannigan) html = line('Dr. Brannigan', 'Sorted, and each person once. Hayden Library is next: Ms. Arkwright has a terminal log for you.');
+      else if (first) html = line('Dr. Brannigan', 'You are here for the first program. In the folder campus/01_who_is_logged_in, write get_logged_in_users(). Save the file, then type submit and the proctor will check it.');
+      else html = line('Dr. Brannigan', 'Write get_logged_in_users() in campus/01_who_is_logged_in, save, then type submit. The hint button is there if you get stuck.');
+      break;
+    case 'arkwright':
+      html = S.done.arkwright ? line('Ms. Arkwright', 'Counted. Thank you.')
+        : line('Ms. Arkwright', 'This is the Hayden terminal log. Count the failed logins with the re module, then type submit.');
+      break;
+    case 'juno':
+      html = S.done.juno ? line('Juno', 'Those screens read much better now. Thank you.')
+        : line('Juno', 'These screens load a settings file. Load it safely, and give kind errors when someone has typed it wrong. Then type submit.');
+      break;
+    case 'dunmore':
+      html = S.done.dunmore ? line('Mr. Dunmore', 'The help desk is in your debt.')
+        : line('Mr. Dunmore', 'The help desk has a report tool. Teach argparse what the help desk will type, then type submit.');
+      break;
+  }
+  say(html);
+  if (p.id === 'noor' && first) say('<p class="note">Added to Quests: ' + esc(Q.registrar.title) + '.</p>');
+  noteGoal(before);
+  renderAll();
+}
+function registrar() {
+  S.met.registrar = true;
+  say('<div class="say"><span class="who">Registrar’s desk</span><p>A clerk slides a slip across the counter. “Which course?” This is where you ask for one the campus does not teach yet. Type <code>request: &lt;topic&gt;</code> and say what you wish existed.</p></div>');
+  if (!S.done.registrar) complete('registrar');
+}
+function request(topic) {
+  const t = topic.trim();
+  if (!t) { say('<p class="aside">Say what you are asking for, like this: <code>request: reading a file line by line</code>.</p>'); return; }
+  say('<p>Request noted: “' + esc(t) + '”. A teacher will see it. If the campus does not teach it yet, it will be added to a list.</p>');
+}
+
+/* ---------- hints ---------- */
+function actionsHTML() {
+  const locked = S.hint < 3;
+  return (S.hint < 3 ? '<button type="button" class="btn primary" data-act="hint">Next hint</button>' : '') +
+    '<button type="button" class="btn" data-act="answer" aria-disabled="' + (locked ? 'true' : 'false') + '">' +
+    (locked ? '[locked] Show the answer' : 'Show the answer') + '</button>';
+}
+function hintHTML() {
+  const t = TIERS[S.hint - 1];
+  const pp = TIERS.map((tr, i) => '<li class="' + (i < S.hint ? 'on' : '') + '"><span aria-hidden="true">' + (i < S.hint ? '■' : '□') + '</span> ' + tr.label + (i < S.hint ? '' : ' (hidden)') + '</li>').join('');
+  return '<aside class="hint" aria-label="Hint ' + S.hint + ' of 3">' +
+    '<p class="tier"><span>Hint ' + S.hint + ' of 3</span><span class="tn">' + t.label + '</span></p>' +
+    '<p class="htext">' + md(t.text) + '</p>' +
+    '<ul class="pips">' + pp + '</ul>' +
+    '<div class="actions">' + actionsHTML() + '</div>' +
+    (S.hint < 3 ? '<p class="fine">The answer unlocks after the third hint.</p>' : '') +
+    '</aside>';
+}
+function stripHintActions() {
+  $$('#story .hint .actions, #story .hint .fine').forEach(e => e.remove());
+}
+function hint() {
+  const q = goalQuest();
+  if (!(q && q.kind === 'program' && S.met[q.person])) {
+    say('<p class="aside">There is no exercise open to hint at. A hint belongs to a program you have been given and not yet handed in. Your goal is in the bar at the top.</p>');
+    return;
+  }
+  if (q.id !== 'brannigan') {
+    say('<p class="aside">Rodin has no hint tiers written for this program in this mockup. Try the Ask screen.</p>');
+    return;
+  }
+  stripHintActions();
+  if (S.hint < 3) S.hint++;
+  say(hintHTML());
+  renderAll();
+}
+function hintAct(act, btn) {
+  if (act === 'hint') { run('hint'); return; }
+  const box = btn.closest('.actions');
+  if (act === 'answer') {
+    if (S.hint < 3) { flash('The answer unlocks after you have read all three hints.'); return; }
+    box.innerHTML = '<p class="confirm" role="alert">Show the answer? You will skip the part where it clicks.</p>' +
+      '<button type="button" class="btn primary" data-act="answer-yes">Yes, show it</button>' +
+      '<button type="button" class="btn" data-act="answer-no">Keep trying</button>';
+    const first = $('[data-act="answer-no"]', box); if (first) first.focus();
+    return;
+  }
+  if (act === 'answer-no') { box.innerHTML = actionsHTML(); return; }
+  if (act === 'answer-yes') {
+    stripHintActions();
+    say('<aside class="hint" aria-label="The answer"><p class="tier"><span>The answer</span><span class="tn">on request</span></p><pre class="code">' + esc(ANSWER_CODE) + '</pre></aside>');
+  }
+}
+
+/* ---------- submit and the check block ---------- */
+function casesHTML(passN) {
+  let li = '';
+  for (let i = 1; i <= 5; i++) li += '<li class="' + (i <= passN ? 'p' : 'f') + '"><span aria-hidden="true">' + (i <= passN ? '✓' : '✗') + '</span> ' + i + '</li>';
+  const lab = passN === 5 ? 'All five cases pass' : 'Cases 1 to ' + passN + ' pass, cases ' + (passN + 1) + ' to 5 fail';
+  return '<ol class="cases" aria-label="' + lab + '">' + li + '</ol>';
+}
+function checkFailHTML() {
+  return '<figure class="check fail">' +
+    '<figcaption class="hd"><span>CHECK campus/01_who_is_logged_in</span><strong><span aria-hidden="true">✗</span> 3 of 5 cases pass</strong></figcaption>' +
+    casesHTML(3) +
+    '<pre>FAIL  names that arrive in a different order than they sort\n\n' +
+    '  the pretend input, four lines of `who`:\n' +
+    '      zed   pts/0   10.1.4.50\n' +
+    '      amy   pts/1   10.1.4.51\n' +
+    '      bob2\n' +
+    '      bob\n\n' +
+    '  expected [\'amy\',\'bob\',\'bob2\',\'zed\']\n' +
+    '  but got  [\'zed\',\'amy\',\'bob2\',\'bob\']\n\n' +
+    '  1 more failing case is hidden until this one passes.</pre>' +
+    '<p class="kind">Close. The names are all there, they just need sorting. sorted() gives you a list.</p>' +
+    '</figure>';
+}
+function checkPassHTML(title, extra) {
+  return '<figure class="check pass">' +
+    '<figcaption class="hd"><span>CHECK ' + esc(title) + '</span><strong><span aria-hidden="true">✓</span> 5 of 5 cases pass</strong></figcaption>' +
+    casesHTML(5) +
+    '<p class="kind">That is the whole program, and it holds up on every case. Well done.</p>' +
+    (extra ? '<p class="skillup">' + esc(extra) + '</p>' : '') +
+    '</figure>';
+}
+function submit() {
+  const q = goalQuest();
+  if (!(q && q.kind === 'program' && S.met[q.person])) {
+    say('<p class="aside">Nothing is waiting to be checked. A program is ready to hand in once you have met the person who sets it and written it in VS Code.</p>');
+    return;
+  }
+  if (q.id === 'brannigan') {
+    S.submits++;
+    if (S.submits % 2 === 1) {
+      stripHintActions();
+      say(checkFailHTML());
+      say('<p class="note">Fix it in VS Code, save, then type submit again. The hint button is here if you want it.</p>');
+    } else {
+      S.sorted = 2; S.sortedNew = true;
+      say(checkPassHTML('campus/01_who_is_logged_in', 'Skill up: sorting with sorted() is now level 2.'));
+      complete('brannigan');
+    }
+    return;
+  }
+  say(checkPassHTML(q.title, ''));
+  complete(q.id);
+}
+
+/* ---------- examine ---------- */
+function examine(what) {
+  const w = what.toLowerCase();
+  if (/dome/.test(w)) say('<p>The Great Dome is a pale drum of stone over the doors of Building 10. At this hour it is the brightest thing on the court.</p>');
+  else if (/charles|river|water/.test(w)) say('<p>The Charles is flat and bright behind the court. There is no path across it. It is something to look at, not somewhere to walk.</p>');
+  else if (/screen/.test(w)) say('<p>The corridor screens scroll lines of a settings file, a few of them clearly typed wrong. ' + talk('juno') + ' is standing next to them.</p>');
+  else if (/mop|ceiling/.test(w)) say('<p class="aside">Mr. Okafor keeps looking at the ceiling. It is a good ceiling.</p>');
+  else say('<p class="aside">Nothing about “' + esc(what) + '” matters this morning.</p>');
+}
+
+/* =====================================================================
+   COMMAND PARSER
+   ===================================================================== */
+function findPerson(s) {
+  const t = s.replace(/\b(dr|mr|ms|mrs|to|the)\b\.?/g, ' ').replace(/\s+/g, ' ').trim();
+  return PEOPLE.find(p => t.length >= 3 && (t.indexOf(p.id) >= 0 || p.id.indexOf(t) === 0));
+}
+function findPlace(s) {
+  const t = s.replace(/'s?/g, '').replace(/^the /, '').trim();
+  if (/registrar/.test(t)) return 'registrar';
+  if (/help/.test(t)) return 'help';
+  if (/hayden|library/.test(t)) return 'hayden';
+  if (/stata|classroom|lab\b/.test(t)) return 'stata';
+  if (/building (10|ten)|bldg|lobby/.test(t)) return 'bldg10';
+  if (/corridor|infinite/.test(t)) return 'corridor';
+  if (/killian|court|lawn/.test(t)) return 'court';
+  return null;
+}
+const DIR_ALIAS = { north: 'n', n: 'n', south: 's', s: 's', east: 'e', e: 'e', west: 'w', w: 'w', southeast: 'se', se: 'se', 'south-east': 'se' };
+
+function help() {
+  say('<p>Everything underlined is something you can do, so you can click your way through. If you would rather type: <code>look</code>, <code>north</code> or <code>go to Building 10</code>, <code>talk to Noor</code>, <code>hint</code>, <code>submit</code>, <code>request: topic</code>, and <code>map</code>, <code>quests</code>, <code>skills</code> or <code>ask Rodin</code> to open the panels. Arrow keys or WASD walk one tile at a time.</p>');
+}
+function run(raw) {
+  const text = raw.trim();
+  if (!text) return;
+  echo(text);
+  const t = text.toLowerCase().replace(/\s+/g, ' ').replace(/[.!?]+$/, '');
+  let m;
+  if (/^(help|\?|commands)$/.test(t)) return help();
+  if (/^(look|l|where|where am i)$/.test(t)) return arrive(S.room, true);
+  if ((m = t.match(/^(?:look at|look|examine|x|inspect|read)\s+(.+)$/))) return examine(m[1]);
+  if (/^(hint|h|help me|i am stuck|i'm stuck)$/.test(t)) return hint();
+  if (/^submit/.test(t)) return submit();
+  if ((m = text.match(/^request:?\s*(.*)$/i))) return request(m[1]);
+  if (/^(map|m)$/.test(t)) return openMap();
+  if (/^(quests?|q|journal)$/.test(t)) return openMargin('quests');
+  if (/^(skills?|sheet|character)$/.test(t)) return openMargin('skills');
+  if (/^(ask rodin|rodin|ask)$/.test(t)) return openMargin('rodin');
+  if ((m = t.match(/^(?:go |walk |head |move )?(north|south|east|west|southeast|south-east|n|s|e|w|se)$/))) return goExit(DIR_ALIAS[m[1]]);
+  if ((m = t.match(/^(?:talk to|talk|speak to|speak with|speak|greet|meet|ask|hello)\s+(.+)$/))) {
+    const p = findPerson(m[1]);
+    if (p) return talkTo(p);
+    return say('<p class="aside">There is nobody here by that name. People on the map are drawn as round letters.</p>');
+  }
+  if ((m = t.match(/^(?:go to|go into|go through|go|walk to|walk|visit|enter|head to)\s+(.+)$/))) {
+    const pl = findPlace(m[1]);
+    if (pl) return goToPlace(pl);
+    const pe = findPerson(m[1]);
+    if (pe) return talkTo(pe);
+    return say('<p class="aside">I do not know a place called “' + esc(m[1]) + '”. The map lists the places you can walk to.</p>');
+  }
+  const pl = findPlace(t);
+  if (pl) return goToPlace(pl);
+  const pe = findPerson(t);
+  if (pe) return talkTo(pe);
+  say('<p class="aside">I did not understand “' + esc(text) + '”. Type <code>help</code> to see what works, or click anything underlined.</p>');
+}
+function goExit(key) {
+  const ex = EXITS[S.room].find(e => e[0] === key);
+  if (!ex) { say('<p class="aside">You cannot go that way from here.</p>' + exitsHTML(S.room)); return; }
+  if (!ex[2]) { examine('charles'); return; }
+  goToPlace(ex[2]);
+}
+
+/* =====================================================================
+   RODIN (side chat, canned)
+   ===================================================================== */
+function rodinReply(q) {
+  const t = q.toLowerCase();
+  if (/sort/.test(t)) return 'sorted() takes any list and gives you a new list in order. Your names are strings, so it puts them in alphabetical order.';
+  if (/who|subprocess/.test(t)) return '`who` prints one line per login, and the user name is the first word on the line. subprocess lets Python run it and read what it printed.';
+  if (/set|twice|duplicate|once/.test(t)) return 'A set keeps each item once. Wrap your names in set() and a person logged in twice only counts once.';
+  if (/submit|check|proctor/.test(t)) return 'submit asks the proctor to run your function against a few cases. A failing case shows its input, what was expected and what you got.';
+  return 'Good question. In this mockup I only know about sorted(), who and submit. In the room I would answer from the exercise you have open, and I will not hand over the answer unless you ask for it.';
+}
+
+/* =====================================================================
+   THEME, EVENTS, START
+   ===================================================================== */
+function applyTheme() {
+  const t = THEMES[S.theme];
+  const dark = t === 'dark' || (t === 'auto' && mqDark.matches);
+  document.documentElement.setAttribute('data-mode', dark ? 'dark' : 'light');
+  const b = $('#themeBtn');
+  b.textContent = THEME_LABEL[t];
+  b.setAttribute('aria-label', THEME_LABEL[t] + '. Press to change.');
+}
+
+document.addEventListener('click', e => {
+  const t = e.target;
+  const lkEl = t.closest('.lk, [data-cmd]');
+  if (lkEl && lkEl.dataset.cmd) {
+    if (mqPhone.matches) { S.mapOpen = false; S.margin = null; applySheets(); }
+    run(lkEl.dataset.cmd);
+    return;
+  }
+  const act = t.closest('[data-act]');
+  if (act) { hintAct(act.dataset.act, act); return; }
+  const op = t.closest('[data-open]');
+  if (op) {
+    const w = op.dataset.open;
+    if (w === 'map') openMap(); else openMargin(w);
+    return;
+  }
+  const cl = t.closest('[data-close]');
+  if (cl) { if (cl.dataset.close === 'map') closeMap(); else closeMargin(); return; }
+  const tab = t.closest('[data-tab]');
+  if (tab) { S.margin = tab.dataset.tab; applySheets(); return; }
+  const st = t.closest('[data-step]');
+  if (st) { const d = st.dataset.step.split(',').map(Number); step(d[0], d[1]); return; }
+  const nv = t.closest('[data-nav]');
+  if (nv) {
+    const n = nv.dataset.nav;
+    if (n === 'map') { S.mapOpen ? closeMap() : openMap(); }
+    else if (n === 'quests') { (S.margin === 'quests' || S.margin === 'skills') ? closeMargin() : openMargin('quests'); }
+    else if (n === 'ask') { S.margin === 'rodin' ? closeMargin() : openMargin('rodin'); }
+    else if (n === 'hint') { S.mapOpen = false; S.margin = null; applySheets(); run('hint'); }
+    return;
+  }
+  const cell = t.closest('.map:not(.sample) .c');
+  if (cell) { tapTile(+cell.dataset.x, +cell.dataset.y); if (mqPhone.matches) { /* stay on the map screen */ } return; }
+});
+
+$('#cmdForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const inp = $('#cmd');
+  const v = inp.value;
+  if (!v.trim()) { flash('Type something first, or click anything underlined.'); return; }
+  S.hist.push(v); S.hi = S.hist.length;
+  inp.value = '';
+  run(v);
+});
+$('#cmd').addEventListener('keydown', e => {
+  if (e.key === 'ArrowUp' && S.hist.length) { e.preventDefault(); S.hi = Math.max(0, S.hi - 1); e.target.value = S.hist[S.hi]; }
+  else if (e.key === 'ArrowDown' && S.hist.length) { e.preventDefault(); S.hi = Math.min(S.hist.length, S.hi + 1); e.target.value = S.hist[S.hi] || ''; }
+  else if (e.key === 'Escape') { e.target.blur(); }
+});
+$('#reqChip').addEventListener('click', () => {
+  const inp = $('#cmd'); inp.value = 'request: '; inp.focus();
+  inp.setSelectionRange(inp.value.length, inp.value.length);
+});
+$('#rodinForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const inp = $('#rodinIn'); const v = inp.value.trim();
+  if (!v) return;
+  S.chat.push({ who: 'You', text: v });
+  S.chat.push({ who: 'Rodin', text: rodinReply(v) });
+  inp.value = '';
+  renderChat();
+  const body = $('#pane-rodin').closest('.sheet-body');
+  if (body) body.scrollTop = body.scrollHeight;
+});
+document.querySelector('.tabs').addEventListener('keydown', e => {
+  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+  const order = ['quests', 'skills', 'rodin'];
+  let i = order.indexOf(S.margin);
+  i = (i + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length;
+  S.margin = order[i]; applySheets(); $('#tab-' + order[i]).focus();
+  e.preventDefault();
+});
+
+$('#themeBtn').addEventListener('click', () => { S.theme = (S.theme + 1) % THEMES.length; applyTheme(); });
+mqDark.addEventListener('change', applyTheme);
+$('#aboutBtn').addEventListener('click', () => $('#about').showModal());
+$('#aboutClose').addEventListener('click', () => $('#about').close());
+
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const el = e.target;
+  const typing = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable;
+  if (e.key === 'Escape') { if (!$('#about').open) closeSheets(); return; }
+  if (typing || $('#about').open) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const inTab = el.closest && el.closest('[role="tablist"]');
+  const walk = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0] }[k];
+  if (walk && !inTab) { e.preventDefault(); step(walk[0], walk[1]); return; }
+  if (k === 'm') { S.mapOpen ? closeMap() : openMap(); }
+  else if (k === 'q') { S.margin === 'quests' ? closeMargin() : openMargin('quests'); }
+  else if (k === 'k') { S.margin === 'skills' ? closeMargin() : openMargin('skills'); }
+  else if (k === 'r') { S.margin === 'rodin' ? closeMargin() : openMargin('rodin'); }
+  else if (k === 'h') { run('hint'); }
+  else if (k === '/' || k === 'Enter' && el === document.body) { e.preventDefault(); $('#cmd').focus(); }
+  else if (k === '?') { $('#about').showModal(); }
+});
+
+function intro() {
+  say('<header class="intro"><p class="kicker">A learning room</p><h1>First morning at MIT</h1>' +
+    '<p class="obj">Walk the campus, meet the people who set the work, and hand in four small programs.</p>' +
+    '<p class="howto">Everything underlined is something you can do. Click it, or type it. A <strong>▸</strong> marks the next step toward your goal, and the goal stays in the bar at the top. Arrow keys or WASD walk.</p></header>');
+}
+function init() {
+  $('#try').innerHTML = DEFAULT_TRY;
+  renderLegends();
+  applyTheme();
+  intro();
+  S.room = roomAt(S.x, S.y);
+  arrive(S.room);
+  renderAll();
+  applySheets();
+}
+init();
+</script>
+</body>
+</html>

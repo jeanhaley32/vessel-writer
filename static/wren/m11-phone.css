@@ -1,0 +1,89 @@
+/* Wren m11-phone: the shell on a phone. The page bar is the one top bar, the views are in the drawer, the status row sits
+   above a bottom tab bar, and Tickets, the chat and the terminal are sheets between the two bars (m11-phone.js says which).
+   Wider than 760px nothing here applies, except that the tab bar, the scrim and the Preview item in the View menu stay out of sight. */
+#wren-tabbar, #wren-scrim { display: none; }
+.wren .menu-item.only-phone, .wren .drawer-head { display: none; }
+
+@media (max-width: 760px) {
+  body.wren { --tab-h: calc(56px + env(safe-area-inset-bottom, 0px)); --sb-h: 36px; }
+
+  /* top bar: menu button, title, comments, History, View, Appearance (the views are in the drawer, wren.css hides .topbar) */
+  .wren .topbar { display: none; }
+  .wren > #bar { position: fixed; top: 0; left: 0; right: 0; z-index: 30; background: var(--surface); }
+  .wren #bar .crumb-path, .wren #bar .m9-mode, .wren #bar > .sep, .wren #bar .lbl { display: none; }     /* here the bar sits outside the page column, so the container queries of wren.css do not reach it */
+  .wren #bar .push { margin-left: 0; }
+  .wren #bar { gap: 2px; }
+  .wren #bar .crumb { flex: 1 1 0; min-width: 0; align-items: center; }
+  .wren #bar .crumb-title { min-height: 40px; }
+  .wren > #bar .btn { min-height: 40px; min-width: 40px; justify-content: center; padding-left: var(--s-2); padding-right: var(--s-2); }   /* a thumb's hit area; the glyphs stay 16px */
+  .wren #history { top: 0; left: var(--s-2); right: var(--s-2); width: auto; }
+  .wren .menu-item.only-phone { display: flex; }
+  .wren #m-view [data-act="side"], .wren #m-view kbd { display: none; }      /* the menu button is the drawer; no keyboard on a phone */
+
+  /* drawer: the views, then the Go to field, then the document list */
+  .wren .drawer-head { order: -3; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 0 0 var(--s-4); min-height: 48px; border-bottom: 1px solid var(--rule); color: var(--ink-2); }
+  .wren .drawer-head b { color: var(--ink); font: 600 var(--fs-3)/1.3 var(--ui); }
+  .wren .drawer-head button { min-height: 40px; padding: 0 var(--s-4); border: 0; border-radius: var(--r); background: none; color: var(--ink-2); font: inherit; cursor: pointer; }
+  .wren #sidebar > .wren-goto { order: -1; }
+  .wren.mode-chat #sidebar { width: min(86vw, 310px); flex: none; }
+  .wren .docs-head .btn { min-height: 40px; min-width: 40px; justify-content: center; }
+  .wren .more { min-height: 40px; min-width: 40px; margin: -8px -4px; justify-content: center; align-items: center; }   /* padding makes the hit area; the row keeps its height */
+  .wren #sidebar > .views { order: -2; flex: none; flex-wrap: wrap; align-self: auto; gap: var(--s-1) var(--s-2); padding: var(--s-4) var(--s-3) 0; overflow: visible; }
+  .wren #sidebar > .views a { margin-bottom: 0; padding: var(--s-2) var(--s-3); }
+
+  /* the page sits above the tab bar, and the status row is the last row of the page */
+  .wren .app { bottom: var(--tab-h); }
+  .wren .statusbar { padding-left: var(--s-3); }
+  .wren .statusbar > #wren-conn, .wren .statusbar > #wren-savebtn { display: none; }
+  .wren .sb-btn { height: 28px; }
+  .wren #listen-toggle { height: 28px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .wren .statusbar > #listen-slot { flex-shrink: 1; min-width: 0; }
+  .wren #listen-toggle::after { content: var(--assistant-name, "The assistant") " sees your edits: Unknown"; }
+  .wren #listen-toggle[data-state="listening"]::after { content: var(--assistant-name, "The assistant") " sees your edits: On"; }
+  .wren #listen-toggle[data-state="solitude"]::after { content: var(--assistant-name, "The assistant") " sees your edits: Off"; }
+  .wren .toast { bottom: calc(var(--tab-h) + var(--sb-h) + var(--s-2)); }
+
+  /* the scrim dims the page behind the drawer or a sheet and catches the taps meant to dismiss it */
+  #wren-scrim { position: fixed; inset: 0; z-index: 190; padding: 0; border: 0; background: rgba(0, 0, 0, .4); }
+  .wren.side-open #wren-scrim, .wren[data-sheet] #wren-scrim { display: block; }
+  .wren.side-open #wren-scrim { z-index: 240; }
+
+  /* a panel is a sheet rising from the tab bar, the page dimmed above it; the tab bar replaces the pills */
+  .wren .right { bottom: var(--tab-h); z-index: 200; }
+  .wren[data-sheet] .right { top: max(44px, 18dvh); border: 0; border-radius: var(--r) var(--r) 0 0; background: var(--bg); box-shadow: 0 -12px 40px var(--shadow); }
+  body.wren[data-sheet] #wren-terminal, body.wren[data-sheet="chat"] #wren-chat #chat-panel { background: var(--bg); border-top: 0; }
+  /* its header row: the title in bold sans at the left, Close at the right, a rule under it */
+  .wren[data-sheet] .dk-head { align-items: center; padding: 0 0 0 var(--s-4); min-height: 48px; border-bottom: 1px solid var(--rule); }
+  .wren[data-sheet] .dk-head b { font: 600 var(--fs-3)/1.3 var(--ui); }
+  .wren[data-sheet] .dk-close { min-height: 40px; padding: 0 var(--s-4); }
+  body.wren[data-sheet="chat"] #wren-chat #chat-panel .chat-head { padding: 0 0 0 var(--s-4); min-height: 48px; border-bottom: 1px solid var(--rule); background: var(--bg); }
+  body.wren[data-sheet="chat"] #wren-chat #chat-panel .chat-title { font-size: 0; }
+  body.wren[data-sheet="chat"] #wren-chat #chat-panel .chat-title::before { content: "Chat with " var(--wren-ai, "the assistant"); font: 600 var(--fs-3)/1.3 var(--ui-font); color: var(--ink); }
+  body.wren[data-sheet="chat"] #wren-chat #chat-panel .chat-dot, body.wren[data-sheet="chat"] #wren-chat #chat-panel .wren-state { display: none; }
+  body.wren[data-sheet="chat"] #wren-chat #chat-panel .chat-head .wren-close { margin-left: auto; min-height: 40px; padding: 0 var(--s-4); }
+  /* the Chat view from the drawer ends the same way: Close, not Minimize */
+  body.wren.mode-chat #wren-chat #chat-panel .chat-head .wren-min { display: none; }
+  body.wren.mode-chat #wren-chat #chat-panel .chat-head .wren-close { display: inline-flex; margin-left: auto; min-height: 40px; padding: 0 var(--s-4); }
+  .wren.view-tickets #tickets-pane:not([hidden]) { bottom: var(--tab-h); }
+  #wren-chat-pill { display: none !important; }
+
+  #wren-tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 210; display: flex; box-sizing: border-box; height: var(--tab-h); padding-bottom: env(safe-area-inset-bottom, 0px); background: var(--bg); border-top: 1px solid var(--rule); }
+  #wren-tabbar button { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0 var(--s-1); border: 0; background: none; color: var(--ink-2); font: var(--fs-1)/1.2 var(--ui); cursor: pointer; }
+  #wren-tabbar button[aria-pressed="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 2px 0 var(--accent); }
+  #wren-tabbar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #wren-tabbar span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #wren-tabbar small { font: inherit; color: var(--ink-3); }
+  #wren-tabbar small::before { content: "\00a0\00b7\00a0"; }
+  #wren-tabbar .tab-unread { position: absolute; top: 8px; left: calc(50% + 10px); width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+
+  /* the keyboard: the tab bar steps aside and the page and sheets end where the keyboard starts */
+  body.kb-open #wren-tabbar { display: none; }
+  body.kb-open.wren .app, body.kb-open.wren .right { bottom: var(--kb, 0px); }
+
+  /* full screen keeps the bar (it holds Leave full screen) and drops the status row and tab bar, as the mockup does */
+  .wren.writer-full .app { top: 44px; bottom: 0; grid-template-rows: minmax(0, 1fr); }
+  .wren.writer-full .statusbar, .wren.writer-full #wren-tabbar { display: none; }
+  .wren #full-btn kbd { display: none; }
+  .wren.writer-full #toggle-side, .wren.writer-full #history-btn, .wren.writer-full > #bar [data-menu="m-appearance"] { display: none; }
+  body.kb-open.wren.writer-full .app { bottom: var(--kb, 0px); }
+}

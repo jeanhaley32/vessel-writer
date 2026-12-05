@@ -1,0 +1,1803 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Stage and Verbs</title>
+<style>
+:root{
+  --font-display:"Palatino Linotype","Book Antiqua",Palatino,"URW Palladio L","P052",Georgia,serif;
+  --font-body:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --font-mono:ui-monospace,"Cascadia Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace;
+
+  --page:#c4cfe2;
+  --chrome:#1b2a5c;
+  --chrome-ink:#f1f4fc;
+  --chrome-dim:#bcc8ec;
+  --panel:#f4f6fb;
+  --panel-2:#e3e9f4;
+  --ink:#0f1a38;
+  --ink-2:#37426b;
+  --line:#1b2a5c;
+  --line-soft:#8d9cc2;
+  --gold:#e3b023;
+  --gold-ink:#1a1500;
+  --gold-wash:#fbe9a6;
+  --accent:#0b6d72;
+  --accent-ink:#ffffff;
+  --red:#a1262b;
+  --green:#1d6b39;
+  --btn:#dde5f3;
+  --btn-hi:#ffffff;
+  --btn-lo:#8e9dc0;
+  --focus:#0a56c8;
+  --focus-chrome:#ffd24a;
+  --fail-a:#f6d3d1;
+  --fail-b:#efbdba;
+  --void:#16224f;
+  --shadow:rgba(15,26,56,.35);
+  --lower-h:clamp(212px,28vh,300px);
+  --navh:60px;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --page:#0a1029;
+    --chrome:#0b1233;
+    --chrome-ink:#eef2fc;
+    --chrome-dim:#a9b7e2;
+    --panel:#141d3d;
+    --panel-2:#1b2650;
+    --ink:#e8edfb;
+    --ink-2:#aab6dc;
+    --line:#4a5da6;
+    --line-soft:#4a5788;
+    --gold:#f0c040;
+    --gold-ink:#1a1500;
+    --gold-wash:#3a3210;
+    --accent:#62d8d0;
+    --accent-ink:#06181a;
+    --red:#ff9d94;
+    --green:#86e2a4;
+    --btn:#24316a;
+    --btn-hi:#3a4a8a;
+    --btn-lo:#0b1233;
+    --focus:#ffd24a;
+    --focus-chrome:#ffd24a;
+    --fail-a:#3a1c28;
+    --fail-b:#4a2430;
+    --void:#070c1e;
+    --shadow:rgba(0,0,0,.6);
+  }
+}
+
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+html{color-scheme:light dark}
+body{
+  background:var(--page);color:var(--ink);
+  font:16px/1.5 var(--font-body);
+  -webkit-text-size-adjust:100%;
+  overflow:hidden;
+}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+code{font-family:var(--font-mono);font-size:.94em;background:var(--panel-2);padding:0 4px;border-radius:3px}
+.sr{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.status :focus-visible,.top :focus-visible,.nav :focus-visible,.plate :focus-visible,.aboutbtn:focus-visible,.win-title :focus-visible{outline-color:var(--focus-chrome)}
+.skip{position:absolute;left:8px;top:-60px;z-index:100;background:var(--gold);color:var(--gold-ink);padding:10px 14px;border-radius:4px;font-weight:700}
+.skip:focus{top:8px}
+
+.app{
+  height:100vh;height:100dvh;
+  display:grid;
+  grid-template-rows:minmax(0,1fr) auto auto var(--lower-h);
+  grid-template-columns:minmax(0,1fr);
+}
+.top,.nav{display:none}
+
+/* ---------- Stage ---------- */
+.stagewrap{
+  position:relative;min-height:0;background:var(--void);overflow:hidden;
+  border-bottom:3px solid var(--line);
+}
+#stage{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:manipulation;cursor:default}
+#stage:focus-visible{outline-offset:-5px;outline-color:var(--focus-chrome)}
+.plate{
+  position:absolute;left:10px;top:8px;z-index:3;
+  min-height:44px;display:flex;align-items:center;
+  background:var(--chrome);color:var(--chrome-ink);
+  border:2px solid var(--gold);border-radius:4px;padding:2px 14px;
+  box-shadow:3px 3px 0 var(--shadow);
+}
+.plate h1{margin:0;font:700 19px/1.2 var(--font-display);letter-spacing:.05em}
+.aboutbtn,.btn-chrome{
+  min-height:44px;padding:0 14px;border-radius:4px;
+  background:var(--chrome);color:var(--chrome-ink);
+  border:2px solid var(--chrome-dim);font-size:15px;font-weight:600;
+}
+.aboutbtn{position:absolute;right:10px;top:8px;z-index:3;box-shadow:3px 3px 0 var(--shadow)}
+.aboutbtn:hover,.btn-chrome:hover{border-color:var(--gold)}
+
+/* ---------- Status bar ---------- */
+.status{
+  background:var(--chrome);color:var(--chrome-ink);
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 16px;align-items:center;
+  padding:6px 12px;min-height:48px;
+}
+.loc{display:flex;align-items:baseline;gap:8px;white-space:nowrap}
+.loc .k,.prog .k{font-size:14px;color:var(--chrome-dim)}
+.loc strong{font:700 18px var(--font-display);letter-spacing:.02em}
+.goal{display:flex;align-items:flex-start;gap:10px;min-width:0;padding:3px 8px 3px 4px;border-radius:4px}
+.goal .tag{
+  flex:none;background:var(--gold);color:var(--gold-ink);font:700 14px/1 var(--font-display);
+  letter-spacing:.1em;padding:5px 8px;border-radius:3px;margin-top:1px
+}
+.goal .txt{font-size:16.5px;line-height:1.3;font-weight:600}
+.goal.flash{animation:flash 1.4s ease-out 1}
+@keyframes flash{0%,35%{background:rgba(227,176,35,.38)}100%{background:transparent}}
+.prog{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.pips{display:inline-flex;gap:4px}
+.pip{display:inline-grid;place-items:center;width:22px;height:22px;border:2px solid var(--chrome-dim);border-radius:3px;font-size:14px;line-height:1;color:transparent}
+.pip.on{background:var(--gold);border-color:var(--gold);color:var(--gold-ink);font-weight:800}
+.prog .t{font-size:15px;font-weight:600}
+
+/* ---------- Verb bar ---------- */
+.verbrow{
+  position:relative;display:flex;gap:12px;align-items:stretch;
+  padding:6px 10px;background:var(--panel-2);border-bottom:3px solid var(--line);
+}
+.verbs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;flex:0 0 min(700px,52%)}
+.verb{
+  position:relative;display:grid;grid-template-columns:24px minmax(0,1fr);grid-template-rows:auto auto;column-gap:7px;align-content:center;
+  text-align:left;min-height:64px;padding:5px 8px 5px 9px;
+  background:var(--btn);border:2px solid var(--line);border-radius:5px;
+  box-shadow:inset 2px 2px 0 var(--btn-hi),inset -2px -2px 0 var(--btn-lo);
+}
+.verb svg{grid-row:1;grid-column:1;width:22px;height:22px;align-self:center;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.vname{grid-row:1;grid-column:2;font:700 19px/1.15 var(--font-display);letter-spacing:.02em;padding-right:14px}
+.vctx{grid-row:2;grid-column:1/-1;margin-top:2px;font-size:14px;line-height:1.2;color:var(--ink-2)}
+.verb kbd{position:absolute;right:6px;top:3px;font:600 14px var(--font-mono);color:var(--ink-2)}
+.verb:hover{background:var(--panel)}
+.verb:active{box-shadow:inset 2px 2px 0 var(--btn-lo),inset -2px -2px 0 var(--btn-hi);transform:translateY(1px)}
+.verb.suggest{background:var(--gold-wash);border-color:var(--gold);box-shadow:inset 0 0 0 2px var(--gold),inset 2px 2px 0 var(--btn-hi)}
+.verb.suggest .vname::before{content:"\25B8\00a0"}
+.verb.suggest .vctx{color:var(--ink)}
+.phone-only{display:none}
+
+.inv{flex:1 1 0;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center}
+.inv .rows{display:grid;gap:3px;min-width:0}
+.inv .row{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+.inv .row b{font:700 14px var(--font-display);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2);flex:none;width:88px}
+.chip{
+  display:inline-flex;align-items:center;min-height:28px;padding:1px 10px;white-space:nowrap;
+  border:2px solid var(--line-soft);border-radius:999px;background:var(--panel);font-size:14px
+}
+.btn{
+  min-height:44px;padding:0 16px;border-radius:5px;background:var(--btn);border:2px solid var(--line);
+  box-shadow:inset 2px 2px 0 var(--btn-hi),inset -2px -2px 0 var(--btn-lo);font-weight:600
+}
+.btn:hover{background:var(--panel)}
+.btn.primary{background:var(--accent);color:var(--accent-ink);box-shadow:none}
+.btn.gold{background:var(--gold);color:var(--gold-ink);border-color:var(--gold-ink);box-shadow:none}
+
+.gomenu{
+  position:absolute;bottom:calc(100% + 4px);z-index:30;min-width:320px;max-width:94vw;
+  background:var(--panel);border:3px solid var(--line);border-radius:5px;box-shadow:5px 5px 0 var(--shadow);padding:4px;
+}
+.gomenu[hidden]{display:none}
+.gomenu h2{margin:2px 8px 4px;font:700 14px var(--font-display);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2)}
+.gomenu button{
+  display:flex;justify-content:space-between;gap:16px;align-items:center;width:100%;min-height:48px;padding:6px 12px;text-align:left;
+  background:transparent;border:2px solid transparent;border-radius:4px;font-size:16px
+}
+.gomenu button:hover{background:var(--panel-2);border-color:var(--line-soft)}
+.gomenu .n{font-size:14px;color:var(--ink-2);white-space:nowrap}
+
+/* ---------- Lower windows ---------- */
+.lower{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,.82fr);gap:8px;padding:8px 10px;
+  min-height:0;background:var(--page);
+}
+.win{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--panel);border:2px solid var(--line);border-radius:4px;overflow:hidden}
+.win-title{
+  flex:none;margin:0;display:flex;justify-content:space-between;align-items:center;gap:8px;
+  background:var(--chrome);color:var(--chrome-ink);padding:3px 10px;min-height:28px;
+  font:700 14px/1.2 var(--font-display);letter-spacing:.1em;text-transform:uppercase
+}
+.win-title small{font:500 14px var(--font-body);letter-spacing:0;text-transform:none;color:var(--chrome-dim)}
+#log,#rlog{flex:1;min-height:0;overflow:auto;padding:6px 12px 6px;font-size:16.5px;line-height:1.45}
+.ln{margin:0 0 7px}
+.ln.new{animation:lnin .3s ease-out 1}
+@keyframes lnin{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+.ln.you{font-family:var(--font-mono);font-size:15.5px;color:var(--ink-2)}
+.ln .who{font:700 16.5px var(--font-display);color:var(--accent);margin-right:4px}
+.ln.sys{border-left:5px solid var(--gold);background:var(--panel-2);padding:3px 10px;font-size:16px}
+.ln.hint{border-left:5px solid var(--accent);background:var(--panel-2);padding:3px 10px}
+.ln.narr{color:var(--ink)}
+.ln .bad{color:var(--red);font-weight:700}
+.ln .good{color:var(--green);font-weight:700}
+.ln button.link{background:none;border:0;padding:0 2px;color:var(--accent);font-weight:700;text-decoration:underline;min-height:0}
+.choices{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 8px}
+.choices button{min-height:44px;padding:4px 14px;border-radius:999px;border:2px solid var(--accent);background:var(--panel);color:var(--ink);font-size:15.5px;font-weight:600}
+.choices button:hover{background:var(--panel-2)}
+
+.parser{
+  flex:none;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 8px;align-items:center;
+  padding:6px 10px 6px;border-top:2px solid var(--line);background:var(--panel-2)
+}
+.parser .pr{font:700 18px var(--font-mono);color:var(--accent)}
+.parser input,.rform input{
+  min-height:44px;width:100%;padding:0 10px;border:2px solid var(--line);border-radius:4px;background:var(--panel);
+  font:16px var(--font-mono)
+}
+.rform input{font-family:var(--font-body)}
+.parser input:focus-visible,.rform input:focus-visible{outline:3px solid var(--focus);outline-offset:1px;border-color:var(--focus)}
+.parser .helper{grid-column:1/-1;margin:0;font-size:14px;line-height:1.3;color:var(--ink-2)}
+.parser .helper b{font-family:var(--font-mono);font-weight:700;color:var(--ink)}
+
+.qlist{list-style:none;margin:0;padding:6px;overflow:auto;flex:1;min-height:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:6px;align-content:start}
+.qlist li{display:contents}
+.q{
+  display:grid;grid-template-columns:26px minmax(0,1fr);gap:8px;align-items:center;text-align:left;
+  min-height:52px;padding:4px 8px;border:2px solid var(--line-soft);border-radius:5px;background:var(--panel)
+}
+.q:hover{background:var(--panel-2)}
+.q .qi{font-size:22px;line-height:1;text-align:center}
+.q b{display:block;font-size:15.5px;line-height:1.2}
+.q small{display:block;font-size:14px;line-height:1.25;color:var(--ink-2)}
+.q.tracked{border-color:var(--gold);box-shadow:inset 0 0 0 2px var(--gold);background:var(--gold-wash)}
+.q.done b{text-decoration:line-through;text-decoration-thickness:2px}
+.obj{display:none;margin:0;padding:8px 12px;font-size:16px;background:var(--panel-2);border-bottom:2px solid var(--line-soft)}
+
+.msg{margin:0 0 8px;padding:5px 10px;border-radius:6px;max-width:92%;border:2px solid var(--line-soft)}
+.msg b{display:block;font:700 14px var(--font-display);letter-spacing:.05em;text-transform:uppercase;color:var(--ink-2)}
+.msg.rodin{background:var(--panel-2)}
+.msg.you{margin-left:auto;background:var(--panel);border-color:var(--accent)}
+.rform{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:6px 10px 4px;border-top:2px solid var(--line);background:var(--panel-2)}
+.rhelp{grid-column:1/-1;margin:0;font-size:14px;line-height:1.3;color:var(--ink-2);padding:0 0 4px}
+.rquick{display:none}
+
+.sheetbody{padding:8px 14px 12px;overflow:auto;flex:1;min-height:0}
+.sheetbody h3{margin:10px 0 4px;font:700 17px var(--font-display);letter-spacing:.04em}
+.sheetbody h3:first-child{margin-top:2px}
+.sheetbody ul{margin:0;padding:0;list-style:none;display:grid;gap:6px}
+.skill{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:6px 10px;border:2px solid var(--line-soft);border-radius:5px;background:var(--panel-2)}
+.skill b{font-size:16px}
+.skill .lv{font:700 14px var(--font-mono);white-space:nowrap}
+.skill small{grid-column:1/-1;font-size:14px;color:var(--ink-2)}
+#sheetScreen{display:none}
+
+/* ---------- Cards ---------- */
+.card{
+  position:fixed;z-index:40;top:56px;left:50%;transform:translateX(-50%);width:min(640px,94vw);max-height:calc(100dvh - 90px);
+  display:flex;flex-direction:column;background:var(--panel);color:var(--ink);
+  border:3px solid var(--line);border-radius:6px;
+  box-shadow:inset 0 0 0 3px var(--panel),inset 0 0 0 5px var(--gold),8px 8px 0 var(--shadow);
+}
+.card[hidden]{display:none}
+.card-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--chrome);color:var(--chrome-ink);padding:2px 6px 2px 14px;border-radius:2px 2px 0 0;margin:0}
+.card-bar h2{margin:0;font:700 15px/1.3 var(--font-display);letter-spacing:.1em;text-transform:uppercase}
+.card-bar button{min-width:44px;min-height:44px;background:transparent;border:2px solid transparent;color:var(--chrome-ink);font-size:24px;line-height:1;border-radius:4px}
+.card-bar button:hover{border-color:var(--gold)}
+.card-body{padding:12px 18px 16px;overflow:auto}
+.verdict{display:flex;align-items:center;gap:12px;margin:0 0 10px}
+.verdict .big{font:800 26px/1.2 var(--font-mono)}
+.verdict .stamp{font:800 14px var(--font-mono);letter-spacing:.1em;padding:3px 8px;border:3px solid currentColor;border-radius:3px}
+.verdict.fail{color:var(--red)}
+.verdict.pass{color:var(--green)}
+.casebar{list-style:none;margin:0 0 8px;padding:0;display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.casebar li{display:grid;justify-items:center;padding:4px 0 2px;border:2px solid currentColor;border-radius:4px;font-family:var(--font-mono)}
+.casebar .g{font-size:22px;font-weight:800;line-height:1.1}
+.casebar .n{font-size:14px;font-weight:700}
+.casebar li.bad .n{color:var(--ink)}
+.casebar li.ok{background:var(--green);border-color:var(--green);color:#fff}
+.casebar li.bad{color:var(--red);background:repeating-linear-gradient(45deg,var(--fail-a) 0 6px,var(--fail-b) 6px 12px)}
+@media (prefers-color-scheme: dark){.casebar li.ok{color:#06210f}}
+.failcase{margin:10px 0 4px;display:flex;gap:10px;align-items:flex-start;font-weight:600}
+.failcase .tagf{flex:none;font:800 14px var(--font-mono);letter-spacing:.08em;color:var(--red);border:2px solid var(--red);border-radius:3px;padding:0 6px;margin-top:2px}
+pre.check{
+  margin:6px 0 10px;padding:10px 12px;background:var(--panel-2);border:2px solid var(--line-soft);border-left:6px solid var(--red);
+  font:15px/1.5 var(--font-mono);white-space:pre-wrap;word-break:break-word;color:var(--ink)
+}
+pre.check .dim{color:var(--ink-2)}
+pre.code{border-left-color:var(--accent)}
+.kind{margin:6px 0 12px;font-size:17px;line-height:1.45}
+.actions{display:flex;gap:10px;flex-wrap:wrap}
+.ladder{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:8px}
+.ladder li{display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px;align-items:start;padding:8px 10px;border:2px solid var(--line-soft);border-radius:5px}
+.ladder li.on{border-color:var(--accent);background:var(--panel-2)}
+.ladder .step{display:grid;place-items:center;width:34px;height:34px;border:3px solid currentColor;border-radius:50%;font:800 16px var(--font-mono)}
+.ladder li.on .step{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.ladder li:not(.on){color:var(--ink-2)}
+.ladder b{display:block;font:700 16px var(--font-display);letter-spacing:.04em}
+.ladder span.t{font-size:16.5px}
+.confirm{margin:10px 0;padding:10px 12px;border:3px dashed var(--red);border-radius:5px;background:var(--panel-2)}
+.confirm p{margin:0 0 8px}
+
+dialog{border:3px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);padding:0;width:min(560px,94vw);box-shadow:8px 8px 0 var(--shadow)}
+dialog::backdrop{background:rgba(5,10,30,.6)}
+dialog .card-bar{border-radius:0}
+dialog .card-body p{margin:0 0 10px}
+dialog .card-body p.small{font-size:15px;color:var(--ink-2)}
+
+@media (max-width:1300px){
+  .inv .row.items{display:none}
+}
+@media (max-width:1100px){
+  .verbs{flex:1 1 auto}
+  .inv{flex:0 0 auto}
+  .inv .rows{display:none}
+  .verb svg{display:none}
+  .verb{grid-template-columns:minmax(0,1fr)}
+  .vname{grid-column:1}
+  .vctx{grid-column:1}
+}
+
+/* ---------- Phone: one screen at a time ---------- */
+@media (max-width:900px){
+  body{overflow:hidden}
+  .app{display:flex;flex-direction:column}
+  .top{
+    display:flex;flex:none;align-items:center;justify-content:space-between;gap:10px;
+    background:var(--chrome);color:var(--chrome-ink);padding:4px 8px 4px 12px;min-height:52px;border-bottom:2px solid var(--gold)
+  }
+  .top h1{margin:0;font:700 18px/1.2 var(--font-display);letter-spacing:.04em}
+  .plate,.aboutbtn{display:none}
+  .status{flex:none;grid-template-columns:minmax(0,1fr) auto;padding:6px 12px 8px;gap:2px 10px}
+  .loc{grid-column:1;grid-row:1}
+  .prog{grid-column:2;grid-row:1}
+  .goal{grid-column:1/-1;grid-row:2}
+  .goal .txt{font-size:16px}
+  .stagewrap{flex:1 1 0;min-height:160px}
+  .verbrow{flex:none;padding:8px;gap:0;border-bottom:3px solid var(--line)}
+  .verbs{flex:1;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .verb{grid-template-columns:minmax(0,1fr);min-height:60px;padding:5px 10px}
+  .verb svg,.verb kbd{display:none}
+  .vname,.vctx{grid-column:1}
+  .vname{padding-right:0}
+  .phone-only{display:grid}
+  .inv{display:none}
+  .lower{flex:none;display:block;padding:0;background:transparent}
+  .win{border-radius:0;border-left:0;border-right:0}
+  .lower > .win{display:none}
+  body[data-screen="stage"] #storyWin,body[data-screen="story"] #storyWin{display:flex}
+  body[data-screen="quests"] #questsWin{display:flex}
+  body[data-screen="sheet"] #sheetScreen{display:flex}
+  body[data-screen="rodin"] #rodinWin{display:flex}
+  body:not([data-screen="stage"]) .stagewrap,body:not([data-screen="stage"]) .verbrow{display:none}
+  body:not([data-screen="stage"]) .lower{flex:1 1 0;min-height:0}
+  body:not([data-screen="stage"]) .lower > .win{height:100%}
+  body[data-screen="stage"] #log{flex:none;height:86px;font-size:16px}
+  body[data-screen="stage"] #storyWin .win-title{display:none}
+  body[data-screen="stage"] .parser .helper{display:none}
+  .obj{display:block}
+  .gomenu{left:8px!important;right:8px;min-width:0}
+  .nav{
+    display:grid;flex:none;grid-template-columns:repeat(5,1fr);background:var(--chrome);color:var(--chrome-ink);
+    padding-bottom:env(safe-area-inset-bottom);border-top:2px solid var(--gold)
+  }
+  .nav button{
+    min-height:58px;display:grid;justify-items:center;align-content:center;gap:1px;background:transparent;border:0;border-top:4px solid transparent;
+    color:var(--chrome-dim);font-size:14px;font-weight:600
+  }
+  .nav button svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+  .nav button[aria-current="page"]{color:var(--gold);border-top-color:var(--gold);background:rgba(255,255,255,.07)}
+  .nav .badge{display:inline-block;min-width:20px;padding:0 5px;margin-left:3px;border-radius:10px;background:var(--gold);color:var(--gold-ink);font:800 14px/20px var(--font-mono)}
+  .card{top:auto;left:8px;right:8px;width:auto;transform:none;bottom:calc(var(--navh) + env(safe-area-inset-bottom) + 8px);max-height:calc(100dvh - 190px)}
+  .rquick{display:flex;gap:6px;overflow-x:auto;padding:4px 10px;border-top:2px solid var(--line-soft)}
+  .rquick button{flex:none;min-height:44px;padding:0 12px;border-radius:999px;border:2px solid var(--accent);background:var(--panel);font-size:14px;font-weight:600}
+  .qlist{grid-template-columns:1fr}
+  .q{min-height:60px}
+  #log,#rlog{font-size:16.5px}
+}
+@media (prefers-reduced-motion: reduce){
+  *{animation:none!important;transition:none!important}
+}
+</style>
+</head>
+<body data-screen="stage">
+<a class="skip" href="#parserIn">Skip to the command line</a>
+
+<div class="app" id="app">
+  <header class="top">
+    <h1>First morning at MIT</h1>
+    <button type="button" class="btn-chrome" data-about>About this design</button>
+  </header>
+
+  <section class="stagewrap" id="stageWrap" aria-label="Stage: the campus map">
+    <canvas id="stage" tabindex="0" role="application" aria-label="Campus map. Arrow keys or W A S D walk. Tap a tile, a person or a door to walk there. The verbs below act on whatever you stand next to." aria-describedby="nearLive"></canvas>
+    <div class="plate"><h1>First morning at MIT</h1></div>
+    <button type="button" class="aboutbtn" data-about>About this design</button>
+  </section>
+
+  <section class="status" aria-label="Where you are and what to do next">
+    <div class="loc"><span class="k">Place</span><strong id="locName">Killian Court</strong></div>
+    <div class="goal" id="goalBox"><span class="tag">GOAL</span><span class="txt" id="goalText"></span></div>
+    <div class="prog"><span class="pips" id="pips" aria-hidden="true"></span><span class="t" id="progText">0 of 4 handed in</span></div>
+  </section>
+
+  <section class="verbrow" id="verbRow">
+    <div class="verbs" role="group" aria-label="Verbs. They act on whatever you stand next to.">
+      <button type="button" class="verb" id="vLook" data-verb="look"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span class="vname">Look</span><span class="vctx" id="cLook">around</span><kbd aria-hidden="true">1</kbd></button>
+      <button type="button" class="verb" id="vTalk" data-verb="talk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span class="vname">Talk</span><span class="vctx" id="cTalk"></span><kbd aria-hidden="true">2</kbd></button>
+      <button type="button" class="verb" id="vGo" data-verb="go" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14M12 6l6 6-6 6"/></svg><span class="vname">Go</span><span class="vctx" id="cGo"></span><kbd aria-hidden="true">3</kbd></button>
+      <button type="button" class="verb" id="vHand" data-verb="handin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14l3-8h10l3 8v5H4zM4 14h5l1 2h4l1-2h5"/></svg><span class="vname">Hand in</span><span class="vctx" id="cHand"></span><kbd aria-hidden="true">4</kbd></button>
+      <button type="button" class="verb" id="vHint" data-verb="hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg><span class="vname">Hint</span><span class="vctx" id="cHint"></span><kbd aria-hidden="true">5</kbd></button>
+      <button type="button" class="verb phone-only" id="vType" data-verb="type"><span class="vname">Type</span><span class="vctx">a command</span></button>
+    </div>
+    <div class="inv" aria-label="What you carry and what you can do">
+      <div class="rows">
+        <div class="row items"><b>Carrying</b><span id="itemChips" style="display:contents"></span></div>
+        <div class="row"><b>Skills</b><span id="skillChips" style="display:contents"></span></div>
+      </div>
+      <button type="button" class="btn" id="openSheet">Open sheet</button>
+    </div>
+    <div class="gomenu" id="goMenu" role="menu" aria-label="Where to go" hidden></div>
+  </section>
+
+  <section class="lower" id="lower">
+    <section class="win" id="storyWin" aria-label="Story">
+      <h2 class="win-title">Story</h2>
+      <div id="log" role="log" aria-live="polite" aria-relevant="additions" tabindex="0" aria-label="Story text"></div>
+      <form class="parser" id="parserForm" autocomplete="off">
+        <label class="pr" for="parserIn" aria-label="Command line">&gt;</label>
+        <input id="parserIn" type="text" enterkeyhint="go" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="look, talk, go, submit, hint, request: &lt;topic&gt;" aria-describedby="parserHelp">
+        <button type="submit" class="btn primary">Do it</button>
+        <p class="helper" id="parserHelp">You can type: <b>look</b> <b>talk</b> <b>go</b> <b>submit</b> <b>hint</b> <b>request: &lt;topic&gt;</b></p>
+      </form>
+    </section>
+
+    <section class="win" id="questsWin" aria-label="Quests">
+      <h2 class="win-title">Quests <small id="questCount"></small></h2>
+      <p class="obj"><b>Objective.</b> Walk the campus, meet the people who set the work, and hand in four small programs.</p>
+      <ul class="qlist" id="qlist"></ul>
+    </section>
+
+    <section class="win" id="rodinWin" aria-label="Rodin, your teacher, out of character">
+      <h2 class="win-title">Rodin <small>out of character</small></h2>
+      <div id="rlog" role="log" aria-live="polite" tabindex="0" aria-label="Chat with Rodin"></div>
+      <div class="rquick" id="rquick">
+        <button type="button" data-ask="What does who print?">What does who print?</button>
+        <button type="button" data-ask="Why sorted(set())?">Why sorted(set())?</button>
+        <button type="button" data-ask="I am stuck">I am stuck</button>
+      </div>
+      <form class="rform" id="rform" autocomplete="off">
+        <label class="sr" for="rIn">Ask Rodin</label>
+        <input id="rIn" type="text" placeholder="Ask Rodin a question">
+        <button type="submit" class="btn primary">Send</button>
+        <p class="rhelp">Try: what does who print?</p>
+      </form>
+    </section>
+
+    <section class="win" id="sheetScreen" aria-label="Character sheet">
+      <h2 class="win-title">Character sheet</h2>
+      <div class="sheetbody sheetfill"></div>
+    </section>
+  </section>
+
+  <nav class="nav" id="nav" aria-label="Screens">
+    <button type="button" data-go="stage" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14"/></svg>Stage</button>
+    <button type="button" data-go="story"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM8 9h8M8 13h6"/></svg>Story</button>
+    <button type="button" data-go="quests"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg><span>Quests<span class="badge" id="navBadge" aria-label="in progress">1</span></span></button>
+    <button type="button" data-go="sheet"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M6 16c.5-2 5.5-2 6 0M14 10h4M14 14h4"/></svg>Sheet</button>
+    <button type="button" data-go="rodin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11h-8l-5 4v-4H4z"/></svg>Rodin</button>
+  </nav>
+</div>
+
+<section class="card" id="card" role="dialog" aria-modal="false" aria-labelledby="cardTitle" tabindex="-1" hidden>
+  <div class="card-bar"><h2 id="cardTitle">Check result</h2><button type="button" id="cardClose" aria-label="Close card">&times;</button></div>
+  <div class="card-body" id="cardBody"></div>
+</section>
+
+<dialog id="aboutDlg" aria-labelledby="aboutT">
+  <div class="card-bar"><h2 id="aboutT">About this design</h2><button type="button" id="aboutClose" aria-label="Close about panel">&times;</button></div>
+  <div class="card-body">
+    <p><b>The idea.</b> A 1990s point-and-click adventure, rebuilt for a learner. The map is the stage, so places and people are drawn, labelled and clickable. Five verbs act on whatever you stand next to, and their labels change as you move. The goal sits above them in full. Hand-ins return as a framed check card, and Hint reveals one tier per press.</p>
+    <p><b>Traded away.</b> Density. On a laptop the lower panels are small and the quest list scrolls. On a phone the stage is a camera window, not the whole map. Only "Who is logged in?" has a real fail then pass check; the other hand-ins are stubs.</p>
+  </div>
+</dialog>
+
+<dialog id="sheetDlg" aria-labelledby="sheetT">
+  <div class="card-bar"><h2 id="sheetT">Character sheet</h2><button type="button" id="sheetClose" aria-label="Close character sheet">&times;</button></div>
+  <div class="sheetbody sheetfill" id="sheetDlgBody"></div>
+</dialog>
+
+<div class="sr" id="nearLive" aria-live="polite"></div>
+
+<script>
+(() => {
+'use strict';
+
+/* ======================= FAKE DATA ======================= */
+const COLS = 40, ROWS = 14;
+// ' ' sky, '#' wall, '=' indoor floor, ',' lawn, '.' path, 'D' door, 'T' tree, '~' water.
+// Each row is written as segments so the column counts add up to 40 by sight.
+const rep = (ch, n) => ch.repeat(n);
+const MAP = [
+  rep(' ', 40),                                                                              // 0 sky
+  rep(' ', 40),                                                                              // 1 sky, the Dome rises here
+  'T,,,,,,T' + rep('#', 15) + 'D' + rep('#', 8) + rep('=', 7) + '#',                         // 2 roofline, Registrar alcove at 23, classroom at 32-38
+  'T,,,,,,T' + '##' + rep('=', 21) + 'D' + rep('=', 7) + '#',                                // 3 lobby, Infinite Corridor, classroom door at 31
+  'T,,,,,,T' + '##' + rep('=', 21) + '#' + rep('=', 7) + '#',                                // 4 lobby, corridor, classroom
+  rep(',', 8) + rep('#', 5) + 'DD' + rep('#', 25),                                           // 5 south facade, Building 10 doors at 13-14
+  ',,T' + rep(',', 10) + '..' + rep(',', 13) + rep('.', 12),                                 // 6 front path
+  ',,,T' + rep(',', 9) + '..' + rep(',', 9) + 'T' + rep(',', 4) + rep('#', 10) + ',',        // 7 Hayden roof
+  ',,' + rep('.', 27) + 'D' + rep('=', 8) + '#,',                                            // 8 cross path, Hayden door at 29
+  'T' + rep(',', 12) + '..' + rep(',', 6) + 'T' + rep(',', 7) + '#' + rep('=', 8) + '#,',    // 9 Hayden interior
+  rep(',', 5) + 'T' + rep(',', 7) + '..' + rep(',', 14) + rep('#', 10) + ',',                // 10 Hayden south wall
+  '...T.....T' + rep('.', 11) + 'T' + rep('.', 13) + 'T....',                                // 11 river bank
+  rep('~', 40),                                                                              // 12 the Charles
+  rep('~', 40)                                                                               // 13 the Charles
+];
+const SOLID = new Set([' ', '#', '~', 'T']);
+
+const REGIONS = {
+  court:{name:'Killian Court', look:'Early autumn morning on Killian Court. The Great Dome stands over the doors of Building 10, and the Charles lies flat and bright behind you.', again:'You are back on Killian Court.'},
+  b10:{name:'Building 10', look:'You are under the Great Dome. The lobby stone is cool, and the Infinite Corridor leads away to the east.', again:'Back in the Building 10 lobby.'},
+  corridor:{name:'The Infinite Corridor', look:'The Infinite Corridor is long and bright. Screens on the wall scroll with settings files, and a small alcove holds the Registrar’s desk.', again:'You are on the Infinite Corridor.'},
+  registrar:{name:'The Registrar’s desk', look:'A counter with a brass bell and a rack of forms. A sign says: ask here for a course the campus does not teach yet.', again:'You are at the Registrar’s desk.'},
+  stata:{name:'Stata Center classroom', look:'The Stata Center classroom has tilted walls, long tables and a whiteboard with half an erased diagram.', again:'You are in the Stata Center classroom.'},
+  hayden:{name:'Hayden Library', look:'Hayden Library is quiet. A row of terminals scrolls a long log on the far wall.', again:'You are in Hayden Library.'},
+  river:{name:'The Charles', look:'The Charles is flat and bright. A small sailboat hangs motionless in the middle of it.', again:'You are on the bank of the Charles.'}
+};
+
+const PEOPLE = [
+  {id:'noor', name:'Noor', x:12, y:8, skin:'#c98f63', hair:'#1c1620', shirt:'#1f8f8a', pants:'#2a3558', phase:0.2,
+   look:'A student with a lanyard and a patient look. Her badge reads NOOR.',
+   bump:'Morning. You found me. Ask me what to do, or just start walking.',
+   hello:'You must be the new one. I am Noor. I walked this route last year, so ask me anything.',
+   topics:{
+     work:{q:'What should I do first?', text:'Find the lab classroom. Then Dr. Brannigan will set your first program. Oh, and on the way, stop at the Registrar’s desk on the Infinite Corridor and ask for a course the campus does not teach yet.', gives:'registrar'},
+     where:{q:'Which way is the classroom?', text:'Through Building 10, out onto the Infinite Corridor and east to the Stata Center classroom.'}
+   }},
+  {id:'okafor', name:'Mr. Okafor', x:16, y:4, skin:'#8a5a3b', hair:'#1b1b1b', shirt:'#6b7a8c', pants:'#3b4a63', phase:1.1,
+   look:'A man with a mop and a bucket. A yellow sign says the floor is wet.',
+   bump:'Mr. Okafor nods at the ceiling and goes back to his mop.', narrate:true,
+   hello:'Mr. Okafor nods at the ceiling and goes back to his mop.',
+   topics:{ work:{q:'Do you need anything?', text:'He nods at the ceiling again. Whatever it is, it is not for you.'}, where:{q:'Which way is the corridor?', text:'He points the mop east without looking up.'} }},
+  {id:'juno', name:'Juno', x:27, y:4, skin:'#a56d49', hair:'#16a39a', shirt:'#e0b030', pants:'#2d3a52', phase:2.0,
+   look:'Headphones round the neck, hair a bright teal. Juno keeps one eye on the wall screens.',
+   bump:'Hey, new face. Those screens are my problem. Ask me and I will tell you why.',
+   hello:'Hey. I keep the corridor screens running. They read a settings file, and sometimes it breaks.',
+   topics:{
+     work:{q:'What is the problem with the screens?', text:'Load a settings file safely. If it is missing or broken, the error has to be kind, not a wall of red. Save it, then type submit.', gives:'screens'},
+     where:{q:'Where is everyone?', text:'Classroom is east, past the screens. The Registrar’s desk is the alcove behind you.'}
+   }},
+  {id:'brannigan', name:'Dr. Brannigan', x:34, y:3, skin:'#e5b48f', hair:'#b9b9b9', shirt:'#2f4f8f', pants:'#222c44', phase:0.7,
+   look:'Grey hair, glasses and a gold tie. He has the look of someone who has marked a lot of homework.',
+   bump:'Ah, there you are. Is your laptop open? Ask me what I need from you.',
+   hello:'Welcome to the Stata Center. I set the first program. Ask, and I will tell you what it is.',
+   topics:{
+     work:{q:'What is my first program?', text:'Open the folder campus/01_who_is_logged_in in VS Code. Write get_logged_in_users(), save the file, then come back and type submit.', gives:'who'},
+     where:{q:'Who sets the other work?', text:'Ms. Arkwright has a terminal log in Hayden Library. Juno has the corridor screens. Mr. Dunmore is just over there with the help desk tool.'}
+   }},
+  {id:'dunmore', name:'Mr. Dunmore', x:37, y:4, skin:'#d9a679', hair:'#5a3b24', shirt:'#3f7d4a', pants:'#2b3340', phase:1.6,
+   look:'A man with a clipboard and a green vest. A help desk lanyard hangs from his neck.',
+   bump:'Help desk reports, help desk reports. Do you know how many people type the wrong thing?',
+   hello:'Mr. Dunmore, help desk. Everyone types something different, and the report tool has to cope.',
+   topics:{
+     work:{q:'What does the report tool need?', text:'Teach argparse what the help desk will type. Save it, then type submit.', gives:'help'},
+     where:{q:'Where else should I look?', text:'Hayden has the terminals, and the Registrar’s desk is on the corridor. Go on, everyone is waiting.'}
+   }},
+  {id:'arkwright', name:'Ms. Arkwright', x:34, y:8, skin:'#f0c8a0', hair:'#8a3b1e', shirt:'#8a3a2f', pants:'#2a2f40', phase:2.6,
+   look:'Hair in a bun and glasses on a chain. She does not look up from the terminal log.',
+   bump:'Shh. Terminals only, please. Ask about the log, quietly.',
+   hello:'Quietly, please. There is a long terminal log here, and somebody has been failing to log in.',
+   topics:{
+     work:{q:'What do you need counted?', text:'Count the failed logins in the terminal log, using the re module. Save it, then type submit.', gives:'hayden'},
+     where:{q:'Where do I go next?', text:'Dr. Brannigan is in the Stata Center classroom. Go out the door and keep to the corridor.'}
+   }}
+];
+
+const QUESTS = [
+  {id:'find_lab', title:'Find the lab classroom', giver:'Noor', place:'Killian Court', kind:'errand', state:'active',
+   goal:'Find the lab classroom. Through Building 10, out onto the Infinite Corridor and east to the Stata Center classroom.', ask:'Ask Noor.'},
+  {id:'who', title:'Who is logged in?', giver:'Dr. Brannigan', place:'Stata Center classroom', kind:'program', state:'new',
+   goal:'Who is logged in? In folder campus/01_who_is_logged_in write get_logged_in_users(), save, then type submit.', ask:'Meet Dr. Brannigan in the Stata Center classroom.', skill:null},
+  {id:'hayden', title:'The Hayden terminal log', giver:'Ms. Arkwright', place:'Hayden Library', kind:'program', state:'new',
+   goal:'The Hayden terminal log: count failed logins with the re module, then type submit.', ask:'Find Ms. Arkwright in Hayden Library.', skill:{id:'re', name:'re module', desc:'find patterns in text'}},
+  {id:'screens', title:'The corridor screens', giver:'Juno', place:'Infinite Corridor', kind:'program', state:'new',
+   goal:'The corridor screens: load a settings file safely, with kind errors, then type submit.', ask:'Find Juno on the Infinite Corridor.', skill:{id:'settings', name:'reading a settings file safely', desc:''}},
+  {id:'help', title:'The help desk report tool', giver:'Mr. Dunmore', place:'Stata Center classroom', kind:'program', state:'new',
+   goal:'The help desk report tool: teach argparse what the help desk will type, then type submit.', ask:'Find Mr. Dunmore in the Stata Center classroom.', skill:{id:'argparse', name:'argparse', desc:'read what a person types on the command line'}},
+  {id:'registrar', title:'Visit the Registrar’s desk', giver:'Noor', place:'Infinite Corridor', kind:'errand', state:'new',
+   goal:'Visit the Registrar’s desk on the Infinite Corridor and ask for a course the campus does not teach yet. Type request: <topic> there.', ask:'Ask Noor what else to do.'}
+];
+
+const HINTS = [
+  {tier:'Nudge', text:'Read what `who` prints, one line at a time.'},
+  {tier:'Pointer', text:'Each line starts with the user name. Split on whitespace and take the first piece.'},
+  {tier:'Concept', text:'Return sorted(set(names)) so each person appears once, in order.'}
+];
+const ANSWER = 'import subprocess\n\ndef get_logged_in_users():\n    out = subprocess.run(["who"], capture_output=True, text=True).stdout\n    names = [line.split()[0] for line in out.splitlines() if line.strip()]\n    return sorted(set(names))';
+
+const CHECK_FAIL = {
+  passed:3, total:5,
+  caseName:'names that arrive in a different order than they sort',
+  input:['zed   pts/0   10.1.4.50','amy   pts/1   10.1.4.51','bob2','bob'],
+  diff:"expected ['amy','bob','bob2','zed'] but got ['zed','amy','bob2','bob']",
+  kind:'Close. The names are all there, they just need sorting. sorted() gives you a list.'
+};
+
+const ITEMS = ['Visitor lanyard','Laptop with VS Code','Notebook'];
+let SKILLS = [
+  {id:'subprocess', name:'subprocess', desc:'run a program and read its output', level:1},
+  {id:'sorted', name:'sorting with sorted()', desc:'', level:1}
+];
+
+const EXITS = [
+  {label:'into Building 10', from:['court'], to:[13,4]},
+  {label:'into Hayden Library', from:['court','river'], to:[31,8]},
+  {label:'down to the Charles', from:['court'], to:[20,11]},
+  {label:'to the Stata Center classroom', from:['court','b10','corridor','registrar'], to:[33,3]},
+  {label:'to the Registrar’s desk', from:['b10','corridor'], to:[23,2]},
+  {label:'along the Infinite Corridor', from:['b10'], to:[19,3]},
+  {label:'out to Killian Court', from:['b10'], to:[13,6]},
+  {label:'back to Building 10', from:['corridor','registrar'], to:[16,3]},
+  {label:'back into the corridor', from:['registrar'], to:[23,3]},
+  {label:'out to the Infinite Corridor', from:['stata'], to:[29,3]},
+  {label:'out to Killian Court', from:['hayden'], to:[27,8]},
+  {label:'back up to Killian Court', from:['river'], to:[20,8]}
+];
+
+const SIGNS = [
+  {text:'The Great Dome', x:20.3, y:1.15, to:[13,6], kind:'place'},
+  {text:'Building 10', x:14, y:6.05, to:[13,5], kind:'door'},
+  {text:'Registrar’s desk', x:24.3, y:1.45, to:[23,2], kind:'door'},
+  {text:'Stata Center classroom', x:35.5, y:1.45, to:[33,3], kind:'door'},
+  {text:'Infinite Corridor', x:24.5, y:5.5, to:[24,4], kind:'place'},
+  {text:'Hayden Library', x:30.9, y:7.5, to:[31,8], kind:'door'},
+  {text:'Killian Court', x:6, y:8.55, to:null, kind:'place'},
+  {text:'The Charles', x:8, y:12.6, to:[8,11], kind:'place'}
+];
+
+const RODIN_CANNED = [
+  {re:/who\b.*print|what does who/i, a:'Out of character: it prints one line per login. Each line starts with the user name, then the terminal, then where they came from. Try it in your own terminal and read it one line at a time.'},
+  {re:/sorted|set\(/i, a:'Out of character: set() throws away the repeats, and sorted() puts what is left in order and hands you back a list. Try it on a small list of your own first.'},
+  {re:/stuck|help|hint/i, a:'Out of character: press the Hint button on the stage. It gives one tier at a time, so you only take as much help as you need. I would start with the nudge.'}
+];
+
+/* ======================= STATE ======================= */
+const S = {
+  px:9, py:9, drawX:9, drawY:9, face:'e',
+  path:[], timer:null, after:null, dest:null, moving:false,
+  tracked:'find_lab', met:{}, visited:{court:true}, region:'court',
+  hintTier:0, answerAsk:false, answerShown:false,
+  nextPass:false, handed:0, lastCheck:null,
+  requests:[], convo:null, card:null, cardFocus:null,
+  screen:'stage', exits:[], lastWall:0, goalShown:'', hover:null
+};
+const Q = id => QUESTS.find(q => q.id === id);
+const P_BY = id => PEOPLE.find(p => p.id === id);
+const RM = window.matchMedia('(prefers-reduced-motion: reduce)');
+const DARKQ = window.matchMedia('(prefers-color-scheme: dark)');
+const PHONEQ = window.matchMedia('(max-width: 900px)');
+
+/* ======================= HELPERS ======================= */
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const tileAt = (x, y) => (y < 0 || y >= ROWS || x < 0 || x >= COLS) ? ' ' : MAP[y][x];
+const solid = (x, y) => SOLID.has(tileAt(x, y));
+const personAt = (x, y) => PEOPLE.find(p => p.x === x && p.y === y);
+const DIRS = [[1,0],[-1,0],[0,1],[0,-1]];
+
+function regionAt(x, y){
+  if (y >= 11) return 'river';
+  if (x === 23 && y === 2) return 'registrar';
+  if (x >= 31 && x <= 38 && y >= 2 && y <= 4) return 'stata';
+  if (x >= 29 && x <= 38 && y >= 7 && y <= 10) return 'hayden';
+  if (x >= 10 && x <= 17 && y >= 3 && y <= 5) return 'b10';
+  if (x >= 18 && x <= 30 && y >= 3 && y <= 4) return 'corridor';
+  return 'court';
+}
+
+function bfs(sx, sy){
+  const dist = new Array(COLS * ROWS).fill(-1), prev = new Array(COLS * ROWS).fill(-1);
+  const q = [[sx, sy]]; dist[sy * COLS + sx] = 0;
+  for (let i = 0; i < q.length; i++){
+    const [x, y] = q[i];
+    for (const [dx, dy] of DIRS){
+      const nx = x + dx, ny = y + dy;
+      if (solid(nx, ny) || personAt(nx, ny)) continue;
+      const id = ny * COLS + nx;
+      if (dist[id] >= 0) continue;
+      dist[id] = dist[y * COLS + x] + 1; prev[id] = y * COLS + x; q.push([nx, ny]);
+    }
+  }
+  return {dist, prev};
+}
+function pathTo(m, tx, ty){
+  let id = ty * COLS + tx;
+  if (id < 0 || id >= m.dist.length || m.dist[id] < 0) return null;
+  const out = [];
+  while (m.prev[id] >= 0){ out.push([id % COLS, (id / COLS) | 0]); id = m.prev[id]; }
+  return out.reverse();
+}
+function nearPerson(){
+  let best = null;
+  for (const p of PEOPLE){
+    const d = Math.max(Math.abs(p.x - S.px), Math.abs(p.y - S.py));
+    if (d <= 1 && (!best || d < best.d)) best = {p, d};
+  }
+  return best ? best.p : null;
+}
+function nearestPerson(m, prefer){
+  let best = null;
+  for (const p of PEOPLE){
+    let bd = -1, bt = null;
+    for (const [dx, dy] of DIRS){
+      const x = p.x + dx, y = p.y + dy;
+      if (solid(x, y) || personAt(x, y)) continue;
+      const d = m.dist[y * COLS + x];
+      if (d >= 0 && (bd < 0 || d < bd)){ bd = d; bt = [x, y]; }
+    }
+    if (bd < 0) continue;
+    const score = bd - (prefer && prefer === p.id ? 1000 : 0);
+    if (!best || score < best.score) best = {p, d:bd, to:bt, score};
+  }
+  return best;
+}
+
+/* ======================= STORY LOG ======================= */
+const logEl = $('#log');
+function addLine(kind, html, who){
+  logEl.querySelectorAll('.choices').forEach(n => n.remove());
+  const p = document.createElement('p');
+  p.className = 'ln ' + kind + (RM.matches ? '' : ' new');
+  p.innerHTML = (who ? '<span class="who">' + esc(who) + '</span>' : '') + html;
+  logEl.appendChild(p);
+  while (logEl.children.length > 160) logEl.removeChild(logEl.firstChild);
+  logEl.scrollTop = logEl.scrollHeight;
+  return p;
+}
+const narr = t => addLine('narr', fmt(t));
+const sys = t => addLine('sys', fmt(t));
+const echo = t => addLine('you', '&gt; ' + esc(t));
+function say(who, t){ addLine('say', '“' + fmt(t) + '”', who); }
+function live(t){ $('#nearLive').textContent = t; }
+
+function showChoices(p){
+  logEl.querySelectorAll('.choices').forEach(n => n.remove());
+  const d = document.createElement('div'); d.className = 'choices'; d.setAttribute('role', 'group'); d.setAttribute('aria-label', 'Reply to ' + p.name);
+  const add = (label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.addEventListener('click', fn); d.appendChild(b); };
+  add(p.topics.work.q, () => ask(p, 'work'));
+  add(p.topics.where.q, () => ask(p, 'where'));
+  add('Goodbye', () => { echo('Goodbye.'); narr('You step back from ' + p.name + '.'); S.convo = null; logEl.querySelectorAll('.choices').forEach(n => n.remove()); refresh(); });
+  logEl.appendChild(d); logEl.scrollTop = logEl.scrollHeight;
+}
+function ask(p, topic){
+  const t = p.topics[topic];
+  addLine('you', '&gt; ' + esc(t.q));
+  if (p.narrate) narr(t.text); else say(p.name, t.text);
+  if (t.gives) activate(t.gives);
+  showChoices(p);
+  refresh();
+}
+
+/* ======================= QUESTS ======================= */
+function activate(id){
+  const q = Q(id);
+  if (!q || q.state !== 'new') return;
+  q.state = 'active';
+  const cur = Q(S.tracked);
+  if (cur && cur.state === 'active'){
+    sys('New quest: ' + q.title + '. Pick it in the quest list when you want it as your goal.');
+    announce('New quest: ' + q.title);
+  } else {
+    S.tracked = id;
+    sys('New goal: ' + q.goal);
+    announce('New goal. ' + q.goal);
+  }
+}
+function complete(id, text){
+  const q = Q(id);
+  if (!q || q.state === 'done') return;
+  q.state = 'done';
+  if (q.kind === 'program') S.handed++;
+  sys(text);
+  if (S.tracked === id){
+    const nxt = QUESTS.find(x => x.state === 'active');
+    S.tracked = nxt ? nxt.id : null;
+  }
+}
+function currentGoal(){
+  const t = Q(S.tracked);
+  if (t && t.state === 'active') return t.goal;
+  const act = QUESTS.find(x => x.state === 'active');
+  if (act) return act.goal;
+  const nxt = QUESTS.find(x => x.state === 'new');
+  if (nxt) return 'Meet the people who set the work. ' + nxt.ask;
+  return 'All four programs are handed in. Look around, or ask the Registrar for a course the campus does not teach yet.';
+}
+function goalPerson(){
+  const t = Q(S.tracked);
+  if (t && t.state === 'active') return null;
+  const nxt = QUESTS.find(x => x.state === 'new');
+  if (!nxt) return null;
+  const gp = PEOPLE.find(p => p.name === nxt.giver);
+  return gp ? gp.id : null;
+}
+function announce(t){ live(t); }
+
+/* ======================= MOVEMENT ======================= */
+function moveTo(nx, ny){
+  S.face = nx > S.px ? 'e' : nx < S.px ? 'w' : ny > S.py ? 's' : 'n';
+  S.px = nx; S.py = ny;
+  if (RM.matches){ S.drawX = nx; S.drawY = ny; }
+  onArrive();
+}
+function narrateRegion(r){
+  narr(S.visited[r] ? REGIONS[r].again : REGIONS[r].look);
+  S.visited[r] = true;
+}
+function onArrive(){
+  const r = regionAt(S.px, S.py);
+  if (r !== S.region){
+    S.region = r;
+    if (!S.autoWalk || S.path.length === 0){ narrateRegion(r); S.skipped = false; }
+    else S.skipped = true;
+    if (r === 'stata' && Q('find_lab').state === 'active'){
+      complete('find_lab', 'Goal done: you found the lab classroom.');
+      announce('Goal done. You found the lab classroom.');
+    }
+    if (r === 'registrar'){
+      const q = Q('registrar');
+      if (q.state === 'active') sys('Type request: <topic> here to ask for a course the campus does not teach yet.');
+    }
+  }
+  if (S.convo && Math.max(Math.abs(S.convo.x - S.px), Math.abs(S.convo.y - S.py)) > 2){
+    S.convo = null; logEl.querySelectorAll('.choices').forEach(n => n.remove());
+  }
+  refresh(true);
+}
+function tryMove(dx, dy){
+  cancelWalk();
+  const nx = S.px + dx, ny = S.py + dy;
+  S.face = dx > 0 ? 'e' : dx < 0 ? 'w' : dy > 0 ? 's' : 'n';
+  const p = personAt(nx, ny);
+  if (p){ bump(p); return; }
+  if (solid(nx, ny)){
+    const now = Date.now();
+    if (now - S.lastWall > 1800){
+      S.lastWall = now;
+      const t = tileAt(nx, ny);
+      narr(t === '~' ? 'The water is cold and flat. You stay dry.' : t === 'T' ? 'A tree. It does not move.' : t === ' ' ? 'There is nothing that way.' : 'A wall. Look for a door.');
+    }
+    return;
+  }
+  moveTo(nx, ny);
+}
+function walkTo(tx, ty, done){
+  cancelWalk();
+  const path = pathTo(bfs(S.px, S.py), tx, ty);
+  if (!path){ sys('You cannot walk there from here.'); return false; }
+  if (!path.length){ if (done) done(); return true; }
+  S.path = path; S.dest = [tx, ty]; S.after = done || null; S.moving = true; S.autoWalk = true;
+  stepWalk();
+  return true;
+}
+function stepWalk(){
+  if (!S.path.length){ finishWalk(); return; }
+  const [nx, ny] = S.path.shift();
+  if (solid(nx, ny) || personAt(nx, ny)){ cancelWalk(); refresh(); return; }
+  moveTo(nx, ny);
+  S.timer = setTimeout(stepWalk, RM.matches ? 60 : 120);
+}
+function finishWalk(){
+  const f = S.after;
+  S.moving = false; S.dest = null; S.after = null; S.timer = null; S.autoWalk = false;
+  if (S.skipped){ S.skipped = false; narrateRegion(S.region); }
+  refresh();
+  if (f) f();
+}
+function cancelWalk(){
+  clearTimeout(S.timer); S.timer = null; S.path = []; S.moving = false; S.dest = null; S.after = null; S.autoWalk = false;
+  if (S.skipped){ S.skipped = false; narrateRegion(S.region); }
+}
+function bump(p){
+  S.convo = null;
+  if (p.narrate) narr(p.bump); else say(p.name, p.bump);
+  S.convoHint = p;
+  refresh();
+}
+function talk(p){
+  S.convo = p; S.met[p.id] = true;
+  if (p.narrate) narr(p.hello); else say(p.name, p.hello);
+  showChoices(p);
+  refresh();
+}
+
+/* ======================= VERBS ======================= */
+function getExits(){
+  const m = bfs(S.px, S.py);
+  const out = [];
+  for (const e of EXITS){
+    if (!e.from.includes(S.region)) continue;
+    const d = m.dist[e.to[1] * COLS + e.to[0]];
+    if (d < 0) continue;
+    out.push({label:e.label, to:e.to, d});
+  }
+  out.sort((a, b) => a.d - b.d);
+  return out.slice(0, 4);
+}
+function handTarget(){
+  const t = Q(S.tracked);
+  if (t && t.kind === 'program' && t.state === 'active') return t;
+  const w = Q('who');
+  if (w.state !== 'new' && S.lastCheck) return w;
+  return null;
+}
+function suggestedVerb(){
+  const near = nearPerson();
+  const t = Q(S.tracked);
+  if (near){
+    const q = QUESTS.find(x => x.giver === near.name && x.state === 'new');
+    if (q || !S.met[near.id]) return 'talk';
+  }
+  if (t && t.state === 'active' && t.kind === 'program') return 'handin';
+  if (t && t.id === 'find_lab') return 'go';
+  if (t && t.id === 'registrar') return S.region === 'registrar' ? 'type' : 'go';
+  if (goalPerson()) return near ? 'talk' : 'talk';
+  return 'look';
+}
+function refreshVerbs(){
+  const near = nearPerson();
+  const m = bfs(S.px, S.py);
+  const gp = goalPerson();
+  const nearest = nearestPerson(m, gp);
+  S.exits = getExits();
+  S.nearest = nearest;
+  $('#cLook').textContent = near ? 'at ' + near.name : 'around';
+  $('#cTalk').textContent = near ? 'to ' + near.name : (nearest ? 'walk to ' + nearest.p.name : 'nobody in reach');
+  $('#cGo').textContent = S.exits.length ? S.exits[0].label : 'tap the stage';
+  const h = handTarget();
+  $('#cHand').textContent = h ? h.title : 'nothing ready yet';
+  const unlocked = (Q('who').state !== 'new');
+  $('#cHint').textContent = !unlocked ? 'no ladder yet' : S.hintTier >= 3 ? 'all 3 shown' : 'next: ' + HINTS[S.hintTier].tier.toLowerCase();
+  const sv = suggestedVerb();
+  $$('.verb').forEach(b => b.classList.toggle('suggest', b.dataset.verb === sv));
+  $('#vLook').setAttribute('aria-label', 'Look ' + $('#cLook').textContent);
+  $('#vTalk').setAttribute('aria-label', 'Talk ' + $('#cTalk').textContent);
+  $('#vGo').setAttribute('aria-label', 'Go ' + $('#cGo').textContent);
+  $('#vHand').setAttribute('aria-label', 'Hand in. ' + $('#cHand').textContent);
+  $('#vHint').setAttribute('aria-label', 'Hint. ' + $('#cHint').textContent);
+}
+
+function doLook(arg){
+  const text = (arg || '').toLowerCase();
+  let p = text ? PEOPLE.find(x => x.name.toLowerCase().includes(text)) : nearPerson();
+  if (p){ narr(p.name + ': ' + p.look); return; }
+  if (/dome/.test(text)){ narr('The Great Dome is a shallow grey dome on a ring of columns. From here it looks very large and very calm.'); return; }
+  narr(REGIONS[S.region].look);
+  const near = [];
+  for (const q of PEOPLE) if (regionAt(q.x, q.y) === S.region) near.push(q.name);
+  if (near.length) narr('You can see: ' + near.join(', ') + '.');
+}
+function doTalk(arg){
+  const text = (arg || '').toLowerCase().replace(/^to\s+/, '');
+  let p = text ? PEOPLE.find(x => x.name.toLowerCase().includes(text)) : nearPerson();
+  if (p){
+    if (Math.max(Math.abs(p.x - S.px), Math.abs(p.y - S.py)) <= 1){ talk(p); return; }
+    walkToPerson(p); return;
+  }
+  const m = bfs(S.px, S.py);
+  const n = nearestPerson(m, goalPerson());
+  if (n){ walkToPerson(n.p); return; }
+  narr('There is nobody you can reach.');
+}
+function walkToPerson(p){
+  const m = bfs(S.px, S.py);
+  let best = null;
+  for (const [dx, dy] of DIRS){
+    const x = p.x + dx, y = p.y + dy;
+    if (solid(x, y) || personAt(x, y)) continue;
+    const d = m.dist[y * COLS + x];
+    if (d >= 0 && (!best || d < best.d)) best = {x, y, d};
+  }
+  if (!best){ narr('You cannot get next to ' + p.name + ' from here.'); return; }
+  walkTo(best.x, best.y, () => talk(p));
+}
+function doGo(arg){
+  const ex = S.exits;
+  if (arg){
+    const a = arg.toLowerCase();
+    const hit = EXITS.find(e => (e.label.toLowerCase().includes(a.replace(/^(to|into|the)\s+/, ''))) && e.from.includes(S.region));
+    if (hit){ walkTo(hit.to[0], hit.to[1]); return; }
+    const p = PEOPLE.find(x => x.name.toLowerCase().includes(a.replace(/^to\s+/, '')));
+    if (p){ walkToPerson(p); return; }
+  }
+  if (!ex.length){ narr('Tap the stage to walk, or use the arrow keys.'); return; }
+  openGoMenu();
+}
+function openGoMenu(){
+  const menu = $('#goMenu');
+  menu.innerHTML = '<h2>Go where?</h2>';
+  S.exits.forEach((e, i) => {
+    const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitem');
+    b.innerHTML = '<span>Go ' + esc(e.label) + '</span><span class="n">' + (e.d === 0 ? 'here' : e.d + (e.d === 1 ? ' step' : ' steps')) + '</span>';
+    b.addEventListener('click', () => { closeGoMenu(); walkTo(e.to[0], e.to[1]); });
+    menu.appendChild(b);
+  });
+  const btn = $('#vGo');
+  if (!PHONEQ.matches) menu.style.left = btn.offsetLeft + 'px';
+  menu.hidden = false; btn.setAttribute('aria-expanded', 'true');
+  const first = menu.querySelector('button'); if (first) first.focus();
+}
+function closeGoMenu(refocus){
+  const menu = $('#goMenu');
+  if (menu.hidden) return;
+  menu.hidden = true; $('#vGo').setAttribute('aria-expanded', 'false');
+  if (refocus) $('#vGo').focus();
+}
+
+function doHandIn(){
+  const q = handTarget();
+  if (!q){
+    sys('Nothing to hand in yet. Pick a program from the quest list, write it in VS Code, save it, then come back and type submit.');
+    return;
+  }
+  S.lastProgram = q.id;
+  if (q.id === 'who'){
+    if (!S.nextPass){
+      S.nextPass = true;
+      S.lastCheck = {pass:false, q:q};
+      addLine('narr', '<b>Proctor:</b> Who is logged in? <span class="bad">3 of 5 cases pass.</span> <button type="button" class="link" data-act="reopen-check">Open the check card</button>');
+      showCard('check');
+    } else {
+      S.nextPass = false;
+      S.lastCheck = {pass:true, q:q};
+      const first = q.state !== 'done';
+      if (first){
+        complete('who', 'Handed in: Who is logged in? (' + (S.handed + 1) + ' of 4 handed in)');
+        levelUp('sorted');
+      }
+      addLine('narr', '<b>Proctor:</b> Who is logged in? <span class="good">5 of 5 cases pass.</span> <button type="button" class="link" data-act="reopen-check">Open the check card</button>');
+      showCard('check');
+    }
+  } else {
+    S.lastCheck = {pass:true, q:q, generic:true};
+    complete(q.id, 'Handed in: ' + q.title + ' (' + (S.handed + 1) + ' of 4 handed in)');
+    if (q.skill) addSkill(q.skill);
+    addLine('narr', '<b>Proctor:</b> ' + esc(q.title) + ' <span class="good">5 of 5 cases pass.</span> <button type="button" class="link" data-act="reopen-check">Open the check card</button>');
+    showCard('check');
+  }
+  refresh();
+}
+function levelUp(id){ const s = SKILLS.find(x => x.id === id); if (s) s.level++; }
+function addSkill(sk){ if (!SKILLS.find(x => x.id === sk.id)) SKILLS.push({id:sk.id, name:sk.name, desc:sk.desc, level:1}); }
+
+function doHint(){
+  if (Q('who').state === 'new'){
+    sys('There is no hint ladder yet. A ladder opens once a program has been set. Talk to Dr. Brannigan in the Stata Center classroom.');
+    return;
+  }
+  if (S.tracked && S.tracked !== 'who' && Q(S.tracked).kind === 'program'){
+    sys('The hint ladder in this mockup is written for "Who is logged in?" only. Rodin can still help with this one in the chat.');
+    return;
+  }
+  if (S.hintTier < 3){
+    const h = HINTS[S.hintTier];
+    S.hintTier++;
+    addLine('hint', '<b>Hint ' + S.hintTier + ' of 3, ' + esc(h.tier.toLowerCase()) + ':</b> ' + fmt(h.text));
+  }
+  showCard('hint');
+  refresh();
+}
+function doRequest(topic){
+  if (!topic){ sys('Say what you want after the colon, like: request: networking'); return; }
+  S.requests.push(topic);
+  const q = Q('registrar');
+  if (S.region === 'registrar' && q.state === 'active'){
+    narr('The clerk writes it down: “' + topic + '”. “We do not teach that yet. Nobody has asked until now.” She stamps a form.');
+    complete('registrar', 'Goal done: you asked the Registrar for a course the campus does not teach yet.');
+  } else if (S.region === 'registrar'){
+    narr('The clerk writes “' + topic + '” on a form. It is filed, but nobody sent you here yet.');
+  } else {
+    narr('Request noted: “' + topic + '”. Requests are filed properly at the Registrar’s desk on the Infinite Corridor.');
+  }
+  refresh();
+}
+
+function runCommand(raw){
+  const t = raw.trim();
+  if (!t) return;
+  echo(t);
+  const lc = t.toLowerCase();
+  if (/^request\s*:/.test(lc)){ doRequest(t.slice(t.indexOf(':') + 1).trim()); return; }
+  const parts = lc.split(/\s+/), w = parts[0], arg = parts.slice(1).join(' ');
+  const mv = {n:[0,-1], north:[0,-1], up:[0,-1], s:[0,1], south:[0,1], down:[0,1], e:[1,0], east:[1,0], right:[1,0], west:[-1,0], left:[-1,0]};
+  if (mv[w] && (w !== 'go') && !arg){ tryMove(mv[w][0], mv[w][1]); return; }
+  switch (w){
+    case 'look': case 'l': case 'examine': case 'x': doLook(arg.replace(/^at\s+/, '')); break;
+    case 'talk': case 'speak': case 'chat': doTalk(arg); break;
+    case 'go': case 'walk': case 'enter': doGo(arg); break;
+    case 'submit': doHandIn(); break;
+    case 'hand': if (/^in/.test(arg)) doHandIn(); else sys('Did you mean: hand in? Or just type submit.'); break;
+    case 'hint': doHint(); break;
+    case 'quests': case 'quest': setScreen('quests'); break;
+    case 'sheet': setScreen('sheet'); break;
+    case 'rodin': setScreen('rodin'); break;
+    case 'help': case '?': sys('You can type: look, talk, go, submit, hint, request: <topic>. Arrow keys or WASD walk. Press 1 to 5 for the verbs.'); break;
+    default: sys('I do not know “' + t + '”. You can type: look, talk, go, submit, hint, request: <topic>.');
+  }
+}
+
+/* ======================= CARDS ======================= */
+const cardEl = $('#card');
+function showCard(kind){
+  S.card = kind;
+  if (document.activeElement && document.activeElement !== document.body && !cardEl.contains(document.activeElement)) S.cardFocus = document.activeElement;
+  renderCard();
+  cardEl.hidden = false;
+  const f = cardEl.querySelector('[data-first]') || $('#cardClose');
+  if (f) f.focus();
+}
+function hideCard(){
+  if (cardEl.hidden) return;
+  cardEl.hidden = true; S.card = null;
+  const f = S.cardFocus;
+  S.cardFocus = null;
+  if (f && document.contains(f)) f.focus(); else $('#stage').focus();
+}
+function renderCard(){
+  const body = $('#cardBody'), title = $('#cardTitle');
+  if (S.card === 'check'){
+    const r = S.lastCheck;
+    title.textContent = 'Check result: ' + r.q.title;
+    const passed = r.pass ? 5 : CHECK_FAIL.passed;
+    let cells = '';
+    for (let i = 1; i <= 5; i++){
+      const ok = i <= passed;
+      cells += '<li class="' + (ok ? 'ok' : 'bad') + '"><span class="g" aria-hidden="true">' + (ok ? '✓' : '✗') + '</span><span class="n">' + i + '</span><span class="sr">case ' + i + (ok ? ' passes' : ' fails') + '</span></li>';
+    }
+    let h = '<p class="verdict ' + (r.pass ? 'pass' : 'fail') + '"><span class="big">' + passed + ' of 5 cases pass</span><span class="stamp">' + (r.pass ? 'PASS' : 'NOT YET') + '</span></p>';
+    h += '<ol class="casebar" aria-label="Cases: ' + passed + ' pass, ' + (5 - passed) + ' fail">' + cells + '</ol>';
+    if (!r.pass){
+      h += '<p class="failcase"><span class="tagf">FAIL</span><span>' + esc(CHECK_FAIL.caseName) + '</span></p>';
+      h += '<pre class="check"><span class="dim">pretend input, what who prints:</span>\n' + CHECK_FAIL.input.map(l => '    ' + esc(l)).join('\n') + '\n\n' + esc(CHECK_FAIL.diff) + '</pre>';
+      h += '<p class="kind">' + esc(CHECK_FAIL.kind) + '</p>';
+      h += '<div class="actions"><button type="button" class="btn gold" data-first id="cardOk">Back to the code</button><button type="button" class="btn" id="cardHintBtn">Show me a hint</button></div>';
+      h += '<p class="sr">Showing the first failing case. One more case fails.</p>';
+    } else {
+      h += '<pre class="check code"><span class="dim">all cases handed back in order</span>\n' + (r.generic ? 'Every case for this program passes.' : "get_logged_in_users() -> ['amy','bob','bob2','zed']") + '</pre>';
+      if (r.generic){
+        h += '<p class="kind">Handed in. That one is done, and the proctor has nothing to add.</p>';
+      } else {
+        h += '<p class="kind">That is it. One list, in order, with each name once. Well done.</p>';
+        h += '<p class="kind" style="margin-top:-6px"><b>Skill up:</b> sorting with sorted() is now level ' + SKILLS.find(x => x.id === 'sorted').level + '.</p>';
+      }
+      h += '<div class="actions"><button type="button" class="btn gold" data-first id="cardOk">Walk on</button></div>';
+    }
+    body.innerHTML = h;
+    $('#cardOk').addEventListener('click', hideCard);
+    const hb = $('#cardHintBtn'); if (hb) hb.addEventListener('click', () => { doHint(); });
+  } else if (S.card === 'hint'){
+    title.textContent = 'Hint ladder: Who is logged in?';
+    let h = '<ol class="ladder">';
+    HINTS.forEach((x, i) => {
+      const on = i < S.hintTier;
+      h += '<li class="' + (on ? 'on' : '') + '"><span class="step" aria-hidden="true">' + (i + 1) + '</span><div><b>Tier ' + (i + 1) + ': ' + x.tier + (on ? '' : ' (not asked yet)') + '</b>' + (on ? '<span class="t">' + fmt(x.text) + '</span>' : '<span class="t">Locked until you press the button below.</span>') + '</div></li>';
+    });
+    h += '</ol>';
+    const more = S.hintTier < 3;
+    h += '<div class="actions">';
+    h += more ? '<button type="button" class="btn gold" data-first id="revealBtn">Reveal tier ' + (S.hintTier + 1) + ': ' + HINTS[S.hintTier].tier + '</button>' : '<button type="button" class="btn" data-first id="revealBtn" aria-disabled="true">All three tiers shown</button>';
+    h += '<button type="button" class="btn" id="ansBtn" aria-describedby="ansNote"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="vertical-align:-3px;margin-right:6px;stroke:currentColor;fill:none;stroke-width:2"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Show the answer</button></div>';
+    h += '<p class="rhelp" id="ansNote" style="margin:8px 0 0;font-size:14px;color:var(--ink-2)">The answer is locked until you ask and confirm. Rodin never gives it unprompted.</p>';
+    if (S.answerAsk && !S.answerShown){
+      h += '<div class="confirm" role="alertdialog" aria-labelledby="cfT"><p id="cfT"><b>Show the full answer?</b> It will skip the ladder, and the lesson sticks better when you find the last step yourself.</p><div class="actions"><button type="button" class="btn" id="ansYes">Yes, show the answer</button><button type="button" class="btn gold" id="ansNo">Keep trying</button></div></div>';
+    }
+    if (S.answerShown){
+      h += '<pre class="check code" style="margin-top:12px">' + esc(ANSWER) + '</pre>';
+    }
+    body.innerHTML = h;
+    $('#revealBtn').addEventListener('click', () => { if (S.hintTier < 3){ doHint(); } });
+    $('#ansBtn').addEventListener('click', () => { S.answerAsk = true; renderCard(); const y = $('#ansYes'); if (y) y.focus(); });
+    const yes = $('#ansYes'); if (yes) yes.addEventListener('click', () => { S.answerShown = true; S.answerAsk = false; addLine('hint', '<b>Answer shown on request.</b> It is on the hint card if you want to read it.'); renderCard(); refresh(); });
+    const no = $('#ansNo'); if (no) no.addEventListener('click', () => { S.answerAsk = false; renderCard(); $('#revealBtn').focus(); });
+  }
+}
+$('#cardClose').addEventListener('click', hideCard);
+
+/* ======================= PANELS ======================= */
+const STATE_ICON = {new:'○', active:'◐', done:'●'};
+const STATE_WORD = {new:'Not yet met', active:'In progress', done:'Done'};
+function renderQuests(){
+  const ul = $('#qlist'); ul.innerHTML = '';
+  QUESTS.forEach(q => {
+    const li = document.createElement('li');
+    const b = document.createElement('button'); b.type = 'button';
+    const tracked = q.id === S.tracked && q.state === 'active';
+    b.className = 'q ' + q.state + (tracked ? ' tracked' : '');
+    b.dataset.q = q.id; b.setAttribute('aria-pressed', tracked ? 'true' : 'false');
+    const word = q.state === 'done' ? (q.kind === 'program' ? 'Handed in' : 'Done') : STATE_WORD[q.state];
+    b.innerHTML = '<span class="qi" aria-hidden="true">' + STATE_ICON[q.state] + '</span><span><b>' + esc(q.title) + '</b><small>' + esc(q.giver) + ' · ' + word + (tracked ? ' · Goal' : '') + '</small></span>';
+    b.addEventListener('click', () => {
+      if (q.state === 'active'){ S.tracked = q.id; sys('Goal set: ' + q.goal); refresh(); }
+      else if (q.state === 'new') sys(q.ask + ' (' + q.place + ')');
+      else sys(q.title + ' is already done.');
+    });
+    li.appendChild(b); ul.appendChild(li);
+  });
+  const act = QUESTS.filter(q => q.state === 'active').length;
+  $('#questCount').textContent = act + ' in progress, ' + QUESTS.filter(q => q.state === 'done').length + ' done';
+  const bd = $('#navBadge'); bd.textContent = act; bd.style.display = act ? '' : 'none';
+}
+function renderSheet(){
+  let h = '<h3>You</h3><p style="margin:0 0 4px">A first-year with a visitor lanyard, learning to read what the machine says back.</p>';
+  h += '<h3>Skills</h3><ul>' + SKILLS.map(s => {
+    const pips = '●'.repeat(Math.min(s.level, 3)) + '○'.repeat(Math.max(0, 3 - s.level));
+    return '<li class="skill"><b>' + esc(s.name) + '</b><span class="lv">level ' + s.level + ' ' + pips + '</span>' + (s.desc ? '<small>' + esc(s.desc) + '</small>' : '') + '</li>';
+  }).join('') + '</ul>';
+  h += '<h3>Carrying</h3><ul>' + ITEMS.map(i => '<li class="skill"><b>' + esc(i) + '</b></li>').join('') + '</ul>';
+  h += '<h3>Requests filed</h3>' + (S.requests.length ? '<ul>' + S.requests.map(r => '<li class="skill"><b>' + esc(r) + '</b></li>').join('') + '</ul>' : '<p style="margin:0;color:var(--ink-2)">None yet. At the Registrar’s desk, type <code>request: &lt;topic&gt;</code>.</p>');
+  $$('.sheetfill').forEach(n => n.innerHTML = h);
+}
+function renderStrip(){
+  $('#itemChips').innerHTML = ITEMS.map(i => '<span class="chip">' + esc(i) + '</span>').join('');
+  $('#skillChips').innerHTML = SKILLS.map(s => '<span class="chip">' + esc(s.name) + ' · level ' + s.level + '</span>').join('');
+}
+function renderPips(){
+  let h = '';
+  for (let i = 0; i < 4; i++) h += '<span class="pip' + (i < S.handed ? ' on' : '') + '">✓</span>';
+  $('#pips').innerHTML = h;
+  $('#progText').textContent = S.handed + ' of 4 handed in';
+}
+function refresh(fromMove){
+  $('#locName').textContent = REGIONS[S.region].name;
+  const g = currentGoal();
+  $('#goalText').textContent = g;
+  if (g !== S.goalShown){
+    if (S.goalShown){ const gb = $('#goalBox'); gb.classList.remove('flash'); void gb.offsetWidth; gb.classList.add('flash'); }
+    S.goalShown = g;
+  }
+  renderPips();
+  refreshVerbs();
+  const qs = QUESTS.map(q => q.state).join() + S.tracked;
+  if (qs !== S.qSig){ S.qSig = qs; renderQuests(); }
+  const ss = JSON.stringify(SKILLS) + S.requests.join('|');
+  if (ss !== S.sSig){ S.sSig = ss; renderSheet(); renderStrip(); }
+  const near = nearPerson();
+  const key = S.region + '|' + (near ? near.id : '');
+  if (key !== S.nearKey){
+    S.nearKey = key;
+    live(REGIONS[S.region].name + (near ? '. Next to ' + near.name + '.' : '.'));
+  }
+  dirty = true;
+}
+
+/* ======================= RODIN CHAT ======================= */
+const rlog = $('#rlog');
+function rmsg(kind, text){
+  const d = document.createElement('div'); d.className = 'msg ' + kind;
+  d.innerHTML = '<b>' + (kind === 'you' ? 'You' : 'Rodin, out of character') + '</b>' + esc(text);
+  rlog.appendChild(d); rlog.scrollTop = rlog.scrollHeight;
+}
+function rodinAsk(text){
+  const t = text.trim(); if (!t) return;
+  rmsg('you', t);
+  const hit = RODIN_CANNED.find(c => c.re.test(t));
+  const a = hit ? hit.a : 'Out of character: good question. Tell me what you tried and what you expected to happen, and I will point at the gap.';
+  const send = () => rmsg('rodin', a);
+  if (RM.matches) send(); else setTimeout(send, 450);
+}
+
+/* ======================= SCREENS ======================= */
+function setScreen(name){
+  if (!PHONEQ.matches){
+    if (name === 'sheet') $('#sheetDlg').showModal();
+    else if (name === 'rodin') $('#rIn').focus();
+    else if (name === 'quests'){ const q = $('#qlist button'); if (q) q.focus(); }
+    else if (name === 'story') $('#parserIn').focus();
+    else $('#stage').focus();
+    return;
+  }
+  S.screen = name;
+  document.body.dataset.screen = name;
+  $$('#nav button').forEach(b => { if (b.dataset.go === name) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  if (name === 'story' || name === 'stage') logEl.scrollTop = logEl.scrollHeight;
+  if (name === 'rodin') rlog.scrollTop = rlog.scrollHeight;
+  if (name === 'stage') requestAnimationFrame(sizeCanvas);
+}
+
+/* ======================= CANVAS ======================= */
+const cv = $('#stage'), ctx = cv.getContext('2d');
+const bgc = document.createElement('canvas');
+const wrap = $('#stageWrap');
+let T = 32, VW = 0, VH = 0, DPR = 1, dirty = true, camX = 0, camY = 0, PAL_ = null, voidPat = null;
+const FONT = 'system-ui,"Segoe UI",Roboto,Arial,sans-serif';
+let tagRects = [];
+
+const PAL = {
+  light:{
+    sky0:'#79b4de', sky1:'#cfe8f3', skyline:'#a3bcd0', cloud:'rgba(255,255,255,.92)', sun:'#fff1a8',
+    grassA:'#5c9a49', grassB:'#66a551', blade:'#488337', bladeHi:'#85bf69',
+    pathA:'#d3c6a6', pathB:'#c8bb99', pathLine:'rgba(110,95,60,.30)',
+    b10A:'#dad6ca', b10B:'#cdc8ba', corA:'#cfd8e6', corB:'#c2cddf', classA:'#c8a367', classB:'#bc975b', hayA:'#3f7a80', hayB:'#387076',
+    lime:'#d4d1c7', limeHi:'#ebe8df', limeShade:'#a8a59a', corWall:'#aebbd1', corShade:'#8190ac', stata:'#6f8aa8', strataHi:'#9db6cf', brick:'#a2503f', brickLine:'#833f30',
+    win:'#2b3f5c', glint:'#7fa9d6', winLit:'#f4d77a',
+    water0:'#3d90c8', water1:'#2e7db6', waterHi:'#aadcf5',
+    tree:'#2f6e35', treeHi:'#4c9648', trunk:'#6d4a2b',
+    dome:'#d3dae2', domeShade:'#98a4b6', domeRib:'#aab5c5',
+    rug:'#8a4040', rugEdge:'#e3b023',
+    void:'#16224f', void2:'#1d2c63', outline:'#0f1736',
+    tagBg:'#ffffff', tagFg:'#0f1a38', tagEdge:'#14204a', signBg:'#14204a', signFg:'#ffffff', signEdge:'#e3b023', night:false
+  },
+  dark:{
+    sky0:'#0b1635', sky1:'#2d4a74', skyline:'#1c2f52', cloud:'rgba(120,150,200,.28)', sun:'#e9edf7',
+    grassA:'#2c5a3a', grassB:'#316440', blade:'#244a30', bladeHi:'#4a8658',
+    pathA:'#6d6a62', pathB:'#625f58', pathLine:'rgba(0,0,0,.28)',
+    b10A:'#4a4f60', b10B:'#434858', corA:'#3c4a63', corB:'#354259', classA:'#7a5f38', classB:'#6e552f', hayA:'#1f4a50', hayB:'#1a4247',
+    lime:'#8d93a3', limeHi:'#adb3c2', limeShade:'#666c7c', corWall:'#4d5c80', corShade:'#3a4766', stata:'#3f5778', strataHi:'#5d7aa0', brick:'#6e3430', brickLine:'#58281f',
+    win:'#0d1530', glint:'#2d4a74', winLit:'#f0c860',
+    water0:'#1d4d7a', water1:'#173f66', waterHi:'#4d86b8',
+    tree:'#1d4a2d', treeHi:'#2f6d42', trunk:'#3d2a1a',
+    dome:'#8c95a8', domeShade:'#5b6478', domeRib:'#737d92',
+    rug:'#6a3434', rugEdge:'#f0c040',
+    void:'#070c1e', void2:'#0d1534', outline:'#05091c',
+    tagBg:'#e8edfb', tagFg:'#0f1a38', tagEdge:'#0a1030', signBg:'#0a1030', signFg:'#ffffff', signEdge:'#f0c040', night:true
+  }
+};
+
+function hash(x, y, k){ const s = Math.sin(x * 127.1 + y * 311.7 + k * 74.7) * 43758.5453; return s - Math.floor(s); }
+function rect(c, x, y, w, h, col){ c.fillStyle = col; c.fillRect(x, y, w, h); }
+function rr(c, x, y, w, h, r){
+  r = Math.min(r, w / 2, h / 2);
+  c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+}
+function floorKind(x, y){
+  if (x === 29 && y === 8) return 'hay';
+  if (x >= 32 && x <= 38 && y >= 2 && y <= 4) return 'class';
+  if (x >= 30 && x <= 37 && y >= 8 && y <= 9) return 'hay';
+  if (x <= 17) return 'b10';
+  return 'cor';
+}
+function wallKind(x, y){
+  if (x >= 29 && x <= 38 && y >= 7 && y <= 10) return 'brick';
+  if (x <= 17) return 'lime';
+  if (x >= 31) return 'stata';
+  return 'cor';
+}
+
+function drawFloor(c, x, y, kind){
+  const X = x * T, Y = y * T, P = PAL_;
+  const a = P[{b10:'b10A', cor:'corA', class:'classA', hay:'hayA'}[kind]];
+  const b = P[{b10:'b10B', cor:'corB', class:'classB', hay:'hayB'}[kind]];
+  rect(c, X, Y, T, T, (x + y) % 2 ? a : b);
+  c.strokeStyle = 'rgba(0,0,0,.10)'; c.lineWidth = 1; c.strokeRect(X + .5, Y + .5, T - 1, T - 1);
+  if (kind === 'class'){ c.fillStyle = 'rgba(0,0,0,.07)'; for (let i = 1; i < 4; i++) c.fillRect(X, Y + i * T / 4, T, 1); }
+}
+function drawWindow(c, X, Y, kind, lit){
+  const P = PAL_;
+  if (kind === 'stata'){
+    c.fillStyle = lit ? P.winLit : (hash(X, Y, 3) > .5 ? '#e3b023' : '#2f9aa0');
+    c.beginPath(); c.moveTo(X + .22 * T, Y + .78 * T); c.lineTo(X + .45 * T, Y + .2 * T); c.lineTo(X + .8 * T, Y + .2 * T); c.lineTo(X + .57 * T, Y + .78 * T); c.closePath(); c.fill();
+    c.strokeStyle = P.outline; c.lineWidth = 1.2; c.stroke();
+    return;
+  }
+  rect(c, X + .2 * T, Y + .2 * T, .6 * T, .55 * T, P.outline);
+  rect(c, X + .25 * T, Y + .25 * T, .5 * T, .45 * T, lit ? P.winLit : P.win);
+  if (!lit){ c.fillStyle = P.glint; c.globalAlpha = .55; c.beginPath(); c.moveTo(X + .25 * T, Y + .6 * T); c.lineTo(X + .45 * T, Y + .25 * T); c.lineTo(X + .55 * T, Y + .25 * T); c.lineTo(X + .25 * T, Y + .7 * T); c.fill(); c.globalAlpha = 1; }
+  rect(c, X + .48 * T, Y + .25 * T, .04 * T, .45 * T, P.outline);
+}
+function drawWall(c, x, y){
+  const X = x * T, Y = y * T, P = PAL_, k = wallKind(x, y);
+  const base = {lime:P.lime, cor:P.corWall, stata:P.stata, brick:P.brick}[k];
+  rect(c, X, Y, T, T, base);
+  if (k === 'brick'){
+    c.fillStyle = P.brickLine;
+    for (let i = 0; i < 4; i++){ c.fillRect(X, Y + i * T / 4, T, 1); const off = (i % 2) * T / 4; c.fillRect(X + off + T / 4, Y + i * T / 4, 1, T / 4); c.fillRect(X + off + 3 * T / 4, Y + i * T / 4, 1, T / 4); }
+  } else if (k === 'lime'){
+    c.fillStyle = 'rgba(0,0,0,.10)'; c.fillRect(X, Y + T / 2, T, 1); c.fillRect(X + (y % 2 ? T / 3 : 2 * T / 3), Y, 1, T / 2); c.fillRect(X + (y % 2 ? 2 * T / 3 : T / 3), Y + T / 2, 1, T / 2);
+  } else if (k === 'cor'){
+    c.fillStyle = 'rgba(255,255,255,.18)'; c.fillRect(X + T / 2, Y, 1, T);
+  } else {
+    c.fillStyle = P.strataHi; c.globalAlpha = .45; c.beginPath(); c.moveTo(X, Y + T); c.lineTo(X + .55 * T, Y); c.lineTo(X + T, Y); c.lineTo(X + .45 * T, Y + T); c.closePath(); c.fill(); c.globalAlpha = 1;
+  }
+  const below = tileAt(x, y + 1);
+  const outer = [[0,1],[1,0],[-1,0]].some(([dx, dy]) => { const t = tileAt(x + dx, y + dy); return t === ',' || t === '.'; });
+  if (below === '='){
+    rect(c, X, Y + T * .66, T, T * .34, 'rgba(0,0,0,.22)');
+    rect(c, X, Y + T * .66, T, 2, 'rgba(255,255,255,.22)');
+  }
+  if (tileAt(x, y - 1) === ' ' && y === 2){ rect(c, X, Y, T, T * .16, 'rgba(255,255,255,.35)'); }
+  if (outer && !(y === 10 && x >= 31 && x <= 37 && x % 2 === 1) && ((x + y) % 2 === 0 || k === 'stata' || k === 'brick')){
+    drawWindow(c, X, Y, k, P.night && hash(x, y, 1) > .45);
+  }
+  c.fillStyle = 'rgba(0,0,0,.16)'; c.fillRect(X, Y + T - 1, T, 1);
+}
+function drawDoor(c, x, y){
+  const X = x * T, Y = y * T, P = PAL_;
+  drawFloor(c, x, y, floorKind(x, y));
+  if (x === 13 || x === 14){
+    const left = x === 13;
+    rect(c, X, Y, T, T, P.lime);
+    rect(c, X, Y, T, T * .16, P.limeShade);
+    c.fillStyle = '#b08a3a'; c.fillRect(X + (left ? .06 * T : 0), Y + .2 * T, left ? .94 * T : .94 * T, .72 * T);
+    const gx = X + (left ? .12 * T : .06 * T), gw = .82 * T;
+    const g = c.createLinearGradient(gx, Y + .25 * T, gx + gw, Y + .9 * T);
+    g.addColorStop(0, P.night ? '#4f7ab0' : '#bfe3f5'); g.addColorStop(1, P.night ? '#e0b860' : '#8cc4e4');
+    c.fillStyle = g; c.fillRect(gx, Y + .26 * T, gw, .62 * T);
+    rect(c, left ? X + .9 * T : X + .06 * T, Y + .5 * T, .05 * T, .22 * T, '#d8b050');
+    rect(c, X, Y + .92 * T, T, .08 * T, P.limeShade);
+    return;
+  }
+  if (x === 23 && y === 2){
+    rect(c, X, Y, T, T, P.corA);
+    rect(c, X + .04 * T, Y + .42 * T, .92 * T, .5 * T, '#8a5a2b');
+    rect(c, X + .04 * T, Y + .36 * T, .92 * T, .12 * T, '#b87d3e');
+    c.fillStyle = '#e3b023'; c.beginPath(); c.arc(X + .5 * T, Y + .3 * T, .09 * T, 0, 7); c.fill();
+    rect(c, X + .14 * T, Y + .22 * T, .2 * T, .14 * T, '#ffffff');
+    rect(c, X + .66 * T, Y + .24 * T, .2 * T, .12 * T, '#f2e2a8');
+    c.strokeStyle = P.outline; c.lineWidth = 1.2; c.strokeRect(X + .04 * T, Y + .36 * T, .92 * T, .56 * T);
+    rect(c, X, Y, .08 * T, T, P.corShade); rect(c, X + .92 * T, Y, .08 * T, T, P.corShade);
+    return;
+  }
+  const hay = (x === 29);
+  rect(c, X, Y, T, T * .14, hay ? P.brickLine : P.corShade);
+  rect(c, X, Y + .86 * T, T, T * .14, hay ? P.brickLine : P.corShade);
+  c.fillStyle = hay ? '#7a4a26' : '#2f9aa0';
+  c.fillRect(X + .06 * T, Y + .16 * T, .14 * T, .46 * T);
+  c.fillStyle = 'rgba(255,255,255,.35)'; c.fillRect(X + .1 * T, Y + .22 * T, .06 * T, .2 * T);
+}
+function drawGrass(c, x, y){
+  const X = x * T, Y = y * T, P = PAL_;
+  rect(c, X, Y, T, T, (x + y) % 2 ? P.grassA : P.grassB);
+  for (let i = 0; i < 5; i++){
+    const bx = X + hash(x, y, i) * T, by = Y + hash(x, y, i + 9) * T;
+    c.strokeStyle = i % 2 ? P.blade : P.bladeHi; c.lineWidth = 1.2;
+    c.beginPath(); c.moveTo(bx, by); c.lineTo(bx + 1.5, by - T * .13); c.stroke();
+  }
+}
+function drawPath(c, x, y){
+  const X = x * T, Y = y * T, P = PAL_;
+  rect(c, X, Y, T, T, (x + y) % 2 ? P.pathA : P.pathB);
+  c.fillStyle = P.pathLine;
+  c.fillRect(X, Y + T / 2, T, 1); c.fillRect(X + (y % 2 ? T / 3 : 2 * T / 3), Y, 1, T / 2); c.fillRect(X + (y % 2 ? 2 * T / 3 : T / 3), Y + T / 2, 1, T / 2);
+}
+function drawWater(c, x, y){
+  const X = x * T, Y = y * T, P = PAL_;
+  rect(c, X, Y, T, T, y === 12 ? P.water0 : P.water1);
+  c.strokeStyle = P.waterHi; c.lineWidth = 1.6; c.globalAlpha = .75;
+  for (let i = 0; i < 2; i++){
+    const wx = X + hash(x, y, i) * T * .5, wy = Y + (i + .5) * T / 2.2;
+    c.beginPath(); c.moveTo(wx, wy); c.quadraticCurveTo(wx + T * .12, wy - T * .08, wx + T * .26, wy); c.quadraticCurveTo(wx + T * .38, wy + T * .08, wx + T * .5, wy); c.stroke();
+  }
+  c.globalAlpha = 1;
+}
+function drawTree(c, x, y){
+  const X = x * T, Y = y * T, P = PAL_;
+  rect(c, X + .44 * T, Y + .55 * T, .12 * T, .4 * T, P.trunk);
+  c.fillStyle = 'rgba(0,0,0,.22)'; c.beginPath(); c.ellipse(X + .5 * T, Y + .95 * T, .36 * T, .1 * T, 0, 0, 7); c.fill();
+  c.fillStyle = P.tree; c.strokeStyle = P.outline; c.lineWidth = 1.2;
+  c.beginPath(); c.arc(X + .5 * T, Y + .36 * T, .5 * T, 0, 7); c.fill(); c.stroke();
+  c.fillStyle = P.treeHi; c.beginPath(); c.arc(X + .38 * T, Y + .26 * T, .22 * T, 0, 7); c.fill();
+  c.fillStyle = P.treeHi; c.globalAlpha = .6; c.beginPath(); c.arc(X + .62 * T, Y + .46 * T, .16 * T, 0, 7); c.fill(); c.globalAlpha = 1;
+}
+function drawSky(c){
+  const P = PAL_, W = COLS * T;
+  const g = c.createLinearGradient(0, 0, 0, 2 * T);
+  g.addColorStop(0, P.sky0); g.addColorStop(1, P.sky1);
+  c.fillStyle = g; c.fillRect(0, 0, W, 2 * T);
+  c.fillStyle = P.skyline;
+  const hs = [.4, .7, .5, .9, .6, .45, .8, .55, .65, .4, .75, .5];
+  for (let i = 0; i < 20; i++){ const h = hs[i % hs.length]; c.fillRect(i * 2 * T + (i % 3) * 6, 2 * T - h * T, 1.6 * T, h * T); }
+  c.fillStyle = P.sun; c.beginPath(); c.arc(28.6 * T, .55 * T, .3 * T, 0, 7); c.fill();
+  if (P.night){ c.fillStyle = P.sky0; c.beginPath(); c.arc(28.8 * T, .48 * T, .26 * T, 0, 7); c.fill(); c.fillStyle = '#fff'; for (let i = 0; i < 26; i++){ c.globalAlpha = .4 + hash(i, 1, 2) * .5; c.fillRect(hash(i, 3, 4) * W, hash(i, 5, 6) * T * 1.2, 2, 2); } c.globalAlpha = 1; }
+  c.fillStyle = P.cloud;
+  [[5, .5], [22, .35], [36.5, .85], [12.5, .2]].forEach(([cx, cy]) => { [[0, 0, .6], [.6, .1, .5], [-.55, .1, .42], [.2, -.15, .45]].forEach(([dx, dy, r]) => { c.beginPath(); c.arc((cx + dx) * T, (cy + dy) * T, r * T * .55, 0, 7); c.fill(); }); });
+}
+function drawDome(c){
+  const P = PAL_, cx = 14 * T, base = 1.45 * T;
+  rect(c, 10 * T, base, 8 * T, .55 * T, P.lime);
+  rect(c, 9.9 * T, base + .5 * T, 8.2 * T, .1 * T, P.limeShade);
+  c.fillStyle = P.limeHi; c.strokeStyle = P.outline; c.lineWidth = 1.2;
+  const dx0 = 11.4 * T, dw = 5.2 * T;
+  c.fillRect(dx0, base, dw, .55 * T); c.strokeRect(dx0, base, dw, .55 * T);
+  for (let i = 0; i < 9; i++){ const x = dx0 + (i + .5) * dw / 9; rect(c, x - .06 * T, base + .05 * T, .12 * T, .45 * T, P.limeShade); }
+  const gr = c.createLinearGradient(cx - 2.6 * T, 0, cx + 2.6 * T, 0);
+  gr.addColorStop(0, P.domeShade); gr.addColorStop(.38, P.dome); gr.addColorStop(.62, P.dome); gr.addColorStop(1, P.domeShade);
+  c.fillStyle = gr; c.beginPath(); c.ellipse(cx, base, 2.6 * T, 1.3 * T, 0, Math.PI, 2 * Math.PI); c.closePath(); c.fill(); c.stroke();
+  c.strokeStyle = P.domeRib; c.lineWidth = 1.2;
+  [.35, .68, .92].forEach(a => { c.beginPath(); c.ellipse(cx, base, 2.6 * T * a, 1.3 * T, 0, Math.PI, 2 * Math.PI); c.stroke(); });
+  c.fillStyle = P.limeHi; c.strokeStyle = P.outline; c.lineWidth = 1.2;
+  c.fillRect(cx - .22 * T, .0, .44 * T, .22 * T); c.strokeRect(cx - .22 * T, .0, .44 * T, .22 * T);
+  if (P.night){ c.fillStyle = P.winLit; c.globalAlpha = .6; c.fillRect(cx - .1 * T, .05 * T, .2 * T, .12 * T); c.globalAlpha = 1; }
+  c.strokeStyle = P.outline;
+  rect(c, 10 * T, base + .55 * T, 8 * T, .02 * T, P.outline);
+}
+function drawDecor(c){
+  const P = PAL_;
+  // lobby rug
+  c.fillStyle = P.rug; c.fillRect(11.2 * T, 3.2 * T, 5.6 * T, 1.6 * T);
+  c.strokeStyle = P.rugEdge; c.lineWidth = 2; c.strokeRect(11.35 * T, 3.35 * T, 5.3 * T, 1.3 * T);
+  // wet floor sign near Mr. Okafor
+  c.fillStyle = '#e3b023'; c.strokeStyle = P.outline; c.lineWidth = 1.2;
+  c.beginPath(); c.moveTo(15.2 * T, 4.9 * T); c.lineTo(15.5 * T, 4.2 * T); c.lineTo(15.8 * T, 4.9 * T); c.closePath(); c.fill(); c.stroke();
+  // corridor wall screens (Juno)
+  for (let x = 26; x <= 29; x++){
+    const X = x * T, Y = 2 * T;
+    rect(c, X + .08 * T, Y + .1 * T, .84 * T, .5 * T, P.outline);
+    rect(c, X + .12 * T, Y + .14 * T, .76 * T, .42 * T, '#0b1a2b');
+    const cols = ['#62d8d0', '#e3b023', '#9fd0ff'];
+    for (let i = 0; i < 3; i++){ c.fillStyle = cols[(i + x) % 3]; c.fillRect(X + .17 * T, Y + (.2 + i * .11) * T, (.2 + hash(x, i, 8) * .4) * T, 2); c.fillStyle = '#d9e4f5'; c.fillRect(X + .6 * T, Y + (.2 + i * .11) * T, .18 * T, 2); }
+  }
+  // whiteboard in classroom
+  rect(c, 33 * T, 2 * T + .04 * T, 5 * T, .34 * T, '#f6f8fb'); c.strokeStyle = P.outline; c.lineWidth = 1.2; c.strokeRect(33 * T, 2 * T + .04 * T, 5 * T, .34 * T);
+  c.strokeStyle = '#2f6fb0'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(33.3 * T, 2.28 * T); c.lineTo(34.6 * T, 2.12 * T); c.lineTo(35.4 * T, 2.28 * T); c.stroke();
+  c.strokeStyle = '#b4402f'; c.beginPath(); c.moveTo(36 * T, 2.2 * T); c.lineTo(37.3 * T, 2.2 * T); c.stroke();
+  // classroom tables
+  [[33.2, 4.0], [35.2, 4.0]].forEach(([tx, ty]) => { c.fillStyle = '#8a6a3c'; c.fillRect(tx * T, ty * T + .1 * T, 1.7 * T, .18 * T); });
+  // library terminals on the south wall
+  [31, 33, 35, 37].forEach(x => {
+    const X = x * T, Y = 10 * T;
+    rect(c, X + .1 * T, Y + .12 * T, .8 * T, .6 * T, P.outline);
+    rect(c, X + .16 * T, Y + .18 * T, .68 * T, .46 * T, '#07140f');
+    for (let i = 0; i < 4; i++){ c.fillStyle = i === 1 ? '#ff9d94' : '#6fe39a'; c.fillRect(X + .2 * T, Y + (.23 + i * .09) * T, (.25 + hash(x, i, 3) * .35) * T, 2); }
+  });
+  // sailboat
+  const bx = 31 * T, by = 12.55 * T;
+  c.fillStyle = '#243455'; c.beginPath(); c.moveTo(bx - .9 * T, by); c.lineTo(bx + .9 * T, by); c.lineTo(bx + .6 * T, by + .28 * T); c.lineTo(bx - .6 * T, by + .28 * T); c.closePath(); c.fill();
+  c.fillStyle = '#ffffff'; c.beginPath(); c.moveTo(bx, by - .1 * T); c.lineTo(bx, by - 1.0 * T); c.lineTo(bx + .6 * T, by - .1 * T); c.closePath(); c.fill();
+  c.fillStyle = '#e3b023'; c.beginPath(); c.moveTo(bx - .08 * T, by - .1 * T); c.lineTo(bx - .08 * T, by - .8 * T); c.lineTo(bx - .5 * T, by - .1 * T); c.closePath(); c.fill();
+}
+function buildBg(){
+  PAL_ = DARKQ.matches ? PAL.dark : PAL.light;
+  bgc.width = Math.ceil(COLS * T * DPR); bgc.height = Math.ceil(ROWS * T * DPR);
+  const c = bgc.getContext('2d'); c.setTransform(DPR, 0, 0, DPR, 0, 0);
+  drawSky(c);
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++){
+    const ch = MAP[y][x];
+    if (ch === ',' || ch === 'T') drawGrass(c, x, y);
+    else if (ch === '.') drawPath(c, x, y);
+    else if (ch === '=') drawFloor(c, x, y, floorKind(x, y));
+    else if (ch === '#') drawWall(c, x, y);
+    else if (ch === 'D') drawDoor(c, x, y);
+    else if (ch === '~') drawWater(c, x, y);
+  }
+  drawDecor(c); drawDome(c);
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) if (MAP[y][x] === 'T') drawTree(c, x, y);
+  const vp = document.createElement('canvas'); vp.width = 4; vp.height = 4;
+  const vc = vp.getContext('2d'); vc.fillStyle = PAL_.void; vc.fillRect(0, 0, 4, 4); vc.fillStyle = PAL_.void2; vc.fillRect(0, 0, 2, 2); vc.fillRect(2, 2, 2, 2);
+  voidPat = ctx.createPattern(vp, 'repeat');
+}
+function sizeCanvas(){
+  const r = wrap.getBoundingClientRect();
+  const w = Math.floor(r.width), h = Math.floor(r.height);
+  if (w < 10 || h < 10) return;
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = Math.floor(w * DPR); cv.height = Math.floor(h * DPR); VW = w; VH = h;
+  const fit = Math.min(w / COLS, h / ROWS);
+  T = fit >= 26 ? Math.floor(fit) : 34;
+  buildBg(); dirty = true;
+}
+
+function pill(c, text, cx, cy, bg, fg, edge, pointer){
+  c.font = '700 14px ' + FONT;
+  const w = Math.ceil(c.measureText(text).width) + 16, h = 22;
+  let x = Math.round(cx - w / 2), y = Math.round(cy - h / 2);
+  x = clamp(x, 2, VW - w - 2);
+  rr(c, x, y, w, h, pointer ? 11 : 4); c.fillStyle = bg; c.fill(); c.strokeStyle = edge; c.lineWidth = 2; c.stroke();
+  if (!pointer){ c.fillStyle = PAL_.signEdge; c.fillRect(x + 3, y + h - 4, w - 6, 2); }
+  if (pointer){ c.fillStyle = bg; c.beginPath(); c.moveTo(cx - 5, y + h - 1); c.lineTo(cx + 5, y + h - 1); c.lineTo(cx, y + h + 6); c.closePath(); c.fill(); c.strokeStyle = edge; c.beginPath(); c.moveTo(cx - 5, y + h); c.lineTo(cx, y + h + 6); c.lineTo(cx + 5, y + h); c.stroke(); }
+  c.fillStyle = fg; c.textBaseline = 'middle'; c.textAlign = 'center'; c.fillText(text, x + w / 2, y + h / 2 + 1);
+  return {x, y, w, h};
+}
+function drawPerson(c, p, X, Y, ts, isPlayer){
+  const P = PAL_, k = T / 30, cx = X + T / 2, base = Y + T * .96;
+  const bob = RM.matches ? 0 : Math.sin(ts / 320 + (p.phase || 0)) * .9 * k;
+  const step = isPlayer && S.moving && !RM.matches ? Math.sin(ts / 75) * 2 * k : 0;
+  const ol = P.outline;
+  c.lineJoin = 'round'; c.lineWidth = 1.5; c.strokeStyle = ol;
+  c.fillStyle = 'rgba(0,0,0,.32)'; c.beginPath(); c.ellipse(cx, base, 10 * k, 3.6 * k, 0, 0, 7); c.fill();
+  if (isPlayer){ c.fillStyle = '#2a3558'; rr(c, cx - 13 * k, base - 25 * k + bob, 7 * k, 14 * k, 2 * k); c.fill(); c.stroke(); }
+  if (p.id === 'okafor'){
+    c.strokeStyle = '#7a5a3a'; c.lineWidth = 2.2 * k; c.beginPath(); c.moveTo(cx + 11 * k, base - 28 * k); c.lineTo(cx + 9 * k, base - 1 * k); c.stroke();
+    c.fillStyle = '#d8dce2'; c.strokeStyle = ol; c.lineWidth = 1.2; c.beginPath(); c.ellipse(cx + 9 * k, base - 1 * k, 6 * k, 2.8 * k, 0, 0, 7); c.fill(); c.stroke();
+    c.lineWidth = 1.5;
+  }
+  c.fillStyle = p.pants; c.strokeStyle = ol;
+  rr(c, cx - 6.5 * k + step, base - 10 * k, 5.5 * k, 10 * k, 1.8 * k); c.fill(); c.stroke();
+  rr(c, cx + 1 * k - step, base - 10 * k, 5.5 * k, 10 * k, 1.8 * k); c.fill(); c.stroke();
+  const by = base - 24 * k + bob;
+  c.fillStyle = p.shirt; rr(c, cx - 8.5 * k, by, 17 * k, 15 * k, 4.5 * k); c.fill(); c.stroke();
+  c.fillStyle = p.skin; rr(c, cx - 11.5 * k, by + 2 * k, 4 * k, 9 * k, 2 * k); c.fill(); c.stroke();
+  rr(c, cx + 7.5 * k, by + 2 * k, 4 * k, 9 * k, 2 * k); c.fill(); c.stroke();
+  if (p.id === 'noor'){
+    c.strokeStyle = '#d1343c'; c.lineWidth = 1.8 * k; c.beginPath(); c.moveTo(cx - 3.5 * k, by + .5 * k); c.lineTo(cx, by + 9 * k); c.lineTo(cx + 3.5 * k, by + .5 * k); c.stroke();
+    c.fillStyle = '#ffffff'; c.strokeStyle = ol; c.lineWidth = 1.2; c.fillRect(cx - 2.5 * k, by + 8.5 * k, 5 * k, 5 * k); c.strokeRect(cx - 2.5 * k, by + 8.5 * k, 5 * k, 5 * k);
+  }
+  if (p.id === 'brannigan'){ c.fillStyle = '#e3b023'; c.beginPath(); c.moveTo(cx - 1.6 * k, by + .5 * k); c.lineTo(cx + 1.6 * k, by + .5 * k); c.lineTo(cx + 2 * k, by + 10 * k); c.lineTo(cx, by + 12 * k); c.lineTo(cx - 2 * k, by + 10 * k); c.closePath(); c.fill(); }
+  if (p.id === 'dunmore'){ c.fillStyle = '#1f4f2b'; c.fillRect(cx - 1.4 * k, by + 1 * k, 2.8 * k, 12 * k); c.strokeStyle = '#d9b84a'; c.lineWidth = 1.4; c.strokeRect(cx + 7 * k, by + 8 * k, 5 * k, 6.5 * k); }
+  if (p.id === 'arkwright'){ c.fillStyle = '#f2e6c8'; c.fillRect(cx - 8 * k, by + 11 * k, 16 * k, 3.5 * k); }
+  if (isPlayer){ c.strokeStyle = '#b4841a'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(cx - 2 * k, by + 1 * k); c.lineTo(cx - 2 * k, by + 7 * k); c.moveTo(cx + 2 * k, by + 1 * k); c.lineTo(cx + 2 * k, by + 7 * k); c.stroke(); }
+  const hy = by - 6 * k;
+  c.fillStyle = p.hair; c.strokeStyle = ol; c.lineWidth = 1.5;
+  if (p.id === 'noor' || p.id === 'juno'){ rr(c, cx - 7.6 * k, hy - 3 * k, 15.2 * k, 14 * k, 6 * k); c.fill(); c.stroke(); }
+  if (p.id === 'arkwright'){ c.beginPath(); c.arc(cx, hy - 9 * k, 3.6 * k, 0, 7); c.fill(); c.stroke(); }
+  c.fillStyle = p.skin; c.beginPath(); c.arc(cx, hy, 6.6 * k, 0, 7); c.fill(); c.stroke();
+  c.fillStyle = p.hair; c.beginPath(); c.arc(cx, hy - 1.4 * k, 6.7 * k, Math.PI * 1.02, Math.PI * 1.98); c.closePath(); c.fill(); c.stroke();
+  c.fillStyle = ol;
+  const ex = S.face === 'w' && isPlayer ? -1.2 * k : S.face === 'e' && isPlayer ? 1.2 * k : 0;
+  c.beginPath(); c.arc(cx - 2.4 * k + ex, hy + .6 * k, .95 * k, 0, 7); c.arc(cx + 2.4 * k + ex, hy + .6 * k, .95 * k, 0, 7); c.fill();
+  if (p.id === 'brannigan' || p.id === 'arkwright'){ c.strokeStyle = ol; c.lineWidth = 1.1; c.beginPath(); c.arc(cx - 2.6 * k, hy + .6 * k, 2.3 * k, 0, 7); c.arc(cx + 2.6 * k, hy + .6 * k, 2.3 * k, 0, 7); c.moveTo(cx - .3 * k, hy + .6 * k); c.lineTo(cx + .3 * k, hy + .6 * k); c.stroke(); }
+  if (p.id === 'juno'){ c.strokeStyle = '#222a3a'; c.lineWidth = 2 * k; c.beginPath(); c.arc(cx, hy - .5 * k, 7.6 * k, Math.PI * 1.05, Math.PI * 1.95); c.stroke(); c.fillStyle = '#222a3a'; c.beginPath(); c.arc(cx - 7.4 * k, hy + .8 * k, 2.2 * k, 0, 7); c.arc(cx + 7.4 * k, hy + .8 * k, 2.2 * k, 0, 7); c.fill(); }
+  if (p.id === 'dunmore'){ c.strokeStyle = '#3a2614'; c.lineWidth = 1.6 * k; c.beginPath(); c.moveTo(cx - 2.6 * k, hy + 3.4 * k); c.lineTo(cx + 2.6 * k, hy + 3.4 * k); c.stroke(); }
+  return {top: hy - 7.5 * k};
+}
+function draw(ts){
+  const c = ctx; c.setTransform(DPR, 0, 0, DPR, 0, 0);
+  c.fillStyle = voidPat || '#16224f'; c.fillRect(0, 0, VW, VH);
+  const mapW = COLS * T, mapH = ROWS * T;
+  const pcx = S.drawX * T + T / 2, pcy = S.drawY * T + T / 2;
+  camX = mapW <= VW ? -Math.floor((VW - mapW) / 2) : clamp(Math.round(pcx - VW / 2), 0, mapW - VW);
+  camY = mapH <= VH ? -Math.floor((VH - mapH) / 2) : clamp(Math.round(pcy - VH / 2), 0, mapH - VH);
+  c.drawImage(bgc, 0, 0, bgc.width, bgc.height, -camX, -camY, mapW, mapH);
+  const P = PAL_;
+  tagRects = [];
+  // destination marker
+  if (S.dest){ const dx = S.dest[0] * T - camX, dy = S.dest[1] * T - camY; c.strokeStyle = '#e3b023'; c.lineWidth = 3; c.setLineDash([5, 4]); c.strokeRect(dx + 3, dy + 3, T - 6, T - 6); c.setLineDash([]); }
+  // hover highlight
+  if (S.hover){ const hx = S.hover[0] * T - camX, hy2 = S.hover[1] * T - camY; c.strokeStyle = '#ffffff'; c.globalAlpha = .85; c.lineWidth = 2; c.strokeRect(hx + 1, hy2 + 1, T - 2, T - 2); c.globalAlpha = 1; }
+  // place signs
+  SIGNS.forEach(s => {
+    const r = pill(c, s.text, s.x * T - camX, s.y * T - camY, P.signBg, P.signFg, P.signEdge, false);
+    r.sign = s; tagRects.push(r);
+  });
+  // entities back to front
+  const ents = PEOPLE.map(p => ({p, x:p.x, y:p.y, player:false})).concat([{p:{id:'you', name:'You', skin:'#e0a982', hair:'#4a2f1d', shirt:'#e3b023', pants:'#2a3558', phase:0}, x:S.drawX, y:S.drawY, player:true}]);
+  ents.sort((a, b) => a.y - b.y);
+  const tags = [];
+  const near = nearPerson();
+  ents.forEach(e => {
+    const X = e.x * T - camX, Y = e.y * T - camY;
+    if (e.player){
+      c.strokeStyle = '#e3b023'; c.lineWidth = 3; c.beginPath(); c.ellipse(X + T / 2, Y + T * .96, 13 * T / 30, 5 * T / 30, 0, 0, 7); c.stroke();
+    }
+    const info = drawPerson(c, e.p, X, Y, ts, e.player);
+    tags.push({e, cx: X + T / 2, top: info.top});
+  });
+  tags.forEach(t => {
+    const e = t.e;
+    const isNear = !e.player && near && near.id === e.p.id;
+    const bg = e.player ? '#e3b023' : P.tagBg, fg = e.player ? '#1a1500' : P.tagFg, edge = isNear ? '#e3b023' : (e.player ? '#1a1500' : P.tagEdge);
+    const r = pill(c, e.p.name, t.cx, t.top - 12, bg, fg, edge, true);
+    if (isNear){ c.strokeStyle = '#e3b023'; c.lineWidth = 3; c.strokeRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2); }
+    if (!e.player){
+      r.person = e.p; tagRects.push(r);
+      const q = QUESTS.find(x => x.giver === e.p.name && x.state === 'new');
+      if (q){
+        const bx = r.x + r.w + 12, by = r.y + 11;
+        c.fillStyle = '#e3b023'; c.strokeStyle = P.outline; c.lineWidth = 2;
+        c.beginPath(); c.moveTo(bx, by - 11); c.lineTo(bx + 11, by); c.lineTo(bx, by + 11); c.lineTo(bx - 11, by); c.closePath(); c.fill(); c.stroke();
+        c.fillStyle = '#1a1500'; c.font = '800 14px ' + FONT; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('!', bx, by + 1);
+      }
+    }
+  });
+}
+let lastT = 0, lastFrame = 0;
+function loop(ts){
+  requestAnimationFrame(loop);
+  if (VW < 10) return;
+  const dt = Math.min(64, ts - lastT); lastT = ts;
+  let moved = false;
+  if (S.drawX !== S.px || S.drawY !== S.py){
+    if (RM.matches){ S.drawX = S.px; S.drawY = S.py; } else {
+      const f = Math.min(1, dt / 85);
+      S.drawX += (S.px - S.drawX) * f; S.drawY += (S.py - S.drawY) * f;
+      if (Math.abs(S.px - S.drawX) < .02) S.drawX = S.px;
+      if (Math.abs(S.py - S.drawY) < .02) S.drawY = S.py;
+    }
+    moved = true;
+  }
+  if (dirty || moved || (!RM.matches && ts - lastFrame > 130)){ draw(ts); dirty = false; lastFrame = ts; }
+}
+
+/* ======================= INPUT ======================= */
+function tileFromEvent(e){
+  const r = cv.getBoundingClientRect();
+  const x = e.clientX - r.left, y = e.clientY - r.top;
+  return {x, y, tx: Math.floor((x + camX) / T), ty: Math.floor((y + camY) / T)};
+}
+function hitTag(x, y){ for (let i = tagRects.length - 1; i >= 0; i--){ const r = tagRects[i]; if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return r; } return null; }
+cv.addEventListener('click', e => {
+  closeGoMenu();
+  const h = tileFromEvent(e);
+  const tag = hitTag(h.x, h.y);
+  if (tag && tag.person){ walkToPerson(tag.person); return; }
+  if (tag && tag.sign){ if (tag.sign.to) walkTo(tag.sign.to[0], tag.sign.to[1]); else doLook(''); return; }
+  const p = personAt(h.tx, h.ty);
+  if (p){ if (Math.max(Math.abs(p.x - S.px), Math.abs(p.y - S.py)) <= 1) talk(p); else walkToPerson(p); return; }
+  if (h.tx === S.px && h.ty === S.py) return;
+  if (solid(h.tx, h.ty)){
+    const n = bfs(S.px, S.py); let best = null;
+    for (const [dx, dy] of DIRS){ const x = h.tx + dx, y = h.ty + dy; if (solid(x, y)) continue; const d = n.dist[y * COLS + x]; if (d >= 0 && (!best || d < best.d)) best = {x, y, d}; }
+    if (best && tileAt(h.tx, h.ty) !== ' ') walkTo(best.x, best.y); else sys('That way is blocked. Tap a path, a floor or a door.');
+    return;
+  }
+  walkTo(h.tx, h.ty);
+});
+cv.addEventListener('pointermove', e => {
+  const h = tileFromEvent(e);
+  const tag = hitTag(h.x, h.y);
+  const p = personAt(h.tx, h.ty);
+  const ok = !solid(h.tx, h.ty) || p || tag;
+  S.hover = ok && !tag ? [h.tx, h.ty] : null;
+  cv.style.cursor = (p || tag || ok) ? 'pointer' : 'default';
+  dirty = true;
+});
+cv.addEventListener('pointerleave', () => { S.hover = null; dirty = true; });
+
+const KEYMOVE = {ArrowUp:[0,-1], ArrowDown:[0,1], ArrowLeft:[-1,0], ArrowRight:[1,0], w:[0,-1], s:[0,1], a:[-1,0], d:[1,0], W:[0,-1], S:[0,1], A:[-1,0], D:[1,0]};
+document.addEventListener('keydown', e => {
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+  const typing = e.target.closest && e.target.closest('input,textarea,select');
+  if (e.key === 'Escape'){
+    if (!$('#goMenu').hidden){ closeGoMenu(true); e.preventDefault(); return; }
+    if (!cardEl.hidden){ hideCard(); e.preventDefault(); return; }
+    return;
+  }
+  if (!$('#goMenu').hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')){
+    const items = Array.from($('#goMenu').querySelectorAll('button')), i = items.indexOf(document.activeElement);
+    const n = e.key === 'ArrowDown' ? (i + 1) % items.length : (i - 1 + items.length) % items.length;
+    items[n].focus(); e.preventDefault(); return;
+  }
+  if (typing) return;
+  if (document.querySelector('dialog[open]')) return;
+  if (S.screen !== 'stage' && PHONEQ.matches) return;
+  if (KEYMOVE[e.key]){ e.preventDefault(); tryMove(KEYMOVE[e.key][0], KEYMOVE[e.key][1]); return; }
+  if (e.key === '/'){ e.preventDefault(); $('#parserIn').focus(); return; }
+  const num = {'1':'look','2':'talk','3':'go','4':'handin','5':'hint'}[e.key];
+  if (num){ e.preventDefault(); runVerb(num); }
+});
+
+function runVerb(v){
+  closeGoMenu();
+  const near = nearPerson();
+  if (v === 'look') doLook('');
+  else if (v === 'talk'){ if (near) talk(near); else doTalk(''); }
+  else if (v === 'go') doGo('');
+  else if (v === 'handin') doHandIn();
+  else if (v === 'hint') doHint();
+  else if (v === 'type') $('#parserIn').focus();
+}
+$$('.verb').forEach(b => b.addEventListener('click', () => runVerb(b.dataset.verb)));
+document.addEventListener('click', e => {
+  if (!$('#goMenu').hidden && !e.target.closest('#goMenu') && !e.target.closest('#vGo')) closeGoMenu();
+  const a = e.target.closest('[data-act="reopen-check"]');
+  if (a && S.lastCheck) showCard('check');
+});
+$('#parserForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const i = $('#parserIn'); const v = i.value; i.value = '';
+  runCommand(v);
+});
+$('#rform').addEventListener('submit', e => { e.preventDefault(); const i = $('#rIn'); rodinAsk(i.value); i.value = ''; });
+$$('#rquick button').forEach(b => b.addEventListener('click', () => rodinAsk(b.dataset.ask)));
+$$('#nav button').forEach(b => b.addEventListener('click', () => setScreen(b.dataset.go)));
+$('#openSheet').addEventListener('click', () => { renderSheet(); $('#sheetDlg').showModal(); });
+$('#sheetClose').addEventListener('click', () => $('#sheetDlg').close());
+$$('[data-about]').forEach(b => b.addEventListener('click', () => $('#aboutDlg').showModal()));
+$('#aboutClose').addEventListener('click', () => $('#aboutDlg').close());
+['aboutDlg', 'sheetDlg'].forEach(id => $('#' + id).addEventListener('click', e => { if (e.target.id === id) e.target.close(); }));
+
+new ResizeObserver(sizeCanvas).observe(wrap);
+DARKQ.addEventListener('change', () => { buildBg(); dirty = true; });
+PHONEQ.addEventListener('change', () => { if (PHONEQ.matches && $('#sheetDlg').open) $('#sheetDlg').close(); sizeCanvas(); });
+
+/* ======================= OPENING ======================= */
+narr('It is an early autumn morning on Killian Court. The Great Dome stands over the doors of Building 10, and the Charles lies flat and bright behind you. A student with a lanyard is waiting for you.');
+sys('Objective: Walk the campus, meet the people who set the work, and hand in four small programs.');
+rmsg('rodin', 'I am Rodin, your teacher. I am out of character here: ask me about anything you are stuck on. I will give you hints, not the finished program.');
+refresh();
+sizeCanvas();
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

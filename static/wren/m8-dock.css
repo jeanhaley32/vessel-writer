@@ -1,0 +1,108 @@
+/* Wren m8-dock: the Tickets and Terminal panels in the dock to the right of the page, stacked with the chat of m5-chat.css.
+   An empty slot is how a panel is off: wren.css hides an empty child of .right, and the column itself when all are empty. */
+
+/* the column shows for the terminal alone too (m5-chat.css hides it when only the chat is closed and no tickets are shown) */
+body.wren:not(.writer-full):not(.mode-chat) .right:has(> #wren-terminal:not(:empty)) { display: flex !important; }
+
+/* stacking: tickets keep to their height above the others; a lone panel fills the column */
+.wren #wren-tickets { flex: 0 1 auto; max-height: 40%; display: flex; flex-direction: column; overflow: hidden; }
+.wren #wren-tickets > .dk-sec { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
+.wren #wren-tickets .dk-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; align-content: start; }
+.wren #wren-tickets .dk-sec-h, .wren #wren-tickets .dk-row { flex: none; }
+.wren .right:not(:has(> #wren-chat:not([hidden]))):not(:has(> #wren-terminal:not(:empty))) > #wren-tickets { flex: 1; max-height: none; }
+.wren .right:has(> #wren-chat:not([hidden])):has(> #wren-terminal:not(:empty)) > #wren-tickets { max-height: max(24%, 17rem); }    /* three rows at least, with the chat and terminal at their minimum */
+.wren .right > #wren-tickets[data-confirming] { max-height: none !important; }       /* a question open takes the room it needs; the chat and terminal give way */
+.wren .right > #wren-chat { min-height: 240px; flex-shrink: 0; }
+.wren .right > #wren-tickets:not(:empty) ~ #wren-chat:not([hidden]) { border-top: 1px solid var(--rule); }
+.wren #wren-terminal { flex: 1 1 0; min-height: 190px; display: flex; flex-direction: column; background: var(--surface); border-top: 1px solid var(--rule); }
+.wren #wren-terminal:empty { display: none; }
+.wren .right:not(:has(> #wren-tickets:not(:empty))):not(:has(> #wren-chat:not([hidden]))) > #wren-terminal { border-top: 0; }
+
+/* Widen: the terminal gives the dock up to 44% of the window, and the dock, a stored width included, never takes so much that
+   the page column falls under 340px (the Chat view's own full-width dock is not this column) */
+@media (min-width: 761px) {
+  body.wren.dock-wide .right { width: clamp(320px, 44vw, 720px); max-width: 60vw; }
+  body.wren:not(.mode-chat) .app > .right { max-width: min(60vw, max(240px, calc(100vw - var(--w-docs) - 340px))); }
+}
+
+/* between a phone and a laptop the dock is 252 to 288px wide: the chat head's connection word gives way before its buttons do */
+@media (min-width: 761px) and (max-width: 900px) {
+  .wren-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+
+/* section heads */
+.wren .dk-sec { padding: var(--s-4) var(--s-4) var(--s-3); }
+.wren .dk-sec-h, .wren .dk-head { display: flex; align-items: baseline; gap: var(--s-2); }
+.wren .dk-sec-h { margin-bottom: var(--s-2); }
+.wren .dk-head { padding: var(--s-4) var(--s-4) 0; }
+.wren .dk-sec-h h3, .wren .dk-head b { margin: 0; font: italic 400 var(--fs-4)/1.2 var(--text); }
+.wren .dk-sec-h small, .wren .dk-head small { display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--fs-1); color: var(--ink-3); }
+.wren .dk-sec-h .dk-all { margin-left: auto; font-size: var(--fs-1); }
+.wren .dk-head .dk-widen { margin-left: auto; align-self: center; }
+.wren .dk-widen[aria-pressed="true"] { color: var(--ink); background: var(--bg); }
+.wren .dk-close { display: none; border: 0; background: none; color: var(--ink-2); font-size: var(--fs-2); padding: var(--s-1) var(--s-2); border-radius: var(--r); cursor: pointer; }
+.wren .dk-close:hover { color: var(--ink); background: var(--bg); }
+.wren .dk-row { display: flex; align-items: center; gap: var(--s-2); }
+.wren .dk-row.end { justify-content: flex-end; }
+.wren .dk-row.between { justify-content: space-between; }
+.wren .dk-sec > .dk-row:last-child { margin-top: var(--s-2); }
+.wren .dk-empty, .wren .dk-error { margin: 0 0 var(--s-2); color: var(--ink-3); }
+.wren .dk-head .dk-retry { align-self: center; padding: 0 var(--s-2); font-size: var(--fs-1); }
+.wren .dot.bad { background: var(--bad); box-shadow: none; }
+.wren .dk-error { color: var(--bad); }
+
+/* the top bar's count beside Tickets */
+.wren .views small.dk-count { font-size: var(--fs-1); color: var(--ink-3); font-weight: 400; }
+
+/* ticket rows: id, title and status share columns down the list */
+.wren .dk-list { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; column-gap: var(--s-3); }
+.wren .dk-tk { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; row-gap: 2px; align-items: center; width: 100%; padding: var(--s-2) 0; border: 0; border-top: 1px solid var(--rule); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.wren .dk-tk:first-child { border-top: 0; }
+.wren .dk-tk:hover .dk-title { color: var(--accent); }
+.wren .dk-tk[data-s="deferred"] .dk-title { color: var(--ink-3); }
+.wren .dk-id { font: var(--fs-1) ui-monospace, Menlo, monospace; color: var(--ink-3); white-space: nowrap; }
+.wren .dk-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wren .dk-sub { grid-column: 2 / 4; font-size: var(--fs-1); color: var(--ink-3); }
+.wren .dk-st { display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--fs-1); color: var(--ink-2); white-space: nowrap; }
+.wren .dk-st::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
+.wren .dk-st[data-s="blocked"] { color: var(--bad); }
+.wren .dk-st[data-s="blocked"]::before { background: var(--bad); }
+.wren .dk-st[data-s="in_progress"]::before { background: var(--ok); }
+.wren .dk-st[data-s="closed"]::before { background: none; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+
+/* one ticket */
+.wren .dk-detail h4 { margin: var(--s-2) 0 var(--s-3); font: 400 var(--fs-4)/1.3 var(--text); }
+.wren .dk-detail dl { display: grid; grid-template-columns: auto 1fr; gap: var(--s-1) var(--s-4); margin: 0 0 var(--s-3); }
+.wren .dk-detail dt { color: var(--ink-3); }
+.wren .dk-detail dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.wren .dk-text { margin: 0 0 var(--s-3); color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wren .dk-detail .dk-detail-id { margin-left: auto; }
+.wren .dk-detail .dk-row > .dk-close { margin-left: 0; }       /* on a phone the id and Close sit together at the right */
+.wren .dk-detail .dk-close-ticket { align-self: flex-start; }
+.wren .dk-confirm b { font-weight: 600; }
+.wren .dk-confirm { margin-top: var(--s-2); padding: var(--s-3); border: 1px solid var(--rule); border-left: 2px solid var(--bad); border-radius: var(--r); background: var(--bg); }
+.wren .dk-confirm p { margin: 0 0 var(--s-2); }
+.wren .dk-detail .btn.danger { background: var(--bad); border-color: var(--bad); color: var(--surface); }
+.wren .dk-detail .btn:disabled { opacity: .55; cursor: default; }
+
+/* terminal */
+.wren .dk-note { margin: 0; padding: var(--s-1) var(--s-4) 0; font-size: var(--fs-1); color: var(--ink-3); }
+.wren .dk-frame { flex: 1; min-height: 96px; margin: var(--s-3) var(--s-4) var(--s-4); border: 1px solid var(--rule); border-radius: var(--r); background: #000; }
+
+/* phone: the dock is the same sheet over the page as the chat (wren.css, m5-chat.css, m11-phone.css); Close returns to the page,
+   and the tab bar of m11-phone.css opens the panels. The Tickets sheet is a header row, then the list with New ticket and
+   Refresh right under it, then the rest of the sheet empty. */
+@media (max-width: 760px) {
+  .wren .dk-close { display: inline-flex; align-items: center; margin-left: auto; }
+  .wren .dk-sec-h .dk-all { margin-left: var(--s-3); }
+  .wren .dk-head .dk-widen { display: none; }
+  .wren #wren-tickets { overflow-y: auto; }
+  .wren #wren-tickets > .dk-sec { flex: none; padding: 0 0 var(--s-5); overflow: visible; }
+  .wren #wren-tickets .dk-list { flex: none; }
+  .wren #wren-tickets .dk-sec > :not(.dk-sec-h) { margin-left: var(--s-4); margin-right: var(--s-4); }
+  .wren #wren-tickets .dk-sec-h { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0; margin: 0 0 var(--s-2); }
+  .wren #wren-tickets .dk-sec-h h3 { grid-area: 1 / 1; padding: 0 var(--s-4); min-height: 48px; display: flex; align-items: center; border-bottom: 1px solid var(--rule); font: 600 var(--fs-3)/1.3 var(--ui); }
+  .wren #wren-tickets .dk-sec-h .dk-close { grid-area: 1 / 2; align-self: stretch; margin: 0; padding: 0 var(--s-4); border-radius: 0; border-bottom: 1px solid var(--rule); }
+  .wren #wren-tickets .dk-sec-h small { grid-area: 2 / 1; padding: var(--s-3) var(--s-4) 0; }
+  .wren #wren-tickets .dk-sec-h .dk-all { grid-area: 2 / 2; margin: 0; padding: var(--s-3) var(--s-4) 0; }
+}

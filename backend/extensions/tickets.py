@@ -49,7 +49,9 @@ MAX_LIST = 5000
 MAX_ERROR_CHARS = 300
 SEARCH_CHARS = 1500               # how much of a ticket's text the list carries, for the page's text search
 
-ID = re.compile(r"[a-z][a-z0-9]{0,23}(?:-[a-z0-9]{1,16}){1,3}(?:\.[0-9]{1,6}){0,4}")
+# What `bd init --prefix` accepts: a letter or underscore, then letters, digits, underscores and hyphens, so a project
+# called FY or My_Proj has ids like FY-1gs. Never a leading dash, a slash, a dot outside the numeric suffix or a space.
+ID = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,23}(?:-[A-Za-z0-9_]{1,16}){1,3}(?:\.[0-9]{1,6}){0,4}")
 LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,39}")
 SETTABLE_STATUSES = ("open", "in_progress", "blocked", "deferred")     # closing goes through /close
 TYPES = ("task", "bug", "feature", "epic", "chore", "decision")

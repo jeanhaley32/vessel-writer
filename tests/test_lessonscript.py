@@ -54,6 +54,51 @@ class ScriptTest(unittest.TestCase):
         self.texts("a", {"talk": "dean"})
         self.assertEqual(self.texts("b", {"talk": "dean"}), ["first"])
 
+    def test_a_scoped_typed_rule_waits_for_its_flag_and_room(self):
+        scoped = {"acts": {}, "typed": [
+            {"match": "^six$", "beats": [{"text": "in the hall"}], "room": "hall", "repeat": True},
+            {"match": "^six$", "beats": [{"text": "after the talk"}], "when": ["talk:dean"], "repeat": True},
+            {"match": "^six$", "beats": [{"text": "before the talk"}], "unless": ["talk:dean"], "repeat": True},
+            {"match": "^six$", "beats": [{"text": "anywhere"}], "repeat": True}]}
+        Path(os.environ["LESSON_SCRIPT"]).write_text(json.dumps(scoped))
+        self.load()
+        self.assertEqual(self.s.on_typed("a", "six")[0]["text"], "before the talk")   # no flag, no room
+        self.s.on_action("a", {"talk": "dean"})
+        self.assertEqual(self.s.on_typed("a", "six")[0]["text"], "after the talk")
+        self.s.on_action("a", {"entered": "hall"})
+        self.assertEqual(self.s.on_typed("a", "six")[0]["text"], "in the hall")
+        self.s.on_action("a", {"entered": "yard"})
+        self.assertEqual(self.s.on_typed("a", "six")[0]["text"], "after the talk")    # no longer in the hall
+
+    def test_the_room_follows_a_flag_set_from_outside(self):
+        scoped = {"acts": {}, "typed": [{"match": "^go$", "beats": [{"text": "yard rule"}], "room": "yard", "repeat": True}]}
+        Path(os.environ["LESSON_SCRIPT"]).write_text(json.dumps(scoped))
+        self.load()
+        self.assertIsNone(self.s.on_typed("a", "go"))
+        self.s.set_flag("a", "entered:yard")
+        self.assertEqual(self.s.on_typed("a", "go")[0]["text"], "yard rule")
+
+    def test_same_pattern_scoped_rules_are_used_up_separately(self):
+        scoped = {"acts": {}, "typed": [
+            {"match": "^six$", "beats": [{"text": "hall"}], "room": "hall"},
+            {"match": "^six$", "beats": [{"text": "yard"}], "room": "yard"}]}
+        Path(os.environ["LESSON_SCRIPT"]).write_text(json.dumps(scoped))
+        self.load()
+        self.s.on_action("a", {"room": "hall"})
+        self.assertEqual(self.s.on_typed("a", "six")[0]["text"], "hall")
+        self.s.on_action("a", {"room": "yard"})
+        self.assertEqual(self.s.on_typed("a", "six")[0]["text"], "yard")      # the hall's answer did not use up the yard's
+
+    def test_a_room_act_follows_the_player_and_leaves_no_flag(self):
+        scoped = {"acts": {}, "typed": [{"match": "^go$", "beats": [{"text": "hall rule"}], "room": "hall", "repeat": True}]}
+        Path(os.environ["LESSON_SCRIPT"]).write_text(json.dumps(scoped))
+        self.load()
+        self.assertEqual(self.s.on_action("a", {"room": "hall"}), [])
+        self.assertEqual(self.s.on_typed("a", "go")[0]["text"], "hall rule")
+        self.assertEqual(self.s.on_action("a", {"room": "-"}), [])           # walked out of every room
+        self.assertIsNone(self.s.on_typed("a", "go"))
+        self.assertFalse([f for f in self.s.flags("a") if f.startswith("room")])
+
     def test_progress_survives_a_restart(self):
         self.texts("a", {"talk": "dean"})
         self.load()
@@ -132,3 +177,47 @@ class ScriptTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QuestOrderTest(unittest.TestCase):
+    """A sequential quest's steps are set only in order; dialogue choices nest and set flags."""
+
+    SCRIPT = {
+        "quests": [{"id": "q", "given": "g", "steps": [{"flag": "a"}, {"flag": "b"}]},
+                   {"id": "r", "given": "g", "order": "any", "steps": [{"flag": "x"}, {"flag": "y"}]}],
+        "acts": {"talk:giver": {"steps": [{"beats": [{"text": "here"}], "set": ["g", "a"]}]},
+                 "talk:early": {"steps": [{"beats": [{"text": "b"}], "set": ["b"]}], "repeat": [{"text": "not yet"}]},
+                 "talk:free": {"steps": [{"beats": [{"text": "y"}], "set": ["y"]}]},
+                 "talk:tree": {"ask": True, "steps": [{"beats": [{"text": "hi", "choices": [
+                     {"id": "one", "label": "One", "set": ["picked"], "beats": [{"text": "1"}],
+                      "choices": [{"id": "deep", "label": "Deep", "beats": [{"text": "d"}]}]}]}]}]}}}
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        os.environ["LESSON_SCRIPT"] = str(Path(self.dir.name) / "script.json")
+        os.environ["LESSON_SCRIPT_STATE"] = str(Path(self.dir.name) / "state.json")
+        Path(os.environ["LESSON_SCRIPT"]).write_text(json.dumps(self.SCRIPT))
+        spec = importlib.util.spec_from_file_location("lessonscript", BACKEND / "extensions/lessonscript.py")
+        self.s = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.s)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_a_later_step_waits_for_its_turn(self):
+        self.assertEqual(self.s.on_action("s", {"talk": "early"}), [{"text": "not yet"}])
+        self.s.on_action("s", {"talk": "giver"})
+        self.assertEqual(self.s.on_action("s", {"talk": "early"}), [{"text": "b"}])
+        self.assertIn("b", self.s.flags("s"))
+
+    def test_any_order_quest_is_free(self):
+        self.assertEqual(self.s.on_action("s", {"talk": "free"}), [{"text": "y"}])
+
+    def test_choices_nest_and_set_flags(self):
+        first = self.s.on_action("s", {"talk": "tree"})
+        self.assertEqual(first[0]["choices"], [{"id": "talk:tree/one", "label": "One"}])
+        self.assertEqual(first[-1]["ask"], "tree")
+        second = self.s.on_action("s", {"choose": "talk:tree/one"})
+        self.assertEqual(second[0]["choices"], [{"id": "talk:tree/one/deep", "label": "Deep"}])
+        self.assertIn("picked", self.s.flags("s"))
+        self.assertEqual(self.s.on_action("s", {"choose": "talk:tree/nope"}), [])

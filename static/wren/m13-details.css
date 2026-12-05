@@ -1,0 +1,46 @@
+/* Wren m13-details: small things the pinned design draws differently from the modules underneath: the primary button,
+   History and the banner over an old version, the right-click menu, the activity feed, the empty board and the editing
+   switch in the status bar. Loaded after m10 and before the phone layout; tokens come from wren.css. */
+
+.wren .btn.primary { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.wren .btn.primary:hover { border-color: var(--ink); opacity: .88; }
+.wren .btn.danger { background: var(--bad); border-color: var(--bad); color: var(--surface); }
+
+/* the status bar's "{assistant} sees your edits: On" is drawn from the label's own pseudo-elements (wren.css); this keeps the
+   phone layout's copy of the old ::after text from showing as well */
+body.wren #listen-toggle::after, body.wren #listen-toggle[data-state]::after { content: none; }
+
+/* ---- History: the list of versions, drawn like a menu ---- */
+.wren #history { top: 40px; right: var(--s-3); width: 300px; max-height: calc(100dvh - 64px); padding: var(--s-2); background: var(--surface); border: 1px solid var(--rule); border-radius: var(--r); box-shadow: 0 12px 32px -12px var(--shadow); }
+.wren #history h3 { margin: 0; padding: var(--s-1) var(--s-2); font: var(--fs-1)/1.45 var(--ui); letter-spacing: 0; text-transform: none; color: var(--ink-3); }
+.wren #history-list { gap: 0; }
+.wren #history-list .vrow { display: none; }              /* app.js's rows stay for the View buttons to press */
+.wren #history-empty { padding: var(--s-2); font-style: normal; color: var(--ink-3); }
+.wren .ver { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2); }
+.wren .ver span:first-child { flex: 1; min-width: 0; }
+.wren .ver small { font-size: var(--fs-1); color: var(--ink-3); white-space: nowrap; }
+
+/* ---- the banner over an old version ---- */
+.wren #preview-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s-2) var(--s-4); flex: none; padding: var(--s-2) var(--s-3) var(--s-2) var(--s-5); background: var(--bg); color: var(--ink); border-bottom: 1px solid var(--rule); border-left: 2px solid var(--warn); font-size: var(--fs-2); }
+.wren #preview-label b { font-weight: 600; }
+.wren .preview-actions { display: flex; gap: var(--s-2); flex: none; }       /* the pair never splits; the sentence is what wraps */
+.wren .preview-actions .btn { padding: var(--s-1) var(--s-3); border-radius: var(--r); font-size: var(--fs-2); white-space: nowrap; }
+.wren #preview-restore.primary { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.wren .preview-actions #preview-exit:hover { border-color: var(--ink-3); }
+.wren #preview.raw { font-family: var(--editor-font); font-size: var(--editor-fs, 1.18rem); line-height: 1.75; }     /* the editor's typeface */
+
+/* ---- the right-click menu on selected text ---- */
+.wren #chat-ctx { min-width: 190px; padding: var(--s-2); color: var(--ink); font-size: var(--fs-2); background: var(--surface); border: 1px solid var(--rule); border-radius: var(--r); box-shadow: 0 12px 32px -12px var(--shadow); }
+.wren #chat-ctx button { display: flex; align-items: center; gap: var(--s-2); width: 100%; padding: var(--s-2); border: 0; background: none; color: inherit; border-radius: var(--r); text-align: left; font: var(--fs-2) var(--ui); cursor: pointer; }
+.wren #chat-ctx button:hover { background: var(--bg); }
+.wren #chat-ctx kbd { margin-left: auto; }
+
+/* ---- the activity feed opens above the activity line ---- */
+.wren #rail { border-top: 1px solid var(--rule); }
+.wren #rail[data-state="collapsed"] { border-top: 0; }
+.wren #rail[data-state="collapsed"] #rail-grip { display: none; }
+.wren #rail .rail-feed { padding: var(--s-2) var(--s-4); font: var(--fs-1)/1.45 var(--ui); }
+.wren #rail .rail-feed:empty::before { content: "Nothing yet. What the assistant does will show up here."; color: var(--ink-3); }
+
+/* ---- an empty board ---- */
+.wren #board-pane.empty .board-canvas::after { content: "Nothing drawn yet.\A " var(--assistant-name, "The assistant") " draws on the board. You choose the board, clear it or delete it."; white-space: pre-line; text-align: center; padding: 0 var(--s-4); font: var(--fs-1)/1.6 var(--ui); color: var(--ink-3); }

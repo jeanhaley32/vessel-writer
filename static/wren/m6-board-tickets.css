@@ -33,7 +33,7 @@
 .wren.view-tickets #tickets-pane:not([hidden]) { display: flex !important; flex-direction: column; position: fixed !important; top: 44px; left: var(--w-docs); right: 0; bottom: var(--sb-h); width: auto; height: auto !important;
   z-index: 15; background: var(--surface); color: var(--ink); font: var(--fs-2)/1.45 var(--ui); }
 .wren.zen.view-tickets #tickets-pane:not([hidden]) { left: 0; }
-@media (max-width: 640px) {
+@media (max-width: 760px) {
   /* the sidebar is a drawer here, so the pane spans the page and stops above the taller status bar */
   .wren.view-tickets #tickets-pane:not([hidden]) { left: 0; }
 }
@@ -86,8 +86,26 @@
 .wren .tk-x:hover { color: var(--bad); }
 .wren .tk-link:hover { color: var(--accent); }
 
-@media (max-width: 640px) {
+/* phone: the tracker is one ticket per card, the title across the whole width, and the filters wrap to the width of the screen */
+@media (max-width: 760px) {
   .wren.view-tickets #tickets-pane:not([hidden]) { left: 0; }
-  .wren .tk-head, .wren .tk-tools { padding-left: var(--s-3); padding-right: var(--s-3); }
-  .wren .tk-layout { margin-left: 0; }
+  .wren .tk-head { padding-left: var(--s-3); padding-right: var(--s-3); }
+  .wren .tk-tools { padding: var(--s-3); gap: var(--s-2); }
+  .wren .tk-chips { flex: 1 1 100%; gap: var(--s-2); }
+  .wren .tk-chip { min-height: 32px; padding: 0 var(--s-3); }
+  .wren .tk-tools select { flex: 1 1 8rem; min-height: 36px; padding: 0 var(--s-2); }
+  .wren .tk-tools .tk-search { flex: 1 1 100%; max-width: none; min-height: 36px; padding: 0 var(--s-3); }
+  .wren .tk-tools .tk-btn { min-height: 36px; }
+  .wren .tk-layout { margin-left: 0; flex: none; }
+  .wren .tk-table, .wren .tk-table tbody { display: block; }
+  .wren .tk-table thead { display: none; }                      /* the Sort menu above does what the column heads do */
+  .wren .tk-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "title title title title" "status pri when id"; align-items: center; gap: var(--s-2) var(--s-3); padding: var(--s-3) var(--s-4); }
+  .wren .tk-row td { display: block; padding: 0; }
+  .wren .tk-row .col-title { grid-area: title; width: auto; font-size: var(--fs-3); line-height: 1.4; }
+  .wren .tk-row .col-status { grid-area: status; }
+  .wren .tk-row .col-priority { grid-area: pri; }
+  .wren .tk-row .col-updated_at { grid-area: when; }
+  .wren .tk-row .col-id { grid-area: id; text-align: right; }
+  .wren .tk-labels { margin-top: var(--s-2); }
+  .wren .tk-detail { padding: var(--s-4); }
 }

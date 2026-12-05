@@ -1,0 +1,96 @@
+/* Wren m12-type: the page's type and the palettes, as the pinned design has them. Everything is scoped to body.wren, so the
+   old page keeps tokens.css and style.css as they are. The theme blocks sit on the body, where wren.css maps the tokens
+   (--paper is the design's --surface, --side its --bg, --ink-soft its --ink-3, --hair its --rule). */
+
+body.wren { --page-fs: var(--editor-fs, 18px); }
+
+/* Light: also what "Match the system" gets when the OS is not dark. Night already has the design's values (tokens.css),
+   bar the mid ink that wren.css would otherwise mix. */
+html[data-theme="light"] body.wren, html:not([data-theme]) body.wren {
+  --paper: #ffffff; --side: #f3f3f0; --ink: #1c1b19; --ink-2: #504d47; --ink-soft: #6d6961; --hair: #dddbd4;
+  --accent: #9a3324; --sel: #e8dcc0; --shadow: rgba(40, 35, 20, .18); --panel: #ffffff; --line: rgba(28, 27, 25, .2);
+  --agent: #23688c; --mark: #fbeeb8; --mark-line: #b98a12;
+  --ok: #2f7550; --warn: #96600a; --bad: #a8321f;
+}
+html[data-theme="sepia"] body.wren {
+  --paper: #f8f1e0; --side: #ede3cf; --ink: #2a2318; --ink-2: #584d3c; --ink-soft: #736753; --hair: #d9ccb2;
+  --accent: #8f2f1f; --sel: #e2cf9f; --shadow: rgba(60, 45, 20, .2); --panel: #f8f1e0; --line: rgba(42, 35, 24, .22);
+  --agent: #1f5f80; --mark: #f0da93; --mark-line: #a47810;
+  --ok: #2c6e4b; --warn: #8a5808; --bad: #9c2d1b;
+}
+html[data-theme="dark"] body.wren {
+  --paper: #1b1a18; --side: #141312; --ink: #e9e4da; --ink-2: #b8b0a2; --ink-soft: #938b7e; --hair: #34312b;
+  --accent: #e8917a; --sel: #3a3320; --shadow: rgba(0, 0, 0, .55); --panel: #232220; --line: rgba(233, 228, 218, .18);
+  --agent: #82c2e2; --mark: #4b3e14; --mark-line: #d9ae3f;
+  --ok: #7fbf97; --warn: #e0a94a; --bad: #ef8a76;
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme]) body.wren {
+    --paper: #1b1a18; --side: #141312; --ink: #e9e4da; --ink-2: #b8b0a2; --ink-soft: #938b7e; --hair: #34312b;
+    --accent: #e8917a; --sel: #3a3320; --shadow: rgba(0, 0, 0, .55); --panel: #232220; --line: rgba(233, 228, 218, .18);
+    --agent: #82c2e2; --mark: #4b3e14; --mark-line: #d9ae3f;
+    --ok: #7fbf97; --warn: #e0a94a; --bad: #ef8a76;
+  }
+}
+html[data-theme="night"] body.wren { --ink-2: #b5b2aa; }
+html[data-theme="rose"] body.wren {
+  --paper: #191724; --side: #1f1d2e; --ink: #e0def4; --ink-2: #bdb9d6; --ink-soft: #908caa; --hair: #2f2b45;
+  --accent: #ebbcba; --sel: #403d52; --shadow: rgba(0, 0, 0, .6); --panel: #211f31; --line: rgba(224, 222, 244, .16);
+  --agent: #c4a7e7; --mark: #403a2a; --mark-line: #f6c177;
+  --ok: #9ccfd8; --warn: #f6c177; --bad: #eb8fa8;
+}
+
+/* Write: CodeMirror injects `.cm-scroller { font-family: monospace; line-height: 1.4 }`, which beats style.css, so the page
+   text is set here with a longer selector. A size chosen with A-/A+ arrives as --editor-fs on <html>. */
+body.wren .cm-editor .cm-scroller { font-family: var(--editor-font); font-size: var(--page-fs); line-height: 1.72; }
+body.wren .cm-editor .cm-content { max-width: 584px; padding: var(--s-6) 32px 120px; }   /* a 520px column inside the padding */
+html[data-width="full"] body.wren .cm-editor .cm-content { max-width: none; }
+body.wren .cm-editor .cm-line { padding: 0; }   /* codemirror's 6px of side padding would put the text off the column the preview has */
+body.wren .cm-editor .cm-line.cm-md-h1 { font-size: 2em; line-height: 1.12; letter-spacing: -.01em; font-weight: 400; }
+body.wren .cm-editor .cm-line.cm-md-h2 { font-size: 1.28em; line-height: 1.3; font-style: italic; font-weight: 400; }
+body.wren .cm-editor .cm-line.cm-md-h3, body.wren .cm-editor .cm-line.cm-md-h4,
+body.wren .cm-editor .cm-line.cm-md-h5, body.wren .cm-editor .cm-line.cm-md-h6 { font-weight: 600; }
+
+/* Preview */
+body.wren #preview.rendered {
+  font-family: var(--editor-font); font-size: var(--page-fs); line-height: 1.72;
+  padding: var(--s-6) max(32px, calc(50% - 260px)) 120px;
+}
+html[data-width="full"] body.wren #preview.rendered { padding-inline: 32px; }
+body.wren .rendered h1, body.wren .rendered h2, body.wren .rendered h3, body.wren .rendered h4 { font-family: var(--editor-font); text-wrap: balance; }
+body.wren .rendered h1 { font: 400 calc(var(--page-fs) * 2)/1.12 var(--editor-font); letter-spacing: -.01em; margin: 0 0 var(--s-3); }
+body.wren .rendered h2 { font: italic 400 calc(var(--page-fs) * 1.28)/1.3 var(--editor-font); margin: var(--s-6) 0 var(--s-2); }
+body.wren .rendered h3 { font: 600 var(--page-fs)/1.4 var(--editor-font); margin: var(--s-5) 0 var(--s-2); }
+body.wren .rendered h4 { font: italic 400 var(--page-fs)/1.4 var(--editor-font); color: var(--ink-2); margin: var(--s-5) 0 var(--s-2); }
+body.wren .rendered > :first-child { margin-top: 0; }
+body.wren .rendered p, body.wren .rendered ul, body.wren .rendered ol, body.wren .rendered pre,
+body.wren .rendered blockquote, body.wren .rendered table, body.wren .rendered .mermaid { margin: 0 0 var(--s-5); }
+body.wren .rendered li { margin: var(--s-1) 0; }
+body.wren .rendered li > p { margin: 0 0 var(--s-2); }
+body.wren .rendered a { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+body.wren .rendered blockquote { padding: 0 0 0 var(--s-4); border-left: 2px solid var(--ink-3); color: var(--ink-2); font-style: italic; }
+body.wren .rendered hr { border-top-color: var(--rule); margin: var(--s-6) 0; }
+body.wren .rendered code { font: .88em ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--bg); border-radius: var(--r); padding: 1px var(--s-1); }
+body.wren .rendered pre { background: var(--bg); border: 1px solid var(--rule); border-radius: var(--r); padding: var(--s-3) var(--s-4); }
+body.wren .rendered pre code { font-size: var(--fs-3); padding: 0; background: none; }
+body.wren .rendered th, body.wren .rendered td { border: 1px solid var(--rule); padding: var(--s-1) var(--s-3); }
+body.wren .rendered th { background: var(--bg); font-weight: 600; }
+
+@media (max-width: 760px) {
+  body.wren .cm-editor .cm-content { padding: var(--s-5) 20px var(--s-6); }
+  body.wren #preview.rendered { padding: var(--s-5) max(20px, calc(50% - 260px)) var(--s-6); }
+  body.wren .cm-editor .cm-line.cm-md-h1 { font-size: 1.28em; line-height: 1.2; }
+  body.wren .cm-editor .cm-line.cm-md-h2 { font-size: 1em; }
+  body.wren .rendered h1 { font-size: calc(var(--page-fs) * 1.28); line-height: 1.2; }
+  body.wren .rendered h2 { font-size: var(--page-fs); margin-top: var(--s-5); }
+}
+
+/* Comments in the text: the design's yellow mark and underline for every kind, no glyph (the thread beside it carries the kind); text the assistant wrote takes the --agent tint */
+body.wren .cm-comment-mark { background: var(--mark); box-shadow: inset 0 -2px 0 var(--mark-line); color: inherit; }
+body.wren mark.vw-preview-comment-mark { background: var(--mark); box-shadow: inset 0 -2px 0 var(--mark-line); color: inherit; }
+body.wren .cm-by-assistant { background: color-mix(in srgb, var(--agent) 13%, transparent); border-bottom: 0; box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--agent) 60%, transparent); }
+
+/* the count chip in the page bar: icon, word and the design's count, no box */
+body.wren #comments-btn { border: 0; background: none; color: var(--ink-2); font: inherit; font-size: var(--fs-2); padding: var(--s-1) var(--s-2); }
+body.wren #comments-btn .count { color: var(--ink); margin-left: 0; }
+body.wren #comments-btn:hover, body.wren #comments-btn[aria-pressed="true"] { color: var(--ink); background: var(--bg); }

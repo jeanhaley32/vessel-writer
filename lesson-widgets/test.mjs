@@ -11,7 +11,14 @@ import { fileURLToPath } from "node:url";
 const [pwDir, chromiumPath] = process.argv.slice(2);
 const { chromium } = createRequire(pwDir + "/")("playwright-core");
 const HERE = dirname(fileURLToPath(import.meta.url));
-const load = (n) => readFileSync(join(HERE, "widgets", `${n}.html`), "utf8");
+// The explorer carries its art kits and its table of stamp sizes, which lw.py puts in when it builds the widget; do the same here.
+const load = (n) => {
+  let html = readFileSync(join(HERE, "widgets", `${n}.html`), "utf8");
+  html = html.replace("/*STYLE_PIXEL16*/", () => readFileSync(join(HERE, "styles", "pixel16.js"), "utf8"))
+    .replace("/*STYLE_VGA*/", () => readFileSync(join(HERE, "styles", "vga.js"), "utf8"))
+    .replace('"__STAMPS__"', () => readFileSync(join(HERE, "stamps.json"), "utf8").trim());
+  return html;
+};
 const example = (n) => JSON.parse(readFileSync(join(HERE, "examples", `${n}.json`), "utf8"));
 const failures = [];
 const expect = (what, got, want) => {
@@ -173,6 +180,44 @@ const noErrors = (what, p) => expect(`${what}: no page errors`, p.errors, []);
   noErrors("scrubber", p);
 }
 
+// The explorer also reports which room the player stands in ({room}); these cases are about the other acts.
+const acts = async (p) => (await p.acts()).filter((a) => !("room" in a));
+
+// quests (append to test.mjs before the explorer cases; uses open/example/expect/truthy/noErrors defined there)
+{
+  const data = example("quests");
+  const p = await open("quests", data);
+  const text = () => p.locator("#q").textContent();
+  const heads = () => p.locator(".qh").allTextContents();
+  expect("quests: sections and done heading", await heads(), ["Main quests", "Side quests", "Done"]);
+  expect("quests: open quests are cards, done ones are not", await p.locator(".card").count(), 3);
+  truthy("quests: the done quest is one line", (await text()).includes("Tea for the dean") && (await p.locator(".dn").count()) === 1);
+  const first = p.locator(".card").nth(0);
+  truthy("quests: title, giver, progress and text show", (await first.textContent()).includes("The flyer") && (await first.textContent()).includes("from Dutch")
+    && (await first.locator(".pill").textContent()) === "1 of 3" && (await first.textContent()).includes("pinned a flyer"));
+  expect("quests: ticks and the next marker", await first.locator(".mk").allTextContents(), ["✓", "▶", "○"]);
+  expect("quests: only the first undone objective is next", await first.locator(".obj.next").count(), 1);
+  expect("quests: a quest with no place has no map button", await p.locator(".card").nth(1).locator("button").count(), 0);
+  await first.getByRole("button", { name: "Show on map" }).click();
+  expect("quests: one act per click, and the button waits", await p.acts(), [{ show: "ep1" }]);
+  expect("quests: the button is off while it waits", await first.locator("button").isDisabled(), true);
+  await p.waitForTimeout(1300);
+  await p.locator(".card").nth(2).getByRole("button", { name: "Show on map" }).click();
+  expect("quests: the next click goes out after the pause", await p.acts(), [{ show: "ep1" }, { show: "sq_cat" }]);
+  await p.push({ ...data, side: [] });
+  expect("quests: an empty section is hidden", await heads(), ["Main quests"]);          // the only done quest was a side quest
+  await p.push({ ...data, nonce: 2, main: [], side: data.side.filter((q) => q.status === "done") });
+  expect("quests: only done quests left, so only the Done heading", await heads(), ["Done"]);
+  await p.push({ nonce: 3, main: [], side: [] });
+  truthy("quests: empty state", (await text()).includes("No quests yet"));
+  // card text is data, never markup
+  await p.push({ nonce: 4, main: [{ id: "x", title: "<img src=x onerror=window.__pwned=1>", giver: "", status: "open", progress: "0 of 1", text: "<b>bold</b>",
+    objectives: [{ text: "<i>t</i>", done: false, at: null }], next: { text: "t", at: null } }], side: [] });
+  expect("quests: markup stays text", await p.locator("#q img, #q b, #q i").count(), 0);
+  expect("quests: nothing ran", await p.evaluate(() => window.__pwned || 0), 0);
+  noErrors("quests", p);
+}
+
 // explorer
 {
   const ex = example("explorer");
@@ -187,14 +232,14 @@ const noErrors = (what, p) => expect(`${what}: no page errors`, p.errors, []);
   truthy("explorer: walks around the counter", (await loc()).includes("(19,12)"));
   truthy("explorer: a stranger shows by description, not name", (await p.locator("#look").textContent()).includes("grey cardigan") && !(await p.locator("#look").textContent()).includes("Dean"));
   await press("ArrowRight");
-  expect("explorer: bumping a person talks", await p.acts(), [{ talk: "dean", at: [19, 12] }]);
+  expect("explorer: bumping a person talks", await acts(p), [{ talk: "dean", at: [19, 12] }]);
   expect("explorer: a bump does not move", (await loc()).includes("(19,12)"), true);
   truthy("explorer: after the bump the name is known", (await p.locator("#look").textContent()).includes("Dean Holloway"));
   await p.waitForTimeout(1200);
   await press("ArrowLeft", 9);
   truthy("explorer: stands on the frontier", (await loc()).includes("(10,12)"));
   await p.waitForTimeout(1300);
-  expect("explorer: frontier asked once", (await p.acts()).slice(1), [{ frontier: "west", at: [10, 12] }]);
+  expect("explorer: frontier asked once", (await acts(p)).slice(1), [{ frontier: "west", at: [10, 12] }]);
   truthy("explorer: says the door sticks", (await p.locator("#look").textContent()).includes("sticks"));
   const grown = { ...data, map: [...data.map, "#".repeat(data.map[0].length)], things: data.things.filter((t) => t.id !== "west") };
   await p.push(grown);
@@ -202,8 +247,8 @@ const noErrors = (what, p) => expect(`${what}: no page errors`, p.errors, []);
   await p.push({ ...grown, nonce: 9, player: { x: 15, y: 7 } });
   truthy("explorer: a new nonce resets", (await loc()).includes("(15,7)"));
   await press("ArrowUp");
-  await p.waitForTimeout(1300);
-  expect("explorer: a course door reports enter", (await p.acts()).slice(2), [{ enter: "c102", at: [15, 6] }]);
+  await p.waitForTimeout(2600);       // acts go out at least a second apart, and the room report takes a slot too
+  expect("explorer: a course door reports enter", (await acts(p)).slice(2), [{ enter: "c102", at: [15, 6] }]);
   noErrors("explorer", p);
 }
 
@@ -225,7 +270,7 @@ const noErrors = (what, p) => expect(`${what}: no page errors`, p.errors, []);
   await p.keyboard.press("ArrowRight"); await p.keyboard.press("ArrowRight"); await p.keyboard.press("ArrowRight");
   await p.waitForTimeout(300);
   truthy("floors: stairs move the player to the other floor", (await loc()).includes("The top room") && (await loc()).includes("(1,2)"));
-  expect("floors: the stairs are reported", (await p.acts()).some((a) => a.stairs === "up"), true);
+  expect("floors: the stairs are reported", (await acts(p)).some((a) => a.stairs === "up"), true);
   noErrors("floors", p);
 }
 

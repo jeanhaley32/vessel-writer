@@ -79,6 +79,73 @@ class EditedAtTest(unittest.TestCase):
             self.assertEqual(proctor.edited_at({"dir": "campus/missing"}), 0.0)
 
 
+class FillTest(unittest.TestCase):
+    def text(self, template, output="  a\n    b", attempts=3):
+        return proctor._fill([{"text": template}], output, attempts)[0]["text"]
+
+    def test_output_alone_on_a_line_becomes_a_code_block_that_keeps_its_indentation(self):
+        self.assertEqual(self.text("Result:\n{output}\nNext."), "Result:\n```\n  a\n    b\n```\nNext.")
+
+    def test_output_inside_a_sentence_is_dropped_in_as_it_is(self):
+        self.assertEqual(self.text("It printed {output} after {attempts} tries.", "42"), "It printed 42 after 3 tries.")
+
+    def test_output_cannot_close_the_fence(self):
+        filled = self.text("{output}", "x\n```\nINJECTED")
+        self.assertEqual(filled.count("```"), 2)            # the opening and closing fence only
+
+    def test_an_author_fenced_placeholder_is_not_fenced_twice(self):
+        filled = self.text("Result:\n```\n{output}\n```\nNext.", "  a\n    b")
+        self.assertEqual(filled, "Result:\n```\n  a\n    b\n```\nNext.")
+        self.assertEqual(self.text("```\n{output}\n```", "x\n```\nINJECT").count("```"), 2)
+
+    def test_the_attempt_count_is_not_read_out_of_the_output(self):
+        self.assertEqual(self.text("{output} / {attempts}", "{attempts}"), "{attempts} / 3")
+
+
+class LadderTest(unittest.TestCase):
+    EX = {"fail_after": {"3": [{"text": "nudge {attempts}"}], "6": [{"text": "pointer"}]}}
+
+    def hints(self, session, attempts):
+        return [b["text"] for b in proctor._hints(session, "who", self.EX, attempts, "")]
+
+    def test_a_tier_plays_once_when_its_count_is_reached(self):
+        self.assertEqual(self.hints("s1", 2), [])
+        self.assertEqual(self.hints("s1", 3), ["nudge 3"])
+        self.assertEqual(self.hints("s1", 3), [])                  # not again
+        self.assertEqual(self.hints("s1", 4), [])
+        self.assertEqual(self.hints("s1", 6), ["pointer"])
+
+    def test_a_tier_is_not_lost_when_the_exact_attempt_was_an_error(self):
+        self.assertEqual(self.hints("s2", 4), ["nudge 4"])        # attempt 3 errored, the ladder still catches up
+
+    def test_a_tier_passed_over_does_not_play_late(self):
+        self.assertEqual(self.hints("s3", 7), ["pointer"])
+        self.assertEqual(self.hints("s3", 8), [])
+
+    def test_an_exercise_without_a_ladder_adds_nothing(self):
+        self.assertEqual(proctor._hints("s4", "who", {}, 3, ""), [])
+        self.assertEqual(proctor._hints("s4", "who", {"fail_after": "x"}, 3, ""), [])
+
+
+class SkillTest(unittest.TestCase):
+    def test_only_skills_the_sheet_lacks_are_awarded(self):
+        earned = [{"name": "subprocess", "level": 1}, {"name": "paths", "level": 2}]
+        sheet = [{"name": "subprocess", "level": 1}, {"name": "paths", "level": 1}]
+        self.assertEqual(proctor.skills_to_award(earned, sheet), [{"name": "paths", "level": 2}])
+
+    def test_a_second_pass_adds_nothing(self):
+        earned = [{"name": "subprocess", "level": 1}]
+        self.assertEqual(proctor.skills_to_award(earned, [{"name": "subprocess", "level": 1}]), [])
+
+    def test_a_bad_level_or_name_is_left_out(self):
+        junk = [{"name": "a", "level": "high"}, {"name": "b", "level": 11}, {"name": "c", "level": True},
+                {"name": 5, "level": 1}, {"name": "ok", "level": 2}]
+        self.assertEqual(proctor.skills_to_award(junk, []), [{"name": "ok", "level": 2}])
+
+    def test_junk_is_ignored(self):
+        self.assertEqual(proctor.skills_to_award([None, {"level": 1}, "x"], []), [])
+        self.assertEqual(proctor.skills_to_award(None, None), [])
+
 
 if __name__ == "__main__":
     unittest.main()

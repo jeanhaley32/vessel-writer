@@ -1,0 +1,83 @@
+<!-- quests: the quest and sidequest tracker. Read only, except that a quest's next objective can be shown on the map.
+     data: {nonce, main:[quest], side:[quest]}
+       quest: {id, title, giver, status:"open"|"done", progress:"2 of 3", text,
+               objectives:[{text, done, at}], next:{text, at}|null}
+       at: {floor, room} or {npc}; only quests whose next objective has an `at` get a "Show on map" button.
+     acts: {show: questId}, one per click, at most one a second. -->
+<style>
+.qh{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-soft);margin:.2rem 0 -.1rem}
+.qt{font-weight:600}
+.pill{border:1px solid var(--accent);border-radius:999px;padding:0 .5rem;font-size:11px;white-space:nowrap}
+.qx{color:var(--ink-soft);font-size:12px}
+.obj{display:flex;gap:.4rem;align-items:baseline;font-size:12.5px;padding:.05rem 0}
+.obj .mk{flex:none;width:1.1em;text-align:center}
+.obj.done{color:var(--ink-soft);text-decoration:line-through}
+.obj.done .mk{color:var(--ok);text-decoration:none}
+.obj.next{font-weight:600}
+.obj.next .mk{color:var(--accent)}
+.card.next{border-left:3px solid var(--accent)}
+.dn{display:flex;gap:.4rem;align-items:baseline;font-size:12px;color:var(--ink-soft)}
+.dn .mk{color:var(--ok)}
+.none{color:var(--ink-soft);font-size:12px}
+</style>
+<div class="w" id="q"></div>
+<script>
+(function () {
+  var lastAct = 0, shown = "", hold = null;
+  function d() { return lesson.data || {}; }
+  function list(k) { return Array.isArray(d()[k]) ? d()[k] : []; }
+  function isOpen(q) { return q && q.status !== "done"; }
+  function show(id) {
+    var now = Date.now();
+    if (now - lastAct < 1100) return;         // the page takes one action a second
+    lastAct = now; shown = id;
+    lesson.act({ show: clip(id, 60) });
+    render();
+    clearTimeout(hold); hold = setTimeout(function () { shown = ""; render(); }, 1100);
+  }
+  function objective(o, isNext) {
+    return h("div", { class: "obj" + (o.done ? " done" : "") + (isNext ? " next" : "") },
+      h("span", { class: "mk", text: o.done ? "✓" : (isNext ? "▶" : "○") }),
+      h("span", { text: clip(o.text, 200) }));
+  }
+  function card(q) {
+    var objs = Array.isArray(q.objectives) ? q.objectives : [];
+    var nextAt = -1;
+    for (var i = 0; i < objs.length; i++) if (!objs[i].done) { nextAt = i; break; }
+    var head = h("div", { class: "row" }, h("span", { class: "qt", text: clip(q.title, 80) }),
+      h("span", { class: "pill sp", text: clip(q.progress, 16) }));
+    var c = h("div", { class: "card" + (nextAt >= 0 ? " next" : "") }, head);
+    if (q.giver) c.append(h("div", { class: "qx", text: "from " + clip(q.giver, 40) }));
+    if (q.text) c.append(h("div", { class: "qx", text: clip(q.text, 400), style: "margin:.2rem 0" }));
+    objs.forEach(function (o, i) { c.append(objective(o, i === nextAt)); });
+    if (q.next && q.next.at) {
+      c.append(h("div", { class: "row", style: "margin-top:.3rem" },
+        h("button", { type: "button", class: "go", disabled: shown === q.id, text: shown === q.id ? "Showing on map" : "Show on map",
+          onclick: function () { show(q.id); } })));
+    }
+    return c;
+  }
+  function section(box, title, quests) {
+    var open = quests.filter(isOpen);
+    if (!open.length) return;
+    box.append(h("div", { class: "qh", text: title }));
+    open.forEach(function (q) { box.append(card(q)); });
+  }
+  function render() {
+    var box = $("#q"); box.textContent = "";
+    var main = list("main"), side = list("side");
+    section(box, "Main quests", main);
+    section(box, "Side quests", side);
+    var done = main.concat(side).filter(function (q) { return q && q.status === "done"; });
+    if (done.length) {
+      box.append(h("div", { class: "qh", text: "Done" }));
+      done.forEach(function (q) {
+        box.append(h("div", { class: "dn" }, h("span", { class: "mk", text: "✓" }),
+          h("span", { text: clip(q.title, 80) + (q.giver ? " · " + clip(q.giver, 40) : "") })));
+      });
+    }
+    if (!box.firstChild) box.append(h("div", { class: "none", text: "No quests yet. Talk to people." }));
+  }
+  bind(function () { shown = ""; lastAct = 0; clearTimeout(hold); }, render);
+})();
+</script>

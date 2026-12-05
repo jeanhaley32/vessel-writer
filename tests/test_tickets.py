@@ -61,7 +61,7 @@ elif cmd == "show":
                                 "dependency_type": "blocks", "description": "must not leak"}}], dependents=[])
     if mode == "closed":
         shown["status"] = "closed"
-    print(json.dumps([shown] if sys.argv[2] == "tk-abc" else []))
+    print(json.dumps([dict(shown, id=sys.argv[2])] if sys.argv[2] in ("tk-abc", "FY-1gs", "My_Proj-sub.2") else []))
 else:
     print("[]")
 '''
@@ -226,6 +226,15 @@ class CallingBdTest(FakeBdCase):
                                                  "issue_type": "task", "dependency_type": "blocks"}])
         self.assertEqual(calls(self.bin)[0]["argv"], ["show", "tk-abc", "--json", "--include-comments", "--include-dependents"])
 
+    def test_an_id_with_capitals_or_an_underscore_opens_and_closes_as_bd_issues_it(self):
+        for ticket_id in ("FY-1gs", "My_Proj-sub.2"):
+            status, body = self.call("GET", f"/api/tickets/{ticket_id}")
+            self.assertEqual((status, body.get("id")), (200, ticket_id), body)
+            self.assertEqual(self.call("POST", f"/api/tickets/{ticket_id}/close", {})[0], 200)
+        shown = [c["argv"] for c in calls(self.bin)]
+        self.assertIn(["close", "FY-1gs", "--json"], shown)
+        self.assertIn(["close", "My_Proj-sub.2", "--json"], shown)
+
     def test_text_never_becomes_an_option_or_a_shell_word(self):
         title = "--priority=0; $(touch /tmp/pwned) `id` | -rf"
         status, body = self.call("POST", "/api/tickets", {"title": title, "description": "--force\n$(x)", "priority": 1,
@@ -269,7 +278,9 @@ class CallingBdTest(FakeBdCase):
     def test_bad_input_is_refused_before_bd_is_run(self):
         long_text = "x" * 20001
         cases = [
-            ("GET", "/api/tickets/TK-ABC", None), ("GET", "/api/tickets/-rf", None), ("GET", "/api/tickets/tk-abc;ls", None),
+            ("GET", "/api/tickets/-FY-1gs", None), ("GET", "/api/tickets/-rf", None), ("GET", "/api/tickets/FY-1gs;ls", None),
+            ("GET", "/api/tickets/FY-1gs.x", None), ("GET", "/api/tickets/F%20Y-1gs", None), ("GET", "/api/tickets/9FY-1gs", None),
+            ("GET", "/api/tickets/FY-1gs..2", None), ("GET", "/api/tickets/FY.1-1gs", None), ("GET", "/api/tickets/tk-abc;ls", None),
             ("GET", "/api/tickets/tk-abc..", None), ("GET", "/api/tickets/" + "a-b" * 40, None),
             ("POST", "/api/tickets", {}), ("POST", "/api/tickets", {"title": ""}), ("POST", "/api/tickets", {"title": "a\nb"}),
             ("POST", "/api/tickets", {"title": "x" * 201}), ("POST", "/api/tickets", {"title": "t", "priority": 5}),

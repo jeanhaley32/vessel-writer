@@ -469,7 +469,7 @@ def reap(grace_days: float = 7):
 
 @app.get("/api/history")
 def history(path: str):
-    return {"versions": vfs.history(path)}
+    return {"versions": vfs.history_with_words(path)}
 
 
 @app.get("/api/version")
@@ -1042,12 +1042,12 @@ def index(request: Request):
     if school.enabled():     # the owner's activity feed and boards are not his to see
         hidden = "#rail, #board-btn, #board-pane"
         if wren:
-            hidden += ", #wren-view-board, #wren-view-terminal, #wren-panel-terminal, #wren-activity, #wren-board"
+            hidden += ", #wren-view-board, #wren-view-terminal, #wren-panel-terminal, #wren-tab-terminal, #wren-activity, #wren-board"
         page = page.replace("</head>", f"<style>{hidden} {{ display: none !important; }}</style></head>", 1)
     elif siteconfig.GUEST:   # the activity feed and the terminal behind it are admin-only
         hidden = "#rail, #lesson-btn, .board-clear, .board-delete"
         if wren:
-            hidden += ", #wren-view-lessons, #wren-view-terminal, #wren-panel-terminal, #wren-activity"
+            hidden += ", #wren-view-lessons, #wren-view-terminal, #wren-panel-terminal, #wren-tab-terminal, #wren-activity"
         page = page.replace("</head>", f"<style>{hidden} {{ display: none !important; }}</style></head>", 1)
     return HTMLResponse(page)
 

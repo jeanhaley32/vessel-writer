@@ -1,43 +1,67 @@
-/* Wren m4-margin: the comment column beside the page. The old floating thread and pinned list are replaced by it. */
-.wren .vw-comment-meta, .wren .vw-thread:not(.vw-compose) { display: none !important; }
+/* Wren m4-margin: comment threads in the page's margin beside their passage, or inline under the paragraph on a narrow page.
+   The old floating thread, hover bubble and pinned list are replaced by them. */
+.wren .vw-comment-meta, .wren .vw-thread:not(.vw-compose), .wren .vw-comment-bubble { display: none !important; }
+#wren-margin { display: none !important; }
 
-#wren-margin { flex: none; width: 272px; overflow-y: auto; padding: var(--s-4) var(--s-3) var(--s-5); border-left: 1px solid var(--rule); background: var(--surface); font: var(--fs-2)/1.5 var(--ui); color: var(--ink); }
-.m4-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: var(--s-3); font-size: var(--fs-1); color: var(--ink-3); }
-.m4-link { border: 0; background: none; padding: 0; font: inherit; color: var(--ink-2); text-decoration: underline; cursor: pointer; }
-.m4-link[aria-pressed="true"] { color: var(--ink); }
+/* The margin is room on the page's right, inside its scroller: the text column and the margin are centred together. */
+#wren-doc #preview { position: relative; }
+#wren-doc.m4-wide .cm-scroller { padding-right: 272px; }
+#wren-doc.m4-wide #preview.rendered:not(.raw) {
+  --m4-side: max(1.5rem, calc(50% - 21rem - 136px));
+  padding-left: var(--m4-side); padding-right: calc(var(--m4-side) + 272px);
+}
 
-.m4-notes { margin-bottom: var(--s-4); padding-bottom: var(--s-3); border-bottom: 1px solid var(--rule); }
-.m4-notes-h { display: flex; align-items: center; gap: var(--s-2); width: 100%; padding: 0; border: 0; background: none; font: 600 var(--fs-1) var(--ui); color: var(--agent); text-align: left; cursor: pointer; }
-.m4-notes-h::before { content: "\25B8"; display: inline-block; transition: transform .15s; }
-.m4-notes-h[aria-expanded="true"]::before { transform: rotate(90deg); }
-.m4-summary { margin: var(--s-2) 0 0; color: var(--ink); }
-.m4-thinking { margin: var(--s-2) 0 0; max-height: 9rem; overflow: auto; font-style: italic; color: var(--ink-3); white-space: pre-wrap; }
+.m4-layer { position: absolute; top: 0; left: 0; width: 0; height: 0; z-index: 3; }
+.m4-layer > * { position: absolute; box-sizing: border-box; text-align: left; white-space: normal; cursor: auto; }
+.m4-slot { pointer-events: none; }
 
-.m4-thread { margin-bottom: var(--s-4); padding-top: var(--s-2); border-top: 2px solid var(--mark-line); }
+.m4-thread { font: var(--fs-2)/1.5 var(--ui); color: var(--ink); border-top: 2px solid var(--mark-line); padding-top: var(--s-2); }
 .m4-thread[data-kind="praise"] { border-top-color: var(--ok); }
 .m4-thread[data-kind="flag"] { border-top-color: var(--bad); }
+.m4-inline .m4-thread { padding: var(--s-3) var(--s-4); background: var(--bg); border: 1px solid var(--rule); border-top-width: 2px; border-top-color: var(--mark-line); border-radius: 0 0 var(--r) var(--r); }
+.m4-inline .m4-thread[data-kind="praise"] { border-top-color: var(--ok); }
+.m4-inline .m4-thread[data-kind="flag"] { border-top-color: var(--bad); }
+
 .m4-stub { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 0; border: 0; background: none; text-align: left; color: var(--ink-2); font: inherit; cursor: pointer; }
 .m4-stub:hover { color: var(--ink); }
 .m4-stub small { font-size: var(--fs-1); color: var(--ink-3); }
 .m4-stub span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .m4-thread.is-open .m4-stub { display: none; }
-.m4-quote { margin: 0 0 var(--s-3); padding-left: var(--s-2); border-left: 2px solid var(--mark-line); color: var(--ink-3); font-size: var(--fs-1); }
+.m4-thread-head { display: flex; gap: var(--s-3); margin-bottom: var(--s-3); font-size: var(--fs-1); color: var(--ink-3); }
+.m4-quote { display: none; margin: 0 0 var(--s-3); padding-left: var(--s-2); border-left: 2px solid var(--mark-line); color: var(--ink-3); font-size: var(--fs-1); }
+.m4-thread.is-loose .m4-quote { display: block; }
 .m4-note { margin-bottom: var(--s-3); }
-.m4-who { display: block; font-size: var(--fs-1); color: var(--ink); }
-.m4-agent .m4-who { color: var(--agent); }
-.m4-note p { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-.m4-field { width: 100%; box-sizing: border-box; resize: none; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--rule); border-radius: var(--r); padding: var(--s-2); }
-.m4-field:focus { outline: 1px solid var(--accent); }
+.m4-who { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s-2); font-size: var(--fs-1); color: var(--ink-3); }
+.m4-who b { color: var(--ink); font-weight: 600; }
+.m4-note[data-a="agent"] .m4-who b { color: var(--agent); }
+.m4-note p { margin: 0; color: var(--ink); overflow-wrap: anywhere; white-space: pre-wrap; }
+
+.m4-field { display: block; width: 100%; box-sizing: border-box; resize: none; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--rule); border-radius: var(--r); padding: var(--s-2) var(--s-3); outline: 0; }
+.m4-field:focus { border-color: var(--accent); }
+.m4-field::placeholder { color: var(--ink-3); }
 .m4-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); margin-top: var(--s-2); }
 .m4-err { flex: 1; font-size: var(--fs-1); color: var(--bad); }
-.m4-btn { font: inherit; padding: var(--s-1) var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); background: none; color: var(--ink-2); cursor: pointer; }
-.m4-btn:hover { color: var(--ink); border-color: var(--ink-3); }
-.m4-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.m4-btn { display: inline-flex; align-items: center; font: inherit; padding: var(--s-1) var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); color: var(--ink); cursor: pointer; white-space: nowrap; }
+.m4-btn:hover { border-color: var(--ink-3); }
+.m4-btn.plain { border-color: transparent; background: none; color: var(--ink-2); padding-left: var(--s-2); padding-right: var(--s-2); }
+.m4-btn.plain:hover { color: var(--ink); background: var(--bg); }
+.m4-inline .m4-btn.plain:hover { background: var(--surface); }
+.m4-btn.primary { background: var(--ink); border-color: var(--ink); color: var(--surface); }
 .m4-btn:disabled { opacity: .5; cursor: default; }
 
-.m4-resolved { margin-bottom: var(--s-4); padding: var(--s-2) var(--s-3); border: 1px dashed var(--rule); border-radius: var(--r); }
-.m4-res-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); padding: var(--s-1) 0; color: var(--ink-3); }
+/* The head: the assistant's notes on the document and the resolved comments, one small line above the threads */
+.m4-head { font: var(--fs-1)/1.5 var(--ui); color: var(--ink-3); }
+.m4-head-row { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); }
+.m4-link { border: 0; background: none; padding: 0; font: inherit; color: var(--ink-2); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.m4-link[aria-pressed="true"], .m4-link[aria-expanded="true"] { color: var(--ink); }
+.m4-notes-h { color: var(--agent); text-decoration: none; }
+.m4-notes-h::before { content: "\25B8"; display: inline-block; margin-right: var(--s-1); transition: transform .15s; }
+.m4-notes-h[aria-expanded="true"]::before { transform: rotate(90deg); }
+.m4-notes-h[aria-expanded="true"] { color: var(--agent); }
+.m4-summary { margin: var(--s-2) 0 0; font-size: var(--fs-2); color: var(--ink); }
+.m4-thinking { margin: var(--s-2) 0 0; max-height: 9rem; overflow: auto; font-style: italic; color: var(--ink-3); white-space: pre-wrap; }
+.m4-resolved { margin-top: var(--s-2); }
+.m4-res-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); color: var(--ink-3); }
 .m4-res-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-@media (max-width: 1100px) { #wren-margin { width: 232px; } }
-@media (max-width: 640px) { #wren-margin { width: auto; max-height: 40%; border-left: 0; border-top: 1px solid var(--rule); } }
+.m4-inline .m4-head { padding-bottom: var(--s-2); border-bottom: 1px solid var(--rule); }
+.m4-thread-head > :first-child { flex: 1; }

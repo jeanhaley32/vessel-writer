@@ -45,6 +45,7 @@ class Outcome:
     attempts: int = 0
     output: str = ""
     beats: list[dict] | None = None
+    skills: list[dict] | None = None   # the skills a pass earns, for the caller to put on the sheet
 
 
 def checks_dir() -> Path:
@@ -113,14 +114,63 @@ def pick(exercises: dict, flags: set[str], wanted: str, recent=None) -> str | No
     return min(open_ones)[1]
 
 
+PLACEHOLDER = re.compile(r"(?P<block>^[ \t]*\{output\}[ \t]*$)|\{output\}|\{attempts\}", re.MULTILINE)
+FENCE_RUN = re.compile(r"`{3,}")
+
+
+def _fenced(output: str) -> str:
+    """The output as a code block that keeps its shape. A run of three backticks inside it gets a zero-width
+    space between each, so nothing the student's code prints can close the fence and write markup after it."""
+    safe = FENCE_RUN.sub(lambda m: "`\u200b".join("`" * len(m.group())), output.rstrip("\n"))
+    return f"```\n{safe}\n```"
+
+
+AUTHOR_FENCED = re.compile(r"(^[ \t]*`{3,}[^\n]*\n)[ \t]*\{output\}[ \t]*(\n[ \t]*`{3,}[ \t]*$)", re.MULTILINE)
+
+
 def _fill(beats, output: str, attempts: int) -> list[dict]:
+    """Put the output and the attempt count into the beats' text. {output} alone on its line becomes a code
+    block, unless the author already fenced it; inside a sentence it is dropped in as it is."""
+    def inside_fence(match):
+        return match.group(1) + FENCE_RUN.sub(lambda m: "`\u200b".join("`" * len(m.group())), output.rstrip("\n")) + match.group(2)
+    def swap(match):
+        if match.group("block") is not None:
+            return _fenced(output)
+        return output if match.group(0) == "{output}" else str(attempts)
     filled = []
     for beat in beats or []:
         beat = dict(beat)
         if isinstance(beat.get("text"), str):
-            beat["text"] = beat["text"].replace("{output}", output).replace("{attempts}", str(attempts))
+            beat["text"] = PLACEHOLDER.sub(swap, AUTHOR_FENCED.sub(inside_fence, beat["text"]))
         filled.append(beat)
     return filled
+
+
+def _hints(session: str, name: str, ex: dict, attempts: int, output: str) -> list[dict]:
+    """The ladder tier the student has reached and not yet seen: "fail_after": {"3": [beats], "6": [beats]}.
+    Attempts that errored count too, so a tier is the highest one at or below the count that has not played; tiers
+    passed over are marked seen so they never play late."""
+    tiers = ex.get("fail_after")
+    if not isinstance(tiers, dict):
+        return []
+    reached = sorted((int(k) for k in tiers if str(k).isdigit() and int(k) <= attempts), reverse=True)
+    beats: list[dict] = []
+    for count, key in enumerate(reached):
+        first = lessonscript.bump(session, f"hint:{name}:{key}") == 1
+        if first and count == 0:
+            beats = _fill(tiers.get(str(key)), output, attempts)
+    return beats
+
+
+def skills_to_award(skills, sheet_skills) -> list[dict]:
+    """Of the skills an exercise awards, those the sheet does not hold yet at that level, so a second pass adds nothing.
+    A skill with a name that is not text, or a level that is not a whole number from 1 to 10, is left out."""
+    held = {s.get("name"): s.get("level", 0) for s in sheet_skills or [] if isinstance(s, dict)}
+    def ok(sk):
+        level = sk.get("level", 1) if isinstance(sk, dict) else None
+        return (isinstance(sk, dict) and isinstance(sk.get("name"), str) and sk["name"]
+                and isinstance(level, int) and not isinstance(level, bool) and 1 <= level <= 10)
+    return [sk for sk in skills or [] if ok(sk) and held.get(sk["name"], 0) < sk.get("level", 1)]
 
 
 def _workspace() -> Path:
@@ -192,9 +242,13 @@ async def submit(session: str, wanted: str) -> Outcome:
     if code == 0:
         for flag in (ex.get("pass") or {}).get("set") or []:
             lessonscript.set_flag(session, flag)
-        return Outcome(name, "pass", attempts, output, _fill((ex.get("pass") or {}).get("beats"), output, attempts))
+        return Outcome(name, "pass", attempts, output, _fill((ex.get("pass") or {}).get("beats"), output, attempts),
+                       skills=(ex.get("pass") or {}).get("skills"))
     verdict = "error" if code in (124, 125, 126, 127, 137) else "fail"
-    return Outcome(name, verdict, attempts, output, _fill((ex.get(verdict) or ex.get("fail") or {}).get("beats"), output, attempts))
+    beats = _fill((ex.get(verdict) or ex.get("fail") or {}).get("beats"), output, attempts)
+    if verdict == "fail":
+        beats += _hints(session, name, ex, attempts, output)
+    return Outcome(name, verdict, attempts, output, beats)
 
 
 async def deliver(flags: set[str]) -> list[str]:

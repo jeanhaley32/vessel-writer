@@ -1,0 +1,906 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ink and Wash</title>
+<style>
+:root{
+  --serif:"Iowan Old Style","Palatino Linotype","Book Antiqua",Palatino,"URW Palladio L",Georgia,serif;
+  --mono:ui-monospace,"DejaVu Sans Mono",Menlo,Consolas,monospace;
+  --hand:12px 3px 10px 4px/4px 10px 3px 12px;
+  color-scheme:light dark;
+}
+html{background:#ECEEE9}
+body{margin:0;background-color:var(--paper,#ECEEE9);color:var(--ink,#26292E);font:17px/1.55 var(--serif)}
+@media (prefers-color-scheme:dark){html{background:#1C2024}body{background-color:var(--paper,#1C2024);color:var(--ink,#DCD6C8)}}
+.skip{position:absolute;left:-9999px;top:0;background:var(--card);color:var(--ink);padding:8px 12px;border:2px solid var(--ink);font-size:16px}
+.skip:focus{left:12px;top:12px;z-index:5}
+.wrap{max-width:1180px;margin:0 auto;padding:0 16px}
+header.top{padding:28px 0 12px;border-bottom:2px solid var(--ink)}
+h1{font-size:2.3rem;line-height:1.1;margin:0;font-weight:600}
+.sub{margin:.3rem 0 0;color:var(--muted);font-size:16px}
+nav ul{list-style:none;display:flex;flex-wrap:wrap;gap:6px 18px;padding:0;margin:12px 0 0;font-size:15px}
+nav a,footer a{color:var(--ink)}
+section{padding:30px 0 6px}
+h2{font-size:1.5rem;margin:0 0 .5rem;font-weight:600}
+h3{font-weight:600}
+.lede{max-width:44em;margin:0 0 16px}
+.palettes{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.pal{border:2px solid;border-radius:var(--hand);padding:12px 14px}
+.pal h3{margin:0 0 8px;font-size:17px}
+.pal ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px 8px}
+.pal li{display:grid;grid-template-columns:34px 1fr;column-gap:8px;font-size:14px;line-height:1.3}
+.chip{grid-row:span 2;width:34px;height:34px;border:1.5px solid currentColor;border-radius:9px 3px 8px 4px/4px 8px 3px 9px;box-shadow:inset 0 0 6px rgba(0,0,0,.2)}
+.hex{font-family:var(--mono);font-size:14px}
+figure{margin:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.people{display:grid;grid-template-columns:repeat(auto-fill,minmax(326px,1fr));gap:12px}
+.tile,.person{background:var(--card);border:1.5px solid var(--ink);border-radius:var(--hand);padding:10px}
+.cvs{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
+canvas{display:block;background:var(--ground);border-radius:4px}
+figcaption{font-size:14px;margin-top:8px}
+figcaption code,.muted{color:var(--muted)}
+code{font-family:var(--mono);font-size:.92em}
+.atoms{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:22px 18px;align-items:start}
+.atom>figcaption{margin:0 0 10px;color:var(--muted)}
+.bubble{position:relative;background:var(--card);border:2px solid var(--ink);border-radius:16px 6px 14px 8px/8px 14px 6px 16px;padding:10px 14px;margin-bottom:18px;font-size:16px;box-shadow:inset 0 0 10px rgba(0,0,0,.08)}
+.bubble::before,.bubble::after{content:"";position:absolute;width:0;height:0;border-left:8px solid transparent;border-right:8px solid transparent}
+.bubble::before{left:26px;bottom:-15px;border-top:15px solid var(--ink)}
+.bubble::after{left:28px;bottom:-10px;border-left-width:6px;border-right-width:6px;border-top:11px solid var(--card)}
+.bubble .who{display:block;font-weight:600;font-size:14px;color:var(--muted)}
+.bubble p{margin:2px 0 0}
+.story{background:var(--card);border:2px solid var(--ink);border-radius:var(--hand);padding:14px 16px;box-shadow:inset 0 0 14px rgba(0,0,0,.08),3px 3px 0 var(--ink)}
+.story .kicker{font-size:14px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0}
+.story h3{margin:.2rem 0 .3rem;font-size:20px}
+.story p{margin:0;font-size:16px}
+.plate{display:inline-flex;flex-direction:column;background:var(--plateBg);color:var(--plateFg);border:2px solid var(--ink);border-radius:4px 14px 4px 14px;padding:8px 20px;box-shadow:inset 0 0 0 3px rgba(255,255,255,.12)}
+.plate .small{font-size:14px}
+.plate strong{font-size:21px;font-weight:600}
+.goal{display:flex;align-items:center;gap:10px;background:var(--card);border:2px solid var(--ink);border-radius:var(--hand);padding:8px 12px;font-size:16px}
+.goal .box{width:16px;height:16px;border:2px solid var(--ink);border-radius:3px 5px 2px 4px;flex:none}
+.goal .steps{margin-left:auto;font-size:14px;color:var(--muted);white-space:nowrap}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.btn{font:600 16px var(--serif);padding:9px 18px;border:2px solid var(--ink);border-radius:10px 4px 9px 5px/5px 9px 4px 10px;cursor:pointer}
+.btn.primary{background:var(--btnBg);color:var(--btnFg)}
+.btn.secondary{background:var(--card);color:var(--ink)}
+.btn:hover{box-shadow:inset 0 0 0 30px rgba(127,127,127,.12)}
+.badge{display:inline-flex;align-items:center;gap:6px;font:600 15px var(--serif);padding:4px 12px 4px 8px;border:2px solid var(--ink);border-radius:999px 12px 999px 14px}
+.badge.pass{background:var(--passBg);color:var(--passFg)}
+.badge.notyet{background:var(--notBg);color:var(--notFg)}
+.badge svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+:focus-visible,.show-focus{outline:3px solid var(--focus);outline-offset:3px}
+table.contrast{border-collapse:collapse;font-size:15px;margin-top:18px;width:100%;max-width:680px}
+table.contrast caption{text-align:left;font-weight:600;margin-bottom:6px}
+table.contrast th,table.contrast td{border-bottom:1px solid var(--muted);padding:5px 8px;text-align:left}
+.scene-scroll{overflow:auto;border:2px solid var(--ink);border-radius:var(--hand);max-height:80vh;background:var(--ground)}
+.scene-scroll canvas{border-radius:0}
+.wire pre{font-family:var(--mono);font-size:14px;white-space:pre-wrap;background:var(--card);border:1.5px solid var(--ink);border-radius:var(--hand);padding:12px 14px;max-width:52em}
+footer{padding:24px 0 40px;color:var(--muted);font-size:14px}
+</style>
+
+<script>
+/* =====================================================================
+   INK AND WASH DRAWING KIT  (lift this whole block into the widget)
+   All art is authored inside a 48-unit tile; callers pass T (pixels per
+   tile) and the kit scales. Linework wobble comes from a seeded random,
+   seeded by kind + variant, so a tile repeats identically everywhere.
+   ===================================================================== */
+const BASE = 48;          // authoring size of one tile
+const INK_W = 1.5;        // default ink line width, in tile units
+const SERIF = '"Iowan Old Style","Palatino Linotype","Book Antiqua",Palatino,Georgia,serif';
+
+/* Palettes: 12 washes + 1 ink, then UI roles. The page CSS variables are
+   generated from these objects, so drawing, CSS and the contrast check
+   all read one source. */
+const PALETTES = {
+  light: {
+    paper:'#ECEEE9', stone:'#C7C2B4', stoneDeep:'#8F8A7E', floor:'#DCD6C6', wood:'#B48A5C', grass:'#A3C28C',
+    leaf:'#5E8B5E', path:'#D4C6A1', water:'#86B3C6', slate:'#5F7E9C', mustard:'#DDAE45', rose:'#C9737A', ink:'#26292E',
+    sheet:'#F7F8F4', ground:'#E1E4DD', card:'#F7F8F4', muted:'#555A60', btnBg:'#26292E', btnFg:'#F7F8F4',
+    passBg:'#A3C28C', passFg:'#1F2A1F', notBg:'#E7C57A', notFg:'#3A2C0C', plateBg:'#3E5A75', plateFg:'#F7F8F4',
+    tagBg:'#F7F8F4', tagFg:'#26292E', focus:'#2F5F8A'
+  },
+  dark: {
+    paper:'#1C2024', stone:'#4D4F52', stoneDeep:'#303235', floor:'#3A3B3A', wood:'#6B5136', grass:'#3E5A3E',
+    leaf:'#2C4A33', path:'#5A5444', water:'#2E5366', slate:'#3D5873', mustard:'#C9963A', rose:'#A0585E', ink:'#DCD6C8',
+    sheet:'#C9C4B5', ground:'#252A2E', card:'#262B30', muted:'#A9AAA5', btnBg:'#C9963A', btnFg:'#1C2024',
+    passBg:'#355C41', passFg:'#E6EFE3', notBg:'#6E5420', notFg:'#F5E9CF', plateBg:'#3D5873', plateFg:'#EDE7D8',
+    tagBg:'#2A2F34', tagFg:'#EDE7D8', focus:'#E2B95A'
+  }
+};
+let P = {};   // the active palette, plus P.dark
+function loadPalette(){
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  P = Object.assign({ dark }, PALETTES[dark ? 'dark' : 'light']);
+}
+(function injectCssVars(){
+  const vars = m => Object.entries(PALETTES[m]).map(([k, v]) => '--' + k + ':' + v + ';').join('');
+  const st = document.createElement('style');
+  st.textContent = ':root{' + vars('light') + '}@media (prefers-color-scheme: dark){:root{' + vars('dark') + '}}';
+  document.head.appendChild(st);
+})();
+
+/* ---------- small utilities ---------- */
+function hashStr(s){ s = String(s); let h = 2166136261; for (let i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+function rng(seed){ let a = seed >>> 0; return function(){ a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function toRgb(c){ if (c[0] === '#'){ const h = c.slice(1); return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)); } const m = c.match(/[\d.]+/g); return [+m[0], +m[1], +m[2]]; }
+/* mix(colour, amt, alpha): amt < 0 darkens toward black, amt > 0 lightens toward white */
+function mix(c, amt, a){ if (a === undefined) a = 1; const rgb = toRgb(c), t = amt < 0 ? 0 : 255, k = Math.min(1, Math.abs(amt || 0)); const f = v => Math.round(v + (t - v) * k); return 'rgba(' + f(rgb[0]) + ',' + f(rgb[1]) + ',' + f(rgb[2]) + ',' + a + ')'; }
+/* shade(alpha): a cast-shadow tint that reads on both papers */
+function shade(a){ return P.dark ? 'rgba(0,0,0,' + Math.min(1, a * 2) + ')' : mix(P.ink, 0, a); }
+function R(x, y, w, h){ return [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]; }
+function E(cx, cy, rx, ry, n){ n = n || Math.max(8, Math.round((rx + ry) / 1.5)); const p = []; for (let i = 0; i < n; i++){ const a = i / n * Math.PI * 2; p.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]); } return p; }
+
+/* ---------- the hand: wobbly paths, washes, hatching, speckle ---------- */
+/* wobPath: subdivide a polyline every ~7 units, jitter each point, and join
+   with quadratic curves through midpoints so the line looks inked, not ruled. */
+function wobPath(c, pts, r, amp, closed){
+  const out = [], n = pts.length, segs = closed ? n : n - 1;
+  for (let i = 0; i < segs; i++){
+    const p0 = pts[i], p1 = pts[(i + 1) % n];
+    const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]), k = Math.max(1, Math.round(len / 7));
+    for (let j = 0; j < k; j++){
+      const t = j / k, w = j === 0 ? 0.4 : 1;
+      out.push([p0[0] + (p1[0] - p0[0]) * t + (r() - 0.5) * 2 * amp * w, p0[1] + (p1[1] - p0[1]) * t + (r() - 0.5) * 2 * amp * w]);
+    }
+  }
+  if (!closed) out.push([pts[n - 1][0], pts[n - 1][1]]);
+  c.beginPath();
+  if (closed){
+    const m = out.length;
+    c.moveTo((out[m - 1][0] + out[0][0]) / 2, (out[m - 1][1] + out[0][1]) / 2);
+    for (let i = 0; i < m; i++){ const p = out[i], q = out[(i + 1) % m]; c.quadraticCurveTo(p[0], p[1], (p[0] + q[0]) / 2, (p[1] + q[1]) / 2); }
+    c.closePath();
+  } else {
+    c.moveTo(out[0][0], out[0][1]);
+    for (let i = 1; i < out.length - 1; i++){ const p = out[i], q = out[i + 1]; c.quadraticCurveTo(p[0], p[1], (p[0] + q[0]) / 2, (p[1] + q[1]) / 2); }
+    const l = out[out.length - 1]; c.lineTo(l[0], l[1]);
+  }
+}
+function inkStroke(c, lw){ c.lineWidth = lw || INK_W; c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = P.ink; c.globalAlpha = P.dark ? 0.9 : 1; c.stroke(); }
+/* blob: a washed shape. Fill, darken the inside of its edge (watercolour
+   pooling), then ink it with a second, slightly offset wobble. o = {amp, lw, edge, ink} */
+function blob(c, pts, seed, fill, o){
+  o = o || {}; const amp = o.amp === undefined ? 0.6 : o.amp;
+  if (fill){
+    wobPath(c, pts, rng(seed), amp, true); c.fillStyle = fill; c.fill();
+    if (o.edge !== 0){ c.save(); c.clip(); c.lineWidth = o.edge || 3.5; c.strokeStyle = mix(fill, -0.35, 0.45); c.stroke(); c.restore(); }
+  }
+  if (o.ink !== false){ c.save(); c.translate(0.45, 0.3); wobPath(c, pts, rng(seed + 7), amp, true); inkStroke(c, o.lw); c.restore(); }
+}
+/* stroke: an open inked line; pass colour to draw it in wash colour instead */
+function stroke(c, pts, seed, lw, color, amp){
+  c.save(); wobPath(c, pts, rng(seed), amp === undefined ? 0.5 : amp, false);
+  if (color){ c.lineWidth = lw || INK_W; c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = color; c.stroke(); } else inkStroke(c, lw);
+  c.restore();
+}
+/* tube: an inked rod with a wash core (bike frame, mop handle) */
+function tube(c, pts, seed, color, w){ w = w || 2; stroke(c, pts, seed, w + 1.6); stroke(c, pts, seed, w, color); }
+/* ground: seamless flat wash for a whole tile, with soft blooms kept off the edges */
+function ground(c, color, seed){
+  c.fillStyle = color; c.fillRect(0, 0, 48, 48); const r = rng(seed);
+  for (let i = 0; i < 3; i++){
+    const x = 14 + r() * 20, y = 14 + r() * 20, rad = 8 + r() * 4;
+    const g = c.createRadialGradient(x, y, 0, x, y, rad);
+    g.addColorStop(0, mix(color, -0.12, 0.35)); g.addColorStop(1, mix(color, -0.12, 0));
+    c.fillStyle = g; c.fillRect(0, 0, 48, 48);
+  }
+}
+/* speckle: paper grain, sparse dots */
+function speckle(c, seed, n, color, x, y, w, h){
+  x = x || 0; y = y || 0; w = w || 48; h = h || 48; const r = rng(seed); c.fillStyle = color;
+  for (let i = 0; i < n; i++){ c.beginPath(); c.arc(x + r() * w, y + r() * h, 0.3 + r() * 0.6, 0, 6.283); c.fill(); }
+}
+/* hatch: diagonal ink hatching inside a rectangle; dir -1 crosses it */
+function hatch(c, x, y, w, h, seed, gap, alpha, lw, dir){
+  gap = gap || 4; alpha = alpha === undefined ? 0.5 : alpha; lw = lw || 0.8; dir = dir || 1;
+  c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip(); const r = rng(seed);
+  c.strokeStyle = P.dark ? '#000000' : P.ink; c.globalAlpha = Math.min(1, alpha * (P.dark ? 1.3 : 1)); c.lineWidth = lw; c.lineCap = 'round';
+  for (let d = -h; d < w; d += gap){
+    const j = (r() - 0.5) * 1.2, k = (r() - 0.5) * 1.4; c.beginPath();
+    if (dir > 0){ c.moveTo(x + d + j, y + h + 1); c.quadraticCurveTo(x + d + h / 2 + k, y + h / 2, x + d + h + j, y - 1); }
+    else { c.moveTo(x + d + j, y - 1); c.quadraticCurveTo(x + d + h / 2 + k, y + h / 2, x + d + h + j, y + h + 1); }
+    c.stroke();
+  }
+  c.restore();
+}
+function glow(c, x, y, r, color, a){ const g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, mix(color, 0, a)); g.addColorStop(1, mix(color, 0, 0)); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 6.283); c.fill(); }
+function shadowE(c, x, y, rx, ry, s){ blob(c, E(x, y, rx, ry, 12), s + 99, shade(0.16), { ink: false, edge: 0, amp: 0.4 }); }
+function faint(a){ return mix(P.ink, 0, a); }
+
+/* ---------- tiles and props ----------
+   Each entry: (ctx, variant, timeMs, seed), drawn in 48-unit space.
+   GROUND kinds are clipped to their cell; props may rise above it (y < 0). */
+const GROUND = new Set(['floor','carpet','wood','wall','wallTop','window','door','doorOpen','stairs','grass','path','flowers','water']);
+const MOUNTED = new Set(['whiteboard','notice']);   // drawn over the wall tile above the map cell
+const TILES = {
+  floor(c, v, t, s){
+    ground(c, v ? mix(P.floor, -0.05) : P.floor, s); speckle(c, s + 1, 14, faint(0.18));
+    stroke(c, [[0, 0.5], [48, 0.5]], s + 2, 0.9, faint(0.35)); stroke(c, [[0.5, 0], [0.5, 48]], s + 3, 0.9, faint(0.35));
+    if (v) stroke(c, [[10, 30], [17, 29]], s + 4, 0.7, faint(0.25));
+  },
+  carpet(c, v, t, s){
+    const base = mix(P.slate, P.dark ? -0.1 : 0.35); ground(c, base, s);
+    c.save(); c.globalAlpha = 0.6;
+    for (const [x, y] of [[12, 12], [36, 12], [12, 36], [36, 36], [24, 24]]) blob(c, [[x, y - 4], [x + 4, y], [x, y + 4], [x - 4, y]], s + x * 3 + y, mix(P.rose, P.dark ? -0.1 : 0.15), { amp: 0.3, lw: 0.8, edge: 0 });
+    c.restore(); speckle(c, s + 9, 22, faint(0.2));
+  },
+  wood(c, v, t, s){
+    ground(c, P.wood, s); const r = rng(s);
+    for (let y = 0; y < 48; y += 12){
+      stroke(c, [[0, y + 0.5], [48, y + 0.5]], s + y, 1, faint(0.55), 0.4);
+      const jx = ((y / 12 + v) % 2) ? 14 : 34; stroke(c, [[jx, y], [jx, y + 12]], s + y + 1, 0.9, faint(0.5), 0.3);
+      for (let k = 0; k < 2; k++){ const gx = 4 + r() * 34, gy = y + 3 + r() * 6; stroke(c, [[gx, gy], [gx + 6 + r() * 5, gy + (r() - 0.5)]], s + y * 7 + k, 0.6, faint(0.25), 0.3); }
+    }
+  },
+  wallTop(c, v, t, s){ ground(c, mix(P.stone, P.dark ? 0.08 : 0.25), s); speckle(c, s + 1, 18, faint(0.22)); stroke(c, [[0, 24], [48, 24]], s + 2, 0.7, faint(0.2), 0.4); },
+  wall(c, v, t, s){
+    ground(c, P.stone, s);
+    c.fillStyle = mix(P.stone, P.dark ? 0.08 : 0.25); c.fillRect(0, 0, 48, 12); speckle(c, s + 1, 6, faint(0.22), 0, 0, 48, 12);
+    stroke(c, [[0, 12], [48, 12]], s + 2, 1.4);                                   // the lip between top face and front face
+    for (const y of [24, 36]) stroke(c, [[0, y], [48, y]], s + y, 0.9, faint(0.6), 0.4);
+    for (const [x, y0] of [[16, 12], [40, 12], [4, 24], [28, 24], [16, 36], [40, 36]]) stroke(c, [[x, y0 + 1], [x, y0 + 11]], s + x + y0, 0.9, faint(0.6), 0.3);
+    hatch(c, 0, 36, 48, 12, s + 5, 3.5, 0.45); hatch(c, 0, 41, 48, 7, s + 6, 3.5, 0.35, 0.7, -1);   // cross-hatched foot of the wall
+    speckle(c, s + 7, 10, faint(0.25), 0, 12, 48, 36);
+  },
+  window(c, v, t, s){
+    TILES.wall(c, v, t, s);
+    blob(c, R(12, 16, 24, 23), s + 11, P.dark ? mix(P.mustard, -0.15) : P.water, { amp: 0.5 });
+    if (P.dark) glow(c, 24, 28, 22, P.mustard, 0.22); else stroke(c, [[16, 35], [26, 20]], s + 12, 2, mix(P.sheet, 0, 0.75));
+    stroke(c, [[24, 16], [24, 39]], s + 13, 1.2); stroke(c, [[12, 27.5], [36, 27.5]], s + 14, 1.2);
+    blob(c, R(10, 39, 28, 3), s + 15, mix(P.stone, 0.3), { amp: 0.3, edge: 0 });
+  },
+  door(c, v, t, s){
+    TILES.wall(c, v, t, s); const leaf = [[11, 48], [11, 20], [14, 15], [24, 13], [34, 15], [37, 20], [37, 48]];
+    blob(c, leaf, s + 20, P.slate, { amp: 0.4 });
+    for (const [x, y, h] of [[15, 21, 10], [26, 21, 10], [15, 35, 9], [26, 35, 9]]) blob(c, R(x, y, 7, h), s + x + y, mix(P.slate, 0.12), { lw: 0.8, amp: 0.3, edge: 2 });
+    blob(c, E(33.5, 33, 1.4, 1.4, 6), s + 25, P.mustard, { lw: 0.8, edge: 0 });
+    hatch(c, 11, 42, 26, 6, s + 26, 3, 0.35);
+  },
+  doorOpen(c, v, t, s){
+    TILES.wall(c, v, t, s);
+    blob(c, [[11, 48], [11, 20], [14, 15], [24, 13], [34, 15], [37, 20], [37, 48]], s + 20, P.dark ? '#101316' : '#3A3D40', { amp: 0.4 });
+    blob(c, [[14, 48], [35, 48], [32, 37], [17, 37]], s + 27, mix(P.floor, P.dark ? 0.1 : 0, 0.7), { ink: false, edge: 0, amp: 0.3 });   // light spilling out
+    blob(c, [[11, 19], [16, 23], [16, 44], [11, 48]], s + 28, P.slate, { amp: 0.3, lw: 1.2 });                                       // leaf swung inward
+    hatch(c, 11, 20, 5, 28, s + 29, 2.5, 0.4);
+  },
+  stairs(c, v, t, s){
+    ground(c, P.stone, s);
+    for (let i = 0; i < 4; i++){
+      const y = i * 12;
+      blob(c, R(-2, y, 52, 5), s + i * 5, mix(P.path, P.dark ? 0 : 0.15), { amp: 0.4, lw: 1.1, edge: 2 });
+      hatch(c, 0, y + 5, 48, 7, s + i * 5 + 1, 3, 0.5);
+      stroke(c, [[0, y + 11.8], [48, y + 11.8]], s + i * 5 + 2, 1.1);
+    }
+  },
+  grass(c, v, t, s){
+    ground(c, v ? mix(P.grass, -0.05) : P.grass, s); const r = rng(s + 3), n = v ? 7 : 4;
+    for (let i = 0; i < n; i++){ const x = 5 + r() * 38, y = 8 + r() * 36; stroke(c, [[x - 2, y - 3], [x, y], [x + 1.5, y - 3.5]], s + i * 13, 0.8, mix(P.leaf, P.dark ? 0.15 : -0.2, 0.9), 0.2); }
+    if (v) speckle(c, s + 5, 8, mix(P.leaf, 0, 0.5));
+  },
+  path(c, v, t, s){
+    ground(c, P.path, s); speckle(c, s + 1, 30, faint(0.3)); const r = rng(s + 2);
+    for (let i = 0; i < 5; i++){ const x = 6 + r() * 36, y = 6 + r() * 36; blob(c, E(x, y, 1.6 + r(), 1.1 + r() * 0.6, 7), s + i * 9, mix(P.path, -0.15), { lw: 0.6, amp: 0.25, edge: 0 }); }
+  },
+  flowers(c, v, t, s){
+    TILES.grass(c, 0, t, s); blob(c, E(24, 25, 19, 15, 16), s + 30, mix(P.wood, P.dark ? -0.2 : -0.15), { amp: 0.8 });
+    const r = rng(s + 31);
+    for (let i = 0; i < 9; i++){
+      const x = 12 + r() * 24, y = 15 + r() * 20, col = i % 3 === 0 ? P.mustard : (i % 3 === 1 ? P.rose : P.sheet);
+      stroke(c, [[x, y + 2], [x - 2, y + 6]], s + 60 + i, 0.8, P.leaf);
+      blob(c, E(x, y, 2.6, 2.6, 6), s + 40 + i, col, { lw: 0.7, amp: 0.4, edge: 1.5 });
+      c.fillStyle = PALETTES.light.ink; c.beginPath(); c.arc(x, y, 0.6, 0, 6.283); c.fill();
+    }
+  },
+  water(c, v, t, s){
+    ground(c, P.water, s); const f = Math.floor(t / 450) % 2, r = rng(s + f * 100);   // two frames, swapped every 450 ms
+    for (let i = 0; i < 5; i++){ const x = 3 + r() * 34, y = 6 + i * 9 + (r() - 0.5) * 3; stroke(c, [[x, y], [x + 3, y - 1.6], [x + 6, y], [x + 9, y - 1.6]], s + f * 50 + i, 0.9, faint(0.5), 0.2); }
+    c.save(); c.globalAlpha = P.dark ? 0.3 : 0.7;
+    for (let i = 0; i < 3; i++){ const x = 6 + r() * 32, y = 8 + r() * 32; stroke(c, [[x, y], [x + 5, y]], s + f * 70 + i, 1.4, P.sheet, 0.1); }
+    c.restore();
+  },
+  tree(c, v, t, s){
+    shadowE(c, 26, 44, 15, 4, s); blob(c, [[21, 46], [22, 30], [26, 30], [27, 46]], s + 1, P.wood, { amp: 0.3 });
+    blob(c, E(24, 17, 19, 16, 18), s + 2, P.leaf, { amp: 1.6, edge: 5 });
+    glow(c, 18, 11, 9, mix(P.grass, 0.15), 0.45); const r = rng(s + 3);
+    for (let i = 0; i < 6; i++){ const x = 12 + r() * 24, y = 8 + r() * 18; stroke(c, [[x - 3, y], [x, y - 2.5], [x + 3, y]], s + 10 + i, 0.8, faint(0.6), 0.2); }
+  },
+  hedge(c, v, t, s){
+    shadowE(c, 24, 44, 22, 4, s);
+    blob(c, [[3, 44], [2, 22], [8, 14], [16, 17], [24, 12], [32, 17], [40, 14], [46, 22], [45, 44]], s + 1, P.leaf, { amp: 1, edge: 5 });
+    const r = rng(s + 2); for (let i = 0; i < 7; i++){ const x = 8 + r() * 32, y = 20 + r() * 16; stroke(c, [[x - 2.5, y], [x, y - 2], [x + 2.5, y]], s + 5 + i, 0.8, faint(0.55), 0.2); }
+    hatch(c, 5, 36, 38, 8, s + 3, 3, 0.4);
+  },
+  column(c, v, t, s){
+    shadowE(c, 28, 45, 14, 3.5, s);
+    blob(c, R(12, 38, 24, 8), s + 1, P.stone, { amp: 0.4 });                       // plinth
+    blob(c, R(15, -14, 18, 52), s + 2, mix(P.stone, 0.15), { amp: 0.5 });           // shaft
+    for (const x of [19.5, 24, 28.5]) stroke(c, [[x, -12], [x, 37]], s + x, 0.7, faint(0.45), 0.3);
+    hatch(c, 28, -14, 5, 52, s + 3, 2.6, 0.5);
+    blob(c, R(11, -19, 26, 6), s + 4, P.stone, { amp: 0.4 });                       // capital
+    blob(c, R(13, -22, 22, 3), s + 5, mix(P.stone, 0.2), { amp: 0.3, lw: 1 });
+  },
+  bench(c, v, t, s){
+    shadowE(c, 24, 42, 20, 4, s);
+    for (const x of [8, 37]) blob(c, R(x, 30, 3, 13), s + x, mix(P.wood, -0.25), { amp: 0.2, lw: 1 });
+    blob(c, R(4, 14, 40, 6), s + 1, P.wood, { amp: 0.4 }); blob(c, R(4, 22, 40, 4), s + 2, P.wood, { amp: 0.4 });
+    blob(c, R(3, 27, 42, 5), s + 3, mix(P.wood, 0.1), { amp: 0.4 }); hatch(c, 4, 33, 40, 7, s + 4, 3, 0.35);
+  },
+  desk(c, v, t, s){
+    shadowE(c, 24, 46, 23, 3, s);
+    blob(c, R(2, 24, 44, 22), s + 1, mix(P.wood, -0.12), { amp: 0.4 }); blob(c, R(1, 16, 46, 9), s + 2, mix(P.wood, 0.12), { amp: 0.4 });
+    stroke(c, [[6, 33], [42, 33]], s + 3, 0.8, faint(0.4)); hatch(c, 2, 25, 44, 6, s + 4, 3, 0.5);
+    blob(c, R(30, 17.5, 10, 5), s + 5, P.sheet, { lw: 0.9, amp: 0.3, edge: 1 });
+  },
+  shelf(c, v, t, s){
+    blob(c, R(4, -20, 40, 66), s + 1, mix(P.wood, -0.15), { amp: 0.4 });
+    const cols = [P.rose, P.slate, P.leaf, P.mustard, P.water, P.stoneDeep], r = rng(s + 2);
+    for (let row = 0; row < 4; row++){
+      const y0 = -17 + row * 16; let x = 7, i = 0;
+      while (x < 38){ const w = 3 + Math.floor(r() * 3), h = 10 + r() * 3; if (x + w > 41) break; blob(c, R(x, y0 + 13 - h, w, h), s + row * 20 + i, cols[(i + row * 2) % 6], { lw: 0.8, amp: 0.2, edge: 1.5 }); x += w + 0.6; i++; }
+      stroke(c, [[5, y0 + 13.5], [43, y0 + 13.5]], s + row * 3 + 40, 1.2);
+    }
+    hatch(c, 37, -18, 6, 62, s + 50, 3, 0.3);
+  },
+  table(c, v, t, s){
+    shadowE(c, 24, 43, 18, 4, s);
+    for (const x of [10, 38]) stroke(c, [[x, 27], [x, 42]], s + x, 2.2);
+    blob(c, E(24, 24, 20, 9, 16), s + 1, P.wood, { amp: 0.5 });
+    blob(c, E(31, 22, 3.5, 2.2, 8), s + 2, P.sheet, { lw: 0.8, amp: 0.2, edge: 1 });
+  },
+  whiteboard(c, v, t, s){   // authored on the wall face: y 14..42
+    blob(c, R(3, 14, 42, 26), s + 1, mix(P.stoneDeep, 0.1), { amp: 0.4 });
+    blob(c, R(6, 17, 36, 20), s + 2, P.dark ? '#2C3836' : '#F5F6F1', { amp: 0.3, edge: 2, lw: 0.9 });
+    const lines = [[9, 21, 20, P.slate], [12, 25, 15, P.rose], [12, 29, 22, P.slate], [9, 33, 11, P.leaf]];
+    lines.forEach((l, i) => stroke(c, [[l[0], l[1]], [l[0] + l[2], l[1]]], s + 10 + i, 1.1, P.dark ? mix(l[3], 0.45) : l[3], 0.3));
+    blob(c, R(10, 39, 28, 2.5), s + 3, P.stoneDeep, { amp: 0.2, lw: 0.8, edge: 0 });
+  },
+  notice(c, v, t, s){       // authored on the wall face
+    blob(c, R(5, 13, 38, 28), s + 1, mix(P.wood, -0.2), { amp: 0.4 });
+    blob(c, R(8, 16, 32, 22), s + 2, mix(P.mustard, P.dark ? -0.35 : -0.05), { amp: 0.3, edge: 3, lw: 0.8 });
+    const notes = [[10, 18, 9, 11, P.sheet], [21, 17, 8, 8, mix(P.rose, 0.35)], [31, 19, 7, 10, P.sheet], [20, 27, 10, 9, mix(P.water, 0.3)]];
+    notes.forEach((n, i) => {
+      blob(c, R(n[0], n[1], n[2], n[3]), s + 10 + i, n[4], { amp: 0.2, lw: 0.7, edge: 1 });
+      stroke(c, [[n[0] + 1.5, n[1] + 4], [n[0] + n[2] - 1.5, n[1] + 4]], s + 20 + i, 0.5, mix(PALETTES.light.ink, 0, 0.5), 0.1);
+      c.fillStyle = P.rose; c.beginPath(); c.arc(n[0] + n[2] / 2, n[1] + 1.2, 0.9, 0, 6.283); c.fill();
+    });
+  },
+  lamp(c, v, t, s){
+    c.save(); c.translate(24, 41); c.scale(1, 0.35); glow(c, 0, 0, 26, P.mustard, P.dark ? 0.45 : 0.3); c.restore();   // pool of light on the floor
+    shadowE(c, 26, 45, 8, 2.2, s); blob(c, E(24, 44, 7, 2.2, 10), s + 1, P.stoneDeep, { amp: 0.2, lw: 1 });
+    stroke(c, [[24, 44], [24, 2]], s + 2, 1.6);
+    blob(c, [[16, 4], [19, -12], [29, -12], [32, 4]], s + 3, P.mustard, { amp: 0.4 });
+    glow(c, 24, 6, 16, P.mustard, P.dark ? 0.4 : 0.22);
+  },
+  signpost(c, v, t, s){
+    shadowE(c, 26, 45, 8, 2.5, s); blob(c, R(22, 4, 4, 42), s + 1, mix(P.wood, -0.2), { amp: 0.2, lw: 1.2 });
+    blob(c, [[8, 8], [34, 8], [40, 13], [34, 18], [8, 18]], s + 2, P.wood, { amp: 0.3 });
+    blob(c, [[40, 22], [14, 22], [8, 27], [14, 32], [40, 32]], s + 3, mix(P.wood, 0.12), { amp: 0.3 });
+    stroke(c, [[12, 13], [30, 13]], s + 4, 1, faint(0.7), 0.3); stroke(c, [[18, 27], [36, 27]], s + 5, 1, faint(0.7), 0.3);
+  },
+  bicycle(c, v, t, s){
+    shadowE(c, 24, 43, 20, 3, s);
+    for (const x of [12, 36]){ c.save(); wobPath(c, E(x, 34, 8.5, 8.5, 14), rng(s + x), 0.4, true); inkStroke(c, 1.6); c.restore(); stroke(c, [[x - 1, 34], [x + 1, 34]], s + x + 1, 1.6); }
+    tube(c, [[12, 34], [21, 23], [33, 23], [24, 34], [12, 34]], s + 2, P.rose, 1.8);
+    tube(c, [[24, 34], [20, 19]], s + 3, P.rose, 1.8); tube(c, [[33, 23], [36, 34]], s + 4, P.rose, 1.8);
+    stroke(c, [[33, 23], [32, 16], [36, 15]], s + 5, 1.4);
+    blob(c, [[16, 17.5], [23, 17.5], [21.5, 20], [17.5, 20]], s + 6, mix(P.stoneDeep, -0.3), { lw: 0.9, amp: 0.2, edge: 0 });
+  },
+  bucket(c, v, t, s){
+    shadowE(c, 22, 45, 14, 3, s);
+    blob(c, [[10, 26], [34, 26], [31, 44], [13, 44]], s + 2, P.mustard, { amp: 0.4 });
+    blob(c, E(22, 26, 12, 3, 10), s + 3, mix(P.water, -0.1), { amp: 0.3, lw: 1 });
+    blob(c, R(29, 19, 8, 7), s + 4, P.slate, { amp: 0.3, lw: 1 });                // wringer
+    hatch(c, 24, 28, 9, 15, s + 5, 2.8, 0.4);
+    tube(c, [[37, 0], [27, 27]], s + 6, P.wood, 1.8);                               // mop handle leaning in
+    for (const x of [14, 30]) blob(c, E(x, 45, 2, 2, 6), s + x, P.stoneDeep, { lw: 0.8, amp: 0.1, edge: 0 });
+  },
+  terminal(c, v, t, s){
+    TILES.desk(c, v, t, s);
+    blob(c, R(12, -4, 24, 19), s + 10, P.stoneDeep, { amp: 0.3 });
+    blob(c, R(15, -1, 18, 13), s + 11, P.dark ? '#0E1A14' : '#20302A', { amp: 0.2, edge: 0, lw: 0.9 });
+    glow(c, 24, 5, 14, P.grass, P.dark ? 0.35 : 0.2);
+    const ph = mix(P.grass, 0.35);
+    stroke(c, [[17, 2.5], [19, 4.2], [17, 6]], s + 12, 0.9, ph, 0.1); stroke(c, [[21, 6], [26, 6]], s + 13, 0.9, ph, 0.1);
+    if (Math.floor(t / 600) % 2 === 0){ c.fillStyle = ph; c.fillRect(27.5, 4.4, 2.4, 2); }   // blinking cursor
+    blob(c, R(20, 15, 8, 2.5), s + 14, P.stoneDeep, { lw: 0.9, amp: 0.1 });
+    blob(c, R(13, 18.5, 20, 3.5), s + 15, mix(P.stone, 0.1), { lw: 0.8, amp: 0.2, edge: 0 });
+  }
+};
+/* drawTile: the one entry point for every tile and prop kind */
+function drawTile(ctx, kind, px, py, T, variant, time){
+  const f = TILES[kind]; if (!f) return;
+  ctx.save(); ctx.translate(px, py); ctx.scale(T / BASE, T / BASE);
+  if (GROUND.has(kind)){ ctx.beginPath(); ctx.rect(0, 0, 48, 48); ctx.clip(); }
+  f(ctx, variant | 0, time || 0, hashStr(kind + ':' + (variant | 0)));
+  ctx.restore();
+}
+
+/* ---------- map characters to kinds ---------- */
+const PROP_ON = { c:'column', b:'bicycle', B:'bench', T:'tree', t:'terminal', o:'table', ']':'shelf' };
+function grassVar(x, y){ return hashStr(x + ',' + y) % 3 === 0 ? 1 : 0; }
+function cellKinds(map, x, y){
+  const ch = map[y][x], below = (map[y + 1] || '')[x], fv = (x + y) % 2;
+  switch (ch){
+    case '#': return { ground: below === '#' ? 'wallTop' : 'wall' };
+    case '.': return { ground:'floor', variant: fv };
+    case ',': return { ground:'grass', variant: grassVar(x, y) };
+    case 'p': return { ground:'path' };
+    case '~': return { ground:'water' };
+    case 'D': return { ground:'doorOpen' };
+    case 'S': return { ground:'stairs' };
+    case 'n': return { ground:'floor', variant: fv, mount:'notice' };
+    case 'w': return { ground:'floor', variant: fv, mount:'whiteboard' };
+    case 't': case 'o': case ']': return { ground:'floor', variant: fv, prop: PROP_ON[ch] };
+    default: return { ground:'grass', variant: grassVar(x, y), prop: PROP_ON[ch] };
+  }
+}
+/* drawMap: rows top to bottom; grounds then props per row, so tall props overlap the row behind */
+function drawMap(ctx, map, T, time, opt){
+  opt = opt || {};
+  for (let y = 0; y < map.length; y++){
+    if (opt.beforeRow) opt.beforeRow(y);
+    for (let x = 0; x < map[y].length; x++){ const k = cellKinds(map, x, y); drawTile(ctx, k.ground, x * T, y * T, T, k.variant || 0, time); if (k.mount) drawTile(ctx, k.mount, x * T, (y - 1) * T, T, 0, time); }
+    for (let x = 0; x < map[y].length; x++){ const k = cellKinds(map, x, y); if (k.prop) drawTile(ctx, k.prop, x * T, y * T, T, 0, time); }
+  }
+}
+/* drawDome: scene dressing for Building 10; cx,by in pixels (centre, base) */
+function drawDome(ctx, cx, by, T){
+  const s = hashStr('dome'); ctx.save(); ctx.translate(cx, by); ctx.scale(T / BASE, T / BASE);
+  const pts = []; for (let i = 0; i <= 16; i++){ const a = Math.PI + i / 16 * Math.PI; pts.push([Math.cos(a) * 62, -20 + Math.sin(a) * 50]); }
+  blob(ctx, pts, s + 1, mix(P.stone, 0.18), { amp: 0.8, edge: 6 });
+  ctx.save(); wobPath(ctx, pts, rng(s + 1), 0.8, true); ctx.clip(); hatch(ctx, 18, -72, 48, 54, s + 5, 3, 0.4); ctx.restore();
+  for (const k of [-0.62, -0.25, 0.25, 0.62]) stroke(ctx, [[k * 62, -20], [k * 44, -52], [0, -70]], s + 10 + k * 10, 0.9, faint(0.55), 0.4);
+  blob(ctx, R(-70, -22, 140, 24), s + 2, P.stone, { amp: 0.6 });                   // drum
+  for (let x = -56; x <= 56; x += 16) stroke(ctx, [[x, -19], [x, -1]], s + 20 + x, 0.9, faint(0.5));
+  blob(ctx, R(-6, -82, 12, 13), s + 3, mix(P.stone, 0.1), { amp: 0.3 });           // lantern
+  stroke(ctx, [[0, -82], [0, -88]], s + 4, 1.2);
+  ctx.restore();
+}
+
+/* ---------- people ----------
+   ~28 x 44 units inside the tile, feet at y 45. Two frames: stand, step.
+   Seeds include the frame, so the line re-inks slightly between frames. */
+function col(spec, fixed){
+  const pal = fixed ? PALETTES.light : P;
+  if (Array.isArray(spec)) return mix(pal[spec[0]], spec[1]);
+  return pal[spec];
+}
+const CAST = {
+  player:     { name:'You',           skin:['wood',0.45],  hair:['wood',-0.6],       hairStyle:'short', top:'mustard',     bottom:'slate',             tw:17, head:11 },
+  student:    { name:'Priya',         skin:['wood',0.1],   hair:['stoneDeep',-0.65], hairStyle:'pony',  top:'grass',       bottom:['water',-0.25],     tw:15, head:12 },
+  instructor: { name:'Mr. Adeyemi',   skin:['wood',-0.3],  hair:['stoneDeep',-0.7],  hairStyle:'crop',  top:'slate',       bottom:['stoneDeep',-0.2],  tw:18, head:9 },
+  librarian:  { name:'Ms. Halloran',  skin:['path',0.25],  hair:['rose',-0.45],      hairStyle:'bun',   top:'rose',        bottom:'leaf',              tw:16, head:11, skirt:true },
+  clerk:      { name:'Tomas',         skin:['wood',0.25],  hair:['wood',-0.5],       hairStyle:'visor', top:'sheet',       bottom:['stoneDeep',-0.1],  tw:17, head:11 },
+  janitor:    { name:'Dot',           skin:['wood',0.35],  hair:['wood',-0.4],       hairStyle:'cap',   top:['water',0.1], bottom:['water',-0.18],     tw:18, head:11 },
+  elder:      { name:'Mr. Lindqvist', skin:['path',0.3],   hair:['stone',0.35],      hairStyle:'thin',  top:['leaf',0.2],  bottom:['stoneDeep',-0.1],  tw:17, head:13, coat:true, stoop:2 }
+};
+function personLegs(c, C, g){
+  const cx = g.cx, bob = g.bob, s = g.s, y0 = (C.coat ? 37 : 33) + bob, shoe = mix(PALETTES.light.stoneDeep, -0.5), so = { lw: 1, amp: 0.2, edge: 0 };
+  if (g.dir === 'side'){
+    const st = g.frame ? 1.5 : 4.5;
+    if (C.skirt){
+      blob(c, E(cx - 2 - (g.frame ? 0 : 2), 44.6, 2.8, 1.5, 8), s + 3, shoe, so); blob(c, E(cx + 3 + (g.frame ? 0 : 2), 44.6, 2.8, 1.5, 8), s + 4, shoe, so);
+      blob(c, [[cx - 4, 30 + bob], [cx + 4, 30 + bob], [cx + 6.5, 43.5], [cx - 6.5, 43.5]], s + 1, g.bot, { amp: 0.4 }); return;
+    }
+    blob(c, [[cx - 2.5, y0], [cx + 1.5, y0], [cx - st + 1.5, 44], [cx - st - 2.5, 44]], s + 1, mix(g.bot, -0.15), { amp: 0.3, lw: 1.2 });
+    blob(c, [[cx - 1.5, y0], [cx + 2.5, y0], [cx + st + 2.5, 44], [cx + st - 1.5, 44]], s + 2, g.bot, { amp: 0.3, lw: 1.2 });
+    blob(c, E(cx - st, 44.6, 3, 1.5, 8), s + 3, shoe, so); blob(c, E(cx + st + 1.5, 44.6, 3, 1.5, 8), s + 4, shoe, so); return;
+  }
+  const lb = g.frame ? 42.6 : 44;   // the left foot lifts on the step frame
+  if (C.skirt){
+    blob(c, E(cx - 3.5, lb + 0.6, 2.8, 1.5, 8), s + 3, shoe, so); blob(c, E(cx + 3.5, 44.6, 2.8, 1.5, 8), s + 4, shoe, so);
+    blob(c, [[cx - g.hw / 2 + 1, 30 + bob], [cx + g.hw / 2 - 1, 30 + bob], [cx + g.hw / 2 + 3, 43.5], [cx - g.hw / 2 - 3, 43.5]], s + 1, g.bot, { amp: 0.4 }); return;
+  }
+  const lx = cx - g.hw / 2 + 1.5, rx = cx + g.hw / 2 - 6.5;
+  blob(c, R(lx, y0, 5, lb - y0), s + 1, g.bot, { amp: 0.3, lw: 1.2 }); blob(c, R(rx, y0, 5, 44 - y0), s + 2, g.bot, { amp: 0.3, lw: 1.2 });
+  blob(c, E(lx + 2.5, lb + 0.6, 3, 1.6, 8), s + 3, shoe, so); blob(c, E(rx + 2.5, 44.6, 3, 1.6, 8), s + 4, shoe, so);
+}
+function personTorso(c, C, g){
+  const cx = g.cx, hw = g.hw, t = g.tTop, b = g.tBot, lean = g.dir === 'side' ? (C.stoop || 0) : 0;
+  blob(c, [[cx - hw / 2 + lean, t + 2.5], [cx - hw / 2 + 2.5 + lean, t], [cx + hw / 2 - 2.5 + lean, t], [cx + hw / 2 + lean, t + 2.5], [cx + hw / 2 + 0.8, b], [cx - hw / 2 - 0.8, b]], g.s + 5, g.top, { amp: 0.4 });
+  if (C.coat && g.dir !== 'up') stroke(c, [[cx + lean * 0.5, t + 3], [cx + (g.dir === 'side' ? 2 : 0), b]], g.s + 6, 0.9, faint(0.6));
+}
+function personArms(c, C, g){
+  const cx = g.cx, hw = g.hw, t = g.tTop, sw = g.frame ? 1.2 : 0, sleeve = mix(g.top, -0.08), so = { lw: 0.9, amp: 0.2, edge: 0 };
+  if (g.dir === 'side'){
+    const lean = C.stoop || 0, hx = cx + (g.frame ? 1 : -2.5) + lean * 0.6;
+    blob(c, [[cx - 2 + lean, t + 1], [cx + 2 + lean, t + 1], [hx + 2, t + 12], [hx - 2, t + 12]], g.s + 7, sleeve, { amp: 0.3, lw: 1.1 });
+    blob(c, E(hx, t + 13, 2.1, 2.1, 7), g.s + 8, g.skin, so); return;
+  }
+  for (const [side, dy] of [[-1, sw], [1, -sw]]){
+    const x = side < 0 ? cx - hw / 2 - 3.8 : cx + hw / 2 - 0.2;
+    blob(c, R(x, t + 1.5 + dy, 4, 11.5), g.s + 10 + side, sleeve, { amp: 0.3, lw: 1.1 });
+    blob(c, E(x + 2, t + 14 + dy, 2.1, 2.1, 7), g.s + 13 + side, g.skin, so);
+  }
+}
+function drawHair(c, C, g){
+  const hx = g.hx, hy = g.hy, s = g.s, d = g.dir, st = C.hairStyle, o = { amp: 0.35, lw: 1.2, edge: 2 };
+  if (st === 'bun') blob(c, d === 'side' ? E(hx - 5, hy - 6, 3.3, 3.3, 8) : E(hx, hy - 7.8, 3.4, 2.8, 8), s + 29, g.hair, o);
+  if (st === 'thin'){
+    if (d === 'down'){ blob(c, E(hx - 6, hy - 0.5, 1.8, 3.2, 8), s + 30, g.hair, o); blob(c, E(hx + 6, hy - 0.5, 1.8, 3.2, 8), s + 31, g.hair, o); stroke(c, [[hx - 5, hy - 4], [hx, hy - 6.2], [hx + 5, hy - 4]], s + 32, 0.8, faint(0.5)); }
+    else if (d === 'side') blob(c, E(hx - 5.2, hy, 2.4, 3.8, 8), s + 30, g.hair, o);
+    else blob(c, [[hx - 6.8, hy + 3], [hx - 6.6, hy - 2], [hx, hy - 4], [hx + 6.6, hy - 2], [hx + 6.8, hy + 3], [hx, hy + 5]], s + 30, g.hair, o);
+  } else {
+    const base = d === 'down' ? [[hx - 6.9, hy + 1.5], [hx - 6.6, hy - 3.8], [hx - 3.2, hy - 7.2], [hx + 3.2, hy - 7.2], [hx + 6.6, hy - 3.8], [hx + 6.9, hy + 1.5], [hx + 4.5, hy - 2.4], [hx, hy - 3.4], [hx - 4.5, hy - 2.4]]
+      : d === 'side' ? [[hx - 6.8, hy + 3.5], [hx - 6.8, hy - 3.5], [hx - 2.5, hy - 7.3], [hx + 3.5, hy - 6.8], [hx + 6.6, hy - 2.8], [hx + 2.5, hy - 3], [hx - 0.5, hy - 0.5], [hx - 2, hy + 4]]
+      : E(hx, hy - 0.3, 6.9, 7.1, 12);
+    blob(c, base, s + 30, g.hair, o);
+  }
+  if (st === 'cap'){
+    blob(c, [[hx - 7.2, hy - 1], [hx - 6.5, hy - 5.5], [hx, hy - 8.6], [hx + 6.5, hy - 5.5], [hx + 7.2, hy - 1]], s + 33, P.slate, o);
+    if (d === 'down') blob(c, [[hx - 7.6, hy - 1.6], [hx + 7.6, hy - 1.6], [hx + 6, hy + 0.6], [hx - 6, hy + 0.6]], s + 34, mix(P.slate, -0.15), { amp: 0.2, lw: 1 });
+    if (d === 'side') blob(c, [[hx + 4, hy - 2], [hx + 11, hy - 1], [hx + 10.5, hy + 0.6], [hx + 4, hy]], s + 34, mix(P.slate, -0.15), { amp: 0.2, lw: 1 });
+  }
+  if (st === 'visor'){
+    blob(c, R(hx - 7, hy - 4.6, 14, 2.4), s + 35, P.mustard, { amp: 0.2, lw: 1, edge: 0 });
+    if (d === 'down') blob(c, [[hx - 7.5, hy - 2.4], [hx + 7.5, hy - 2.4], [hx + 6, hy], [hx - 6, hy]], s + 36, mix(P.mustard, -0.1), { amp: 0.2, lw: 1 });
+    if (d === 'side') blob(c, [[hx + 4, hy - 3], [hx + 11.5, hy - 2], [hx + 11, hy - 0.4], [hx + 4, hy - 0.6]], s + 36, mix(P.mustard, -0.1), { amp: 0.2, lw: 1 });
+  }
+}
+function personHead(c, C, g){
+  const hx = g.hx, hy = g.hy, s = g.s, d = g.dir, eye = PALETTES.light.ink;
+  if (C.hairStyle === 'pony' && d !== 'up') blob(c, d === 'side' ? E(hx - 7.5, hy + 1.5, 2.6, 4.5, 8) : E(hx + 6.8, hy + 3, 2, 3.2, 8), s + 20, g.hair, { lw: 1.1, amp: 0.3 });
+  blob(c, E(hx, hy, 6.5, 6.8, 12), s + 21, g.skin, { amp: 0.35, lw: 1.3, edge: 2.5 });
+  drawHair(c, C, g);
+  if (d === 'down'){
+    c.fillStyle = eye; for (const ex of [-2.5, 2.5]){ c.beginPath(); c.arc(hx + ex, hy + 1, 0.85, 0, 6.283); c.fill(); }
+    c.fillStyle = mix(P.rose, 0, 0.35); for (const ex of [-4, 4]){ c.beginPath(); c.arc(hx + ex, hy + 3.2, 1.3, 0, 6.283); c.fill(); }
+  } else if (d === 'side'){
+    c.fillStyle = eye; c.beginPath(); c.arc(hx + 3.2, hy + 0.8, 0.85, 0, 6.283); c.fill();
+    stroke(c, [[hx + 6.3, hy + 1], [hx + 7.4, hy + 2.6], [hx + 6.2, hy + 3]], s + 22, 0.9);
+  }
+  if (C.hairStyle === 'pony' && d === 'up') blob(c, E(hx, hy + 6, 2.2, 4, 8), s + 23, g.hair, { lw: 1.1, amp: 0.3 });
+}
+/* per-character silhouettes: back (behind body), body (over torso), head (over face) */
+const ACC = {
+  player: {
+    back(c, g){ if (g.dir === 'side') blob(c, R(g.cx - g.hw / 2 - 5.5, g.tTop + 2, 7, 12), g.s + 40, P.slate, { amp: 0.3 }); },
+    body(c, g){
+      const cx = g.cx, t = g.tTop, s = g.s, strap = mix(P.slate, -0.2);
+      if (g.dir === 'up'){ blob(c, E(cx, t + 0.5, 5, 2, 8), s + 49, mix(g.top, -0.1), { lw: 1, amp: 0.2, edge: 0 }); blob(c, R(cx - 7, t + 2, 14, 13), s + 41, P.slate, { amp: 0.35 }); stroke(c, [[cx - 6, t + 6], [cx + 6, t + 6]], s + 42, 0.9); blob(c, R(cx - 4, t + 9, 8, 4), s + 43, mix(P.slate, 0.15), { lw: 0.8, amp: 0.2, edge: 1 }); return; }
+      if (g.dir === 'down'){ stroke(c, [[cx - 5, t + 0.5], [cx - 5.5, t + 9]], s + 44, 1.6, strap); stroke(c, [[cx + 5, t + 0.5], [cx + 5.5, t + 9]], s + 45, 1.6, strap); stroke(c, [[cx - 4, t + 12], [cx + 4, t + 12]], s + 46, 0.8, faint(0.6)); }
+      else stroke(c, [[cx - 1, t + 0.5], [cx - 3, t + 10]], s + 47, 1.6, strap);
+      stroke(c, [[cx - 4, t + 0.5], [cx, t + 2.5], [cx + 4, t + 0.5]], s + 48, 1);   // hood folded at the neck
+    }
+  },
+  student: {
+    body(c, g){
+      const cx = g.cx, t = g.tTop, s = g.s, strap = P.rose, card = { lw: 0.8, amp: 0.15, edge: 1 };
+      if (g.dir === 'down'){ stroke(c, [[cx - 3.2, t], [cx, t + 8]], s + 50, 1.1, strap); stroke(c, [[cx + 3.2, t], [cx, t + 8]], s + 51, 1.1, strap); blob(c, R(cx - 2.3, t + 8, 4.6, 5.5), s + 52, P.sheet, card); stroke(c, [[cx - 1.2, t + 11.5], [cx + 1.2, t + 11.5]], s + 53, 0.6, mix(PALETTES.light.ink, 0, 0.6)); }
+      else if (g.dir === 'side'){ stroke(c, [[cx + 0.5, t], [cx + 2.6, t + 8]], s + 54, 1.1, strap); blob(c, R(cx + 1.3, t + 8, 3, 5.5), s + 55, P.sheet, card); }
+      else stroke(c, [[cx - 3.2, t + 0.5], [cx + 3.2, t + 0.5]], s + 56, 1.1, strap);
+    }
+  },
+  instructor: {
+    body(c, g){
+      const cx = g.cx, hw = g.hw, t = g.tTop, s = g.s;
+      if (g.dir === 'down') stroke(c, [[cx - 3, t], [cx, t + 7], [cx + 3, t]], s + 60, 1);   // lapels
+      const x = g.dir === 'side' ? cx + 0.5 : (g.dir === 'down' ? cx + hw / 2 - 2 : cx - hw / 2 + 2), y = t + 3.5;
+      for (let i = 0; i < 3; i++){   // the coiled cable: inked loops with a mustard core
+        c.save(); wobPath(c, E(x + i * 0.7, y + i * 1.5, 4.6, 2.9, 10), rng(s + 61 + i), 0.35, true);
+        c.lineWidth = 2.6; c.strokeStyle = P.ink; c.stroke(); c.lineWidth = 1.1; c.strokeStyle = P.mustard; c.stroke(); c.restore();
+      }
+      tube(c, [[x + 1, y + 5], [x + 2, y + 11], [x + 0.5, y + 15]], s + 65, P.mustard, 1);
+    },
+    head(c, g){
+      const hx = g.hx, hy = g.hy, s = g.s, gl = PALETTES.light.ink;
+      const ring = (x, k) => { c.save(); wobPath(c, E(x, hy + 1, 2.1, 1.8, 8), rng(s + k), 0.15, true); c.lineWidth = 0.8; c.strokeStyle = gl; c.stroke(); c.restore(); };
+      if (g.dir === 'down'){ ring(hx - 2.6, 70); ring(hx + 2.6, 71); stroke(c, [[hx - 0.6, hy + 1], [hx + 0.6, hy + 1]], s + 72, 0.8, gl); }
+      else if (g.dir === 'side'){ ring(hx + 3.4, 73); stroke(c, [[hx + 1.4, hy + 0.6], [hx - 3, hy]], s + 74, 0.8, gl); }
+    }
+  },
+  librarian: {
+    body(c, g){
+      if (g.dir === 'up') return;
+      const cx = g.cx, t = g.tTop, s = g.s, bx = g.dir === 'side' ? cx + 2 : cx - 6.5, w = g.dir === 'side' ? 7 : 13, hand = { lw: 0.8, amp: 0.1, edge: 0 };
+      [[P.slate, 0], [P.mustard, 1.2], [P.leaf, -0.8], [P.water, 0.6]].forEach((b, i) => blob(c, R(bx + b[1], t + 13 - i * 3.2, w, 3), s + 80 + i, b[0], { lw: 0.9, amp: 0.15, edge: 1.2 }));
+      blob(c, E(bx - 0.5, t + 11, 1.9, 1.9, 7), s + 86, g.skin, hand);
+      if (g.dir === 'down') blob(c, E(bx + w + 0.8, t + 11, 1.9, 1.9, 7), s + 87, g.skin, hand);
+    }
+  },
+  clerk: {
+    body(c, g){
+      const cx = g.cx, hw = g.hw, t = g.tTop, b = g.tBot, s = g.s, v = P.wood, o = { amp: 0.3, lw: 1.1 };
+      if (g.dir === 'down'){
+        blob(c, [[cx - hw / 2 + 0.5, t + 2.5], [cx - 2.5, t], [cx - 0.8, t + 8], [cx - 0.8, b], [cx - hw / 2 - 0.5, b]], s + 90, v, o);
+        blob(c, [[cx + hw / 2 - 0.5, t + 2.5], [cx + 2.5, t], [cx + 0.8, t + 8], [cx + 0.8, b], [cx + hw / 2 + 0.5, b]], s + 91, v, o);
+        stroke(c, [[cx + 3.5, t + 5], [cx + 3.5, t + 8.5]], s + 92, 1.2, P.rose);   // pen in the pocket
+      } else if (g.dir === 'side') blob(c, [[cx - hw / 2, t + 2], [cx + hw / 2 - 2, t + 1], [cx + hw / 2 - 1, b], [cx - hw / 2 - 0.5, b]], s + 93, v, o);
+      else blob(c, [[cx - hw / 2, t + 2], [cx + hw / 2, t + 2], [cx + hw / 2 + 0.5, b], [cx - hw / 2 - 0.5, b]], s + 94, v, o);
+    }
+  },
+  janitor: {
+    body(c, g){
+      const cx = g.cx, hw = g.hw, t = g.tTop, s = g.s, ov = mix(P.water, -0.18);
+      if (g.dir !== 'side'){
+        if (g.dir === 'down') blob(c, R(cx - 4.5, t + 3, 9, 8), s + 100, ov, { amp: 0.25, lw: 1 });
+        stroke(c, [[cx - 4, t + 3], [cx - 5, t]], s + 101, 1.4, ov); stroke(c, [[cx + 4, t + 3], [cx + 5, t]], s + 102, 1.4, ov);
+      } else blob(c, R(cx - 1, t + 3, 5, 8), s + 103, ov, { amp: 0.2, lw: 1 });
+      const top = g.dir === 'side' ? [cx + 6, t - 4] : [cx + hw / 2 + 3, t - 6], foot = g.dir === 'side' ? [cx + 13, 41] : [cx + hw / 2 + 4.5, 41];
+      tube(c, [top, foot], s + 104, P.wood, 1.6);
+      for (let i = -3; i <= 3; i++) tube(c, [[foot[0], foot[1] - 1], [foot[0] + i * 1.3, foot[1] + 4.5]], s + 110 + i, P.sheet, 0.9);
+      blob(c, E(foot[0], foot[1] - 0.5, 3, 1.6, 8), s + 118, mix(P.stoneDeep, -0.2), { lw: 0.9, amp: 0.1, edge: 0 });
+    }
+  },
+  elder: {
+    body(c, g){
+      const cx = g.cx, hw = g.hw, t = g.tTop, s = g.s, lean = g.dir === 'side' ? 2 : 0;
+      blob(c, R(cx - hw / 2 + 2 + lean, t - 0.8, hw - 4, 3.2), s + 120, P.rose, { amp: 0.25, lw: 1 });   // scarf
+      if (g.dir === 'down') blob(c, R(cx + 1.5, t + 2, 3, 7), s + 121, P.rose, { amp: 0.2, lw: 0.9 });
+      if (g.dir === 'up') blob(c, R(cx - 2, t + 2, 3, 6), s + 122, P.rose, { amp: 0.2, lw: 0.9 });
+      if (g.dir !== 'up'){   // the thermos, held at the hand
+        const x = g.dir === 'side' ? cx + 1 + lean : cx + hw / 2 - 0.5, y = t + 10;
+        blob(c, R(x, y, 4.2, 8.5), s + 123, P.slate, { amp: 0.2, lw: 1 });
+        blob(c, R(x - 0.4, y - 2, 5, 2.4), s + 124, P.stoneDeep, { amp: 0.15, lw: 0.9, edge: 0 });
+        stroke(c, [[x + 1, y + 3], [x + 1, y + 7]], s + 125, 0.6, mix(P.sheet, 0, 0.6));
+      }
+    }
+  }
+};
+function counterFront(c, s){
+  blob(c, R(1, 30, 46, 16), s + 200, mix(P.wood, -0.12), { amp: 0.4 });
+  blob(c, R(0, 26, 48, 5), s + 201, mix(P.wood, 0.12), { amp: 0.3 });
+  hatch(c, 1, 31, 46, 5, s + 202, 3, 0.45);
+  blob(c, R(30, 22, 9, 4.5), s + 203, P.sheet, { lw: 0.8, amp: 0.2, edge: 1 });
+}
+/* drawPerson(ctx, who, px, py, T, facing 'down'|'up'|'left'|'right', frame 0|1, {counter}) */
+function drawPerson(ctx, who, px, py, T, facing, frame, opts){
+  const C = CAST[who]; if (!C) return; opts = opts || {}; facing = facing || 'down'; frame = frame | 0;
+  ctx.save(); ctx.translate(px, py); ctx.scale(T / BASE, T / BASE);
+  let dir = facing;
+  if (facing === 'left' || facing === 'right'){ dir = 'side'; if (facing === 'left'){ ctx.translate(48, 0); ctx.scale(-1, 1); } }
+  const bob = frame ? -1 : 0, A = ACC[who] || {};
+  const g = { dir, frame, bob, cx: 24, s: hashStr(who + dir) + frame * 977,
+    hy: C.head + bob, hx: 24 + (dir === 'side' ? (C.stoop || 0) * 1.5 : 0),
+    tTop: C.head + bob + 7, tBot: (C.coat ? 40 : 35) + bob, hw: dir === 'side' ? C.tw * 0.62 : C.tw,
+    top: col(C.top), bot: col(C.bottom), skin: col(C.skin, true), hair: col(C.hair, true) };
+  shadowE(ctx, 24, 45, 11, 2.6, g.s);
+  if (A.back) A.back(ctx, g);
+  personLegs(ctx, C, g); personTorso(ctx, C, g); personArms(ctx, C, g);
+  if (A.body) A.body(ctx, g);
+  personHead(ctx, C, g);
+  if (A.head) A.head(ctx, g);
+  if (opts.counter) counterFront(ctx, g.s);
+  ctx.restore();
+}
+/* drawNameTag: screen pixels (not tile units) so text stays at 14 px; y = bottom of the tag */
+function drawNameTag(ctx, name, cx, y){
+  ctx.save(); ctx.font = '600 14px ' + SERIF;
+  const w = Math.ceil(ctx.measureText(name).width) + 16, h = 22, x = Math.round(cx - w / 2), s = hashStr(name);
+  blob(ctx, R(x, y - h, w, h), s, P.tagBg, { amp: 0.5, lw: 1.2, edge: 2 });
+  stroke(ctx, [[cx - 3, y + 0.5], [cx, y + 4.5], [cx + 3, y + 0.5]], s + 1, 1.2);
+  ctx.fillStyle = P.tagFg; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(name, cx, y - h / 2 + 1);
+  ctx.restore();
+}
+loadPalette();
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the sheet</a>
+<header class="top" role="banner">
+  <div class="wrap">
+    <h1>Ink and Wash</h1>
+    <p class="sub">Direction C for the lessons map: tiles, people and UI frame as one storybook set.</p>
+    <nav aria-label="Sheet sections"><ul>
+      <li><a href="#direction">Direction and palette</a></li><li><a href="#tiles">Tile set</a></li><li><a href="#people">People</a></li>
+      <li><a href="#ui">UI atoms</a></li><li><a href="#scene">Sample scene</a></li><li><a href="#wire">Wiring</a></li>
+    </ul></nav>
+  </div>
+</header>
+
+<main id="main" class="wrap">
+  <section id="direction" aria-labelledby="h-direction">
+    <h2 id="h-direction">Direction and palette</h2>
+    <p class="lede">Ink and wash treats the campus as a page from an illustrated field guide. Every shape is a hand-inked line from a seeded wobble, so tiles repeat exactly; colour is a flat wash that pools darker at its edges. Shadows are cross-hatched, never gradients. Twelve muted washes and one ink keep the map calm, so people and goals stand out.</p>
+    <div class="palettes">
+      <div class="pal" id="pal-light"><h3>Light: daylight paper</h3><ul id="sw-light"></ul></div>
+      <div class="pal" id="pal-dark"><h3>Dark: lamplit paper</h3><ul id="sw-dark"></ul></div>
+    </div>
+  </section>
+
+  <section id="tiles" aria-labelledby="h-tiles">
+    <h2 id="h-tiles">Tile set</h2>
+    <p class="lede">Each tile at 1x (48 px) and 3x. Props may rise above their cell; wall-mounted boards are shown on the wall face they hang on.</p>
+    <div class="tiles" id="tilegrid"></div>
+  </section>
+
+  <section id="people" aria-labelledby="h-people">
+    <h2 id="h-people">People</h2>
+    <p class="lede">Top row at 1x facing down, right and up; below at 3x facing down and right. Left is the right pose mirrored. Two frames: stand and step, with a one-unit bob; the line re-inks slightly between frames.</p>
+    <div class="people" id="peoplegrid"></div>
+  </section>
+
+  <section id="ui" aria-labelledby="h-ui">
+    <h2 id="h-ui">UI atoms</h2>
+    <div class="atoms">
+      <figure class="atom"><figcaption>Speech bubble</figcaption>
+        <div class="bubble"><span class="who">Mr. Adeyemi</span><p>Try <code>ls</code> first. It lists what is in the room you are standing in.</p></div>
+      </figure>
+      <figure class="atom"><figcaption>Story card</figcaption>
+        <article class="story"><p class="kicker">Chapter 1 · The Infinite Corridor</p><h3>A path on the whiteboard</h3>
+          <p>Someone wrote <code>/home/student/notes.txt</code> on the board in green marker. Ms. Halloran says every file on campus has an address like that.</p></article>
+      </figure>
+      <figure class="atom"><figcaption>Place plate</figcaption>
+        <div class="plate" role="status"><span class="small">You are in</span><strong>Killian Court</strong></div>
+      </figure>
+      <figure class="atom"><figcaption>Goal strip</figcaption>
+        <div class="goal"><span class="box" aria-hidden="true"></span><span><b>Goal:</b> print the third line of notes.txt</span><span class="steps">Step 2 of 3</span></div>
+      </figure>
+      <figure class="atom"><figcaption>Buttons</figcaption>
+        <div class="row"><button class="btn primary" type="button">Run my code</button><button class="btn secondary" type="button">Ask for a hint</button></div>
+      </figure>
+      <figure class="atom"><figcaption>Result badges</figcaption>
+        <div class="row">
+          <span class="badge pass"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Passed</span>
+          <span class="badge notyet"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 1-5.2 3.7"/><path d="M2.6 2.8v3.4h3.4"/></svg>Not yet</span>
+        </div>
+      </figure>
+      <figure class="atom"><figcaption>Focus ring (shown fixed here; Tab through the page to see it on every control)</figcaption>
+        <div class="row"><span class="btn secondary show-focus" aria-hidden="true">Focused control</span></div>
+      </figure>
+    </div>
+    <table class="contrast" id="contrast"><caption>Contrast, computed from the palette values (WCAG ratio)</caption>
+      <thead><tr><th scope="col">Pair</th><th scope="col">Light</th><th scope="col">Dark</th><th scope="col">Needs</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section id="scene" aria-labelledby="h-scene">
+    <h2 id="h-scene">Sample scene</h2>
+    <p class="lede">Killian Court to the Infinite Corridor, 28 by 12 tiles at 2x, built only from the tiles and sprites above. Scroll the frame to see all of it.</p>
+    <div class="scene-scroll" id="scenehost" tabindex="0" role="region" aria-label="Sample scene, scrollable"></div>
+  </section>
+
+  <section id="wire" class="wire" aria-labelledby="h-wire">
+    <h2 id="h-wire">How to wire this into the widget</h2>
+<pre>Lift the first script block; art is drawn in a 48-unit tile scaled to T.
+drawTile(ctx, kind, px, py, T, variant, time): every tile and prop kind.
+drawPerson(ctx, who, px, py, T, facing, frame, {counter}): down, up, left, right.
+drawNameTag(ctx, name, cx, y): screen pixels, after the world.
+drawMap(ctx, map, T, time): rows top-down; tall props overlap the row behind.
+cellKinds(map, x, y): # wall (wallTop over wall), . floor, , grass, p path, ~ water, D doorOpen, S stairs; c b B T t o ] put column, bicycle, bench, tree, terminal, table, shelf on ground; n w hang notice, whiteboard on the wall above.
+Carpet, wood, window, door, flowers, hedge, desk, lamp, signpost, bucket: no character yet.</pre>
+  </section>
+</main>
+<footer class="wrap" role="contentinfo"><p>Mock-up sheet, direction C. Everything on this page is drawn by the script in the page head; no images or fonts are loaded.</p></footer>
+
+<script>
+(function(){
+  const RM = matchMedia('(prefers-reduced-motion: reduce)'), DM = matchMedia('(prefers-color-scheme: dark)');
+  const DPR = Math.min(window.devicePixelRatio || 1, 2);
+  let anims = [];   // redraw callbacks: (timeMs, frame) => void
+
+  function canvasFor(host, w, h, label, maxD){
+    const d = maxD || DPR, c = document.createElement('canvas');
+    c.width = Math.round(w * d); c.height = Math.round(h * d); c.style.width = w + 'px'; c.style.height = h + 'px';
+    c.setAttribute('role', 'img'); c.setAttribute('aria-label', label); host.appendChild(c);
+    const ctx = c.getContext('2d'); ctx._d = d; return ctx;
+  }
+  function begin(ctx){ ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height); ctx.setTransform(ctx._d, 0, 0, ctx._d, 0, 0); }
+
+  /* paper grain for the page itself, from the same speckle idea */
+  function paintGrain(){
+    const c = document.createElement('canvas'); c.width = c.height = 180; const g = c.getContext('2d'), r = rng(42);
+    g.fillStyle = P.dark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.06)';
+    for (let i = 0; i < 260; i++) g.fillRect(r() * 180, r() * 180, 1, 1);
+    document.body.style.backgroundImage = 'url(' + c.toDataURL() + ')';
+  }
+
+  const ROLES = [['paper','Paper: page, tag ground'],['stone','Stone: wall face'],['stoneDeep','Deep stone: frames, trousers'],['floor','Floor: corridor slabs'],
+    ['wood','Wood: benches, desks, cork'],['grass','Grass: lawn'],['leaf','Leaf: trees, hedges'],['path','Gravel: paths, treads'],['water','Water: river, glass'],
+    ['slate','Slate: doors, cloth'],['mustard','Mustard: lamplight, accents'],['rose','Rose: flowers, lanyards'],['ink','Ink: every line']];
+  function buildSwatches(){
+    for (const mode of ['light', 'dark']){
+      const pal = PALETTES[mode], panel = document.getElementById('pal-' + mode), list = document.getElementById('sw-' + mode);
+      panel.style.background = pal.paper; panel.style.color = pal.ink; panel.style.borderColor = pal.ink; list.innerHTML = '';
+      for (const [k, role] of ROLES){ const li = document.createElement('li'); li.innerHTML = '<span class="chip" style="background:' + pal[k] + '"></span><span class="hex">' + pal[k] + '</span><span>' + role + '</span>'; list.appendChild(li); }
+    }
+  }
+
+  const SHEET = [['floor',0,'Floor, variant A'],['floor',1,'Floor, variant B'],['carpet',0,'Carpet'],['wood',0,'Wood floor'],['wallTop',0,'Wall, top face'],['wall',0,'Wall, top and side face'],
+    ['window',0,'Window in a wall'],['door',0,'Door, closed'],['doorOpen',0,'Door, open'],['stairs',0,'Stairs'],['grass',0,'Grass, variant A'],['grass',1,'Grass, variant B'],
+    ['path',0,'Path, gravel'],['flowers',0,'Flower bed'],['water',0,'Water, two-frame shimmer'],['tree',0,'Tree'],['hedge',0,'Hedge'],['column',0,'Stone column'],
+    ['bench',0,'Bench'],['desk',0,'Desk or counter'],['shelf',0,'Bookshelf'],['table',0,'Table'],['whiteboard',0,'Whiteboard on a wall'],['lamp',0,'Lamp with glow'],
+    ['signpost',0,'Signpost'],['bicycle',0,'Bicycle'],['bucket',0,'Mop bucket'],['terminal',0,'Terminal'],['notice',0,'Notice board']];
+  function buildTiles(){
+    const host = document.getElementById('tilegrid'); host.innerHTML = '';
+    for (const [kind, v, label] of SHEET){
+      const fig = document.createElement('figure'); fig.className = 'tile';
+      const row = document.createElement('div'); row.className = 'cvs'; fig.appendChild(row);
+      const cap = document.createElement('figcaption'); cap.innerHTML = '<b>' + label + '</b> <code>' + kind + (v ? ' v' + v : '') + '</code>'; fig.appendChild(cap);
+      host.appendChild(fig);
+      const c1 = canvasFor(row, 48, 72, label + ', 1x'), c3 = canvasFor(row, 144, 216, label + ', 3x');
+      const draw = time => { for (const [ctx, T] of [[c1, 48], [c3, 144]]){ begin(ctx); if (MOUNTED.has(kind)) drawTile(ctx, 'wall', 0, T / 2, T, 0, time); drawTile(ctx, kind, 0, T / 2, T, v, time); } };
+      draw(0); if (kind === 'water' || kind === 'terminal') anims.push(draw);
+    }
+  }
+
+  const PEOPLE = [
+    ['player', 'Player', 'Hoodie and backpack; the only figure carrying a pack, so the back view reads too.'],
+    ['student', 'Priya, student', 'Ponytail, green tee, rose lanyard with an ID card.'],
+    ['instructor', 'Mr. Adeyemi, instructor', 'Tallest figure: blazer, glasses, a coiled cable over one shoulder.'],
+    ['librarian', 'Ms. Halloran, librarian', 'Bun, long skirt, four books held at the chest.'],
+    ['clerk', 'Tomas, clerk', 'Mustard visor and wood vest, drawn behind his counter.'],
+    ['janitor', 'Dot, caretaker', 'Cap, overalls, a mop held upright.'],
+    ['elder', 'Mr. Lindqvist, retired professor', 'Grey hair, long coat, scarf and a thermos; stoops forward from the side.']];
+  function buildPeople(){
+    const host = document.getElementById('peoplegrid'); host.innerHTML = '';
+    for (const [who, title, desc] of PEOPLE){
+      const fig = document.createElement('figure'); fig.className = 'person'; host.appendChild(fig);
+      const ctx = canvasFor(fig, 300, 206, title + ': ' + desc + ' Shown at 1x and 3x.');
+      const cap = document.createElement('figcaption'); cap.innerHTML = '<b>' + title + '.</b> ' + desc; fig.appendChild(cap);
+      const o = { counter: who === 'clerk' };
+      const draw = (t, f) => { begin(ctx); ['down', 'right', 'up'].forEach((d, i) => drawPerson(ctx, who, i * 54, 2, 48, d, f, o)); drawPerson(ctx, who, 0, 58, 144, 'down', f, o); drawPerson(ctx, who, 150, 58, 144, 'right', f, o); };
+      draw(0, 0); anims.push(draw);
+    }
+    const fig = document.createElement('figure'); fig.className = 'person'; host.appendChild(fig);
+    const ctx = canvasFor(fig, 300, 150, 'Name tag treatment: the player and Priya standing on grass at 2x with inked paper name tags above their heads.');
+    const cap = document.createElement('figcaption'); cap.innerHTML = '<b>Name tags.</b> An inked paper slip with a small pointer, 14 px text, drawn in screen pixels after the world.'; fig.appendChild(cap);
+    const draw = (t, f) => {
+      begin(ctx); for (let x = 0; x < 4; x++) drawTile(ctx, 'grass', x * 96, 54, 96, x % 2, t);
+      [['player', 30, 'down'], ['student', 170, 'left']].forEach(([who, x, d]) => { drawPerson(ctx, who, x, 54, 96, d, f); drawNameTag(ctx, CAST[who].name, x + 48, 54 + (CAST[who].head - 10) * 2 - 4); });
+    };
+    draw(0, 0); anims.push(draw);
+  }
+
+  const CHECKS = [['Body text on page','ink','paper',4.5],['Card and bubble text','ink','card',4.5],['Muted text on card','muted','card',4.5],['Primary button','btnFg','btnBg',4.5],
+    ['Secondary button','ink','card',4.5],['Passed badge','passFg','passBg',4.5],['Not yet badge','notFg','notBg',4.5],['Place plate','plateFg','plateBg',4.5],
+    ['Name tag','tagFg','tagBg',4.5],['Focus ring against page','focus','paper',3]];
+  function lum(hex){ return toRgb(hex).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0); }
+  function ratio(a, b){ const A = lum(a), B = lum(b); return (Math.max(A, B) + 0.05) / (Math.min(A, B) + 0.05); }
+  function buildContrast(){
+    const tb = document.querySelector('#contrast tbody'); tb.innerHTML = '';
+    for (const [label, fg, bg, need] of CHECKS){
+      const cell = m => { const r = ratio(PALETTES[m][fg], PALETTES[m][bg]); return r.toFixed(1) + ':1 ' + (r >= need ? 'pass' : 'FAIL'); };
+      const tr = document.createElement('tr'); tr.innerHTML = '<th scope="row">' + label + '</th><td>' + cell('light') + '</td><td>' + cell('dark') + '</td><td>' + need + ':1</td>'; tb.appendChild(tr);
+    }
+  }
+
+  const MAP = [
+    'TTTTTTTTTTTTTTTTTTTTTTTTTTTT',
+    'T,,,,,,,,,,,,,,,,,,,,,,,,,,T',
+    'T,,,,,,,###########,,,,,,,,T',
+    'T,,,,,,,#nw.....wn#,,,,,,,,T',
+    'T,,,,,,,#.........#,,,,,,,,T',
+    'T,,,,,,,######D#####,,,,,,,T',
+    'T,,,,,,,,,,,SSS,,,,,,,,,,,,T',
+    'T,,c,B,,,,,,ppp,,,,,,B,c,,,T',
+    'T,,,,,,,,,,,ppp,,,,,,,,,,b,T',
+    'T,,c,,,,,,,,ppp,,,,,,,,c,,,T',
+    'T,,,,,,,,,,,ppp,,,,,,,,,,,,T',
+    '~~~~~~~~~~~~ppp~~~~~~~~~~~~~'];
+  const CASTING = [['clerk', 11, 3, 'down', { counter: true }], ['janitor', 10, 4, 'right'], ['instructor', 14, 4, 'down'], ['librarian', 16, 4, 'left'],
+    ['student', 6, 8, 'right'], ['player', 13, 8, 'up'], ['elder', 22, 8, 'left']];
+  function buildScene(){
+    const host = document.getElementById('scenehost'); host.innerHTML = '';
+    const T = 96, W = 28 * T, H = 12 * T;
+    const ctx = canvasFor(host, W, H, 'Sample scene. Killian Court: a lawn ringed by trees, four stone columns, two benches, a bicycle and a gravel path running down to the river along the bottom. ' +
+      'Above it, the stone front of Building 10 with three steps, an open door and a dome behind. Inside, the start of the Infinite Corridor: a long floor with notice boards and whiteboards on the back wall. ' +
+      'Tomas the clerk stands behind his counter, Dot the caretaker holds a mop, Mr. Adeyemi waits inside the door, Ms. Halloran carries books. Outside, Priya walks the lawn, Mr. Lindqvist stands by a bench, and the player walks up the path toward the door.', Math.min(DPR, 1.5));
+    const cache = document.createElement('canvas'); cache.width = ctx.canvas.width; cache.height = ctx.canvas.height;
+    const cc = cache.getContext('2d'); cc._d = ctx._d; begin(cc);
+    drawMap(cc, MAP, T, 0, { beforeRow: y => { if (y === 2) drawDome(cc, 13.5 * T, 2 * T + 6 * T / 48, T); } });
+    const water = []; MAP.forEach((row, y) => { for (let x = 0; x < row.length; x++) if (row[x] === '~') water.push([x, y]); });
+    const draw = (t, f) => {
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height); ctx.drawImage(cache, 0, 0);
+      ctx.setTransform(ctx._d, 0, 0, ctx._d, 0, 0);
+      for (const [x, y] of water) drawTile(ctx, 'water', x * T, y * T, T, 0, t);
+      for (const [who, x, y, face, o] of CASTING) drawPerson(ctx, who, x * T, y * T, T, face, f, o);
+      for (const [who, x, y] of CASTING) drawNameTag(ctx, CAST[who].name, x * T + T / 2, y * T + (CAST[who].head - 10) * T / 48 - 4);
+    };
+    draw(0, 0); anims.push(draw);
+  }
+
+  /* animation: redraw only when the 420 ms frame bucket changes; none under reduced motion */
+  let raf = 0, lastBucket = -1;
+  function tick(now){ const b = Math.floor(now / 420); if (b !== lastBucket){ lastBucket = b; const f = b % 2; anims.forEach(d => d(now, f)); } raf = requestAnimationFrame(tick); }
+  function startStop(){ cancelAnimationFrame(raf); lastBucket = -1; if (RM.matches) anims.forEach(d => d(0, 0)); else raf = requestAnimationFrame(tick); }
+  function rebuild(){ loadPalette(); anims = []; paintGrain(); buildSwatches(); buildTiles(); buildPeople(); buildContrast(); buildScene(); startStop(); }
+
+  rebuild();
+  DM.addEventListener('change', rebuild);
+  RM.addEventListener('change', startStop);
+})();
+</script>
+</body>
+</html>

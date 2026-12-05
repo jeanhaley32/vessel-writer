@@ -16,7 +16,7 @@
 .tool-note { font-size: var(--fs-1); color: var(--ink-3); }
 
 /* Lessons page: the same top bar as the writer. Only with the wren-ui class, so the old header is untouched. */
-body.lessons.wren-ui #bar { height: 44px; padding: 0 var(--s-3) 0 var(--s-4); gap: var(--s-4); background: var(--side); border-bottom: 1px solid var(--hair); }
+body.lessons.wren-ui #bar { min-height: 44px; flex-wrap: wrap; padding: 0 var(--s-3) 0 var(--s-4); gap: var(--s-1) var(--s-4); background: var(--side); border-bottom: 1px solid var(--hair); }
 body.lessons #bar .wordmark, body.lessons #bar .views { display: none; }
 body.lessons.wren-ui #bar > a.back:not(#editor-link) { display: none; }
 body.lessons.wren-ui #bar .wordmark { display: inline; font: italic var(--fs-4)/1 var(--editor-font, Georgia, serif); color: var(--ink); }
@@ -30,12 +30,11 @@ body.lessons.wren-ui #bar h1 { font-size: var(--fs-3); font-weight: 600; flex: n
 body.lessons.wren-ui #subtitle { font-size: var(--fs-1); min-width: 0; }
 body.lessons.wren-ui #bar #editor-link:not([hidden]) { display: inline-flex; border: 1px solid var(--hair); border-radius: var(--r); padding: var(--s-1) var(--s-2); font-size: var(--fs-1); text-transform: none; letter-spacing: 0; }
 body.lessons.wren-ui #bar button { font-size: var(--fs-2); padding: var(--s-1) var(--s-3); border-radius: var(--r); }
+/* on a phone the controls take a second row rather than running off the right edge */
 @media (max-width: 760px) {
-  body.lessons.wren-ui #bar { gap: var(--s-2); padding: 0 var(--s-2); }
-  body.lessons.wren-ui #bar .wordmark, body.lessons.wren-ui #bar .bar-title #subtitle { display: none; }
-  body.lessons.wren-ui #bar .views a { padding: 0 var(--s-2); }
-  body.lessons.wren-ui #bar { overflow-x: auto; scrollbar-width: none; }
+  body.lessons.wren-ui #bar { gap: var(--s-1) var(--s-2); padding: var(--s-1) var(--s-2); }
+  body.lessons.wren-ui #bar .wordmark, body.lessons.wren-ui #bar .bar-title { display: none; }
+  body.lessons.wren-ui #bar .views a { padding: 0 var(--s-2); min-height: 40px; }
   body.lessons.wren-ui #bar > * { flex: none; }
-  body.lessons.wren-ui #bar .bar-title { display: none; }
   body.lessons.wren-ui #bar #conn { margin-left: auto; }
 }

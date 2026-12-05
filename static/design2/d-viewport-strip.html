@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>First Morning</title>
+<style>
+:root{--bg:#e9ecef;--panel:#fbfbf9;--ink:#1b2430;--mute:#4a5568;--line:#c3c9d1;--acc:#6b5212;--accbg:#d9b85c;--frame:#2b3440;--frame2:#8a6a1f;--focus:#0b63c6;--ok:#2f7d4a;--bad:#a8322d;
+--wall:#5b6573;--floor:#d7d2c4;--corr:#e6e2d8;--lawn:#a3bf80;--river:#78aacc;--door:#c08a2c;--col:#8f98a3;--desk:#a2743a;--you:#0b63c6}
+@media (prefers-color-scheme:dark){:root{--bg:#0f141b;--panel:#171e28;--ink:#e8e3d8;--mute:#aab3bf;--line:#2e3947;--acc:#e0b454;--accbg:#b48a2e;--frame:#060910;--frame2:#8a6a1f;--focus:#7cc4ff;--ok:#6fcf8a;--bad:#ff8a7a;
+--wall:#2a323d;--floor:#4a4337;--corr:#3c4350;--lawn:#3f5e34;--river:#1f4a6b;--door:#c08a2c;--col:#6f7a86;--desk:#8a5f2a;--you:#7cc4ff}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;grid-template-rows:48px 1fr;grid-template-columns:minmax(0,2fr) minmax(300px,1fr);gap:10px;padding:0 10px 10px}
+button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:6px;min-height:44px;padding:8px 14px;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.pri{background:var(--accbg);color:#1b2430;border-color:transparent;font-weight:600}
+@media (prefers-color-scheme:dark){button.pri{color:#0f141b}}
+button:disabled{opacity:.5;cursor:not-allowed}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+header{grid-column:1/-1;display:flex;align-items:center;gap:16px;border-bottom:1px solid var(--line)}
+header h1{font:600 18px/1 system-ui,sans-serif;margin:0}
+header .ch{color:var(--mute);font:italic 16px Georgia,ui-serif,serif}
+header .sp{flex:1}
+header button{min-height:36px;padding:4px 12px}
+.stage{display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0}
+.view{flex:1;background:var(--frame);border:10px solid var(--frame);border-radius:8px;box-shadow:inset 0 0 0 2px var(--frame2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:8px;min-height:0;position:relative}
+.scroll{max-width:100%;overflow:auto;scrollbar-width:thin}
+canvas{display:block;image-rendering:pixelated;outline-offset:-3px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;color:#e8e3d8;font-size:14px;justify-content:center}
+.legend i{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:5px;border:1px solid #0006}
+.strip{background:var(--panel);border:1px solid var(--line);border-radius:8px;min-height:200px;display:grid;grid-template-columns:auto 1fr;font-family:Georgia,"Times New Roman",ui-serif,serif}
+.tab{width:112px;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:12px 8px;text-align:center;font:600 14px/1.2 system-ui,sans-serif}
+.tab .pf{width:64px;height:64px;border-radius:8px;display:grid;place-items:center;font:700 26px Georgia,serif;color:#fff;background:var(--acc);border:2px solid var(--frame2)}
+.tab .pf.place{font-size:26px;background:var(--wall)}
+.tab small{color:var(--mute);font-weight:400}
+.body{padding:14px 18px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.head{font:600 13px/1 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);min-height:13px}
+.line{font-size:18px;line-height:1.5;margin:0}
+.beat{font-style:italic;color:var(--mute);margin:0;border-top:1px dashed var(--line);padding-top:8px}
+.choices{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto}
+.choices button{font-family:Georgia,ui-serif,serif;font-size:16px}
+.choices button::before{content:attr(data-n) ". ";color:var(--acc);font-weight:600}
+.rail{display:flex;flex-direction:column;gap:10px;min-height:0;min-width:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.card h2{margin:0 0 6px;font:600 13px/1 system-ui;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+#goal{font:18px/1.4 Georgia,ui-serif,serif;margin:0}
+.verbs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.here button{display:block;width:100%;text-align:left;margin-top:6px;min-height:44px}
+.here button b{color:var(--acc)}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:-4px -4px 8px}
+.tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;flex:1;padding:8px 4px;font-size:14px}
+.tabs button[aria-selected=true]{border-bottom-color:var(--acc);color:var(--acc);font-weight:600}
+.panel{display:none;overflow:auto}
+.panel.on{display:block}
+.card.grow{flex:1;min-height:0;display:flex;flex-direction:column}
+.card.grow .panel{flex:1;min-height:0}
+#journal p{margin:0 0 10px;font-family:Georgia,ui-serif,serif}
+#journal p.h{font:600 13px system-ui;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);margin-top:6px}
+#journal p.d{color:var(--mute)}
+#journal b{font-family:system-ui;font-size:14px;color:var(--acc)}
+.q{display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);align-items:flex-start}
+.q .st{font:600 12px system-ui;letter-spacing:.08em;text-transform:uppercase;min-width:60px;padding-top:3px}
+.q.done .st{color:var(--ok)} .q.active .st{color:var(--acc)} .q.locked{color:var(--mute)}
+.q small{display:block;color:var(--mute);font-size:14px}
+pre{font:14px/1.5 ui-monospace,Menlo,Consolas,monospace;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;white-space:pre-wrap;margin:8px 0}
+.cases{display:flex;gap:4px;margin:8px 0}
+.cases span{flex:1;height:12px;border-radius:2px;background:var(--ok)}
+.cases span.f{background:var(--bad)}
+.kind{font:italic 16px Georgia,ui-serif,serif}
+.hint{border-left:3px solid var(--acc);padding:4px 10px;margin:6px 0}
+.hint b{font:600 13px system-ui;letter-spacing:.1em;text-transform:uppercase;color:var(--acc)}
+.hint code{font:14px ui-monospace,Menlo,Consolas,monospace}
+.sk{margin:8px 0} .sk .bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden} .sk .bar i{display:block;height:100%;width:34%;background:var(--acc)}
+form.cmd{display:flex;gap:6px;margin-top:8px}
+input{flex:1;min-width:0;font:inherit;min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+input::placeholder{color:var(--mute)}
+#rodin{font-size:14px;color:var(--mute);margin:6px 0 0}
+.dpad,nav.bottom{display:none}
+dialog{border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);max-width:440px;font-size:16px}
+dialog::backdrop{background:#0008}
+.goal-m{display:none}
+@media (max-width:760px){
+ body{grid-template-columns:1fr;grid-template-rows:48px 1fr;padding:0 8px 72px}
+ header h1{font-size:16px} header .ch{display:none}
+ .rail,.stage{display:none}
+ body[data-screen=map] .stage{display:flex}
+ body:not([data-screen=map]) .rail{display:flex}
+ .rail .card.goal,.rail .here,.rail .tabs{display:none}
+ .stage .goal-m{display:block;font:16px/1.4 Georgia,ui-serif,serif;margin:0;padding:6px 2px}
+ .view{border-width:6px;padding:4px;flex:none}
+ .strip{grid-template-columns:1fr;min-height:160px}
+ .tab{width:auto;flex-direction:row;border-right:0;border-bottom:1px solid var(--line);padding:8px 12px;justify-content:flex-start;text-align:left}
+ .tab .pf{width:40px;height:40px;font-size:18px}
+ .tab .pf.place{font-size:16px}
+ .dpad{display:grid;grid-template-columns:repeat(3,52px);gap:4px;justify-content:center}
+ .dpad button{min-width:52px;padding:0}
+ nav.bottom{position:fixed;left:0;right:0;bottom:0;height:64px;display:flex;background:var(--panel);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+ nav.bottom button{flex:1;border:0;border-radius:0;background:none;font-size:14px}
+ nav.bottom button[aria-current=page]{color:var(--acc);font-weight:600;box-shadow:inset 0 3px 0 var(--acc)}
+}
+</style>
+</head>
+<body data-screen="map">
+<header>
+ <h1>First morning at MIT</h1>
+ <span class="ch" id="chap">Chapter 1. First morning</span>
+ <span class="sp"></span>
+ <button id="aboutBtn" aria-haspopup="dialog">About this design</button>
+</header>
+
+<section class="stage" aria-label="Campus">
+ <p class="goal-m" id="goalM"></p>
+ <div class="view" id="view">
+  <div class="scroll" id="scroll"><canvas id="map" tabindex="0" aria-label="Campus map. Arrow keys or WASD to walk, tap a tile to walk there, walk into a person to talk."></canvas></div>
+  <div class="legend" aria-label="Legend">
+   <span><i style="background:var(--floor)"></i>Path</span><span><i style="background:var(--lawn)"></i>Lawn</span><span><i style="background:var(--corr)"></i>Corridor</span><span><i style="background:var(--wall)"></i>Wall</span><span><i style="background:var(--door)"></i>Door</span><span><i style="background:var(--col)"></i>Column</span><span><i style="background:var(--desk)"></i>Desk</span><span><i style="background:var(--river)"></i>River</span><span><i style="background:var(--acc);border-radius:50%"></i>Person</span><span><i style="background:var(--you)"></i>You</span>
+  </div>
+ </div>
+ <div class="strip" id="strip" aria-live="polite">
+  <div class="tab"><div class="pf place" id="pf">K</div><div><span id="pfName">Killian Court</span><br><small id="pfRole">place</small></div></div>
+  <div class="body">
+   <div class="head" id="head">Chapter 1. First morning</div>
+   <p class="line" id="line"></p>
+   <p class="beat" id="beat" hidden></p>
+   <div class="choices" id="choices"></div>
+  </div>
+ </div>
+ <div class="dpad" aria-label="Walk">
+  <span></span><button data-d="0,-1" aria-label="Walk north">N</button><span></span>
+  <button data-d="-1,0" aria-label="Walk west">W</button><button data-d="0,1" aria-label="Walk south">S</button><button data-d="1,0" aria-label="Walk east">E</button>
+ </div>
+</section>
+
+<aside class="rail" aria-label="Goal, actions and journal">
+ <div class="card goal"><h2>Goal</h2><p id="goal"></p></div>
+ <div class="card verbs-card"><h2>You can</h2>
+  <div class="verbs">
+   <button id="vTalk">Talk</button><button id="vLook">Look</button><button id="vHint">Hint</button>
+   <button id="vSubmit" class="pri">Submit</button><button id="vJournal">Journal</button><button id="vQuests">Quests</button>
+  </div>
+  <div class="here" id="here"></div>
+  <form class="cmd" id="cmd"><input id="cmdIn" placeholder="Type: submit, hint, request: <topic>" aria-label="Command. Type submit, hint, or request: a topic"><button class="pri" type="submit">Go</button></form>
+  <p id="rodin"></p>
+ </div>
+ <div class="card grow">
+  <div class="tabs" role="tablist">
+   <button role="tab" aria-selected="true" data-p="journal">Journal</button>
+   <button role="tab" aria-selected="false" data-p="quests">Quests</button>
+   <button role="tab" aria-selected="false" data-p="handin">Hand-in</button>
+   <button role="tab" aria-selected="false" data-p="skills">Skills</button>
+  </div>
+  <div class="panel on" id="p-journal" role="tabpanel"><div id="journal"></div></div>
+  <div class="panel" id="p-quests" role="tabpanel"><div id="quests"></div></div>
+  <div class="panel" id="p-handin" role="tabpanel">
+   <h2>Last check: campus/01_who_is_logged_in</h2>
+   <div id="check"><p class="kind" style="color:var(--mute)">Nothing handed in yet. Save your file in VS Code and type submit.</p></div>
+   <h2 style="margin-top:14px">Hints, one step at a time</h2>
+   <div id="hints"></div>
+   <button id="hintMore">Next hint</button>
+  </div>
+  <div class="panel" id="p-skills" role="tabpanel"><div id="skills"></div></div>
+ </div>
+</aside>
+
+<nav class="bottom" aria-label="Screens">
+ <button data-s="map" aria-current="page">Map</button><button data-s="journal">Journal</button><button data-s="quests">Quests</button><button data-s="handin">Hand-in</button><button data-s="skills">Skills</button>
+</nav>
+
+<dialog id="about">
+ <h2 style="margin:0 0 8px;font-size:18px">Viewport and caption strip</h2>
+ <p>The map is the stage and gets a framed viewport, like Ultima or Myst. Under it, one docked strip is the single place where the campus speaks: a place describes itself when you enter, a person takes the strip over with a portrait tab and numbered replies, and the narrator slips in as an italic beat beneath. Your eye never leaves the bottom edge of the map, and the map is never covered. Traded away: speech bubbles anchored to characters (they would hide tiles), and a tall map (40x14 tiles is wide, so rows are short). Everything secondary (journal, quests, check block, hints, skills) waits in tabs on the right rail.</p>
+ <button id="aboutClose" class="pri">Close</button>
+</dialog>
+
+<script>
+// ---------- data ----------
+const MAP=[
+"########################################",
+"#.......#=======================#......#",
+"#.......D=======================D......#",
+"#.......#....+++================#......#",
+"########################D###############",
+"#################..............#########",
+"#################..............#########",
+"#################..............#########",
+"#################..............#########",
+"########################D###############",
+",,,,,,,c,,,,,,,,,,,,,,,,.,,,,,,,,c,,,,,,",
+",,,,,,,cb,,,,,,,,,,,,,,,.,,,,,,,,c,,,,,,",
+",,,,,,,,,,,,,,,,,,,,,,,,.,,,,,,,,,,,,,,,",
+"~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"];
+const ROWS=14,COLS=40;
+const LABELS=[["Hayden Library",1,1],["Infinite Corridor",1,10],["Stata classroom",1,33],["Registrar",3,9],["Building 10",5,18],["Killian Court",10,1],["The Charles",13,1]];
+const PLACES={
+"Killian Court":{ini:"K",desc:"A wide lawn framed by tall limestone columns. Paths lead to the doors of Building 10 to the north and down to the river to the south. Someone has left a bicycle against a column.",exits:[["North: doors of Building 10",9,24],["South: the river",12,24]]},
+"The Charles":{ini:"C",desc:"The river is flat and bright. Sailboats sit without moving. Across the water, Boston.",exits:[["North: Killian Court",11,24]]},
+"Building 10":{ini:"10",desc:"Under the Great Dome. Marble floor, a ring of light high above, and the long corridor opening to the north.",exits:[["North: the Infinite Corridor",4,24],["South: Killian Court",9,24]]},
+"Infinite Corridor":{ini:"IC",desc:"A very long hallway under bare fluorescent tubes. Doors, notice boards and a faint smell of coffee. Somewhere, a floor polisher hums.",exits:[["West: Hayden Library",2,8],["West: the Registrar's desk",3,10],["East: Stata Center classroom",2,32],["South: Building 10",4,24]]},
+"Registrar's desk":{ini:"R",desc:"A counter with a bell and a sign-up sheet. The course list behind it stops one line short of what you came to ask for.",exits:[["East: the Infinite Corridor",3,16]]},
+"Hayden Library":{ini:"H",desc:"Tall shelves and long tables. A terminal at the back blinks through a log that scrolls faster than anyone can read.",exits:[["East: the Infinite Corridor",2,9]]},
+"Stata Center classroom":{ini:"S",desc:"Rows of machines, each asleep behind a login prompt. A whiteboard still carries last week's diagram.",exits:[["West: the Infinite Corridor",2,31]]}};
+const PEOPLE=[
+{id:"noor",name:"Noor",role:"student with a lanyard",r:11,c:26,ini:"N",col:"#3d7ea6"},
+{id:"brannigan",name:"Dr. Brannigan",role:"lab classroom",r:2,c:36,ini:"B",col:"#7a4a9c"},
+{id:"arkwright",name:"Ms. Arkwright",role:"Hayden Library",r:2,c:3,ini:"A",col:"#2f7d4a"},
+{id:"juno",name:"Juno",role:"corridor screens",r:1,c:28,ini:"J",col:"#a8322d"},
+{id:"dunmore",name:"Mr. Dunmore",role:"help desk",r:1,c:18,ini:"D",col:"#8a6a1f"},
+{id:"okafor",name:"Mr. Okafor",role:"with a mop",r:7,c:21,ini:"O",col:"#5b6573"}];
+const QUESTS=[
+{id:"lab",t:"Find the lab classroom",who:"Noor",d:"Through Building 10, out onto the Infinite Corridor and east to the Stata Center classroom.",s:"locked"},
+{id:"who",t:"Who is logged in?",who:"Dr. Brannigan",d:"Folder campus/01_who_is_logged_in. Write get_logged_in_users(), save, then type submit.",s:"locked"},
+{id:"log",t:"The Hayden terminal log",who:"Ms. Arkwright",d:"Count the failed logins with the re module.",s:"locked"},
+{id:"screens",t:"The corridor screens",who:"Juno",d:"Load a settings file safely, with kind errors.",s:"locked"},
+{id:"help",t:"The help desk report tool",who:"Mr. Dunmore",d:"Teach argparse what the help desk will type.",s:"locked"},
+{id:"reg",t:"Visit the Registrar's desk",who:"Noor",d:"On the Infinite Corridor, where you ask for a course the campus does not teach yet.",s:"locked"}];
+const HINTS=[["Nudge","Read what `who` prints, one line at a time."],["Pointer","Each line starts with the user name. Split on whitespace and take the first piece."],["Concept","Return sorted(set(names)) so each person appears once, in order."]];
+const CHECK={fail:{h:"3 of 5 cases pass",bar:[1,1,1,0,0],body:"FAIL  names that arrive in a different order than they sort\n  input (who):\n    zed   pts/0  10.1.4.50\n    amy   pts/1  10.1.4.51\n    bob2\n    bob\n  expected ['amy','bob','bob2','zed']\n  but got  ['zed','amy','bob2','bob']",kind:"Close. The names are all there, they just need sorting. sorted() gives you a list."},
+pass:{h:"5 of 5 cases pass",bar:[1,1,1,1,1],body:"PASS  one user\nPASS  nobody logged in\nPASS  the same user twice\nPASS  names that arrive in a different order than they sort\nPASS  a name with digits",kind:"That is it. Every name once, in order. Go and tell Dr. Brannigan."}};
+const SKILLS=[["subprocess: run a program and read its output","level 1"],["sorting with sorted()","level 1"]];
+const OPENING="Early autumn. The light is low and gold on Killian Court, and the Great Dome sits over the doors of Building 10 like it has been waiting for you. Behind you the Charles is flat and bright. A student with a lanyard is checking her phone and glancing your way.";
+
+// ---------- state ----------
+const S={r:11,c:24,place:null,goal:"Look around Killian Court. Someone is waiting to talk to you.",dialog:null,noor:null,visited:{},hints:0,submitted:0,passed:false,path:null,beats:{}};
+const $=id=>document.getElementById(id);
+const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// ---------- map ----------
+const cv=$("map"),ctx=cv.getContext("2d");let ts=22;
+function css(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim()}
+function tileColor(ch){return {"#":css("--wall"),".":css("--floor"),"=":css("--corr"),",":css("--lawn"),"~":css("--river"),"D":css("--door"),"c":css("--col"),"b":css("--floor"),"+":css("--desk")}[ch]}
+function walkable(r,c){if(r<0||c<0||r>=ROWS||c>=COLS)return false;return ".=,D".includes(MAP[r][c])}
+function personAt(r,c){return PEOPLE.find(p=>p.r===r&&p.c===c)}
+function placeAt(r,c){if(r<=3&&c<=7||(r===2&&c===8))return"Hayden Library";if(r<=3&&c>=33||(r===2&&c===32))return"Stata Center classroom";if(r===3&&c>=9&&c<=12)return"Registrar's desk";if(r<=3)return"Infinite Corridor";if(r>=4&&r<=9)return"Building 10";if(r===12)return"The Charles";return"Killian Court"}
+function size(){const v=$("view"),w=v.clientWidth-16,h=v.clientHeight-80;
+ ts=innerWidth<=760?Math.max(16,Math.floor(w/COLS)):Math.max(12,Math.min(Math.floor(w/COLS),Math.floor(h/ROWS)));
+ cv.width=COLS*ts;cv.height=ROWS*ts;cv.style.width=cv.width+"px";cv.style.height=cv.height+"px";draw()}
+function draw(){
+ for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){const ch=MAP[r][c];ctx.fillStyle=tileColor(ch);ctx.fillRect(c*ts,r*ts,ts,ts);
+  if(ch==="D"){ctx.fillStyle="#0006";ctx.fillRect(c*ts+ts*.3,r*ts+ts*.15,ts*.4,ts*.7)}
+  if(ch==="c"){ctx.fillStyle="#fff8";ctx.beginPath();ctx.arc(c*ts+ts/2,r*ts+ts/2,ts*.3,0,7);ctx.fill()}
+  if(ch==="b"){ctx.strokeStyle="#1b2430";ctx.lineWidth=2;ctx.beginPath();ctx.arc(c*ts+ts*.3,r*ts+ts*.65,ts*.2,0,7);ctx.stroke();ctx.beginPath();ctx.arc(c*ts+ts*.7,r*ts+ts*.65,ts*.2,0,7);ctx.stroke()}
+  if(ch==="~"&&(c+r)%3===0){ctx.fillStyle="#fff5";ctx.fillRect(c*ts+2,r*ts+ts/2,ts*.6,2)}}
+ ctx.textBaseline="middle";ctx.textAlign="left";
+ if(ts>=16){ctx.font="600 14px system-ui,sans-serif";for(const[t,r,c]of LABELS){const w=ctx.measureText(t).width+8;ctx.fillStyle="#0008";ctx.fillRect(c*ts+2,r*ts+2,w,18);ctx.fillStyle="#fff";ctx.fillText(t,c*ts+6,r*ts+11)}}
+ for(const p of PEOPLE){const x=p.c*ts+ts/2,y=p.r*ts+ts/2;ctx.fillStyle=p.col;ctx.beginPath();ctx.arc(x,y,ts*.42,0,7);ctx.fill();ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.stroke();ctx.fillStyle="#fff";ctx.font=`700 ${Math.max(10,Math.round(ts*.6))}px Georgia,serif`;ctx.textAlign="center";ctx.fillText(p.ini,x,y+1);ctx.textAlign="left"}
+ const x=S.c*ts,y=S.r*ts;ctx.fillStyle=css("--you");ctx.fillRect(x+3,y+3,ts-6,ts-6);ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.strokeRect(x+3,y+3,ts-6,ts-6);
+ if(ts>=18){ctx.fillStyle="#fff";ctx.font="700 11px system-ui";ctx.textAlign="center";ctx.fillText("you",x+ts/2,y+ts/2+1);ctx.textAlign="left"}
+ const sc=$("scroll");if(sc.scrollWidth>sc.clientWidth)sc.scrollLeft=x-sc.clientWidth/2+ts/2;
+}
+function step(dr,dc){const r=S.r+dr,c=S.c+dc;const p=personAt(r,c);if(p){S.path=null;talk(p);return}if(!walkable(r,c))return;S.r=r;S.c=c;if(S.dialog)closeDialog();enter();draw()}
+function bfs(tr,tc){const q=[[S.r,S.c]],prev={};prev[S.r+","+S.c]=null;const ok=(r,c)=>walkable(r,c)&&(!personAt(r,c)||(r===tr&&c===tc));
+ if(!walkable(tr,tc)&&!personAt(tr,tc))return null;
+ while(q.length){const[r,c]=q.shift();if(r===tr&&c===tc){const path=[];let k=r+","+c;while(prev[k]){path.unshift(k.split(",").map(Number));k=prev[k]}return path}
+ for(const[dr,dc]of[[0,1],[0,-1],[1,0],[-1,0]]){const nr=r+dr,nc=c+dc,k=nr+","+nc;if(k in prev||!ok(nr,nc))continue;prev[k]=r+","+c;q.push([nr,nc])}}return null}
+function walkTo(r,c){const path=bfs(r,c);if(!path||!path.length)return;S.path=path;if(reduced){while(S.path&&S.path.length)tick()}else tick()}
+function tick(){if(!S.path||!S.path.length){S.path=null;return}const[r,c]=S.path.shift();step(r-S.r,c-S.c);if(S.path&&S.path.length&&!reduced)setTimeout(tick,110)}
+cv.addEventListener("click",e=>{const b=cv.getBoundingClientRect();walkTo(Math.floor((e.clientY-b.top)/ts),Math.floor((e.clientX-b.left)/ts))});
+document.addEventListener("keydown",e=>{if(e.target.tagName==="INPUT"||$("about").open)return;const k=e.key.toLowerCase();const d={arrowup:[-1,0],w:[-1,0],arrowdown:[1,0],s:[1,0],arrowleft:[0,-1],a:[0,-1],arrowright:[0,1],d:[0,1]}[k];
+ if(d){e.preventDefault();S.path=null;step(d[0],d[1])}else if(S.dialog&&/^[1-3]$/.test(k)){const b=$("choices").children[+k-1];if(b)b.click()}else if(k==="escape"&&S.dialog)closeDialog()});
+document.querySelectorAll(".dpad button").forEach(b=>b.addEventListener("click",()=>{const[dc,dr]=b.dataset.d.split(",").map(Number);S.path=null;step(dr,dc)}));
+
+// ---------- places, strip, journal ----------
+function journal(html,cls){const p=document.createElement("p");if(cls)p.className=cls;p.innerHTML=html;$("journal").appendChild(p);$("p-journal").scrollTop=1e9}
+function setGoal(g){S.goal=g;$("goal").textContent=g;$("goalM").textContent="Goal: "+g}
+function setBeat(t){const b=$("beat");if(t){b.textContent=t;b.hidden=false}else b.hidden=true}
+function showPlace(name,beat){const P=PLACES[name];const pf=$("pf");pf.className="pf place";pf.textContent=P.ini;pf.style.background="";$("pfName").textContent=name;$("pfRole").textContent="place";$("head").textContent="You are in";$("line").textContent=P.desc;$("choices").innerHTML="";setBeat(beat)}
+function enter(){const name=placeAt(S.r,S.c);if(name===S.place)return;S.place=name;let beat=null;const first=!S.visited[name];S.visited[name]=1;
+ if(first)journal(`<b>${name}</b> ${PLACES[name].desc}`,"d");
+ if(name==="Infinite Corridor"&&!S.beats.ic){S.beats.ic=1;beat="The corridor runs east and west farther than seems reasonable."+(S.noor?" Noor is already three doors ahead, not looking back.":"");journal(beat)}
+ if(name==="Stata Center classroom"){done("lab");if(!S.beats.stata){S.beats.stata=1;beat="A man in a cardigan looks up from a terminal as if you were late, which you are not.";journal(beat)}}
+ if(name==="Registrar's desk"){done("reg");if(!S.beats.reg){S.beats.reg=1;beat="You ask for the course. The clerk checks twice and says, not yet. Noor, behind you: \"Told you.\"";journal(beat);if(S.noor==="reg")setGoal("Back onto the Infinite Corridor and east to the Stata Center classroom.")}}
+ showPlace(name,beat);here()}
+function here(){const name=S.place,P=PLACES[name];const ppl=PEOPLE.filter(p=>placeAt(p.r,p.c)===name);let h="<h2 style='margin-top:10px'>Here</h2>";
+ for(const p of ppl)h+=`<button data-p="${p.id}"><b>Talk to</b> ${p.name}, ${p.role}</button>`;for(const[t,r,c]of P.exits)h+=`<button data-t="${r},${c}"><b>Go</b> ${t}</button>`;
+ $("here").innerHTML=h;$("here").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{if(b.dataset.p){const p=PEOPLE.find(x=>x.id===b.dataset.p);walkTo(p.r,p.c)}else{const[r,c]=b.dataset.t.split(",").map(Number);walkTo(r,c)}}))}
+
+// ---------- dialogue ----------
+function say(p,line,choices,beat){S.dialog=p.id;const pf=$("pf");pf.className="pf";pf.textContent=p.ini;pf.style.background=p.col;$("pfName").textContent=p.name;$("pfRole").textContent=p.role;$("head").textContent=p.name+" says";$("line").textContent=line;setBeat(beat||null);
+ journal(`<b>${p.name}</b> ${line}`);const ch=$("choices");ch.innerHTML="";choices.forEach((c,i)=>{const b=document.createElement("button");b.dataset.n=i+1;b.textContent=c[0];b.addEventListener("click",()=>{journal(`<b>You</b> ${c[0]}`);c[1]()});ch.appendChild(b)});if(ch.firstChild)ch.firstChild.focus()}
+function closeDialog(){S.dialog=null;showPlace(S.place,null);$("map").focus({preventScroll:true})}
+function endWithBeat(b){journal(b);S.dialog=null;showPlace(S.place,b);here();$("map").focus({preventScroll:true})}
+function talk(p){
+ if(p.id==="noor"){
+  if(S.noor){say(p,S.noor==="lab"?"Lab's east along the corridor, past the screens. I'll be right behind you.":"Registrar's the nook on the left once you're in the corridor. Lab after, if you like.",[["Thanks.",closeDialog]]);return}
+  const lab=()=>{S.noor="lab";activate("lab");activate("reg");setGoal("Follow Noor: through Building 10, out onto the Infinite Corridor and east to the Stata Center classroom.");endWithBeat("Noor pockets her phone and heads for the doors of Building 10. You follow.")};
+  const reg=()=>{S.noor="reg";activate("reg");activate("lab");setGoal("Walk with Noor to the Registrar's desk on the Infinite Corridor, then on to the lab classroom.");endWithBeat("Noor shrugs. \"Registrar it is. Fair warning: they will not have what you want.\" She heads for Building 10.")};
+  const who=()=>say(p,"Second year. Course 6. I get paid to point new people at the right door, which is mostly this.",[["The lab classroom.",lab],["The Registrar's desk.",reg]]);
+  say(p,"Hey. First day? I'm Noor. I'll walk you in, but I only know the way to the lab classroom. Do you want that, or the Registrar's desk first?",[["The lab classroom.",lab],["The Registrar's desk.",reg],["Who are you?",who]]);return}
+ if(p.id==="brannigan"){say(p,"Ah. You are the new one. Today's question is a small one: who is logged in on this machine? Write get_logged_in_users() in campus/01_who_is_logged_in, save it, and type submit.",[
+  ["I'll do that.",()=>{activate("who");if(!S.passed)setGoal("Write get_logged_in_users() in campus/01_who_is_logged_in, save, then type submit.");closeDialog()}],
+  ["What does `who` print?",()=>say(p,"One line per login: the name first, then the terminal, then where they came from. Try it in a shell before you write a line of Python.",[["Got it.",()=>{activate("who");closeDialog()}]])]]);return}
+ if(p.id==="arkwright"){say(p,"The terminal log is a mess. Count the failed logins for me, would you? The re module will do it.",[["I'll count them.",()=>{activate("log");closeDialog()}]]);return}
+ if(p.id==="juno"){say(p,"These corridor screens crash whenever the settings file is wrong. Load it safely and say what is wrong in a way a person can read.",[["I'll make it kind.",()=>{activate("screens");closeDialog()}]]);return}
+ if(p.id==="dunmore"){say(p,"Help desk here. We need a report tool, and the staff will type whatever they type. Teach argparse what to expect.",[["I'll teach it.",()=>{activate("help");closeDialog()}]]);return}
+ say(p,"Mr. Okafor nods at the ceiling and goes back to his mop.",[["Leave him to it.",closeDialog]]);$("head").textContent="Narrator"}
+
+// ---------- quests, skills, hand-in ----------
+function activate(id){const q=QUESTS.find(q=>q.id===id);if(q.s==="locked"){q.s="active";renderQuests()}}
+function done(id){const q=QUESTS.find(q=>q.id===id);if(q.s!=="done"){q.s="done";renderQuests();journal(`<b>Done</b> ${q.t}`,"d")}}
+function renderQuests(){$("quests").innerHTML=QUESTS.map(q=>`<div class="q ${q.s}"><span class="st">${q.s}</span><div><div>${q.t} <small>${q.who}</small></div><small>${q.d}</small></div></div>`).join("")}
+function renderSkills(){$("skills").innerHTML=SKILLS.map(s=>`<div class="sk"><div>${s[0]} <span style="color:var(--mute)">(${s[1]})</span></div><div class="bar"><i></i></div></div>`).join("")+"<p style='color:var(--mute);font-size:14px'>Levels rise when a hand-in passes.</p>"}
+function submit(){S.submitted++;const pass=S.submitted%2===0;const R=pass?CHECK.pass:CHECK.fail;
+ $("check").innerHTML=`<p style="margin:8px 0 0;font-weight:600">${R.h}</p><div class="cases" aria-label="${R.h}">${R.bar.map(b=>`<span class="${b?"":"f"}"></span>`).join("")}</div><pre>${R.body}</pre><p class="kind">${R.kind}</p>`;
+ showPanel("handin");journal(`<b>Proctor</b> ${R.h}. ${R.kind}`);
+ if(pass&&!S.passed){S.passed=true;done("who");setGoal("Tell Dr. Brannigan the check passed, then find Ms. Arkwright in Hayden Library.");const b="Dr. Brannigan reads the output, nods once, and writes your name on the board.";journal(b);setBeat(b)}}
+function hint(){if(S.hints<HINTS.length){const[t,l]=HINTS[S.hints++];$("hints").insertAdjacentHTML("beforeend",`<div class="hint"><b>${t}</b><br>${l}</div>`);journal(`<b>Hint, ${t}</b> ${l}`);if(S.hints===HINTS.length)$("hintMore").textContent="Show the answer (locked)"}
+ else if(confirm("Show the answer? You will learn less from this exercise. Three hints are already open.")){$("hints").insertAdjacentHTML("beforeend",`<div class="hint"><b>Answer</b><br><code>out = subprocess.run(["who"], capture_output=True, text=True).stdout<br>return sorted({l.split()[0] for l in out.splitlines() if l.strip()})</code></div>`);$("hintMore").disabled=true}
+ showPanel("handin")}
+function showPanel(id){document.querySelectorAll(".tabs [role=tab]").forEach(b=>b.setAttribute("aria-selected",b.dataset.p===id));document.querySelectorAll(".panel").forEach(p=>p.classList.toggle("on",p.id==="p-"+id));
+ if(innerWidth<=760){document.body.dataset.screen=id;document.querySelectorAll("nav.bottom button").forEach(b=>b.dataset.s===id?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current"))}}
+function screen(id){if(id==="map"){document.body.dataset.screen="map";document.querySelectorAll("nav.bottom button").forEach(b=>b.dataset.s==="map"?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current"));size()}else showPanel(id)}
+
+// ---------- wiring ----------
+document.querySelectorAll(".tabs [role=tab]").forEach(b=>b.addEventListener("click",()=>showPanel(b.dataset.p)));
+document.querySelectorAll("nav.bottom button").forEach(b=>b.addEventListener("click",()=>screen(b.dataset.s)));
+$("vTalk").addEventListener("click",()=>{const p=PEOPLE.find(p=>Math.abs(p.r-S.r)+Math.abs(p.c-S.c)===1)||PEOPLE.filter(p=>placeAt(p.r,p.c)===S.place)[0];if(p)walkTo(p.r,p.c);else $("rodin").textContent="Nobody here to talk to. The list below has the exits."});
+$("vLook").addEventListener("click",()=>{S.dialog=null;showPlace(S.place,null)});
+$("vHint").addEventListener("click",hint);$("hintMore").addEventListener("click",hint);$("vSubmit").addEventListener("click",submit);
+$("vJournal").addEventListener("click",()=>showPanel("journal"));$("vQuests").addEventListener("click",()=>showPanel("quests"));
+$("cmd").addEventListener("submit",e=>{e.preventDefault();const v=$("cmdIn").value.trim();$("cmdIn").value="";if(!v)return;const low=v.toLowerCase();
+ if(low==="submit")submit();else if(low==="hint")hint();else if(low.startsWith("request:")){const t=v.slice(8).trim()||"that";$("rodin").textContent=`Rodin (out of character): noted, ${t}. I will work it into the next errand.`;journal(`<b>Rodin, out of character</b> Noted: ${t}. I will work it into the next errand.`)}
+ else $("rodin").textContent="You can type: submit, hint, or request: <topic>. Walking is arrow keys or a tap on the map."});
+$("aboutBtn").addEventListener("click",()=>$("about").showModal());$("aboutClose").addEventListener("click",()=>$("about").close());
+addEventListener("resize",size);matchMedia("(prefers-color-scheme: dark)").addEventListener("change",draw);
+
+// ---------- open ----------
+renderQuests();renderSkills();setGoal(S.goal);
+journal("Chapter 1. First morning","h");journal(OPENING);
+S.place="Killian Court";S.visited["Killian Court"]=1;journal(`<b>Killian Court</b> ${PLACES["Killian Court"].desc}`,"d");
+showPlace("Killian Court",OPENING);$("head").textContent="Chapter 1. First morning";here();size();
+</script>
+</body>
+</html>

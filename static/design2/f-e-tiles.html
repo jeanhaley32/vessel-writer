@@ -1,0 +1,898 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Scene Column E Tiles</title>
+<style>
+:root{
+  --paper:#eef0ec; --paper2:#e2e5df; --ink:#1b1f1d; --muted:#4e564f; --rule:#c3c9c1;
+  --accent:#1f5f4a; --accent-ink:#ffffff; --brass:#7a5c15; --bad:#9b2d20; --on-bad:#ffffff;
+  --band:#1b1f1d; --band-ink:#eef0ec; --band-brass:#e0c061;
+  --m-grass:#9dbb86; --m-grass2:#92b07c; --m-path:#dccfa6; --m-floor:#ebe6d8; --m-floor2:#e1dccd; --m-wall:#b5ad99; --m-wall2:#857d6d; --m-water:#6d9ec3; --m-water2:#3f73a0;
+  --m-door:#7a4a26; --m-tree:#c27a2b; --m-tree2:#7a4b16; --m-column:#f6f2e6; --m-prop:#7a4a26; --m-shelf:#7a4a26; --m-screen:#16262b; --m-glow:#5fd3cc; --m-stairs:#8e887a;
+  --m-grid:rgba(0,0,0,0); --m-mortar:rgba(0,0,0,0); --m-label-bg:rgba(0,0,0,0); --m-label:rgba(28,35,39,.6); --m-tag:rgba(28,35,39,.8); --m-tag-ink:#f4f5f0; --m-head:#f6f2e6; --m-outline:#1c2327;
+  --m-you:#0d6e63; --m-you2:#e2b45f;
+  --serif:ui-serif,Georgia,"Iowan Old Style","Palatino Linotype",Palatino,serif;
+  --mono:ui-monospace,Menlo,Consolas,"Liberation Mono","DejaVu Sans Mono",monospace;
+  --ui:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+}
+@media (prefers-color-scheme:dark){:root{
+  --paper:#15181a; --paper2:#1e2326; --ink:#e6e4dc; --muted:#a8b0a8; --rule:#3a4145;
+  --accent:#7fc8a6; --accent-ink:#0f1a16; --brass:#d9b24c; --bad:#e08a7a; --on-bad:#15181a;
+  --band:#e6e4dc; --band-ink:#15181a; --band-brass:#7a5c15;
+  --m-grass:#3b5a36; --m-grass2:#35512f; --m-path:#6b6047; --m-floor:#2c3338; --m-floor2:#262d31; --m-wall:#3f4447; --m-wall2:#23282b; --m-water:#1f4a6a; --m-water2:#5aa0d0;
+  --m-door:#9a6336; --m-tree:#8a5a22; --m-tree2:#4a3010; --m-column:#cfd3c9; --m-prop:#9a6336; --m-shelf:#9a6336; --m-screen:#0a1316; --m-glow:#5fd3cc; --m-stairs:#6d777d;
+  --m-grid:rgba(0,0,0,0); --m-mortar:rgba(0,0,0,0); --m-label-bg:rgba(0,0,0,0); --m-label:rgba(230,233,228,.55); --m-tag:rgba(230,233,228,.9); --m-tag-ink:#1c2327; --m-head:#e8dcc8; --m-outline:#0b0f11;
+  --m-you:#5cd0b8; --m-you2:#e2b45f;
+}}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden;
+  font:17px/1.45 var(--serif);color:var(--ink);background:var(--paper)}
+button{font-family:var(--ui);cursor:pointer;color:inherit}
+:focus-visible{outline:3px solid var(--brass);outline-offset:2px}
+.status :focus-visible{outline-color:var(--band-brass)}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+code{font:15px var(--mono);background:var(--paper2);padding:0 4px;border-radius:3px}
+.quiet{color:var(--muted);font-size:16px;margin:0}
+
+/* status line */
+.status{display:flex;align-items:center;gap:18px;padding:0 14px;height:40px;background:var(--band);color:var(--band-ink);
+  font:600 14px/1 var(--mono);white-space:nowrap}
+.st-place{font-weight:700}
+.st-chapter{color:var(--band-ink);opacity:.85}
+.st-goal{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.st-goal b{color:var(--band-brass);font-weight:700;margin-right:6px}
+.st-about{background:none;border:1px solid var(--band-ink);color:var(--band-ink);font:600 14px var(--ui);
+  min-height:28px;padding:0 10px;border-radius:4px}
+
+/* stage */
+.stage{display:grid;grid-template-columns:62fr 38fr;min-height:0}
+.mapPanel{display:flex;flex-direction:column;min-height:0;padding:12px;gap:8px;background:var(--paper2);border-right:1px solid var(--rule)}
+.mapFrame{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;
+  border:2px solid var(--ink);outline:1px solid var(--rule);outline-offset:3px;background:var(--m-wall);padding:6px}
+.mapFrame:focus-within{outline:3px solid var(--brass)}
+#map{display:block;image-rendering:pixelated}
+#map:focus{outline:none}
+#mini{position:absolute;top:10px;right:10px;border:1px solid var(--ink);background:var(--paper);display:block}
+#mini[hidden]{display:none}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin:0;padding:0;list-style:none;font:14px var(--ui);color:var(--muted)}
+.legend li{white-space:nowrap}
+.sw{width:14px;height:14px;display:inline-block;border:1px solid var(--muted);vertical-align:-2px;margin-right:5px;background:var(--m-grass)}
+.sw.you{background:var(--m-you);border-radius:3px}
+.sw.npc{background:#2b5d8a;border-radius:50%}
+.sw.door{background:var(--m-door)}
+.sw.stairs{background:repeating-linear-gradient(var(--m-floor) 0 2px,var(--ink) 2px 3px)}
+.sw.floor{background:var(--m-floor)}
+.sw.path{background:var(--m-path)}
+.sw.column{background:var(--m-column);border-radius:50%}
+.sw.tree{background:var(--m-tree);border-radius:50%}
+.sw.water{background:var(--m-water)}
+.sw.wall{background:var(--m-wall)}
+.mapHelp{margin:0;font:14px var(--ui);color:var(--muted)}
+.hereStrip{display:none;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0 0}
+.hereStrip .hsName{font:600 16px var(--serif);flex:1 1 100%}
+.hereStrip .hsDesc{font-size:16px;color:var(--muted);flex:1 1 100%;margin:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:4px 10px;border:1px solid var(--rule);background:var(--paper);
+  border-radius:22px;font:600 14px var(--ui);color:var(--ink)}
+.dpad{position:absolute;right:10px;bottom:10px;display:none;grid-template-columns:repeat(3,46px);grid-template-rows:repeat(3,46px);gap:2px}
+.dpad button{background:var(--band);color:var(--band-ink);border:0;border-radius:8px;font:700 18px var(--ui);opacity:.9}
+.dpad .n{grid-area:1/2}.dpad .w{grid-area:2/1}.dpad .e{grid-area:2/3}.dpad .s{grid-area:3/2}
+
+/* the scene column */
+.col{display:flex;flex-direction:column;min-height:0;background:var(--paper)}
+.tabs{display:flex;border-bottom:1px solid var(--rule)}
+.tabs button{flex:1;min-height:44px;background:none;border:0;border-bottom:3px solid transparent;font:600 14px var(--ui);
+  letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--brass);margin-left:6px;vertical-align:middle}
+.dot[hidden]{display:none}
+.pane{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.pane[hidden]{display:none}
+#paneJournal{overflow:auto;padding:4px 18px 24px;display:block}
+#paneJournal[hidden]{display:none}
+.plate{padding:14px 18px 10px}
+.plate .kicker{font:600 14px var(--ui);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.plate h2{margin:2px 0 6px;font:600 23px/1.2 var(--serif)}
+.plate p{margin:0;font-size:16px}
+.here{padding:0 18px 8px;border-bottom:1px solid var(--rule)}
+.here h3,.jsec h3{font:700 14px var(--ui);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:8px 0 6px}
+.person{display:flex;align-items:center;gap:10px;width:100%;min-height:46px;padding:4px 8px;margin-bottom:4px;background:none;
+  border:1px solid var(--rule);border-radius:6px;text-align:left;font:16px var(--ui);color:var(--ink)}
+.person:hover{background:var(--paper2)}
+.person .tag{color:var(--muted);font-size:14px}
+.exits{display:flex;flex-wrap:wrap;gap:6px}
+.exit{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;border:1px solid var(--rule);background:var(--paper2);
+  border-radius:4px;font:15px var(--ui);color:var(--ink)}
+.exit b{font:700 14px var(--mono);color:var(--accent)}
+.mono-g{width:32px;height:32px;border-radius:50%;display:inline-grid;place-items:center;font:700 14px var(--ui);color:#fff;flex:none}
+.mono-g.you{background:var(--ink);color:var(--paper)}
+.mono-g.rodin{background:var(--accent);color:var(--accent-ink)}
+.mono-g.proctor{background:var(--muted);color:var(--paper);border-radius:4px;font-family:var(--mono)}
+.transcript{flex:1;min-height:0;overflow:auto;margin:0;padding:6px 18px;list-style:none}
+.line{display:grid;grid-template-columns:32px minmax(0,1fr);gap:10px;margin:12px 0}
+.line.you .body{background:var(--paper2);padding:6px 10px;border-radius:6px}
+.who{font:700 14px/1.2 var(--ui);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}
+.line p{margin:0}
+.line p.action{font-style:italic;color:var(--muted)}
+.line p.typed{font:16px var(--mono)}
+.inlineBtn{margin-top:6px;min-height:36px;padding:0 10px;border:1px solid var(--accent);background:none;color:var(--accent);
+  font:600 14px var(--ui);border-radius:4px}
+.narr{margin:14px 0;padding-left:12px;border-left:3px solid var(--brass)}
+.narr p{margin:0;font-style:italic}
+.reply{border-top:1px solid var(--rule);padding:10px 18px}
+.saylab{font:700 14px var(--ui);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
+#choices{display:grid;gap:6px;margin-bottom:8px}
+.choice{min-height:44px;text-align:left;padding:8px 12px;font:16px var(--serif);background:var(--paper2);border:1px solid var(--rule);
+  border-left:4px solid var(--accent);border-radius:4px;color:var(--ink)}
+.choice:hover{background:var(--rule)}
+#cmdForm{display:flex;gap:6px;align-items:center}
+.prompt{font:700 18px var(--mono);color:var(--muted)}
+#cmd{flex:1;min-width:0;min-height:44px;font:16px var(--mono);padding:0 10px;border:1px solid var(--muted);border-radius:4px;
+  background:var(--paper);color:var(--ink)}
+#cmd::placeholder{color:var(--muted);opacity:1}
+.btn{min-height:44px;min-width:44px;padding:0 12px;border:1px solid var(--ink);background:var(--ink);color:var(--paper);
+  font:600 14px var(--ui);border-radius:4px}
+.btn.alt{background:none;color:var(--ink)}
+.chapter{border-top:1px solid var(--rule);background:var(--paper2);padding:8px 18px;font:14px var(--ui)}
+.chRow{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.chHead{font:700 14px var(--ui);letter-spacing:.06em;text-transform:uppercase;color:var(--brass)}
+.chBtn{min-height:36px;background:none;border:1px solid var(--rule);border-radius:4px;font:600 14px var(--ui);padding:0 10px}
+.chLatest{margin:4px 0 0;font:italic 16px var(--serif);color:var(--ink);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+#storyList{margin:8px 0 0;padding-left:20px;max-height:34vh;overflow:auto;font:italic 16px var(--serif)}
+#storyList li{margin:6px 0}
+
+/* journal */
+.jsec{margin-top:14px}
+.world{margin:0;font-size:16px}
+.goalNow{margin:0;padding:8px 12px;border-left:4px solid var(--brass);background:var(--paper2)}
+.quests{list-style:none;margin:0;padding:0}
+.q{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;padding:8px 0;border-bottom:1px solid var(--rule);align-items:start}
+.qmark{width:16px;height:16px;border-radius:50%;border:2px solid var(--muted);margin-top:4px}
+.q.todo .qmark{border-style:dashed}
+.q.active .qmark{border-color:var(--accent);background:radial-gradient(circle,var(--accent) 35%,transparent 42%)}
+.q.done .qmark{background:var(--accent);border-color:var(--accent)}
+.q.done .qt{text-decoration:line-through;text-decoration-color:var(--muted)}
+.qt{font-size:16px}
+.qwho{color:var(--muted);font:14px var(--ui)}
+.qn{font-size:15px;color:var(--muted)}
+.qstate{font:600 14px var(--ui);color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding-top:3px}
+.q.active .qstate{color:var(--accent)}
+.check{border:1px solid var(--rule);border-radius:6px;padding:12px;background:var(--paper2)}
+.headline{font:700 19px var(--serif);margin-bottom:8px}
+.cases{display:flex;gap:4px;margin-bottom:10px;align-items:center}
+.case{width:30px;height:24px;display:inline-grid;place-items:center;font:700 14px var(--mono);border-radius:3px}
+.case.ok{background:var(--accent);color:var(--accent-ink)}
+.case.no{background:var(--bad);color:var(--on-bad)}
+.caseWord{font:14px var(--ui);color:var(--muted);margin-left:6px}
+.check pre{margin:0;font:14px/1.5 var(--mono);white-space:pre;overflow:auto;color:var(--ink)}
+.kind{margin:10px 0 0;font-size:17px}
+.hints{list-style:none;margin:0;padding:0}
+.hints li{padding:8px 0;border-bottom:1px solid var(--rule);font-size:16px}
+.hints .tier{display:inline-block;min-width:76px;font:700 14px var(--ui);letter-spacing:.04em;text-transform:uppercase;color:var(--accent)}
+.hints li.locked .tier{color:var(--muted)}
+.answerRow{margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:15px;color:var(--muted)}
+.answer{margin:10px 0 0;font:14px/1.5 var(--mono);background:var(--paper2);border:1px solid var(--rule);padding:12px;overflow:auto;border-radius:6px}
+.skills{list-style:none;margin:0;padding:0}
+.skills li{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--rule);font-size:16px;align-items:center}
+.lvl{display:inline-flex;align-items:center;gap:8px;font:600 14px var(--ui);color:var(--muted);white-space:nowrap}
+.pips i{display:inline-block;width:10px;height:10px;border:1px solid var(--muted);margin-right:2px;border-radius:2px}
+.pips i.on{background:var(--accent);border-color:var(--accent)}
+.reqs{margin:6px 0 0;padding-left:20px;font-size:16px}
+
+/* phone nav */
+.phoneNav{display:none;grid-template-columns:repeat(3,1fr);background:var(--paper2);border-top:1px solid var(--rule);
+  padding-bottom:env(safe-area-inset-bottom)}
+.phoneNav button{min-height:56px;background:none;border:0;border-top:3px solid transparent;font:600 14px var(--ui);color:var(--muted)}
+.phoneNav button[aria-current="page"]{color:var(--accent);border-top-color:var(--accent)}
+
+/* about */
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.45)}
+.scrim[hidden]{display:none}
+.about{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(440px,92vw);background:var(--paper);color:var(--ink);
+  border:2px solid var(--ink);padding:18px 20px;font-size:16px}
+.about[hidden]{display:none}
+.about h2{margin:0 0 8px;font:600 20px var(--serif)}
+.about p{margin:0 0 12px}
+
+@media (max-width:760px){
+  body{grid-template-rows:auto minmax(0,1fr) auto}
+  .status{height:auto;flex-wrap:wrap;padding:8px 12px;gap:2px 12px;white-space:normal;line-height:1.35}
+  .st-chapter{order:1}
+  .st-about{order:2;margin-left:auto}
+  .st-goal{order:3;flex:1 1 100%;white-space:normal;overflow:visible}
+  .stage{grid-template-columns:minmax(0,1fr)}
+  .mapPanel{min-width:0;max-width:100vw;overflow:hidden}
+  .mapPanel canvas{max-width:100%;height:auto}
+  .mapPanel,.col{display:none}
+  body[data-screen="map"] .mapPanel{display:flex}
+  body[data-screen="scene"] .col,body[data-screen="journal"] .col{display:flex}
+  .tabs{display:none}
+  .mapPanel{border-right:0;padding:8px}
+  .mapHelp{display:none}
+  .legend{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}
+  .hereStrip{display:flex}
+  .dpad{display:grid}
+  .phoneNav{display:grid}
+  .plate{padding-top:10px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body data-screen="map">
+
+<header class="status" id="status">
+  <span class="st-place" id="stPlace">Killian Court</span>
+  <span class="st-chapter">Chapter 1. First morning</span>
+  <span class="st-goal" id="stGoal"><b>Goal</b><span id="stGoalText"></span></span>
+  <button class="st-about" id="aboutBtn" aria-haspopup="dialog">About</button>
+</header>
+
+<main class="stage">
+  <section class="mapPanel" id="mapPanel" aria-label="Campus map">
+    <div class="mapFrame" id="mapFrame">
+      <canvas id="map" tabindex="0" aria-label="Campus map. Walk with the arrow keys or W A S D. Click or tap a tile to walk there. Walk into a person to talk."></canvas>
+      <canvas id="mini" width="160" height="56" aria-hidden="true"></canvas>
+      <div class="dpad" aria-label="Walk">
+        <button type="button" class="n" data-dir="0,-1" aria-label="Walk north">&#9650;</button>
+        <button type="button" class="w" data-dir="-1,0" aria-label="Walk west">&#9664;</button>
+        <button type="button" class="e" data-dir="1,0" aria-label="Walk east">&#9654;</button>
+        <button type="button" class="s" data-dir="0,1" aria-label="Walk south">&#9660;</button>
+      </div>
+    </div>
+    <ul class="legend" aria-label="Map legend">
+      <li><span class="sw you"></span>You</li>
+      <li><span class="sw npc"></span>Person (walk into them to talk)</li>
+      <li><span class="sw door"></span>Door</li>
+      <li><span class="sw stairs"></span>Stairs</li>
+      <li><span class="sw floor"></span>Room floor</li>
+      <li><span class="sw path"></span>Path</li>
+      <li><span class="sw"></span>Lawn</li>
+      <li><span class="sw column"></span>Column</li>
+      <li><span class="sw tree"></span>Tree</li>
+      <li><span class="sw water"></span>The Charles</li>
+      <li><span class="sw wall"></span>Wall</li>
+    </ul>
+    <p class="mapHelp">Arrow keys or WASD walk. Click a tile to walk there. Walk into a person to talk. The small map top right shows the whole campus.</p>
+    <div class="hereStrip" id="hereStrip"></div>
+  </section>
+
+  <aside class="col" id="col" aria-label="The scene">
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" id="tabScene" aria-selected="true" aria-controls="paneScene">Scene</button>
+      <button type="button" role="tab" id="tabJournal" aria-selected="false" aria-controls="paneJournal">Journal<span class="dot" id="journalDot" hidden></span><span class="vh" id="journalNewText"></span></button>
+    </div>
+
+    <section id="paneScene" role="tabpanel" class="pane" aria-labelledby="tabScene">
+      <div class="plate">
+        <div class="kicker">You are in</div>
+        <h2 id="plateName"></h2>
+        <p id="plateDesc"></p>
+      </div>
+      <div class="here">
+        <h3>Here with you</h3>
+        <div id="people"></div>
+        <h3>Ways out</h3>
+        <div class="exits" id="exits"></div>
+      </div>
+      <ol class="transcript" id="transcript" aria-live="polite" aria-label="Conversation"></ol>
+      <div class="reply">
+        <div id="choices"></div>
+        <form id="cmdForm" autocomplete="off">
+          <span class="prompt" aria-hidden="true">&rsaquo;</span>
+          <label for="cmd" class="vh">Command. Type submit, hint, or request: followed by a topic.</label>
+          <input id="cmd" placeholder="submit &middot; hint &middot; request: &lt;topic&gt;">
+          <button type="submit" class="btn">Go</button>
+          <button type="button" class="btn alt" id="hintBtn" aria-label="Ask for the next hint">Hint</button>
+        </form>
+      </div>
+      <div class="chapter">
+        <div class="chRow">
+          <span class="chHead">Chapter 1. First morning</span>
+          <button type="button" class="chBtn" id="storyBtn" aria-expanded="false" aria-controls="storyList">Story so far</button>
+        </div>
+        <p class="chLatest" id="chLatest"></p>
+        <ol id="storyList" hidden></ol>
+      </div>
+    </section>
+
+    <section id="paneJournal" role="tabpanel" class="pane" aria-labelledby="tabJournal" hidden></section>
+  </aside>
+</main>
+
+<nav class="phoneNav" aria-label="Screens">
+  <button type="button" data-screen="map" aria-current="page">Map</button>
+  <button type="button" data-screen="scene">Scene</button>
+  <button type="button" data-screen="journal">Journal<span class="dot" id="navDot" hidden></span></button>
+</nav>
+
+<div class="scrim" id="scrim" hidden></div>
+<div class="about" id="about" role="dialog" aria-modal="true" aria-labelledby="aboutH" hidden>
+  <h2 id="aboutH">About this design</h2>
+  <p>The map is the stage, in an Ultima-style frame with an Infocom status line above it: place, chapter, goal, always. Everything you read sits in one column beside the map, in reading order: where you are, who is here and the ways out, what people say, what you can say back, and the story so far. Description, dialogue and narrative live beside the map rather than over it, so walking never hides a sentence and reading never hides the map.</p>
+  <p>Traded away: the whole campus at a glance (the viewport scrolls, a minimap stands in), speech bubbles anchored to sprites, and a second always-visible panel; hints, results, skills and quests moved to a Journal tab behind the scene.</p>
+  <button type="button" class="btn" id="aboutClose">Close</button>
+</div>
+
+<script>
+(function(){
+'use strict';
+
+/* ================= DATA ================= */
+var COLS=40, ROWS=14;
+var MAP=[
+  '#'.repeat(40),
+  '#_sssss_#####_RRR_'+'#'.repeat(14)+'_=====_#',
+  '#'+'_'.repeat(7)+'#####'+'_'.repeat(5)+'#'.repeat(14)+'_'.repeat(7)+'#',
+  '#'+'_'.repeat(7)+'D'+'_'.repeat(22)+'D'+'_'.repeat(7)+'#',
+  '#'+'_'.repeat(7)+'#'+'_'.repeat(22)+'#'+'_'.repeat(7)+'#',
+  '#'.repeat(20)+'D'+'#'.repeat(19),
+  'T'+'.'.repeat(15)+'#S_____S#'+'.'.repeat(14)+'T',
+  'T..T'+'.'.repeat(12)+'#_______#'+'.'.repeat(12)+'T.T',
+  'T'+'.'.repeat(15)+'####D####'+'.'.repeat(14)+'T',
+  'T'+'.'.repeat(13)+'C'+'.'.repeat(5)+','+'.'.repeat(5)+'C'+'.'.repeat(12)+'T',
+  'T'+'.'.repeat(12)+'BC'+'.'.repeat(5)+','+'.'.repeat(5)+'C'+'.'.repeat(12)+'T',
+  'T'+'.'.repeat(13)+'C'+'.'.repeat(5)+','+'.'.repeat(5)+'C'+'.'.repeat(12)+'T',
+  'T.T'+'.'.repeat(17)+','+'.'.repeat(14)+'T.T.T',
+  '~'.repeat(40)
+];
+var BLOCKED={'#':1,'~':1,'T':1,'C':1,'B':1,'R':1,'s':1,'=':1,'S':1};
+var BUMP_NOTES={
+  'S':'The stairs up to the Dome are roped off today.',
+  'B':"Someone's bicycle, leaning on a column. Not yours.",
+  '~':'The Charles. Flat, bright and cold. You stay on the bank.',
+  'R':'A counter with a bell. Nobody is behind it.',
+  's':'Bound journals nobody has opened since the building went up.',
+  '=':'The classroom screens show a login prompt, patiently.',
+  'C':'Limestone, cool under your hand.',
+  'T':'A tree. It was here before the campus.'
+};
+
+var PLACES=[
+  {id:'registrar',name:"The Registrar's desk",rect:[13,1,17,2],labelAt:[13,1],label:'Registrar',
+   desc:'A counter in a niche off the corridor, with a bell and a rack of forms. Nobody is behind it right now.',
+   exits:[{dir:'S',label:'Infinite Corridor',to:[15,4]}]},
+  {id:'hayden',name:'Hayden Library',rect:[1,1,8,4],labelAt:[1,4],label:'Hayden Library',
+   desc:'Long tables, green lamps, and the hush of a place where people are actually working. Ms. Arkwright has a laptop open to a scrolling log.',
+   exits:[{dir:'E',label:'Infinite Corridor',to:[9,3]}]},
+  {id:'stata',name:'Stata Center classroom',rect:[31,1,38,4],labelAt:[32,4],label:'Stata classroom',
+   desc:'A classroom with a wall of screens and a whiteboard nobody has cleaned. Dr. Brannigan is at the front desk with a terminal open.',
+   exits:[{dir:'W',label:'Infinite Corridor',to:[30,3]}]},
+  {id:'corridor',name:'The Infinite Corridor',rect:[9,3,30,5],labelAt:[20,4],label:'Infinite Corridor',
+   desc:'A very long hallway under bare fluorescent tubes. Doors, notice boards and a faint smell of coffee. Somewhere, a floor polisher hums.',
+   exits:[{dir:'W',label:'Hayden Library',to:[7,3]},{dir:'E',label:'Stata Center classroom',to:[32,3]},{dir:'N',label:"Registrar's desk",to:[15,2]},{dir:'S',label:'Building 10',to:[20,7]}]},
+  {id:'building10',name:'Building 10, under the Great Dome',rect:[16,5,24,8],labelAt:[17,7],label:'Building 10',
+   desc:'A tall, cool lobby under the Great Dome. Your footsteps come back to you off the stone. Doors north open onto the Infinite Corridor; south, the court.',
+   exits:[{dir:'N',label:'Infinite Corridor',to:[20,4]},{dir:'S',label:'Killian Court',to:[20,9]}]},
+  {id:'charles',name:'The Charles river',rect:[0,12,39,13],labelAt:[17,13],label:'The Charles',
+   desc:'The river bank. The water is flat and bright, and a single rower goes by without a sound. Behind you, the Dome.',
+   exits:[{dir:'N',label:'Killian Court',to:[20,10]}]},
+  {id:'court',name:'Killian Court',rect:[0,6,39,11],labelAt:[15,11],label:'Killian Court',
+   desc:'A wide lawn framed by tall limestone columns. Paths lead to the doors of Building 10 to the north and down to the river to the south. Someone has left a bicycle against a column.',
+   exits:[{dir:'N',label:'Building 10, under the Dome',to:[20,7]},{dir:'S',label:'The river',to:[20,12]}]}
+];
+
+var NPCS=[
+  {id:'noor',name:'Noor',tag:'student with a lanyard',x:21,y:10,color:'#2b5d8a'},
+  {id:'brannigan',name:'Dr. Brannigan',tag:'sets the lab work',x:35,y:3,color:'#6b3a7a'},
+  {id:'arkwright',name:'Ms. Arkwright',tag:'Hayden Library',x:4,y:3,color:'#7a4a16'},
+  {id:'juno',name:'Juno',tag:'keeps the corridor screens',x:11,y:4,color:'#2f6b6b'},
+  {id:'dunmore',name:'Mr. Dunmore',tag:'runs the help desk',x:28,y:4,color:'#5a5a2e'},
+  {id:'okafor',name:'Mr. Okafor',tag:'with a mop',x:24,y:4,color:'#4f4f4f'}
+];
+var YOU={id:'you',name:'You'};
+var RODIN={id:'rodin',name:'Rodin',sub:'out of character'};
+var PROCTOR={id:'proctor',name:'Proctor'};
+var NARRATOR={id:'narrator'};
+
+var QUESTS=[
+  {id:'find-lab',title:'Find the lab classroom',who:'Noor',note:'Through Building 10, out onto the Infinite Corridor and east to the Stata Center classroom.'},
+  {id:'who',title:'Who is logged in?',who:'Dr. Brannigan',note:'Folder campus/01_who_is_logged_in. Write get_logged_in_users(), save, then type submit.'},
+  {id:'hayden',title:'The Hayden terminal log',who:'Ms. Arkwright',note:'Count failed logins with the re module.'},
+  {id:'screens',title:'The corridor screens',who:'Juno',note:'Load a settings file safely, with kind errors.'},
+  {id:'helpdesk',title:'The help desk report tool',who:'Mr. Dunmore',note:'Teach argparse what the help desk will type.'},
+  {id:'registrar',title:"Visit the Registrar's desk",who:'Noor',note:'On the Infinite Corridor, where you ask for a course the campus does not teach yet.'}
+];
+
+var BEATS={
+  'open':'Early autumn. The light is low and gold on Killian Court, and the Great Dome sits over the doors of Building 10 like it has been waiting for you. Behind you the Charles is flat and bright. A student with a lanyard is checking her phone and glancing your way.',
+  'noor-lab':'Noor pockets her phone and heads for the Dome without checking that you follow. By the time you reach the doors, she is already through them.',
+  'noor-reg':'"Paperwork first. Fair." Noor heads for the Dome. The Registrar is on the corridor, she says over her shoulder; there is a bell.',
+  'enter:building10':'The doors are heavy and the lobby is cool. Under the Dome your footsteps come back to you half a second late.',
+  'enter:corridor':'The Infinite Corridor. It really does go on. Notice boards, doors, the smell of coffee, and somewhere ahead a floor polisher.',
+  'enter:stata':'The classroom. A wall of screens, and a man at the front desk who looks as though he has been waiting to be interrupted.',
+  'enter:hayden':'Hayden is hushed and green-lit. One laptop at a long table is scrolling faster than anyone could read.',
+  'enter:registrar':'You ask at the desk for a course the campus does not teach yet. The form has no box for it. You write it in the margin and leave the form in the tray. Errand done.',
+  'enter:charles':"The water is flat and bright. A single rower slides past without a sound. You could stand here all morning. You don't.",
+  'brannigan':'The room goes quiet in the way rooms do when a question has been asked and the answer is yours to find.',
+  'pass':'Each name once, in order. The proctor, who says little, says pass. Dr. Brannigan does not look up, but he nods.',
+  'okafor':'Mr. Okafor has been here longer than the fluorescent tubes. The ceiling, apparently, is fine.'
+};
+
+var CHECKS={
+  fail:{headline:'3 of 5 cases pass',results:[1,1,1,0,0],
+    block:'FAIL  names that arrive in a different order than they sort\n      who printed:\n        zed   pts/0   10.1.4.50\n        amy   pts/1   10.1.4.51\n        bob2\n        bob\n      expected [\'amy\', \'bob\', \'bob2\', \'zed\']\n      but got  [\'zed\', \'amy\', \'bob2\', \'bob\']\n\n      1 more case is held back until this one passes.',
+    kind:'Close. The names are all there, they just need sorting. sorted() gives you a list.'},
+  pass:{headline:'5 of 5 cases pass',results:[1,1,1,1,1],
+    block:'PASS  one user\nPASS  nobody logged in\nPASS  the same user on two terminals\nPASS  names that arrive in a different order than they sort\nPASS  a name with a digit in it',
+    kind:'Clean. Each name once, in order; that is exactly what the lab needed.'}
+};
+var HINTS=[
+  {tier:'Nudge',text:'Read what `who` prints, one line at a time.'},
+  {tier:'Pointer',text:'Each line starts with the user name. Split on whitespace and take the first piece.'},
+  {tier:'Concept',text:'Return sorted(set(names)) so each person appears once, in order.'}
+];
+var ANSWER='import subprocess\n\ndef get_logged_in_users():\n    out = subprocess.run(["who"], capture_output=True, text=True).stdout\n    names = [line.split()[0] for line in out.splitlines() if line.strip()]\n    return sorted(set(names))';
+var SKILLS=[
+  {name:'subprocess: run a program and read its output',level:1,practised:false},
+  {name:'sorting with sorted()',level:1,practised:false}
+];
+
+function noorLab(){ state.noorChoice='lab'; setQuest('find-lab','active'); setQuest('registrar','active');
+  setGoal('Find the lab classroom: through Building 10, out onto the Infinite Corridor and east to the Stata Center classroom.');
+  moveNpc('noor',18,4); beat('noor-lab'); }
+function noorReg(){ state.noorChoice='reg'; setQuest('registrar','active'); setQuest('find-lab','active');
+  setGoal("Visit the Registrar's desk: on the Infinite Corridor, in the niche north of the Building 10 doors.");
+  moveNpc('noor',18,4); beat('noor-reg'); }
+
+var DIALOGUE={
+  noor:{
+    entry:function(){ return state.talked.noor?'again':'hello'; },
+    hello:{text:"Hey. First day? I'm Noor. I'll walk you in, but I only know the way to the lab classroom. Do you want that, or the Registrar's desk first?",
+      choices:[{label:'The lab classroom.',effect:noorLab},{label:"The Registrar's desk.",effect:noorReg},{label:'Who are you?',next:'who'}]},
+    who:{text:'Second year. Course 6. I get paid to point new people at the right door, which is mostly this.',
+      choices:[{label:'The lab classroom, then.',effect:noorLab},{label:"The Registrar's desk first.",effect:noorReg}]},
+    again:{text:function(){ return state.noorChoice==='reg'
+        ? "Registrar is just there, the niche with the bell. The lab is east, all the way along. Hayden is west if you like books."
+        : "East, all the way along, for the lab. Dr. Brannigan is expecting you. The Registrar is the niche with the bell when you're ready."; },
+      choices:[{label:'Thanks, Noor.'}]}
+  },
+  brannigan:{
+    entry:function(){ if(state.quests.who==='done') return 'done'; return state.talked.brannigan?'again':'hello'; },
+    hello:{text:"Ah. You are the new one. Today's question is a small one: who is logged in on this machine? Write get_logged_in_users() in campus/01_who_is_logged_in, save it, and type submit.",
+      effect:function(){ setQuest('who','active'); setGoal('Write get_logged_in_users() in campus/01_who_is_logged_in, save it, and type submit.'); beat('brannigan'); },
+      choices:[{label:"I'll do it."},{label:'Where is the folder?',next:'folder'}]},
+    folder:{text:'In your editor. campus, then 01_who_is_logged_in. Save, come back here, type submit. The proctor is patient. I am less so.',choices:[{label:'Got it.'}]},
+    again:{text:'Still here? The folder is campus/01_who_is_logged_in. When it is saved, type submit.',choices:[{label:'On it.'}]},
+    done:{text:'Good. Each name once, in order. Ms. Arkwright in Hayden has a log that needs the same kind of patience.',choices:[{label:"I'll find her."}]}
+  },
+  arkwright:{
+    entry:function(){ return state.talked.arkwright?'again':'hello'; },
+    hello:{text:'The terminal log is a mess. Count the failed logins for me, would you? The re module will do it.',
+      effect:function(){ setQuest('hayden','active'); setGoal('Count the failed logins in the Hayden terminal log with the re module (Ms. Arkwright).'); },
+      choices:[{label:"I'll count them."},{label:'Which lines are failures?',next:'which'}]},
+    which:{text:'The ones that say so. Read ten lines of the log and you will see the pattern. Then let re find the rest.',choices:[{label:'All right.'}]},
+    again:{text:'The log is still a mess. It will wait, but not happily.',choices:[{label:'Soon.'}]}
+  },
+  juno:{
+    entry:function(){ return state.talked.juno?'again':'hello'; },
+    hello:{text:'The corridor screens keep dying when the settings file is missing, or someone has typed in it. Load it safely. When it goes wrong, say so kindly, on the screen, so people stop calling me.',
+      effect:function(){ setQuest('screens','active'); setGoal("Load the corridor screens' settings file safely, with kind errors (Juno)."); },
+      choices:[{label:"I'll look at it."}]},
+    again:{text:'Kind errors. Nobody reads a stack trace in a corridor.',choices:[{label:'Noted.'}]}
+  },
+  dunmore:{
+    entry:function(){ return state.talked.dunmore?'again':'hello'; },
+    hello:{text:'Help desk. We need a report tool, and the help desk will type things at it. Teach argparse what they will type, and what to say when they type it wrong.',
+      effect:function(){ setQuest('helpdesk','active'); setGoal('Teach argparse what the help desk will type (Mr. Dunmore).'); },
+      choices:[{label:'I can do that.'}]},
+    again:{text:'argparse. It is less work than it looks.',choices:[{label:'On the list.'}]}
+  },
+  okafor:{
+    entry:function(){ return 'hello'; },
+    onTalk:function(){ beat('okafor'); },
+    hello:{text:'He nods at the ceiling and goes back to his mop.',action:true,choices:[{label:'Leave him to it.'}]}
+  }
+};
+
+/* ================= STATE ================= */
+var state={x:20,y:10,place:null,goal:'Talk to the student with the lanyard.',dialog:null,talked:{},quests:{},beats:[],seen:{},
+  hintTier:0,answerShown:false,confirmAnswer:false,submits:0,check:null,journalNew:false,path:[],requests:[],noorChoice:null,tab:'scene'};
+QUESTS.forEach(function(q){ state.quests[q.id]='todo'; });
+
+/* ================= DOM ================= */
+var $=function(id){ return document.getElementById(id); };
+var mapCanvas=$('map'), ctx=mapCanvas.getContext('2d'), mini=$('mini'), mctx=mini.getContext('2d'), frame=$('mapFrame');
+var transcriptEl=$('transcript'), choicesEl=$('choices'), peopleEl=$('people'), exitsEl=$('exits'), journalEl=$('paneJournal');
+var hereStrip=$('hereStrip'), cmd=$('cmd'), hintBtn=$('hintBtn');
+var reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+var phoneMQ=window.matchMedia('(max-width: 760px)');
+function isPhone(){ return phoneMQ.matches; }
+var view=null, dpr=1, C={}, walkTimer=null, FONT_MONO='';
+var DIRS=[[0,-1],[1,0],[0,1],[-1,0]];
+
+function esc(s){ return String(s).replace(/[&<>"]/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+function initial(name){ return name.replace(/^(Dr|Ms|Mr)\.\s*/,'').charAt(0); }
+function placeAt(x,y){ for(var i=0;i<PLACES.length;i++){ var r=PLACES[i].rect; if(x>=r[0]&&x<=r[2]&&y>=r[1]&&y<=r[3]) return PLACES[i]; } return PLACES[PLACES.length-1]; }
+function npcAt(x,y){ for(var i=0;i<NPCS.length;i++){ if(NPCS[i].x===x&&NPCS[i].y===y) return NPCS[i]; } return null; }
+function npcById(id){ for(var i=0;i<NPCS.length;i++){ if(NPCS[i].id===id) return NPCS[i]; } return null; }
+function isBlocked(x,y){ return !!BLOCKED[MAP[y][x]]; }
+
+/* ================= GAME LOGIC ================= */
+function setQuest(id,st){ state.quests[id]=st; }
+function setGoal(s){ state.goal=s; }
+function moveNpc(id,x,y){ var n=npcById(id); if(n){ n.x=x; n.y=y; } }
+function beat(key){ if(state.seen[key]||!BEATS[key]) return; state.seen[key]=true; state.beats.push(BEATS[key]); addLine(NARRATOR,BEATS[key]); renderChapter(); }
+function narr(text){ addLine(NARRATOR,text); }
+
+function tryMove(dx,dy){
+  var nx=state.x+dx, ny=state.y+dy;
+  if(nx<0||ny<0||nx>=COLS||ny>=ROWS) return false;
+  var npc=npcAt(nx,ny);
+  if(npc){ talk(npc); return false; }
+  if(isBlocked(nx,ny)){ var ch=MAP[ny][nx]; if(BUMP_NOTES[ch]&&!state.seen['bump:'+ch]){ state.seen['bump:'+ch]=true; narr(BUMP_NOTES[ch]); } return false; }
+  state.x=nx; state.y=ny; afterMove(); return true;
+}
+function afterMove(){
+  var p=placeAt(state.x,state.y);
+  if(p!==state.place){ state.place=p; onEnter(p); }
+  renderStatus(); draw();
+}
+function onEnter(p){
+  beat('enter:'+p.id);
+  if(p.id==='stata'&&state.quests['find-lab']!=='done'){ setQuest('find-lab','done'); if(state.quests.who==='todo') setGoal('Talk to Dr. Brannigan at the front desk.'); }
+  if(p.id==='registrar'&&state.quests.registrar!=='done'){ setQuest('registrar','done'); if(state.quests['find-lab']!=='done') setGoal('Find the lab classroom: east along the Infinite Corridor to the Stata Center classroom.'); }
+  renderAll();
+}
+
+function bfs(sx,sy,tx,ty){
+  var key=function(x,y){ return y*COLS+x; };
+  var prev={}; prev[key(sx,sy)]=-1; var q=[[sx,sy]];
+  while(q.length){
+    var cur=q.shift(), x=cur[0], y=cur[1];
+    if(x===tx&&y===ty) break;
+    for(var i=0;i<4;i++){
+      var nx=x+DIRS[i][0], ny=y+DIRS[i][1];
+      if(nx<0||ny<0||nx>=COLS||ny>=ROWS) continue;
+      var k=key(nx,ny); if(prev.hasOwnProperty(k)) continue;
+      var isTarget=(nx===tx&&ny===ty);
+      if(!isTarget&&(isBlocked(nx,ny)||npcAt(nx,ny))) continue;
+      prev[k]=key(x,y); q.push([nx,ny]);
+    }
+  }
+  if(!prev.hasOwnProperty(key(tx,ty))) return null;
+  var path=[], k2=key(tx,ty), start=key(sx,sy);
+  while(k2!==start){ path.unshift([k2%COLS,Math.floor(k2/COLS)]); k2=prev[k2]; }
+  return path;
+}
+function cancelWalk(){ if(walkTimer){ clearInterval(walkTimer); walkTimer=null; } state.path=[]; }
+function stepOnce(){ var n=state.path.shift(); if(!n) return false; var ok=tryMove(n[0]-state.x,n[1]-state.y); return ok&&state.path.length>0; }
+function startWalk(path){
+  cancelWalk(); if(!path||!path.length) return; state.path=path;
+  if(reduced){ while(state.path.length){ if(!stepOnce()) break; } cancelWalk(); return; }
+  walkTimer=setInterval(function(){ if(!stepOnce()) cancelWalk(); },110);
+}
+function walkTo(tx,ty){
+  if(tx<0||ty<0||tx>=COLS||ty>=ROWS) return;
+  if(tx===state.x&&ty===state.y) return;
+  var npc=npcAt(tx,ty);
+  if(!npc&&isBlocked(tx,ty)){ var ch=MAP[ty][tx]; narr(BUMP_NOTES[ch]||"You can't walk there."); return; }
+  var path=bfs(state.x,state.y,tx,ty);
+  if(!path){ narr('There is no path to there from here.'); return; }
+  startWalk(path);
+}
+function goTo(npc){ if(isPhone()) setScreen('map'); walkTo(npc.x,npc.y); }
+
+function openNode(npc,key){
+  var node=DIALOGUE[npc.id][key];
+  state.dialog={npc:npc,node:key};
+  var text=typeof node.text==='function'?node.text():node.text;
+  addLine(npc,text,{action:node.action});
+  if(node.effect) node.effect();
+  renderChoices();
+}
+function talk(npc){
+  cancelWalk();
+  var tree=DIALOGUE[npc.id];
+  openNode(npc,tree.entry?tree.entry():'hello');
+  state.talked[npc.id]=true;
+  if(tree.onTalk) tree.onTalk();
+  if(isPhone()) setScreen('scene'); else setTab('scene');
+  renderAll();
+  var first=choicesEl.querySelector('button'); if(first) first.focus();
+}
+function choose(c){
+  var d=state.dialog; if(!d) return;
+  addLine(YOU,c.label);
+  if(c.effect) c.effect();
+  if(c.next){ openNode(d.npc,c.next); } else { state.dialog=null; renderChoices(); }
+  renderAll();
+}
+
+function doSubmit(){
+  if(state.quests.who==='todo'){ addLine(PROCTOR,'Nothing to check yet. Dr. Brannigan sets the first exercise, in the Stata Center classroom.'); return; }
+  state.submits++; state.check=(state.submits%2===1)?'fail':'pass';
+  var c=CHECKS[state.check];
+  if(state.check==='pass'){
+    setQuest('who','done'); SKILLS.forEach(function(s){ s.practised=true; });
+    if(state.quests.hayden==='todo') setGoal('Hand in done. Next: Ms. Arkwright in Hayden Library has a terminal log for you.');
+    addLine(PROCTOR,c.headline+'. '+c.kind,{button:{label:'Open the Journal',fn:openJournal}});
+    beat('pass');
+  } else {
+    addLine(PROCTOR,c.headline+'. '+c.kind,{button:{label:'Open the Journal',fn:openJournal}});
+  }
+  state.journalNew=true; renderAll();
+}
+function doHint(){
+  if(state.quests.who==='todo'){ addLine(RODIN,'No exercise is open yet. Find Dr. Brannigan in the Stata Center classroom and I will have hints ready.'); return; }
+  if(state.hintTier<HINTS.length){ state.hintTier++; var h=HINTS[state.hintTier-1]; addLine(RODIN,h.tier+': '+h.text); }
+  else { addLine(RODIN,'That was the last hint. The answer is in the Journal, behind a button, if you really want it.',{button:{label:'Open the Journal',fn:openJournal}}); }
+  state.journalNew=true; renderAll();
+}
+function handleCommand(v){
+  var low=v.toLowerCase();
+  if(low==='submit') return doSubmit();
+  if(low==='hint') return doHint();
+  var m=v.match(/^request:\s*(.+)$/i);
+  if(m){ state.requests.push(m[1]); addLine(RODIN,'Noted: "'+m[1]+'". I will fold it into the next errand.'); renderJournal(); return; }
+  addLine(RODIN,'You can type submit, hint, or request: followed by a topic. Walk with the arrow keys or WASD, click a tile to walk there, walk into a person to talk.');
+}
+function openJournal(){ if(isPhone()) setScreen('journal'); else setTab('journal'); }
+
+/* ================= RENDER: COLUMN ================= */
+function monogram(sp){
+  var d=document.createElement('span'); d.className='mono-g '+sp.id; d.setAttribute('aria-hidden','true');
+  d.textContent=sp.id==='you'?'Y':(sp.id==='proctor'?'P':initial(sp.name));
+  if(sp.color) d.style.background=sp.color; return d;
+}
+function addLine(sp,text,opts){
+  opts=opts||{};
+  var li=document.createElement('li');
+  if(sp===NARRATOR){ li.className='narr'; var np=document.createElement('p'); np.textContent=text; li.appendChild(np); }
+  else{
+    li.className='line '+sp.id;
+    li.appendChild(monogram(sp));
+    var body=document.createElement('div'); body.className='body';
+    var who=document.createElement('div'); who.className='who'; who.textContent=sp.name+(sp.sub?' · '+sp.sub:'');
+    var p=document.createElement('p'); p.textContent=text; if(opts.action) p.className='action'; if(opts.typed) p.className='typed';
+    body.appendChild(who); body.appendChild(p);
+    if(opts.button){ var b=document.createElement('button'); b.type='button'; b.className='inlineBtn'; b.textContent=opts.button.label; b.addEventListener('click',opts.button.fn); body.appendChild(b); }
+    li.appendChild(body);
+  }
+  transcriptEl.appendChild(li);
+  transcriptEl.scrollTop=transcriptEl.scrollHeight;
+}
+function renderStatus(){
+  $('stPlace').textContent=state.place.name;
+  $('stGoalText').textContent=state.goal; $('stGoal').title=state.goal;
+}
+function renderPlate(){ $('plateName').textContent=state.place.name; $('plateDesc').textContent=state.place.desc; }
+function renderHere(){
+  peopleEl.innerHTML='';
+  var here=NPCS.filter(function(n){ return placeAt(n.x,n.y)===state.place; });
+  if(!here.length){ var q=document.createElement('p'); q.className='quiet'; q.textContent='Nobody here but you.'; peopleEl.appendChild(q); }
+  here.forEach(function(n){
+    var b=document.createElement('button'); b.type='button'; b.className='person'; b.setAttribute('aria-label','Walk to '+n.name+' and talk');
+    b.appendChild(monogram(n));
+    var t=document.createElement('span'); t.innerHTML='<b></b> <span class="tag"></span>';
+    t.querySelector('b').textContent=n.name; t.querySelector('.tag').textContent='— '+n.tag;
+    b.appendChild(t); b.addEventListener('click',function(){ goTo(n); }); peopleEl.appendChild(b);
+  });
+  exitsEl.innerHTML='';
+  state.place.exits.forEach(function(e){
+    var b=document.createElement('button'); b.type='button'; b.className='exit';
+    var d=document.createElement('b'); d.textContent=e.dir; var l=document.createElement('span'); l.textContent=e.label;
+    b.appendChild(d); b.appendChild(l); b.setAttribute('aria-label','Walk '+e.dir+' to '+e.label);
+    b.addEventListener('click',function(){ if(isPhone()) setScreen('map'); walkTo(e.to[0],e.to[1]); }); exitsEl.appendChild(b);
+  });
+}
+function renderHereStrip(){
+  hereStrip.innerHTML='';
+  var n=document.createElement('div'); n.className='hsName'; n.textContent=state.place.name; hereStrip.appendChild(n);
+  var d=document.createElement('p'); d.className='hsDesc'; d.textContent=state.place.desc; hereStrip.appendChild(d);
+  NPCS.filter(function(x){ return placeAt(x.x,x.y)===state.place; }).forEach(function(x){
+    var b=document.createElement('button'); b.type='button'; b.className='chip'; b.appendChild(monogram(x));
+    var s=document.createElement('span'); s.textContent=x.name; b.appendChild(s); b.addEventListener('click',function(){ goTo(x); }); hereStrip.appendChild(b);
+  });
+  var r=document.createElement('button'); r.type='button'; r.className='chip'; r.textContent='Read the scene';
+  r.addEventListener('click',function(){ setScreen('scene'); }); hereStrip.appendChild(r);
+}
+function renderChoices(){
+  choicesEl.innerHTML='';
+  if(!state.dialog){ var q=document.createElement('p'); q.className='quiet'; q.textContent='Nobody is speaking. Walk on, or type a command.'; choicesEl.appendChild(q); return; }
+  var node=DIALOGUE[state.dialog.npc.id][state.dialog.node];
+  var lab=document.createElement('div'); lab.className='saylab'; lab.textContent='You say'; choicesEl.appendChild(lab);
+  node.choices.forEach(function(c){ var b=document.createElement('button'); b.type='button'; b.className='choice'; b.textContent=c.label; b.addEventListener('click',function(){ choose(c); }); choicesEl.appendChild(b); });
+}
+function renderChapter(){
+  $('chLatest').textContent=state.beats.length?state.beats[state.beats.length-1]:'';
+  $('storyBtn').textContent='Story so far · '+state.beats.length;
+  var ol=$('storyList'); ol.innerHTML='';
+  state.beats.forEach(function(b){ var li=document.createElement('li'); li.textContent=b; ol.appendChild(li); });
+}
+function renderHintBtn(){ hintBtn.textContent=state.hintTier?('Hint '+state.hintTier+'/3'):'Hint'; }
+function renderTabs(){
+  $('journalDot').hidden=!state.journalNew; $('navDot').hidden=!state.journalNew;
+  $('journalNewText').textContent=state.journalNew?' (new)':'';
+}
+function pips(l){ var s='<span class="pips" aria-hidden="true">'; for(var i=0;i<5;i++){ s+='<i class="'+(i<l?'on':'')+'"></i>'; } return s+'</span>'; }
+function checkHTML(c){
+  var cells=c.results.map(function(ok){ return '<span class="case '+(ok?'ok':'no')+'" aria-hidden="true">'+(ok?'✓':'✗')+'</span>'; }).join('');
+  var passN=c.results.filter(Boolean).length;
+  return '<div class="check"><div class="headline">'+esc(c.headline)+'</div><div class="cases" role="img" aria-label="'+passN+' of '+c.results.length+' cases pass">'+cells+
+    '<span class="caseWord">'+passN+' pass · '+(c.results.length-passN)+' fail</span></div><pre>'+esc(c.block)+'</pre><p class="kind">'+esc(c.kind)+'</p></div>';
+}
+function answerHTML(){
+  if(state.answerShown) return '<pre class="answer">'+esc(ANSWER)+'</pre>';
+  if(state.confirmAnswer) return '<div class="answerRow">Show the answer? It ends the thinking part for you. <button type="button" class="btn" data-act="yes">Yes, show it</button><button type="button" class="btn alt" data-act="no">Keep trying</button></div>';
+  var locked=state.hintTier<HINTS.length;
+  return '<div class="answerRow"><button type="button" class="btn alt" data-act="ask" '+(locked?'disabled aria-disabled="true"':'')+'>Show the answer</button><span>'+(locked?'unlocks after the three hints':'only if you want it')+'</span></div>';
+}
+function renderJournal(){
+  var h='';
+  h+='<section class="jsec"><h3>World</h3><p class="world"><b>First morning at MIT.</b> Walk the campus, meet the people who set the work, and hand in four small programs.</p></section>';
+  h+='<section class="jsec"><h3>Goal now</h3><p class="goalNow">'+esc(state.goal)+'</p></section>';
+  h+='<section class="jsec"><h3>Quests</h3><ol class="quests">'+QUESTS.map(function(q){
+    var st=state.quests[q.id]; var word={todo:'not yet',active:'doing',done:'done'}[st];
+    return '<li class="q '+st+'"><span class="qmark"></span><div><div class="qt">'+esc(q.title)+' <span class="qwho">'+esc(q.who)+'</span></div><div class="qn">'+esc(q.note)+'</div></div><span class="qstate">'+word+'</span></li>';
+  }).join('')+'</ol></section>';
+  h+='<section class="jsec"><h3>Hand-in</h3>'+(state.check?checkHTML(CHECKS[state.check]):'<p class="quiet">Nothing checked yet. Save your file in the editor, then type <code>submit</code>.</p>')+'</section>';
+  h+='<section class="jsec"><h3>Hints · who is logged in?</h3><ol class="hints">'+HINTS.map(function(hh,i){
+    var shown=i<state.hintTier;
+    return '<li class="'+(shown?'shown':'locked')+'"><span class="tier">'+hh.tier+'</span>'+(shown?esc(hh.text):'<span class="quiet">not asked for yet</span>')+'</li>';
+  }).join('')+'</ol>'+answerHTML()+'</section>';
+  h+='<section class="jsec"><h3>Skills</h3><ul class="skills">'+SKILLS.map(function(s){
+    return '<li><span>'+esc(s.name)+(s.practised?' <span class="qwho">practised today</span>':'')+'</span><span class="lvl">'+pips(s.level)+'<b>level '+s.level+'</b></span></li>';
+  }).join('')+'</ul></section>';
+  h+='<section class="jsec"><h3>Rodin · out of character</h3><p class="world">Your teacher, outside the story. Type <code>hint</code> for the next step up the ladder, or <code>request: &lt;topic&gt;</code> to ask for something to be taught.</p>'+
+    (state.requests.length?'<ul class="reqs">'+state.requests.map(function(r){ return '<li>'+esc(r)+'</li>'; }).join('')+'</ul>':'')+'</section>';
+  journalEl.innerHTML=h;
+}
+function renderAll(){ renderStatus(); renderPlate(); renderHere(); renderHereStrip(); renderChapter(); renderHintBtn(); renderTabs(); renderJournal(); draw(); }
+
+function setTab(t){
+  state.tab=t;
+  $('paneScene').hidden=(t!=='scene'); $('paneJournal').hidden=(t!=='journal');
+  $('tabScene').setAttribute('aria-selected',t==='scene'?'true':'false'); $('tabJournal').setAttribute('aria-selected',t==='journal'?'true':'false');
+  if(t==='journal'){ state.journalNew=false; renderTabs(); }
+}
+function setScreen(s){
+  document.body.setAttribute('data-screen',s);
+  document.querySelectorAll('.phoneNav button').forEach(function(b){ if(b.getAttribute('data-screen')===s) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current'); });
+  if(s==='scene') setTab('scene'); if(s==='journal') setTab('journal');
+  if(s==='map') requestAnimationFrame(resize);
+}
+
+/* ================= RENDER: MAP ================= */
+function readColors(){
+  var cs=getComputedStyle(document.documentElement); var g=function(n){ return cs.getPropertyValue(n).trim(); };
+  C={grass:g('--m-grass'),path:g('--m-path'),floor:g('--m-floor'),wall:g('--m-wall'),water:g('--m-water'),water2:g('--m-water2'),door:g('--m-door'),tree:g('--m-tree'),
+     column:g('--m-column'),prop:g('--m-prop'),shelf:g('--m-shelf'),screen:g('--m-screen'),grid:g('--m-grid'),mortar:g('--m-mortar'),labelBg:g('--m-label-bg'),label:g('--m-label'),
+     you:g('--m-you'),you2:g('--m-you2'),ink:g('--ink'),paper:g('--paper'),brass:g('--brass'),
+     grass2:g('--m-grass2'),floor2:g('--m-floor2'),wall2:g('--m-wall2'),tree2:g('--m-tree2'),glow:g('--m-glow'),stairs:g('--m-stairs'),tag:g('--m-tag'),tagInk:g('--m-tag-ink'),head:g('--m-head'),outline:g('--m-outline')};
+  FONT_MONO=g('--mono')||'monospace';
+}
+function baseColor(ch){
+  switch(ch){ case '#':case '=':case 's':return C.wall; case '_':case 'R':case 'S':case 'D':return C.floor; case ',':return C.path; case '~':return C.water; default:return C.grass; }
+}
+function rrect(c,x,y,w,h,r){
+  c.beginPath(); c.moveTo(x+r,y); c.lineTo(x+w-r,y); c.quadraticCurveTo(x+w,y,x+w,y+r); c.lineTo(x+w,y+h-r);
+  c.quadraticCurveTo(x+w,y+h,x+w-r,y+h); c.lineTo(x+r,y+h); c.quadraticCurveTo(x,y+h,x,y+h-r); c.lineTo(x,y+r); c.quadraticCurveTo(x,y,x+r,y); c.closePath();
+}
+function drawTile(ch,px,py,T,alt){
+  switch(ch){
+    case '#': ctx.fillStyle=C.wall; ctx.fillRect(px,py,T,T); ctx.fillStyle=C.wall2; ctx.fillRect(px,py+T/2-0.5,T,1);
+      ctx.fillRect(px+(alt?T/2:T/4)-0.5,py,1,T/2); ctx.fillRect(px+(alt?T/4:T*3/4)-0.5,py+T/2,1,T/2); break;
+    case '_': ctx.fillStyle=alt?C.floor:C.floor2; ctx.fillRect(px,py,T,T); break;
+    case ',': ctx.fillStyle=C.path; ctx.fillRect(px,py,T,T); break;
+    case '~': ctx.fillStyle=C.water; ctx.fillRect(px,py,T,T); ctx.strokeStyle=C.water2; ctx.lineWidth=1.5; ctx.beginPath();
+      var yy=py+T*(alt?.4:.65); ctx.moveTo(px+T*.15,yy); ctx.quadraticCurveTo(px+T*.35,yy-T*.12,px+T*.5,yy); ctx.quadraticCurveTo(px+T*.65,yy+T*.12,px+T*.85,yy); ctx.stroke(); break;
+    case 'D': ctx.fillStyle=C.floor; ctx.fillRect(px,py,T,T); ctx.fillStyle=C.door; ctx.fillRect(px+T*.15,py+T*.1,T*.7,T*.8);
+      ctx.fillStyle=C.you2; ctx.fillRect(px+T*.62,py+T*.5,T*.1,T*.1); break;
+    case 'S': ctx.fillStyle=C.floor; ctx.fillRect(px,py,T,T); ctx.fillStyle=C.stairs; for(var i=0;i<4;i++){ ctx.fillRect(px+T*.15,py+T*(.15+i*.2),T*.7,T*.08); } break;
+    case 'R': ctx.fillStyle=alt?C.floor:C.floor2; ctx.fillRect(px,py,T,T); ctx.fillStyle=C.door; rrect(ctx,px+T*.06,py+T*.28,T*.88,T*.46,T*.06); ctx.fill(); break;
+    case 's': ctx.fillStyle=C.wall; ctx.fillRect(px,py,T,T); ctx.fillStyle=C.door; ctx.fillRect(px+T*.08,py+T*.08,T*.84,T*.84);
+      ctx.fillStyle=C.wall2; ctx.fillRect(px+T*.08,py+T*.4,T*.84,1.5); ctx.fillRect(px+T*.08,py+T*.7,T*.84,1.5); break;
+    case '=': ctx.fillStyle=C.wall; ctx.fillRect(px,py,T,T); ctx.fillStyle=C.screen; ctx.fillRect(px+T*.12,py+T*.2,T*.76,T*.55);
+      ctx.strokeStyle=C.glow; ctx.lineWidth=1.5; ctx.strokeRect(px+T*.12,py+T*.2,T*.76,T*.55); ctx.fillStyle=C.glow; ctx.globalAlpha=.6;
+      ctx.fillRect(px+T*.2,py+T*.3,T*.35,2); ctx.fillRect(px+T*.2,py+T*.42,T*.5,2); ctx.globalAlpha=1; break;
+    case 'C': ctx.fillStyle=alt?C.grass:C.grass2; ctx.fillRect(px,py,T,T); ctx.fillStyle=C.column; ctx.beginPath(); ctx.arc(px+T/2,py+T/2,T*.32,0,Math.PI*2); ctx.fill();
+      ctx.strokeStyle=C.wall2; ctx.lineWidth=1.5; ctx.stroke(); break;
+    case 'T': ctx.fillStyle=alt?C.grass:C.grass2; ctx.fillRect(px,py,T,T); ctx.fillStyle=C.tree2; ctx.beginPath(); ctx.arc(px+T/2+2,py+T/2+2,T*.34,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle=C.tree; ctx.beginPath(); ctx.arc(px+T/2,py+T/2,T*.32,0,Math.PI*2); ctx.fill(); break;
+    case 'B': ctx.fillStyle=alt?C.grass:C.grass2; ctx.fillRect(px,py,T,T); ctx.strokeStyle=C.outline; ctx.lineWidth=1.5;
+      ctx.beginPath(); ctx.arc(px+T*.32,py+T*.65,T*.14,0,Math.PI*2); ctx.stroke(); ctx.beginPath(); ctx.arc(px+T*.68,py+T*.65,T*.14,0,Math.PI*2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(px+T*.32,py+T*.65); ctx.lineTo(px+T*.45,py+T*.4); ctx.lineTo(px+T*.68,py+T*.65); ctx.stroke(); break;
+    default: ctx.fillStyle=alt?C.grass:C.grass2; ctx.fillRect(px,py,T,T); ctx.fillStyle='rgba(0,0,0,.12)'; ctx.fillRect(px+T*.3,py+T*.62,2,2); ctx.fillRect(px+T*.7,py+T*.28,2,2);
+  }
+}
+function drawLabel(text,x,y,t){
+  ctx.font='600 14px system-ui,sans-serif'; ctx.fillStyle=C.label; ctx.textAlign='left'; ctx.textBaseline='top';
+  if('letterSpacing' in ctx) ctx.letterSpacing='1.5px';
+  ctx.fillText(text.toUpperCase(),x+2,y+2);
+  if('letterSpacing' in ctx) ctx.letterSpacing='0px';
+}
+function drawPerson(px,py,T,bg,fg,letter,label,isYou){
+  if(isYou){ ctx.fillStyle=C.you2; ctx.globalAlpha=.45; ctx.beginPath(); ctx.ellipse(px+T/2,py+T*.88,T*.4,T*.14,0,0,Math.PI*2); ctx.fill(); ctx.globalAlpha=1; }
+  ctx.fillStyle='rgba(0,0,0,.2)'; ctx.beginPath(); ctx.ellipse(px+T/2,py+T*.9,T*.28,T*.07,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle=bg; rrect(ctx,px+T*.28,py+T*.42,T*.44,T*.46,T*.1); ctx.fill();
+  if(isYou){ ctx.strokeStyle=C.you2; ctx.lineWidth=2; ctx.stroke(); }
+  ctx.fillStyle=C.head; ctx.beginPath(); ctx.arc(px+T/2,py+T*.3,T*.17,0,Math.PI*2); ctx.fill(); ctx.strokeStyle=C.outline; ctx.lineWidth=1.2; ctx.stroke();
+  var name=isYou?'You':label;
+  ctx.font='600 14px system-ui,sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
+  var tw=ctx.measureText(name).width, tagW=tw+12, tagH=20, tx=Math.max(2,Math.min(px+T/2-tagW/2,view.cols*view.tile-tagW-2)), ty=Math.max(0,py-tagH-2);
+  ctx.fillStyle=isYou?C.you:C.tag; rrect(ctx,tx,ty,tagW,tagH,5); ctx.fill();
+  ctx.fillStyle=isYou?'#ffffff':C.tagInk; ctx.fillText(name,px+T/2,ty+tagH/2); ctx.textAlign='left';
+}
+function draw(){
+  if(!view) return;
+  var t=view.tile, cols=view.cols;
+  var camX=Math.max(0,Math.min(COLS-cols,state.x-Math.floor(cols/2))); view.camX=camX;
+  ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,cols*t,ROWS*t);
+  for(var y=0;y<ROWS;y++){ for(var cx=0;cx<cols;cx++){ drawTile(MAP[y][camX+cx],cx*t,y*t,t,(camX+cx+y)&1); } }
+  PLACES.forEach(function(p){ var lx=p.labelAt[0], ly=p.labelAt[1]; if(lx<camX||lx>=camX+cols) return; drawLabel(p.label,(lx-camX)*t+3,ly*t+3,t); });
+  NPCS.forEach(function(n){ if(n.x<camX||n.x>=camX+cols) return; drawPerson((n.x-camX)*t,n.y*t,t,n.color,'#ffffff',initial(n.name),n.name,false); });
+  drawPerson((state.x-camX)*t,state.y*t,t,C.you,C.you2,'Y','You',true);
+  drawMini(camX);
+}
+function drawMini(camX){
+  if(mini.hidden) return;
+  var s=4; mctx.setTransform(dpr,0,0,dpr,0,0); mctx.clearRect(0,0,COLS*s,ROWS*s);
+  for(var y=0;y<ROWS;y++){ for(var x=0;x<COLS;x++){ mctx.fillStyle=baseColor(MAP[y][x]); mctx.fillRect(x*s,y*s,s,s); } }
+  NPCS.forEach(function(n){ mctx.fillStyle=n.color; mctx.fillRect(n.x*s,n.y*s,s,s); });
+  mctx.fillStyle=C.brass; mctx.fillRect(state.x*s-1,state.y*s-1,s+2,s+2);
+  mctx.strokeStyle=C.ink; mctx.lineWidth=2; mctx.strokeRect(camX*s+1,1,view.cols*s-2,ROWS*s-2);
+}
+function resize(){
+  var W=frame.clientWidth-16, H=frame.clientHeight-16;
+  if(W<60||H<60) return;
+  var tile=Math.floor(H/ROWS), cols=Math.floor(W/tile);
+  if(cols<9){ cols=9; tile=Math.floor(W/9); }
+  cols=Math.min(cols,COLS); tile=Math.max(tile,12);
+  view={tile:tile,cols:cols,camX:0};
+  dpr=window.devicePixelRatio||1;
+  mapCanvas.width=Math.round(cols*tile*dpr); mapCanvas.height=Math.round(ROWS*tile*dpr);
+  mapCanvas.style.width=(cols*tile)+'px'; mapCanvas.style.height=(ROWS*tile)+'px';
+  mini.width=Math.round(COLS*4*dpr); mini.height=Math.round(ROWS*4*dpr); mini.style.width=(COLS*4)+'px'; mini.style.height=(ROWS*4)+'px';
+  mini.hidden=(cols>=COLS);
+  draw();
+}
+
+/* ================= EVENTS ================= */
+mapCanvas.addEventListener('click',function(e){
+  if(!view) return; var r=mapCanvas.getBoundingClientRect();
+  var tx=view.camX+Math.floor((e.clientX-r.left)/view.tile), ty=Math.floor((e.clientY-r.top)/view.tile);
+  walkTo(tx,ty); mapCanvas.focus({preventScroll:true});
+});
+var KEYS={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0],w:[0,-1],s:[0,1],a:[-1,0],d:[1,0],W:[0,-1],S:[0,1],A:[-1,0],D:[1,0]};
+document.addEventListener('keydown',function(e){
+  if(!$('about').hidden){ if(e.key==='Escape') closeAbout(); return; }
+  var tag=(e.target.tagName||'').toLowerCase(); if(tag==='input'||tag==='textarea') return;
+  var d=KEYS[e.key]; if(!d) return;
+  e.preventDefault(); cancelWalk(); tryMove(d[0],d[1]);
+});
+document.querySelectorAll('.dpad button').forEach(function(b){ b.addEventListener('click',function(){ var d=b.getAttribute('data-dir').split(',').map(Number); cancelWalk(); tryMove(d[0],d[1]); }); });
+$('cmdForm').addEventListener('submit',function(e){ e.preventDefault(); var v=cmd.value.trim(); if(!v) return; cmd.value=''; addLine(YOU,v,{typed:true}); handleCommand(v); });
+hintBtn.addEventListener('click',doHint);
+$('tabScene').addEventListener('click',function(){ setTab('scene'); });
+$('tabJournal').addEventListener('click',function(){ setTab('journal'); });
+document.querySelectorAll('.phoneNav button').forEach(function(b){ b.addEventListener('click',function(){ setScreen(b.getAttribute('data-screen')); }); });
+$('storyBtn').addEventListener('click',function(){ var ol=$('storyList'); ol.hidden=!ol.hidden; this.setAttribute('aria-expanded',ol.hidden?'false':'true'); });
+journalEl.addEventListener('click',function(e){
+  var act=e.target.getAttribute&&e.target.getAttribute('data-act'); if(!act) return;
+  if(act==='ask'){ state.confirmAnswer=true; } if(act==='no'){ state.confirmAnswer=false; }
+  if(act==='yes'){ state.confirmAnswer=false; state.answerShown=true; addLine(RODIN,'The answer is in the Journal. Read it, close it, and write it again from memory.'); }
+  renderJournal();
+});
+function openAbout(){ $('about').hidden=false; $('scrim').hidden=false; $('aboutClose').focus(); }
+function closeAbout(){ $('about').hidden=true; $('scrim').hidden=true; $('aboutBtn').focus(); }
+$('aboutBtn').addEventListener('click',openAbout); $('aboutClose').addEventListener('click',closeAbout); $('scrim').addEventListener('click',closeAbout);
+window.addEventListener('resize',resize);
+if(window.ResizeObserver){ new ResizeObserver(function(){ resize(); }).observe(frame); }
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',function(){ readColors(); draw(); });
+phoneMQ.addEventListener('change',function(){ requestAnimationFrame(resize); });
+
+/* ================= INIT ================= */
+readColors();
+state.place=placeAt(state.x,state.y);
+beat('open');
+renderChoices();
+renderAll();
+resize();
+mapCanvas.focus({preventScroll:true});
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,1164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Sixteen-Bit Campus</title>
+<style>
+:root{
+  color-scheme: light;
+  --bg:#dde2d9; --panel:#f4f5ef; --hi:#ffffff; --lo:#cfd4c6; --ink:#1d221f; --muted:#4a524c; --line:#2b1d22;
+  --accent:#1d6763; --on-accent:#ffffff; --accent-hi:#3a8f89; --accent-lo:#124542;
+  --sec:#e3e6dc; --gold:#ecbd4c; --gold-ink:#2a1d05; --stage:#c7cdc1;
+  --pass-bg:#2f6b3a; --pass-ink:#ffffff; --no-bg:#f2d58a; --no-ink:#3a2a10;
+  --plate:#2b1d22; --plate-ink:#f2ead6; --focus:#1d6763;
+  --mono: ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    color-scheme: dark;
+    --bg:#15171c; --panel:#22252c; --hi:#2f333c; --lo:#17191e; --ink:#ece8df; --muted:#b5b2a8; --line:#050608;
+    --accent:#5fc0b6; --on-accent:#0d1f1e; --accent-hi:#8fd9d0; --accent-lo:#2f7d76;
+    --sec:#2a2e36; --gold:#f4c65c; --gold-ink:#2a1d05; --stage:#2c3038;
+    --pass-bg:#7cc58a; --pass-ink:#0d2412; --no-bg:#f2c25a; --no-ink:#2a1d05;
+    --plate:#0b0c10; --plate-ink:#ece8df; --focus:#f4c65c;
+  }
+}
+*{ box-sizing:border-box }
+html{ background:var(--bg) }
+body{ margin:0; background:var(--bg); color:var(--ink);
+  font:17px/1.55 Verdana, "DejaVu Sans", "Bitstream Vera Sans", Geneva, sans-serif; }
+h1,h2,h3,h4{ font-family:var(--mono); line-height:1.25 }
+code{ font-family:var(--mono) }
+.wrap{ max-width:1180px; margin:0 auto; padding:24px 20px }
+.skip{ position:absolute; left:-999px; top:8px; background:var(--panel); color:var(--ink); padding:8px 12px }
+.skip:focus{ left:8px }
+:focus-visible{ outline:3px solid var(--focus); outline-offset:6px }
+
+/* Pixel frame: a 4 px notched border made of offset shadows, bevel lit from the upper left. */
+.px{ background:var(--panel); margin:4px;
+  box-shadow: 0 -4px 0 var(--line), 0 4px 0 var(--line), -4px 0 0 var(--line), 4px 0 0 var(--line),
+              inset 3px 3px 0 var(--hi), inset -3px -3px 0 var(--lo); }
+canvas{ display:block; image-rendering:crisp-edges; image-rendering:pixelated }
+
+header.top{ padding-top:32px }
+.eyebrow{ margin:0; font:700 14px var(--mono); color:var(--muted); letter-spacing:.06em; text-transform:uppercase }
+h1{ font-size:34px; margin:4px 0 16px }
+nav ul{ display:flex; flex-wrap:wrap; gap:12px; list-style:none; padding:0; margin:0 }
+nav a{ display:inline-block; padding:6px 12px; color:var(--ink); text-decoration:none; font-size:15px }
+nav a:hover{ text-decoration:underline }
+h2{ font-size:23px; margin:56px 0 10px }
+h2 .n{ display:inline-block; min-width:1.6em; color:var(--accent) }
+.lede{ max-width:64ch; margin:0 0 20px }
+.note{ font-size:15px; color:var(--muted); margin:8px 0 18px; max-width:70ch }
+
+/* 1. palettes: each block carries its own theme so both read correctly on either page */
+.palettes{ display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:22px }
+.palette{ padding:16px 18px; color:var(--ink) }
+.palette.day{ --panel:#f4f5ef; --hi:#ffffff; --lo:#cfd4c6; --ink:#1d221f; --muted:#4a524c; --line:#2b1d22 }
+.palette.night{ --panel:#22252c; --hi:#2f333c; --lo:#17191e; --ink:#ece8df; --muted:#b5b2a8; --line:#050608 }
+.palette h3{ margin:0 0 12px; font-size:17px }
+.swatches{ list-style:none; padding:0; margin:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px 12px }
+.swatches li{ display:grid; grid-template-columns:30px 1fr; column-gap:10px; align-items:center; font-size:14px; line-height:1.3 }
+.chip{ width:30px; height:30px; grid-row:span 2; box-shadow:0 0 0 2px var(--line) }
+.swatches code{ font-size:14px; color:var(--muted) }
+.ramp{ display:flex; height:18px; margin:16px 2px 4px; box-shadow:0 0 0 2px var(--line) }
+.ramp span{ flex:1 }
+.ramp-cap{ font-size:14px; color:var(--muted); margin:6px 0 0 }
+
+/* 2. tiles */
+.tiles{ list-style:none; padding:0; margin:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(136px,1fr)); gap:14px }
+.tile{ padding:10px }
+.stage{ background:var(--stage); display:flex; align-items:flex-end; justify-content:center; gap:14px; padding:10px 8px }
+.cap{ margin:8px 0 0; font-size:14px; line-height:1.3 }
+
+/* 3. people */
+.people{ list-style:none; padding:0; margin:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:20px }
+.person{ padding:14px 16px }
+.person h3{ margin:0; font-size:18px }
+.person .role{ font-size:14px; color:var(--muted); font-family:var(--mono) }
+.person .stage{ justify-content:flex-start; flex-wrap:wrap; margin-top:10px }
+.person p{ font-size:16px; margin:10px 0 0 }
+
+/* 4. UI atoms */
+.atoms{ display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:26px 22px; align-items:start }
+.atom h3{ font-size:15px; margin:0 0 14px; color:var(--muted) }
+.bubble{ position:relative; padding:12px 16px 14px; margin:4px 4px 30px; max-width:36ch }
+.bubble .who{ display:block; font:700 14px/1.2 var(--mono); color:var(--accent); margin-bottom:6px }
+.bubble p{ margin:0; font-size:16px }
+.bubble::before, .bubble::after{ content:""; position:absolute }
+.bubble::before{ left:24px; bottom:-20px; width:20px; height:20px; background:var(--line);
+  clip-path:polygon(0 0,20px 0,20px 4px,16px 4px,16px 8px,12px 8px,12px 12px,8px 12px,8px 16px,4px 16px,4px 20px,0 20px) }
+.bubble::after{ left:28px; bottom:-12px; width:12px; height:12px; background:var(--panel);
+  clip-path:polygon(0 0,12px 0,12px 4px,8px 4px,8px 8px,4px 8px,4px 12px,0 12px) }
+.story{ display:flex; flex-wrap:wrap; gap:14px; padding:14px 16px }
+.story canvas{ box-shadow:0 0 0 2px var(--line); margin:2px }
+.story .k{ display:block; font:700 14px var(--mono); color:var(--muted) }
+.story h4{ margin:2px 0 6px; font-size:18px }
+.story p{ margin:0; font-size:16px; max-width:34ch }
+.plate{ display:inline-flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; margin:4px; padding:10px 18px;
+  background:var(--plate); color:var(--plate-ink);
+  box-shadow: 0 -4px 0 var(--gold), 0 4px 0 var(--gold), -4px 0 0 var(--gold), 4px 0 0 var(--gold), inset 0 0 0 2px var(--line) }
+.plate .k{ font-size:14px }
+.plate strong{ font:700 20px var(--mono) }
+.goal{ display:flex; align-items:stretch; flex-wrap:wrap; gap:0 }
+.goal .gk{ display:flex; align-items:center; padding:10px 12px; background:var(--gold); color:var(--gold-ink); font:700 14px var(--mono) }
+.goal .gt{ display:flex; align-items:center; padding:10px 12px; font-size:16px; flex:1 1 12em }
+.pips{ display:flex; align-items:center; gap:8px; padding:0 14px }
+.pips i{ width:14px; height:14px; background:var(--panel); box-shadow:0 0 0 2px var(--line) }
+.pips i.on{ background:var(--accent) }
+.btn{ font:700 16px/1 var(--mono); padding:13px 18px; margin:6px 10px 6px 4px; border:0; cursor:pointer; color:var(--ink); background:var(--sec);
+  box-shadow: 0 -4px 0 var(--line), 0 4px 0 var(--line), -4px 0 0 var(--line), 4px 0 0 var(--line),
+              inset 3px 3px 0 var(--hi), inset -3px -3px 0 var(--lo); }
+.btn-primary{ background:var(--accent); color:var(--on-accent);
+  box-shadow: 0 -4px 0 var(--line), 0 4px 0 var(--line), -4px 0 0 var(--line), 4px 0 0 var(--line),
+              inset 3px 3px 0 var(--accent-hi), inset -3px -3px 0 var(--accent-lo); }
+.btn:active{ transform:translateY(2px) }
+.btn.is-focus{ outline:3px solid var(--focus); outline-offset:6px }
+.badge{ display:inline-flex; align-items:center; gap:8px; font:700 14px/1 var(--mono); padding:8px 12px; margin:4px 12px 4px 2px;
+  box-shadow: 0 -2px 0 var(--line), 0 2px 0 var(--line), -2px 0 0 var(--line), 2px 0 0 var(--line) }
+.badge.pass{ background:var(--pass-bg); color:var(--pass-ink) }
+.badge.notyet{ background:var(--no-bg); color:var(--no-ink) }
+.badge svg{ width:14px; height:12px; fill:currentColor }
+table.contrast{ border-collapse:collapse; margin-top:26px; font-size:15px; width:100%; max-width:760px }
+.contrast caption{ text-align:left; font:700 15px var(--mono); padding-bottom:8px }
+.contrast th, .contrast td{ text-align:left; padding:6px 10px 6px 0; border-bottom:2px solid var(--lo); vertical-align:middle }
+.contrast .mini{ display:inline-block; padding:2px 6px; font-weight:700; box-shadow:0 0 0 1px var(--line) }
+.table-scroll{ overflow-x:auto }
+
+/* 5. scene */
+.scene-wrap{ overflow-x:auto; padding:10px }
+.scene-wrap canvas{ max-width:none }
+figure{ margin:0 }
+figcaption{ font-size:15px; color:var(--muted); margin-top:10px; max-width:80ch }
+
+/* 6. wiring */
+.wire{ padding:16px 20px; max-width:80ch }
+.wire p{ margin:0 0 10px; font-size:16px }
+.wire p:last-child{ margin:0 }
+.wire code{ font-size:15px; overflow-wrap:anywhere }
+footer{ font-size:14px; color:var(--muted); padding-bottom:48px }
+
+@media (max-width:520px){
+  .wrap{ padding:18px 14px }
+  h1{ font-size:28px }
+  h2{ font-size:20px; margin-top:44px }
+}
+</style>
+
+<script>
+"use strict";
+/* =======================================================================
+   CAMPUS PIXEL KIT, direction A, "16-bit pixel".
+   Art is drawn at native size (T = 16 px tiles, 16 x 24 px people) into
+   small canvases, then scaled by whole numbers with smoothing off.
+   Light comes from the upper left: lit faces top/left, shade bottom/right.
+   Lift this whole block into lesson-widgets/widgets/explorer.html.
+   ======================================================================= */
+const T = 16;
+
+/* 23 colours per theme. Night is a designed palette swap, not an inversion:
+   cooler stone, deeper water, and the same warm gold so lamps and windows glow. */
+const PALETTE = {
+  light: { O:"#2b1d22", paper:"#f2ead6", skin:"#f0b98d", skinS:"#c98563",
+    grassL:"#7db552", grassM:"#4f8a3c", grassD:"#2f5e36",
+    stoneL:"#cbc4b2", stoneM:"#958e80", stoneD:"#615b52",
+    woodL:"#d08f50", woodM:"#975c33", woodD:"#5a341e",
+    waterL:"#86cbe0", waterM:"#3c86b0", navy:"#34466f", navyD:"#1f2944",
+    red:"#c2463a", redD:"#7e2a2a", gold:"#ecbd4c", goldD:"#a87428",
+    teal:"#2f8f8a", tealD:"#1d5c5e", night:false },
+  dark: { O:"#120c14", paper:"#dcd3c0", skin:"#d29a7a", skinS:"#9a6556",
+    grassL:"#4f7f52", grassM:"#2f5443", grassD:"#1b3430",
+    stoneL:"#9a95a2", stoneM:"#666274", stoneD:"#3e3b4e",
+    woodL:"#a3714c", woodM:"#6e4434", woodD:"#422622",
+    waterL:"#5a8db4", waterM:"#2b4c78", navy:"#2c3c66", navyD:"#171e38",
+    red:"#b0463f", redD:"#6c2531", gold:"#f4c65c", goldD:"#b37b30",
+    teal:"#36908f", tealD:"#1c4e57", night:true }
+};
+
+let C = PALETTE.light;          // active palette
+let G = null, OX = 0, OY = 0;   // active 2D context and tile origin, in native pixels
+const CACHE = new Map();        // outlined object layers and people sprites
+
+/* Switch theme. Clears cached sprites because they bake colours in. */
+function usePalette(name){ C = PALETTE[name] || PALETTE.light; CACHE.clear(); }
+
+/* ---------- pixel primitives (tile-local coordinates, palette keys) ---------- */
+function mk(w, h){ const c = document.createElement("canvas"); c.width = w; c.height = h; return c; }
+function R(x, y, w, h, k){ if (w <= 0 || h <= 0) return; G.fillStyle = C[k]; G.fillRect(OX + x, OY + y, w, h); }
+function P(x, y, k){ G.fillStyle = C[k]; G.fillRect(OX + x, OY + y, 1, 1); }
+function X(x, y){ G.clearRect(OX + x, OY + y, 1, 1); }
+function rgb(hex){ const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+
+/* Deterministic hash in [0,1): the same world pixel always gets the same pebble. */
+function hash(x, y, s){
+  let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul((s | 0) + 1, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+/* 4x4 ordered (Bayer) threshold, the classic hand-dither pattern. */
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+function bayer(x, y){ return (BAYER[(y & 3) * 4 + (x & 3)] + 0.5) / 16; }
+/* Smooth value noise on 8 px cells, seamless across tiles because it uses world pixels. */
+function noise(wx, wy, s){
+  const cx = Math.floor(wx / 8), cy = Math.floor(wy / 8), fx = wx / 8 - cx, fy = wy / 8 - cy;
+  const a = hash(cx, cy, s), b = hash(cx + 1, cy, s), c = hash(cx, cy + 1, s), d = hash(cx + 1, cy + 1, s);
+  const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+}
+/* Checkerboard dither of one colour over a rectangle. */
+function DI(x, y, w, h, k, ph){
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (((x + i + y + j + (ph | 0)) & 1) === 0) P(x + i, y + j, k);
+}
+/* Bresenham line, one pixel wide. */
+function line(x0, y0, x1, y1, k){
+  const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+  let e = dx + dy;
+  for (;;){
+    P(x0, y0, k);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * e;
+    if (e2 >= dy){ e += dy; x0 += sx; }
+    if (e2 <= dx){ e += dx; y0 += sy; }
+  }
+}
+/* Give every opaque shape a one-pixel dark outline (4-neighbour). */
+function outline(cv){
+  const w = cv.width, h = cv.height, c = cv.getContext("2d"), im = c.getImageData(0, 0, w, h), d = im.data;
+  const src = new Uint8ClampedArray(d), [r, g, b] = rgb(C.O);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
+    const i = (y * w + x) * 4;
+    if (src[i + 3]) continue;
+    const near = (x > 0 && src[i - 1]) || (x < w - 1 && src[i + 7]) || (y > 0 && src[i - w * 4 + 3]) || (y < h - 1 && src[i + w * 4 + 3]);
+    if (near){ d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255; }
+  }
+  c.putImageData(im, 0, 0);
+}
+
+/* ---------- ground tiles: fill the whole 16 x 16 cell ----------
+   options: variant (0|1), edges (bitmask N=1 E=2 S=4 W=8 of open sides), kerb, time */
+function fringe(e){            // grass creeping over the edge of a path
+  for (let i = 0; i < 16; i++){
+    const d = 1 + (hash(OX + i, OY, 40) > 0.5 ? 1 : 0) + (hash(OX, OY + i, 41) > 0.85 ? 1 : 0);
+    if (e & 1){ R(i, 0, 1, d, "grassM"); P(i, d, "stoneM"); }
+    if (e & 4){ R(i, 16 - d, 1, d, "grassM"); }
+    if (e & 8){ R(0, i, d, 1, "grassM"); P(d, i, "stoneM"); }
+    if (e & 2){ R(16 - d, i, d, 1, "grassM"); P(15 - d, i, "stoneM"); }
+  }
+}
+const GROUND = {
+  none(){},
+  floor(o){                    // polished corridor stone; variant 1 is terrazzo speckle
+    R(0, 0, 16, 16, "paper");
+    if (o.variant & 1) for (let y = 0; y < 15; y++) for (let x = 0; x < 15; x++){
+      const h = hash(OX + x, OY + y, 3);
+      if (h < 0.12) P(x, y, "stoneL"); else if (h < 0.14) P(x, y, "stoneM");
+    }
+    R(0, 15, 16, 1, "stoneL"); R(15, 0, 1, 16, "stoneL"); P(15, 15, "stoneM");
+    if (hash(OX, OY, 9) < 0.55){   // scuff from foot traffic
+      const sx = 2 + (hash(OX, OY, 4) * 9 | 0), sy = 3 + (hash(OX, OY, 5) * 9 | 0);
+      R(sx, sy, 3, 1, "stoneL"); P(sx + 3, sy + 1, "stoneL");
+    }
+  },
+  carpet(){                    // red pile with a gold diamond repeat and worn patches
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++){
+      const d = Math.abs(x - 7.5) + Math.abs(y - 7.5);
+      let k = "red";
+      if ((d >= 5 && d < 6) || d < 1.5) k = "gold"; else if (d > 13 || hash(OX + x, OY + y, 13) < 0.06) k = "redD";
+      P(x, y, k);
+    }
+  },
+  wood(){                      // four planks with staggered butt joints and grain
+    for (let p = 0; p < 4; p++){
+      const y = p * 4, j = (p * 5 + 3 + (hash(OX, OY + p, 2) * 4 | 0)) & 15;
+      R(0, y, 16, 3, "woodL"); R(0, y + 3, 16, 1, "woodD");
+      for (let x = 0; x < 16; x++) if (hash(OX + x, OY + y, 7) < 0.2) P(x, y + 1, "woodM");
+      R(j, y, 1, 3, "woodD");
+    }
+  },
+  wallTop(o){                  // the flat top of a wall; dark rim on open sides so rooms read
+    const e = o.edges | 0;
+    R(0, 0, 16, 16, "stoneL");
+    R(0, 7, 16, 1, "stoneM"); R(0, 15, 16, 1, "stoneM"); R(7, 0, 1, 7, "stoneM"); R(3, 8, 1, 7, "stoneM"); R(11, 8, 1, 7, "stoneM");
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++){
+      if (hash(OX + x, OY + y, 11) < 0.06) P(x, y, "stoneM");
+      else if (noise(OX + x, OY + y, 5) > 0.7 && bayer(x, y) < 0.45) P(x, y, "grassM");   // moss on the cap
+    }
+    if (e & 1) R(0, 0, 16, 1, "O"); if (e & 2) R(15, 0, 1, 16, "O");
+    if (e & 4) R(0, 15, 16, 1, "O"); if (e & 8) R(0, 0, 1, 16, "O");
+  },
+  wallFace(o){                 // the south face of a wall: coping, coursed blocks, moss at the foot
+    const e = o.edges | 0;
+    R(0, 0, 16, 16, "stoneM"); R(0, 0, 16, 2, "stoneL"); R(0, 2, 16, 1, "stoneD");
+    for (let c = 0; c < 3; c++){
+      const y = 3 + c * 4, off = (c & 1) ? 4 : 0;
+      R(0, y + 3, 16, 1, "stoneD");
+      if (off) R(0, y, 3, 1, "stoneL");
+      for (let x = off; x < 16; x += 8){ R(x, y, 1, 3, "stoneD"); R(x + 1, y, 4, 1, "stoneL"); }
+    }
+    for (let y = 11; y < 15; y++) for (let x = 0; x < 16; x++){
+      const m = noise(OX + x, OY + y, 8);
+      if (m > 0.5 && bayer(x, y) < (m - 0.5) * 2.6) P(x, y, y > 12 ? "grassD" : "grassM");
+    }
+    R(0, 15, 16, 1, "stoneD");
+    if (e & 1) R(0, 0, 16, 1, "O"); if (e & 2) R(15, 0, 1, 16, "O"); if (e & 8) R(0, 0, 1, 16, "O");
+  },
+  stairs(o){                   // four steps, treads polished in the middle, moss in the joints
+    const e = o.edges ?? 10;
+    for (let s = 0; s < 4; s++){
+      const y = s * 4;
+      R(0, y, 16, 2, "stoneL"); R(0, y + 2, 16, 1, "stoneM"); R(0, y + 3, 16, 1, "stoneD");
+      R(5, y, 6, 1, "paper");
+      if (hash(OX, OY + s, 3) < 0.6) P(1 + (hash(OX + s, OY, 1) * 13 | 0), y + 2, "grassM");
+    }
+    if (e & 8){ R(0, 0, 2, 16, "stoneM"); R(0, 0, 1, 16, "O"); }
+    if (e & 2){ R(14, 0, 2, 16, "stoneD"); R(15, 0, 1, 16, "O"); }
+  },
+  grass(o){                    // ordered-dither lawn; variant 1 is the lighter mown stripe
+    const v = o.variant & 1;
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++){
+      const wx = OX + x, wy = OY + y, n = noise(wx, wy, 1) * 0.6 + (v ? 0.2 : 0), b = bayer(wx, wy);
+      P(x, y, n > b + 0.2 ? "grassL" : (n < b - 0.6 ? "grassD" : "grassM"));
+    }
+    for (let k = 0; k < 2; k++){   // tufts: dark root, light blades
+      const tx = 1 + (hash(OX, OY, k + 50) * 12 | 0), ty = 3 + (hash(OY, OX, k + 60) * 11 | 0);
+      R(tx, ty, 3, 1, "grassD"); P(tx, ty - 1, "grassL"); P(tx + 2, ty - 1, "grassL"); P(tx + 1, ty - 2, "grassL");
+    }
+    if (v && hash(OX, OY, 70) < 0.5){
+      const fx = 2 + (hash(OX, OY, 71) * 11 | 0), fy = 2 + (hash(OX, OY, 72) * 11 | 0);
+      P(fx, fy, "paper"); P(fx + 1, fy + 1, "gold");
+    }
+  },
+  path(o){                     // gravel; grass fringe on open sides, stone kerb where it meets water
+    const k = o.kerb | 0;
+    R(0, 0, 16, 16, "stoneL");
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++){
+      const h = hash(OX + x, OY + y, 21);
+      if (h < 0.15) P(x, y, "stoneM"); else if (h < 0.19) P(x, y, "stoneD"); else if (h > 0.96) P(x, y, "paper");
+    }
+    fringe(o.edges | 0);
+    if (k & 8){ R(0, 0, 2, 16, "stoneD"); R(0, 0, 1, 16, "stoneM"); }
+    if (k & 2){ R(14, 0, 2, 16, "stoneD"); }
+    if (k & 4){ R(0, 14, 16, 2, "stoneD"); }
+  },
+  flowers(){                   // soil bed with a stone kerb and three kinds of bloom
+    R(0, 0, 16, 16, "woodD");
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if (hash(OX + x, OY + y, 12) < 0.2) P(x, y, "woodM");
+    R(0, 0, 16, 1, "stoneL"); R(0, 15, 16, 1, "stoneD");
+    const F = [[3, 3, "red"], [8, 2, "gold"], [13, 4, "paper"], [5, 8, "paper"], [10, 8, "red"], [3, 12, "gold"], [12, 12, "red"]];
+    for (const [x, y, k] of F){
+      P(x, y + 2, "grassD"); P(x - 1, y + 2, "grassM"); P(x + 1, y + 2, "grassM");
+      P(x, y - 1, k); P(x - 1, y, k); P(x + 1, y, k); P(x, y + 1, k); P(x, y, k === "gold" ? "redD" : "gold");
+    }
+  },
+  water(o){                    // two-frame shimmer; bank lip when the tile above is dry land
+    const f = (o.time | 0) & 1, e = o.edges | 0;
+    R(0, 0, 16, 16, "waterM");
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++)
+      if (noise(OX + x, (OY + y) * 2, 6) < 0.32 && bayer(x, y) < 0.5) P(x, y, "navy");
+    for (let k = 0; k < 4; k++){
+      const x = ((hash(OX, OY, k) * 14 | 0) + f * 2) & 15, y = 3 + (hash(OY, OX, k) * 12 | 0);
+      R(x, y, Math.min(3, 16 - x), 1, "waterL");
+    }
+    if (hash(OX, OY, f + 30) < 0.4) P(hash(OX + f, OY, 31) * 15 | 0, 4 + (hash(OY, OX + f, 32) * 11 | 0), "paper");
+    if (e & 1){ R(0, 0, 16, 1, "grassD"); R(0, 1, 16, 1, "stoneD"); DI(0, 2, 16, 2, "navy", 0); }
+  }
+};
+
+/* ---------- objects: ground + dithered shadow + cached, outlined sprite ---------- */
+const ANIM = new Set(["water", "lamp", "terminal"]);
+const SHADOW_KEY = { grass:"grassD", floor:"stoneM", path:"stoneM", wood:"woodD", carpet:"redD" };
+let SHK = null;
+function SH(x, y, w, h){ if (SHK) DI(x, y, w, h, SHK, 0); }
+
+const OBJ = {
+  tree: { ground:"grass", shadow(){ SH(3, 13, 12, 3); }, draw(){
+    R(7, 11, 2, 4, "woodM"); R(8, 11, 1, 4, "woodD"); R(6, 14, 4, 1, "woodM");
+    for (let y = 0; y < 13; y++) for (let x = 0; x < 16; x++){
+      const dx = x - 7.5, dy = y - 6, r = 5.2 + 0.6 * Math.sin(Math.atan2(dy, dx) * 5 + 1);
+      if (dx * dx + dy * dy > r * r) continue;
+      const lit = -(dx + dy) / (r * 1.3), b = bayer(x, y);
+      P(x, y, lit > 0.2 + b * 0.7 ? "grassL" : (lit < -0.35 - b * 0.5 ? "grassD" : "grassM"));
+    }
+  } },
+  hedge: { ground:"grass", shadow(){ SH(2, 14, 14, 2); }, draw(){
+    R(1, 3, 14, 11, "grassM");
+    for (let y = 3; y < 14; y++) for (let x = 1; x < 15; x++){
+      const b = bayer(x, y);
+      if (y < 7 && b < 0.6) P(x, y, "grassL");
+      else if (y > 7 && (b > 0.7 || (x > 11 && b > 0.35))) P(x, y, "grassD");
+    }
+    R(1, 7, 14, 1, "grassD"); P(4, 9, "grassL"); P(8, 10, "grassL"); P(6, 12, "grassL");
+  } },
+  column: { ground:"grass", shadow(){ SH(11, 12, 4, 3); }, draw(){
+    R(4, 1, 8, 2, "stoneL"); R(4, 3, 8, 1, "stoneM"); R(11, 1, 1, 3, "stoneM");     // capital
+    R(5, 4, 6, 9, "stoneL"); R(7, 4, 1, 9, "stoneM"); R(9, 4, 1, 9, "stoneM"); R(10, 4, 1, 9, "stoneD");   // fluted shaft
+    R(3, 13, 10, 2, "stoneM"); R(3, 13, 10, 1, "stoneL"); R(12, 13, 1, 2, "stoneD"); // plinth
+    P(5, 12, "grassM"); P(6, 12, "grassD"); P(4, 14, "grassM");                        // moss at the foot
+  } },
+  bench: { ground:"grass", shadow(){ SH(3, 13, 12, 2); }, draw(){
+    R(2, 4, 12, 1, "woodL"); R(2, 5, 12, 1, "woodM");                                 // backrest
+    R(3, 6, 1, 2, "navyD"); R(12, 6, 1, 2, "navyD");
+    R(2, 8, 12, 1, "woodL"); R(2, 9, 12, 1, "woodM"); R(2, 10, 12, 1, "woodL"); R(2, 11, 12, 1, "woodD");   // seat slats
+    R(3, 12, 1, 2, "navyD"); R(12, 12, 1, 2, "navyD"); P(6, 8, "paper");               // iron legs, a worn shine
+  } },
+  desk: { ground:"floor", shadow(){ SH(2, 14, 13, 2); }, draw(){
+    R(1, 4, 14, 4, "woodL"); R(1, 7, 14, 1, "woodM");                                 // worktop, lit
+    R(1, 8, 14, 6, "woodM"); R(13, 8, 1, 6, "woodD"); R(1, 13, 14, 1, "woodD");       // front panel in shade
+    R(3, 9, 4, 3, "woodD"); R(4, 10, 2, 1, "woodM"); R(8, 9, 4, 3, "woodD"); R(9, 10, 2, 1, "woodM");
+    R(3, 5, 3, 2, "paper"); P(5, 6, "stoneL"); P(11, 5, "gold"); P(11, 6, "goldD");     // forms and a bell
+  } },
+  shelf: { ground:"floor", shadow(){ SH(2, 15, 13, 1); }, draw(){
+    R(1, 1, 14, 14, "woodD"); R(1, 1, 14, 1, "woodM"); R(2, 2, 12, 12, "O");
+    const cols = ["red", "navy", "teal", "gold", "paper", "grassM", "redD", "woodL"];
+    for (let s = 0; s < 3; s++){
+      const y = 2 + s * 4;
+      R(2, y + 3, 12, 1, "woodM");
+      let x = 2;
+      while (x < 14){
+        const h = hash(x, s, 5), w = Math.min(h < 0.3 ? 2 : 1, 14 - x), ht = h < 0.55 ? 3 : 2;
+        R(x, y + 3 - ht, w, ht, cols[(hash(x, s, 9) * cols.length) | 0]);
+        x += w + (hash(x, s, 2) < 0.15 ? 1 : 0);
+      }
+    }
+  } },
+  table: { ground:"floor", shadow(){ SH(3, 12, 11, 3); }, draw(){
+    R(4, 10, 1, 4, "woodD"); R(11, 10, 1, 4, "woodD");
+    for (let y = 3; y < 11; y++) for (let x = 1; x < 15; x++){
+      const u = (x + 0.5 - 8) / 6.5, v = (y + 0.5 - 6.5) / 3.6;
+      if (u * u + v * v <= 1) P(x, y, y >= 9 ? "woodM" : "woodL");
+    }
+    R(4, 5, 3, 2, "paper"); R(9, 5, 2, 2, "red"); P(10, 6, "redD");                    // a printout and a mug
+  } },
+  terminal: { ground:"floor", anim:true, shadow(){ SH(2, 14, 13, 2); }, draw(o){
+    R(1, 9, 14, 5, "woodM"); R(1, 9, 14, 1, "woodL"); R(13, 10, 1, 4, "woodD");       // small desk
+    R(3, 1, 10, 8, "stoneL"); R(11, 1, 2, 8, "stoneM"); R(3, 8, 10, 1, "stoneM");     // beige CRT case
+    R(4, 2, 7, 5, "navyD"); R(5, 3, 2, 1, "teal"); R(8, 3, 2, 1, "teal"); R(5, 5, 3, 1, "teal");
+    if (!(o.frame & 1)) P(9, 5, "gold");                                               // blinking cursor
+    R(4, 10, 8, 2, "stoneM"); for (let x = 4; x < 12; x += 2) P(x, 10, "stoneL");      // keyboard
+    P(12, 7, "grassL");
+  } },
+  mopbucket: { ground:"floor", shadow(){ SH(3, 14, 11, 2); DI(12, 12, 3, 2, "waterL", 1); }, draw(){
+    line(13, 1, 10, 6, "woodL");                                                       // mop handle leaning in
+    R(3, 8, 9, 6, "gold"); R(10, 8, 2, 6, "goldD"); R(3, 7, 9, 1, "goldD"); R(4, 7, 7, 1, "waterL");
+    R(8, 6, 3, 2, "stoneL"); R(4, 5, 4, 2, "stoneM"); R(4, 5, 4, 1, "stoneL");          // strands and wringer
+    P(4, 14, "navyD"); P(10, 14, "navyD");                                             // casters
+  } },
+  lamp: { ground:"grass", anim:true, shadow(o){
+    SH(8, 14, 5, 2);
+    const f = (o.time | 0) & 1, r = (C.night ? 7 : 5) + f, a = C.night ? 0.85 : 0.4;   // dithered glow halo
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++){
+      const d = Math.hypot(x - 7.5, y - 3.5);
+      if (d > 2.5 && d < r && bayer(x, y) < (1 - d / r) * a) P(x, y, "gold");
+    }
+  }, draw(){
+    R(7, 6, 2, 8, "navyD"); P(7, 7, "navy"); P(7, 9, "navy"); P(7, 11, "navy");
+    R(6, 13, 4, 2, "navyD"); R(6, 13, 2, 1, "navy");
+    R(5, 1, 6, 1, "navyD"); R(5, 2, 1, 3, "navyD"); R(10, 2, 1, 3, "navyD"); R(5, 5, 6, 1, "navyD");
+    R(6, 2, 4, 3, "gold"); P(6, 2, "paper"); R(9, 2, 1, 3, "goldD");
+  } },
+  signpost: { ground:"grass", shadow(){ SH(8, 13, 6, 2); }, draw(){
+    R(7, 4, 2, 11, "woodM"); R(8, 4, 1, 11, "woodD");
+    R(3, 2, 9, 3, "woodL"); R(3, 4, 9, 1, "woodM"); R(12, 2, 1, 3, "woodL"); P(13, 3, "woodL"); R(4, 3, 6, 1, "woodD");
+    R(4, 6, 9, 3, "woodL"); R(4, 8, 9, 1, "woodM"); R(3, 6, 1, 3, "woodL"); P(2, 7, "woodL"); R(6, 7, 6, 1, "woodD");
+  } },
+  bicycle: { ground:"grass", outline:false, shadow(){ SH(2, 14, 13, 2); }, draw(){
+    const wheel = (cx, cy) => { for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++){
+      const d = Math.hypot(x, y);
+      if (d > 2.6 && d < 3.8) P(cx + x, cy + y, "O"); else if (d < 0.8) P(cx + x, cy + y, "stoneL");
+    } };
+    wheel(4, 11); wheel(12, 11);
+    line(4, 11, 7, 11, "red"); line(7, 11, 6, 7, "red"); line(6, 7, 10, 7, "red");
+    line(7, 11, 10, 7, "red"); line(10, 7, 12, 11, "red"); line(4, 11, 6, 7, "redD");
+    R(5, 6, 3, 1, "O"); P(10, 6, "O"); R(10, 5, 3, 1, "O"); P(7, 12, "stoneM");
+  } },
+  noticeboard: { ground:"wallFace", outline:false, draw(){
+    R(2, 3, 12, 10, "woodD"); R(3, 4, 10, 8, "woodL"); DI(3, 4, 10, 8, "woodM", 1);   // cork
+    R(4, 5, 3, 4, "paper"); R(4, 8, 3, 1, "stoneL"); P(5, 5, "red");
+    R(8, 5, 4, 2, "gold"); P(9, 5, "navy");
+    R(8, 8, 3, 3, "paper"); R(8, 9, 3, 1, "stoneM"); P(9, 8, "teal"); R(12, 8, 1, 2, "teal");
+    R(2, 13, 12, 1, "stoneD");
+  } },
+  whiteboard: { ground:"wallFace", outline:false, draw(){
+    R(1, 3, 14, 9, "stoneD"); R(2, 4, 12, 7, "paper"); R(13, 4, 1, 7, "stoneL"); R(2, 10, 12, 1, "stoneL");
+    R(3, 5, 4, 1, "teal"); P(8, 5, "red"); R(4, 7, 6, 1, "navy"); R(3, 9, 2, 1, "teal"); R(6, 9, 3, 1, "stoneM");
+    R(3, 12, 10, 1, "stoneM"); P(5, 12, "red"); P(7, 12, "teal"); P(8, 12, "navyD");   // marker tray
+  } },
+  window: { ground:"wallFace", outline:false, draw(){
+    const g = C.night ? "gold" : "waterL", gs = C.night ? "goldD" : "waterM";        // lit from inside at night
+    R(3, 3, 10, 10, "woodD"); R(4, 4, 8, 8, g); R(4, 7, 8, 1, "woodD"); R(7, 4, 2, 8, "woodD");
+    P(6, 6, gs); P(11, 6, gs); R(5, 11, 2, 1, gs); R(10, 11, 2, 1, gs);
+    if (!C.night){ P(4, 4, "paper"); P(5, 4, "paper"); P(9, 4, "paper"); }
+    R(2, 13, 12, 1, "stoneL"); R(2, 14, 12, 1, "stoneD");
+  } },
+  door: { ground:"wallFace", outline:false, draw(){
+    R(4, 3, 8, 1, "woodD"); R(3, 4, 10, 12, "woodD");
+    R(4, 5, 8, 11, "woodM"); R(5, 4, 6, 1, "woodM"); R(4, 5, 1, 11, "woodL");
+    R(7, 5, 1, 11, "woodD"); P(10, 10, "gold"); R(2, 15, 12, 1, "stoneL");
+  } },
+  doorOpen: { ground:"wallFace", outline:false, draw(){
+    const inside = C.night ? "goldD" : "O";
+    R(4, 3, 8, 1, "woodD"); R(3, 4, 10, 12, "woodD");
+    R(4, 5, 8, 11, inside); R(5, 4, 6, 1, inside);
+    R(6, 12, 6, 3, "stoneM"); DI(6, 12, 6, 2, inside, 0);                            // floor beyond
+    R(4, 5, 2, 11, "woodM"); R(4, 5, 1, 11, "woodL");                                // leaf swung inward
+    R(2, 15, 12, 1, "stoneL");
+  } }
+};
+
+/* Object pixels drawn once into a 16 x 16 layer, outlined, then cached per frame. */
+function layer(kind, def, o){
+  const f = def.anim ? ((o.time | 0) & 1) : 0, key = kind + "|" + f;
+  let cv = CACHE.get(key);
+  if (cv) return cv;
+  cv = mk(T, T);
+  const saved = [G, OX, OY];
+  G = cv.getContext("2d"); OX = 0; OY = 0;
+  def.draw({ frame:f });
+  if (def.outline !== false) outline(cv);
+  [G, OX, OY] = saved;
+  CACHE.set(key, cv);
+  return cv;
+}
+
+/* THE tile entry point. ctx is a native-resolution canvas; px, py are pixel coordinates.
+   o = { variant, edges, kerb, time } for ground kinds,
+       { ground, gopts, time } for objects (ground overrides the default under-tile). */
+function drawTile(ctx, kind, px, py, o = {}){
+  G = ctx; OX = px; OY = py;
+  const def = OBJ[kind];
+  if (!def){ (GROUND[kind] || GROUND.floor)(o); return; }
+  const g = o.ground || def.ground;
+  (GROUND[g] || GROUND.none)(o.gopts || {});
+  if (def.shadow){ SHK = SHADOW_KEY[g] || null; def.shadow(o); }
+  ctx.drawImage(layer(kind, def, o), px, py);
+}
+
+/* ---------- people: 16 x 24, built from parts, auto-outlined ---------- */
+const PEOPLE = [
+  { id:"player", name:"You", role:"Player", note:"Messy dark hair, teal hoodie with drawstrings, white sneakers, a red notebook.",
+    hair:["woodD","O"], hs:"messy", top:["teal","tealD"], ts:"hoodie", legs:["navy","navyD"], shoes:"paper", prop:"notebook" },
+  { id:"student", name:"Maya", role:"Student", note:"Ponytail, red sweater, backpack, and a lanyard with her ID card.",
+    hair:["woodM","woodD"], hs:"ponytail", top:["red","redD"], ts:"sweater", legs:["woodM","woodD"], shoes:"woodD", prop:"lanyard" },
+  { id:"instructor", name:"Tomás", role:"Instructor", note:"Curly hair and a beard, navy blazer, a coil of network cable over one shoulder.",
+    hair:["woodD","O"], hs:"curly", beard:true, top:["navy","navyD"], ts:"blazer", legs:["stoneD","O"], shoes:"woodD", prop:"cable" },
+  { id:"librarian", name:"Ruth", role:"Librarian", note:"Auburn bun, glasses, green cardigan, long skirt, a stack of three books.",
+    hair:["red","redD"], hs:"bun", glasses:true, top:["grassL","grassM"], ts:"cardigan", legs:["navy","navyD"], ls:"skirt", shoes:"woodD", prop:"books" },
+  { id:"clerk", name:"Dev", role:"Clerk", note:"Neat parting, white shirt, gold vest and red tie, clipboard. Usually seen behind the counter.",
+    hair:["navyD","O"], hs:"neat", top:["gold","goldD"], arms:["paper","stoneL"], ts:"vest", legs:["woodD","O"], shoes:"navyD", prop:"clipboard" },
+  { id:"janitor", name:"Sal", role:"Janitor", note:"Gold cap, teal coveralls, a mop taller than his head.",
+    hair:["woodM","woodD"], hs:"cap", cap:["gold","goldD"], top:["tealD","navyD"], ts:"coverall", legs:["tealD","navyD"], shoes:"woodD", prop:"mop" },
+  { id:"older", name:"Walt", role:"Retired professor", note:"Shorter and stooped, grey hair and moustache, flat cap, long grey coat, red thermos.",
+    hair:["stoneL","stoneM"], hs:"flatcap", cap:["woodM","woodD"], tache:true, short:1, top:["stoneM","stoneD"], ts:"coat", legs:["woodD","O"], shoes:"navyD", prop:"thermos" }
+];
+
+function legsFront(p, lt, step){
+  const n = 22 - lt, a = step === 0 ? 1 : 0, b = step === 1 ? 1 : 0, [L1, L2] = p.legs;
+  if (p.ls === "skirt"){
+    R(4, lt, 8, 2, L1); R(3, lt + 2, 10, n - 2, L1); R(10, lt, 2, 2, L2); R(11, lt + 2, 2, n - 2, L2); R(3, 21, 10, 1, L2);
+    R(5, 22, 2, 2 - a, p.shoes); R(9, 22, 2, 2 - b, p.shoes); return;
+  }
+  R(5, lt, 2, n - a, L1); R(9, lt, 2, n - b, L2); R(7, lt, 2, 1, L1);   // lifted foot rises a pixel
+  R(5, 22 - a, 2, 2, p.shoes); R(9, 22 - b, 2, 2, p.shoes);
+}
+function legsSide(p, lt, step){
+  const n = 22 - lt, [L1, L2] = p.legs;
+  if (p.ls === "skirt"){
+    R(5, lt, 6, n, L1); R(4, lt + 1, 8, n - 1, L1); R(10, lt, 2, n, L2);
+    if (step === 0){ R(4, 22, 3, 2, p.shoes); R(9, 22, 3, 2, p.shoes); } else R(7, 22, 4, 2, p.shoes);
+    return;
+  }
+  if (step === 0){ R(5, lt, 2, n, L2); R(4, 22, 3, 2, p.shoes); R(9, lt, 2, n, L1); R(9, 22, 3, 2, p.shoes); R(6, lt, 4, 1, L1); }
+  else { R(7, lt, 3, n, L1); R(9, lt, 1, n, L2); R(7, 22, 4, 2, p.shoes); }
+}
+function topDetail(p, back, ty){
+  const T2 = p.top[1];
+  switch (p.ts){
+    case "hoodie": if (back){ R(5, ty, 6, 3, T2); R(6, ty + 1, 4, 1, p.top[0]); }
+                   else { R(5, ty, 6, 1, T2); P(6, ty + 1, "paper"); P(9, ty + 1, "paper"); R(5, ty + 5, 6, 1, T2); } break;
+    case "sweater": if (back){ R(5, ty + 1, 6, 6, "navy"); R(9, ty + 1, 2, 6, "navyD"); R(5, ty + 1, 6, 1, "navyD"); }
+                    else { P(7, ty, "skin"); P(8, ty, "skinS"); R(4, ty, 1, 5, "navy"); R(11, ty, 1, 5, "navyD"); } break;
+    case "blazer": if (!back){ R(7, ty, 2, 7, "paper"); R(6, ty, 1, 4, T2); R(9, ty, 1, 4, T2); P(6, ty + 5, "gold"); } break;
+    case "cardigan": if (!back){ R(6, ty, 4, 6, "paper"); P(7, ty + 1, "gold"); } break;
+    case "vest": if (back) R(4, ty, 8, 1, "paper");
+                 else { R(7, ty, 2, 7, "paper"); R(7, ty + 1, 2, 4, "red"); P(8, ty + 4, "redD"); R(4, ty, 3, 1, "paper"); R(9, ty, 3, 1, "paper"); } break;
+    case "coverall": if (!back){ R(5, ty + 2, 6, 3, T2); R(5, ty, 1, 2, T2); R(10, ty, 1, 2, T2); P(6, ty + 3, "paper"); } break;
+    case "coat": R(7, ty + 1, 1, 8, T2); if (!back){ R(5, ty, 6, 1, T2); P(6, ty + 3, "navyD"); P(6, ty + 6, "navyD"); } break;
+  }
+}
+function hairFront(p, hx, hy){
+  const [H1, H2] = p.hair, cap = p.cap || ["woodM", "woodD"];
+  switch (p.hs){
+    case "messy":
+      R(hx - 1, hy - 1, 10, 4, H1); R(hx + 6, hy - 1, 3, 4, H2); X(hx - 1, hy - 1); X(hx + 8, hy - 1);
+      P(hx + 1, hy - 2, H1); P(hx + 4, hy - 2, H1); P(hx + 1, hy + 3, H1); P(hx + 3, hy + 3, H1);
+      R(hx - 1, hy + 3, 1, 2, H1); R(hx + 8, hy + 3, 1, 2, H2); break;
+    case "ponytail":
+      R(hx - 1, hy - 1, 10, 4, H1); R(hx + 6, hy - 1, 3, 4, H2); X(hx - 1, hy - 1); X(hx + 8, hy - 1);
+      R(hx - 1, hy + 3, 1, 3, H1); R(hx + 8, hy + 3, 1, 3, H2); R(hx + 9, hy + 2, 1, 4, H2); P(hx + 8, hy + 2, "teal"); P(hx + 2, hy + 3, H1); break;
+    case "bun":
+      R(hx - 1, hy, 10, 3, H1); R(hx + 6, hy, 3, 3, H2); X(hx - 1, hy); X(hx + 8, hy);
+      R(hx + 2, hy - 2, 4, 2, H1); R(hx + 4, hy - 2, 2, 2, H2); P(hx + 3, hy, H2);
+      R(hx - 1, hy + 3, 1, 4, H1); R(hx + 8, hy + 3, 1, 4, H2); break;
+    case "curly":
+      R(hx - 1, hy - 1, 10, 4, H1); R(hx - 2, hy, 1, 4, H1); R(hx + 9, hy, 1, 4, H2); R(hx + 6, hy - 1, 3, 4, H2);
+      P(hx + 1, hy - 2, H1); P(hx + 4, hy - 2, H1); P(hx + 7, hy - 2, H2); P(hx + 2, hy, H2); P(hx + 4, hy + 1, H2); break;
+    case "neat":
+      R(hx - 1, hy, 10, 2, H1); R(hx, hy - 1, 8, 1, H1); R(hx + 6, hy - 1, 2, 3, H2); P(hx + 2, hy - 1, H2); P(hx + 2, hy, H2);
+      R(hx - 1, hy + 2, 1, 3, H1); R(hx + 8, hy + 2, 1, 3, H2); break;
+    case "cap":
+      R(hx - 1, hy - 1, 10, 3, cap[0]); R(hx + 6, hy - 1, 3, 3, cap[1]); X(hx - 1, hy - 1); X(hx + 8, hy - 1);
+      R(hx - 1, hy + 2, 10, 1, cap[1]); P(hx + 3, hy, "paper"); R(hx - 1, hy + 3, 1, 2, H1); R(hx + 8, hy + 3, 1, 2, H2); break;
+    case "flatcap":
+      R(hx, hy - 1, 8, 1, cap[0]); R(hx - 1, hy, 10, 2, cap[0]); R(hx + 6, hy - 1, 3, 3, cap[1]); R(hx - 1, hy + 2, 10, 1, cap[1]);
+      R(hx - 1, hy + 3, 1, 3, H1); R(hx + 8, hy + 3, 1, 3, H2); break;
+  }
+}
+function headFront(p, hx, hy){
+  R(hx, hy, 8, 8, "skin"); R(hx + 7, hy + 1, 1, 7, "skinS"); R(hx + 1, hy + 7, 6, 1, "skinS");
+  R(hx + 2, hy + 4, 1, 2, "O"); R(hx + 5, hy + 4, 1, 2, "O");
+  if (p.glasses) R(hx + 1, hy + 4, 6, 1, "navyD");
+  if (p.beard){ R(hx, hy + 6, 8, 2, p.hair[0]); R(hx + 3, hy + 6, 2, 1, "skinS"); }
+  if (p.tache) R(hx + 2, hy + 6, 4, 1, p.hair[0]);
+  hairFront(p, hx, hy);
+}
+function headBack(p, hx, hy){
+  const [H1, H2] = p.hair, cap = p.cap || ["woodM", "woodD"];
+  R(hx, hy, 8, 8, "skin"); R(hx + 1, hy + 7, 6, 1, "skinS");
+  R(hx - 1, hy - 1, 10, 8, H1); R(hx + 6, hy - 1, 3, 8, H2); X(hx - 1, hy - 1); X(hx + 8, hy - 1);
+  switch (p.hs){
+    case "messy": P(hx + 1, hy - 2, H1); P(hx + 4, hy - 2, H1); P(hx + 6, hy - 2, H2); break;
+    case "ponytail": R(hx + 3, hy + 5, 2, 6, H1); P(hx + 3, hy + 5, "teal"); P(hx + 4, hy + 5, "teal"); break;
+    case "bun": R(hx + 2, hy - 2, 4, 3, H1); R(hx + 4, hy - 2, 2, 3, H2); break;
+    case "curly": R(hx - 2, hy, 1, 5, H1); R(hx + 9, hy, 1, 5, H2); P(hx + 1, hy - 2, H1); P(hx + 5, hy - 2, H1); break;
+    case "cap": R(hx - 1, hy - 1, 10, 3, cap[0]); R(hx + 6, hy - 1, 3, 3, cap[1]); X(hx - 1, hy - 1); X(hx + 8, hy - 1); R(hx + 2, hy + 2, 4, 1, cap[1]); break;
+    case "flatcap": R(hx - 1, hy - 1, 10, 3, cap[0]); R(hx + 6, hy - 1, 3, 3, cap[1]); R(hx - 1, hy + 2, 10, 1, cap[1]); break;
+  }
+}
+function headSide(p, hx, hy){
+  const [H1, H2] = p.hair, cap = p.cap || ["woodM", "woodD"];
+  R(hx, hy, 8, 8, "skin"); P(hx + 8, hy + 5, "skin"); R(hx + 1, hy + 7, 6, 1, "skinS"); P(hx + 3, hy + 5, "skinS");
+  R(hx + 6, hy + 4, 1, 2, "O");
+  if (p.glasses) R(hx + 5, hy + 4, 3, 1, "navyD");
+  if (p.beard){ R(hx + 3, hy + 6, 5, 2, H1); P(hx + 8, hy + 6, H1); }
+  if (p.tache) R(hx + 6, hy + 6, 3, 1, H1);
+  if (p.hs === "cap"){
+    R(hx - 1, hy + 2, 4, 3, H1); R(hx - 1, hy - 1, 9, 3, cap[0]); R(hx + 5, hy - 1, 3, 3, cap[1]); R(hx + 5, hy + 2, 5, 1, cap[1]); X(hx - 1, hy - 1); return;
+  }
+  if (p.hs === "flatcap"){
+    R(hx - 1, hy + 2, 3, 4, H1); R(hx, hy - 1, 7, 1, cap[0]); R(hx - 1, hy, 9, 2, cap[0]); R(hx + 5, hy, 3, 2, cap[1]); R(hx + 6, hy + 2, 3, 1, cap[1]); return;
+  }
+  R(hx - 1, hy - 1, 9, 3, H1); R(hx - 1, hy + 2, 4, 4, H1); R(hx + 4, hy - 1, 4, 2, H2); P(hx + 7, hy + 2, H1); X(hx - 1, hy - 1);
+  switch (p.hs){
+    case "messy": P(hx + 1, hy - 2, H1); P(hx + 4, hy - 2, H1); P(hx + 6, hy - 2, H2); break;
+    case "ponytail": R(hx - 2, hy + 2, 1, 5, H2); P(hx - 1, hy + 2, "teal"); break;
+    case "bun": R(hx - 3, hy - 1, 3, 3, H1); R(hx - 1, hy + 2, 3, 5, H1); break;
+    case "curly": R(hx - 2, hy - 1, 10, 4, H1); R(hx - 2, hy + 3, 5, 3, H1); P(hx + 1, hy - 2, H1); P(hx + 5, hy - 2, H1); break;
+  }
+}
+function propFront(p, ty, hy){
+  switch (p.prop){
+    case "notebook": R(12, ty + 5, 3, 4, "red"); R(14, ty + 5, 1, 4, "redD"); R(12, ty + 5, 1, 4, "paper"); break;
+    case "lanyard": P(6, ty, "teal"); P(9, ty, "teal"); P(6, ty + 1, "teal"); P(9, ty + 1, "teal"); R(7, ty + 2, 2, 3, "paper"); R(7, ty + 3, 2, 1, "teal"); break;
+    case "cable": R(3, ty, 2, 1, "gold"); R(2, ty + 1, 1, 4, "gold"); R(5, ty + 1, 1, 4, "goldD"); R(3, ty + 5, 2, 1, "goldD"); P(2, ty + 6, "paper"); break;
+    case "books":
+      R(3, ty + 2, 10, 2, "red"); R(3, ty + 3, 10, 1, "redD"); R(4, ty + 4, 8, 2, "navy"); R(4, ty + 5, 8, 1, "navyD");
+      R(3, ty + 6, 9, 2, "teal"); R(3, ty + 7, 9, 1, "tealD"); P(12, ty + 2, "paper"); P(11, ty + 4, "paper"); P(11, ty + 6, "paper");
+      P(2, ty + 5, "skin"); P(13, ty + 5, "skin"); break;
+    case "clipboard": R(11, ty + 3, 4, 5, "woodM"); R(12, ty + 4, 2, 3, "paper"); R(12, ty + 3, 2, 1, "stoneL"); break;
+    case "mop": R(14, hy + 2, 1, 18 - hy, "woodL"); R(13, 20, 2, 3, "stoneL"); P(12, 22, "stoneL"); P(14, 22, "stoneM"); P(13, ty + 4, "skin"); break;
+    case "thermos": R(12, ty + 4, 2, 4, "red"); R(13, ty + 4, 1, 4, "redD"); R(12, ty + 3, 2, 1, "stoneL"); break;
+  }
+}
+function propSide(p, ty, hy){
+  switch (p.prop){
+    case "notebook": R(9, ty + 5, 3, 3, "red"); R(11, ty + 5, 1, 3, "redD"); P(9, ty + 5, "paper"); break;
+    case "lanyard": P(9, ty, "teal"); P(10, ty + 1, "teal"); R(10, ty + 2, 1, 2, "paper"); break;
+    case "cable": R(6, ty, 3, 1, "gold"); R(5, ty + 1, 1, 3, "gold"); R(9, ty + 1, 1, 3, "goldD"); R(6, ty + 4, 3, 1, "goldD"); break;
+    case "books": R(9, ty + 2, 4, 2, "red"); R(9, ty + 4, 3, 2, "navy"); R(9, ty + 6, 4, 1, "teal"); P(12, ty + 3, "paper"); P(8, ty + 5, "skin"); break;
+    case "clipboard": R(10, ty + 3, 3, 5, "woodM"); R(11, ty + 4, 1, 3, "paper"); P(10, ty + 3, "stoneL"); break;
+    case "mop": R(13, hy + 2, 1, 18 - hy, "woodL"); R(12, 20, 3, 3, "stoneL"); P(13, 22, "stoneM"); P(12, ty + 4, "skin"); break;
+    case "thermos": R(10, ty + 4, 2, 4, "red"); R(10, ty + 3, 2, 1, "stoneL"); P(11, ty + 5, "redD"); break;
+  }
+}
+/* Assemble one pose. f: "down" | "up" | "side" (faces right). step: -1 stand, 0 or 1 walk frame. bob: 0 or 1. */
+function body(p, f, step, bob){
+  const sh = p.short | 0, hy = 3 + sh + bob, ty = hy + 8, lt = 19 + sh;   // head top, torso top, leg top (legs do not bob)
+  const [T1, T2] = p.top, [A1, A2] = p.arms || p.top, th = p.ts === "coat" ? Math.min(10, 22 - ty) : 8;
+  if (f === "side"){
+    legsSide(p, lt, step);
+    if (p.ts === "sweater"){ R(3, ty + 1, 2, 6, "navy"); R(3, ty + 6, 2, 1, "navyD"); }   // backpack
+    R(5, ty, 6, th, T1); R(9, ty, 2, th, T2); R(5, ty + th - 1, 6, 1, T2);
+    if (p.ts === "hoodie") R(4, ty, 2, 3, T2);
+    if (p.ts === "blazer" || p.ts === "vest" || p.ts === "cardigan") R(10, ty, 1, 2, "paper");
+    if (p.ts === "vest") P(10, ty + 2, "red");
+    if (p.ts === "coverall") P(8, ty + 3, "paper");
+    const ax = step === 0 ? 8 : 7;                                            // arm swings forward on the stride
+    R(7, ty + 1, 2, 3, A2); R(ax, ty + 4, 2, 2, A2); R(ax, ty + 6, 2, 1, "skin");
+    headSide(p, 4 + sh, hy);                                                  // the older man leans forward a pixel
+    propSide(p, ty, hy);
+    return;
+  }
+  legsFront(p, lt, step);
+  R(4, ty, 8, th, T1); R(10, ty, 2, th, T2); R(4, ty + th - 1, 8, 1, T2);
+  const hl = ty + 7 - (step === 1 ? 1 : 0), hr = ty + 7 - (step === 0 ? 1 : 0);
+  R(3, ty + 1, 1, hl - ty - 1, A1); P(3, hl, "skin"); R(12, ty + 1, 1, hr - ty - 1, A2); P(12, hr, "skinS");
+  topDetail(p, f === "up", ty);
+  if (f === "up"){ headBack(p, 4, hy); if (p.prop === "cable" || p.prop === "mop") propFront(p, ty, hy); }
+  else { headFront(p, 4, hy); propFront(p, ty, hy); }
+}
+/* Cached 16 x 24 sprite. facing: "down" | "up" | "right" | "left" (left mirrors right). */
+function personSprite(p, facing, step, bob){
+  const key = "P|" + p.id + "|" + facing + "|" + step + "|" + bob;
+  let cv = CACHE.get(key);
+  if (cv) return cv;
+  cv = mk(16, 24);
+  const saved = [G, OX, OY];
+  G = cv.getContext("2d"); OX = 0; OY = 0;
+  body(p, facing === "left" || facing === "right" ? "side" : facing, step, bob);
+  outline(cv);
+  [G, OX, OY] = saved;
+  if (facing === "left"){
+    const m = mk(16, 24), mc = m.getContext("2d");
+    mc.translate(16, 0); mc.scale(-1, 1); mc.drawImage(cv, 0, 0); cv = m;
+  }
+  CACHE.set(key, cv);
+  return cv;
+}
+/* Draw a person standing on tile (px, py): the sprite rises 8 px above the tile. */
+function drawPerson(ctx, p, px, py, facing, step, bob){ ctx.drawImage(personSprite(p, facing, step, bob), px, py - 8); }
+
+/* Name tag on the SCALED canvas so the text stays sharp and 14 px. bottom = tip of the pointer. */
+function drawNameTag(ctx, text, cx, bottom, accent){
+  ctx.font = 'bold 14px Verdana, "DejaVu Sans", sans-serif';
+  const w = Math.ceil(ctx.measureText(text).width) + 22, h = 22, x = Math.round(cx - w / 2), y = Math.round(bottom - h - 4);
+  cx = Math.round(cx);
+  ctx.fillStyle = C.O;
+  ctx.fillRect(x + 2, y, w - 4, h); ctx.fillRect(x, y + 2, w, h - 4);     // notched plate
+  ctx.fillRect(cx - 4, y + h, 8, 2); ctx.fillRect(cx - 2, y + h + 2, 4, 2); // stepped pointer
+  ctx.fillStyle = C.stoneD; ctx.fillRect(x + 2, y + 2, w - 4, 2);          // lit top bevel
+  ctx.fillStyle = C[accent] || C.gold; ctx.fillRect(x + 4, y + 7, 6, 8);   // clothing colour chip
+  ctx.fillStyle = C.paper; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  ctx.fillText(text, x + 14, y + h / 2 + 1);
+}
+
+/* ---------- world map character -> [kind, options] ---------- */
+const WALLISH = "#Dnw";   // characters that are part of the wall mass
+function tileFor(map, x, y){
+  const at = (i, j) => (map[j] && map[j][i]) || " ", ch = at(x, y);
+  const open = (i, j) => !WALLISH.includes(at(i, j));
+  const wallEdges = () => (open(x, y - 1) ? 1 : 0) | (open(x + 1, y) ? 2 : 0) | (open(x - 1, y) ? 8 : 0);
+  const grassG = { variant:(x >> 1) & 1 }, floorG = { variant:(x + y) & 1 };
+  switch (ch){
+    case "#": return WALLISH.includes(at(x, y + 1)) ? ["wallTop", { edges:wallEdges() }] : ["wallFace", { edges:wallEdges() }];
+    case ".": return ["floor", floorG];
+    case ",": return ["grass", grassG];
+    case "p": {
+      let e = 0, k = 0;
+      [[0, -1, 1], [1, 0, 2], [0, 1, 4], [-1, 0, 8]].forEach(([dx, dy, b]) => {
+        const c = at(x + dx, y + dy);
+        if (c === "~") k |= b; else if (c !== " " && !"pS".includes(c)) e |= b;
+      });
+      return ["path", { edges:e, kerb:k }];
+    }
+    case "~": return ["water", { edges:(at(x, y - 1) === "~" || at(x, y - 1) === " ") ? 0 : 1 }];
+    case "S": return ["stairs", { edges:(at(x + 1, y) === "S" ? 0 : 2) | (at(x - 1, y) === "S" ? 0 : 8) }];
+    case "D": return ["doorOpen", { gopts:{ edges:wallEdges() } }];
+    case "n": return ["noticeboard", { gopts:{ edges:wallEdges() } }];
+    case "w": return ["whiteboard", { gopts:{ edges:wallEdges() } }];
+    case "c": return ["column", { gopts:grassG }];
+    case "b": return ["bicycle", { gopts:grassG }];
+    case "B": return ["bench", { gopts:grassG }];
+    case "T": return ["tree", { gopts:grassG }];
+    case "t": return ["terminal", { gopts:floorG }];
+    case "o": return ["table", { gopts:floorG }];
+    case "]": return ["shelf", { gopts:floorG }];
+    default: return ["grass", grassG];
+  }
+}
+
+/* A dome rising behind a facade: drum, ribbed shell lit from the left, small lantern. */
+function drawDome(ctx, cx, base){
+  G = ctx; OX = 0; OY = 0;
+  const rx = 26, ry = 17, top = base - 6;
+  const inD = (x, y) => { const u = (x + 0.5 - cx) / rx, v = (y + 0.5 - top) / ry; return y < top && u * u + v * v <= 1; };
+  R(cx - 4, top - ry - 4, 8, 5, "O"); R(cx - 3, top - ry - 3, 6, 3, "stoneL"); R(cx + 1, top - ry - 3, 2, 3, "stoneM");
+  for (let y = top - ry - 1; y < top; y++) for (let x = cx - rx - 1; x <= cx + rx + 1; x++){
+    if (!inD(x, y)) continue;
+    if (!inD(x - 1, y) || !inD(x + 1, y) || !inD(x, y - 1)){ P(x, y, "O"); continue; }
+    const u = (x + 0.5 - cx) / rx, v = (y + 0.5 - top) / ry, b = bayer(x, y);
+    let k = u > 0.65 + b * 0.25 ? "stoneD" : (u > 0.15 + b * 0.4 ? "stoneM" : "stoneL");
+    for (const s of [-0.75, -0.4, 0, 0.4, 0.75])
+      if (Math.abs(x + 0.5 - (cx + s * rx * Math.sqrt(Math.max(0, 1 - v * v)))) < 0.5) k = k === "stoneL" ? "stoneM" : "stoneD";
+    P(x, y, k);
+  }
+  R(cx - rx, top, 2 * rx, 6, "stoneM"); R(cx - rx, top, 2 * rx, 1, "stoneL"); R(cx - rx, top + 5, 2 * rx, 1, "stoneD");
+  for (let x = cx - rx + 3; x < cx + rx - 3; x += 6) R(x, top + 2, 2, 2, "O");
+  R(cx - rx - 1, top, 1, 6, "O"); R(cx + rx, top, 1, 6, "O");
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the sheet</a>
+<header class="wrap top">
+  <p class="eyebrow">Lessons map asset sheet, direction A</p>
+  <h1>Sixteen-Bit Campus</h1>
+  <nav aria-label="Sections">
+    <ul>
+      <li><a class="px" href="#s1">1 Direction</a></li>
+      <li><a class="px" href="#s2">2 Tiles</a></li>
+      <li><a class="px" href="#s3">3 People</a></li>
+      <li><a class="px" href="#s4">4 UI atoms</a></li>
+      <li><a class="px" href="#s5">5 Scene</a></li>
+      <li><a class="px" href="#s6">6 Wiring</a></li>
+    </ul>
+  </nav>
+</header>
+
+<main id="main" class="wrap">
+  <section id="s1" aria-labelledby="h-s1">
+    <h2 id="h-s1"><span class="n">1</span>Direction and palette</h2>
+    <p class="lede">A warm 16-bit campus. Every tile is drawn pixel by pixel on a 16 px grid, once and small, then scaled by whole numbers. Twenty-three colours, light from the upper left, one dark outline on everything you can bump into, and dithering where things are soft. Paths are worn, stone grows moss, and night is its own palette.</p>
+    <div class="palettes">
+      <div class="palette day px">
+        <h3>Day (light theme)</h3>
+        <ul class="swatches" id="sw-light"></ul>
+        <div class="ramp" id="ramp-light" role="img"></div>
+        <p class="ramp-cap">Full sprite ramp, 23 colours</p>
+      </div>
+      <div class="palette night px">
+        <h3>Night (dark theme)</h3>
+        <ul class="swatches" id="sw-dark"></ul>
+        <div class="ramp" id="ramp-dark" role="img"></div>
+        <p class="ramp-cap">Full sprite ramp, 23 colours</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="s2" aria-labelledby="h-s2">
+    <h2 id="h-s2"><span class="n">2</span>Tile set</h2>
+    <p class="note">Each tile at 1x and 3x. Ground tiles fill the cell. Objects draw their ground, a dithered shadow to the lower right, then an outlined sprite. Water, the lamp and the terminal have two frames.</p>
+    <ul class="tiles" id="tiles"></ul>
+  </section>
+
+  <section id="s3" aria-labelledby="h-s3">
+    <h2 id="h-s3"><span class="n">3</span>People</h2>
+    <p class="note">Facing down, right and away, walking on two frames, at 3x and 1x. Left is the right sprite mirrored. Each has a different head shape, outfit and prop so they read apart at 16 by 24.</p>
+    <ul class="people" id="people"></ul>
+  </section>
+
+  <section id="s4" aria-labelledby="h-s4">
+    <h2 id="h-s4"><span class="n">4</span>UI atoms</h2>
+    <div class="atoms">
+      <div class="atom">
+        <h3>Speech bubble</h3>
+        <div class="bubble px"><span class="who">Ruth</span><p>The stacks close at six. Before then, can you list every file in the returns folder?</p></div>
+      </div>
+      <div class="atom">
+        <h3>Story card</h3>
+        <article class="story px" aria-labelledby="story-t">
+          <canvas id="story-art" width="96" height="64" role="img" aria-label="Ruth the librarian standing in the corridor in front of a whiteboard"></canvas>
+          <div>
+            <span class="k">Chapter 2</span>
+            <h4 id="story-t">The Infinite Corridor</h4>
+            <p>A hallway so long you can watch it bend. Every door has a number, and behind one of them someone is waiting for your answer.</p>
+          </div>
+        </article>
+      </div>
+      <div class="atom">
+        <h3>Place plate</h3>
+        <p class="plate"><span class="k">You are in</span><strong>Killian Court</strong></p>
+      </div>
+      <div class="atom">
+        <h3>Goal strip</h3>
+        <div class="goal px" role="group" aria-label="Current goal, 1 of 3 steps done">
+          <span class="gk">GOAL</span>
+          <span class="gt">List the files in /returns</span>
+          <span class="pips" aria-hidden="true"><i class="on"></i><i></i><i></i></span>
+        </div>
+      </div>
+      <div class="atom">
+        <h3>Buttons</h3>
+        <button type="button" class="btn btn-primary">Run my code</button>
+        <button type="button" class="btn">Talk to Ruth</button>
+      </div>
+      <div class="atom">
+        <h3>Result badges</h3>
+        <span class="badge pass"><svg viewBox="0 0 7 6" aria-hidden="true" shape-rendering="crispEdges"><path d="M0 3h1v1H0zM1 4h1v1H1zM2 5h1v1H2zM3 4h1v1H3zM4 3h1v1H4zM5 2h1v1H5zM6 1h1v1H6z"/></svg>Passed</span>
+        <span class="badge notyet"><svg viewBox="0 0 7 6" aria-hidden="true" shape-rendering="crispEdges"><path d="M0 2h4v2H0zM4 0h1v6H4zM5 1h1v4H5zM6 2h1v2H6z"/></svg>Not yet</span>
+      </div>
+      <div class="atom">
+        <h3>Focus ring</h3>
+        <button type="button" class="btn is-focus">Shown focused</button>
+        <p class="note">The same ring appears on every link, button and the scrollable scene when you move with the keyboard.</p>
+      </div>
+    </div>
+    <div class="table-scroll">
+      <table class="contrast" id="contrast">
+        <caption>Contrast, measured live from this page's colours (current theme)</caption>
+        <thead><tr><th scope="col">Pair</th><th scope="col">Colours</th><th scope="col">Ratio</th><th scope="col">Result</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="s5" aria-labelledby="h-s5">
+    <h2 id="h-s5"><span class="n">5</span>Sample scene</h2>
+    <figure>
+      <div class="scene-wrap px" tabindex="0" role="region" aria-label="Sample scene, scrolls sideways on narrow screens">
+        <canvas id="scene" width="896" height="384" role="img"
+          aria-label="Killian Court at 2x, 28 by 12 tiles. A lawn ringed by trees, with a gravel path from the river up the steps to the open door of Building 10, a stone building with a dome behind its facade. Four stone columns and two benches stand on the lawn and a bicycle is parked on the east side. The river runs along the bottom with a stone jetty. Inside the building is the start of the Infinite Corridor, with notice boards and whiteboards on the north wall. You walk up the path. Maya the student stands on the lawn to your left, Sal the janitor waits beside the steps, and Walt stands by the east bench. Inside, Tomás is by a whiteboard, Dev is near the notice board and Ruth faces him from the east."></canvas>
+      </div>
+      <figcaption>Built only from the tiles and sprites above, from the exact map in the brief. The dome is a single overlay drawn after the tiles.</figcaption>
+    </figure>
+  </section>
+
+  <section id="s6" aria-labelledby="h-s6">
+    <h2 id="h-s6"><span class="n">6</span>How to wire this into the widget</h2>
+    <div class="wire px">
+      <p>Draw the world at T = 16 into an offscreen canvas, then <code>drawImage</code> it to the visible canvas at a whole-number scale with smoothing off. Every kind uses one call: <code>drawTile(ctx, kind, px, py, {variant, edges, time, ground})</code>. Objects paint their ground, a dithered shadow, then a cached outlined sprite. People: <code>drawPerson(ctx, spec, px, py, facing, step, bob)</code>. Name tags: <code>drawNameTag(ctx, name, cx, bottom, accent)</code>, drawn after scaling so text stays sharp.</p>
+      <p><code>tileFor(map, x, y)</code> returns <code>[kind, options]</code>: <code>#</code> wallTop or wallFace (by what lies below), <code>.</code> floor, <code>,</code> grass, <code>p</code> path, <code>~</code> water, <code>D</code> doorOpen, <code>S</code> stairs, <code>c</code> column, <code>b</code> bicycle, <code>B</code> bench, <code>T</code> tree, <code>n</code> noticeboard, <code>w</code> whiteboard, <code>t</code> terminal, <code>o</code> table, <code>]</code> shelf. <code>usePalette('dark')</code> switches to night.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <p>Everything on this page is drawn by the script in its head. No images, fonts or libraries are loaded.</p>
+</footer>
+
+<script>
+(function(){
+"use strict";
+const $ = (s) => document.querySelector(s);
+const mqDark = matchMedia("(prefers-color-scheme: dark)");
+const mqCalm = matchMedia("(prefers-reduced-motion: reduce)");
+let tick = 0, raf = 0, last = 0;
+
+const SCENE_MAP = [
+  "TTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+  "T,,,,,,,,,,,,,,,,,,,,,,,,,,T",
+  "T,,,,,,,###########,,,,,,,,T",
+  "T,,,,,,,#nw.....wn#,,,,,,,,T",
+  "T,,,,,,,#.........#,,,,,,,,T",
+  "T,,,,,,,######D#####,,,,,,,T",
+  "T,,,,,,,,,,,SSS,,,,,,,,,,,,T",
+  "T,,c,B,,,,,,ppp,,,,,,B,c,,,T",
+  "T,,,,,,,,,,,ppp,,,,,,,,,,b,T",
+  "T,,c,,,,,,,,ppp,,,,,,,,c,,,T",
+  "T,,,,,,,,,,,ppp,,,,,,,,,,,,T",
+  "~~~~~~~~~~~~ppp~~~~~~~~~~~~~"
+];
+SCENE_MAP.forEach((r, i) => { if (r.length !== 28) console.warn("scene row " + i + " has " + r.length + " columns"); });
+
+const CAST = [
+  { id:"instructor", x:11, y:3, f:"down" },
+  { id:"clerk",      x:9,  y:4, f:"down" },
+  { id:"librarian",  x:16, y:4, f:"left" },
+  { id:"janitor",    x:15, y:7, f:"left" },
+  { id:"older",      x:20, y:7, f:"down" },
+  { id:"student",    x:10, y:8, f:"right" },
+  { id:"player",     x:13, y:9, f:"up", walk:true }
+].sort((a, b) => a.y - b.y);
+const PEOPLE_BY = Object.fromEntries(PEOPLE.map((p) => [p.id, p]));
+
+const SHEET = [
+  ["floor", { variant:0 }, "Indoor floor A"], ["floor", { variant:1 }, "Indoor floor B, terrazzo"],
+  ["carpet", {}, "Carpet"], ["wood", {}, "Wood floor"],
+  ["wallTop", { edges:15 }, "Stone wall, top"], ["wallFace", {}, "Stone wall, face"],
+  ["window", {}, "Window in a wall"], ["door", {}, "Door, closed"], ["doorOpen", {}, "Door, open"],
+  ["stairs", {}, "Stairs"], ["grass", { variant:0 }, "Grass A"], ["grass", { variant:1 }, "Grass B, mown stripe"],
+  ["path", {}, "Path, gravel"], ["flowers", {}, "Flower bed"], ["water", { edges:1 }, "Water, 2 frames"],
+  ["tree", {}, "Tree"], ["hedge", {}, "Hedge"], ["column", {}, "Stone column"], ["bench", {}, "Bench"],
+  ["desk", {}, "Desk, counter"], ["shelf", {}, "Bookshelf"], ["table", {}, "Table"],
+  ["whiteboard", {}, "Whiteboard on a wall"], ["lamp", {}, "Lamp with glow, 2 frames"], ["signpost", {}, "Signpost"],
+  ["bicycle", {}, "Bicycle"], ["mopbucket", {}, "Mop bucket"], ["terminal", {}, "Terminal, blinking cursor"],
+  ["noticeboard", {}, "Notice board on a wall"]
+];
+
+const KEY_ROLES = [["O", "Outline, ink"], ["paper", "Paper, highlight"], ["stoneL", "Stone, lit"], ["stoneM", "Stone"],
+  ["stoneD", "Stone, shade"], ["grassL", "Lawn, lit"], ["grassM", "Lawn"], ["woodM", "Wood"], ["waterM", "Water"],
+  ["teal", "Accent"], ["gold", "Lamp light"], ["red", "Brick red"]];
+
+const PAIRS = [
+  ["Body text on page", "--ink", "--bg"], ["Text on panel", "--ink", "--panel"], ["Muted labels on panel", "--muted", "--panel"],
+  ["Accent text on panel", "--accent", "--panel"], ["Primary button", "--on-accent", "--accent"], ["Secondary button", "--ink", "--sec"],
+  ["Passed badge", "--pass-ink", "--pass-bg"], ["Not yet badge", "--no-ink", "--no-bg"], ["Goal label", "--gold-ink", "--gold"],
+  ["Place plate", "--plate-ink", "--plate"], ["Focus ring on page (non-text, 3:1)", "--focus", "--bg", 3]
+];
+
+/* ---------- helpers ---------- */
+function crisp(c){ const x = c.getContext("2d"); x.imageSmoothingEnabled = false; return x; }
+function blitTo(dst, src, s){ const x = crisp(dst); x.clearRect(0, 0, dst.width, dst.height); x.drawImage(src, 0, 0, src.width * s, src.height * s); }
+function labelled(w, h, label){ const c = mk(w, h); c.setAttribute("role", "img"); c.setAttribute("aria-label", label); return c; }
+function lum(hex){
+  const [r, g, b] = rgb(hex).map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function ratio(a, b){ const A = lum(a), B = lum(b); return (Math.max(A, B) + 0.05) / (Math.min(A, B) + 0.05); }
+
+/* ---------- 1. palettes (both themes, always) ---------- */
+function buildPalettes(){
+  for (const name of ["light", "dark"]){
+    const pal = PALETTE[name], ul = $("#sw-" + name), strip = $("#ramp-" + name);
+    for (const [k, role] of KEY_ROLES){
+      const li = document.createElement("li");
+      li.innerHTML = '<span class="chip" style="background:' + pal[k] + '"></span><span>' + role + "</span><code>" + pal[k] + "</code>";
+      ul.appendChild(li);
+    }
+    const keys = Object.keys(pal).filter((k) => typeof pal[k] === "string");
+    for (const k of keys){ const s = document.createElement("span"); s.style.background = pal[k]; strip.appendChild(s); }
+    strip.setAttribute("aria-label", "All " + keys.length + " sprite colours for the " + (name === "light" ? "day" : "night") + " palette, dark to light by family");
+  }
+}
+
+/* ---------- 2. tiles ---------- */
+const sheet = [];
+function buildTiles(){
+  const ul = $("#tiles");
+  for (const [kind, o, label] of SHEET){
+    const li = document.createElement("li"), stage = document.createElement("div"), cap = document.createElement("p");
+    li.className = "tile px"; stage.className = "stage"; cap.className = "cap"; cap.textContent = label;
+    const c1 = labelled(16, 16, label + " tile at 1x"), c3 = labelled(48, 48, label + " tile at 3x");
+    stage.append(c1, c3); li.append(stage, cap); ul.appendChild(li);
+    sheet.push({ kind, o, c1, c3 });
+  }
+}
+function drawSheet(animOnly){
+  for (const s of sheet){
+    if (animOnly && !ANIM.has(s.kind)) continue;
+    const x = s.c1.getContext("2d");
+    x.clearRect(0, 0, 16, 16);
+    drawTile(x, s.kind, 0, 0, Object.assign({}, s.o, { time:tick }));
+    blitTo(s.c3, s.c1, 3);
+  }
+}
+
+/* ---------- 3. people ---------- */
+const cards = [];
+function buildPeople(){
+  const ul = $("#people");
+  for (const p of PEOPLE){
+    const li = document.createElement("li");
+    li.className = "person px";
+    li.innerHTML = "<h3></h3><span class=\"role\"></span><div class=\"stage\"></div><p></p>";
+    li.querySelector("h3").textContent = p.name;
+    li.querySelector(".role").textContent = p.role;
+    li.querySelector("p").textContent = p.note;
+    const stage = li.querySelector(".stage");
+    const tag = labelled(220, 34, "Name tag reading " + p.name);
+    const big = labelled(168, 72, p.name + " at 3x facing down, right and away, walking");
+    const small = labelled(56, 24, p.name + " at 1x facing down, right and away");
+    stage.append(tag, big, small);
+    const card = { p, tag, big, small, vig:null, vn:null };
+    if (p.id === "clerk"){
+      card.vn = mk(16, 24);
+      card.vig = labelled(48, 72, "Dev standing behind the counter, at 3x");
+      stage.appendChild(card.vig);
+    }
+    ul.appendChild(li); cards.push(card);
+  }
+}
+function drawPeople(){
+  const step = mqCalm.matches ? -1 : (tick & 1);
+  for (const c of cards){
+    const sx = c.small.getContext("2d");
+    sx.clearRect(0, 0, 56, 24);
+    ["down", "right", "up"].forEach((f, i) => sx.drawImage(personSprite(c.p, f, step, 0), i * 20, 0));
+    blitTo(c.big, c.small, 3);
+    const tx = c.tag.getContext("2d");
+    tx.clearRect(0, 0, c.tag.width, c.tag.height);
+    drawNameTag(tx, c.p.name, 110, 34, c.p.top[0]);
+    if (c.vn){
+      const v = c.vn.getContext("2d");
+      v.clearRect(0, 0, 16, 24);
+      drawTile(v, "wallFace", 0, -8, {});
+      drawTile(v, "floor", 0, 8, { variant:0 });
+      drawPerson(v, c.p, 0, 8, "down", -1, mqCalm.matches ? 0 : ((tick >> 1) & 1));
+      drawTile(v, "desk", 0, 10, { ground:"none" });
+      blitTo(c.vig, c.vn, 3);
+    }
+  }
+}
+
+/* ---------- 4. story art and contrast ---------- */
+function drawStory(){
+  const n = mk(48, 32), x = n.getContext("2d");
+  drawTile(x, "wallFace", 0, 0, {}); drawTile(x, "whiteboard", 16, 0, {}); drawTile(x, "noticeboard", 32, 0, {});
+  for (let i = 0; i < 3; i++) drawTile(x, "floor", i * 16, 16, { variant:i & 1 });
+  drawPerson(x, PEOPLE_BY.librarian, 16, 16, "down", -1, 0);
+  blitTo($("#story-art"), n, 2);
+}
+function renderContrast(){
+  const cs = getComputedStyle(document.documentElement), v = (n) => cs.getPropertyValue(n).trim();
+  const rows = PAIRS.map(([label, f, b, min]) => [label, v(f), v(b), min || 4.5]);
+  rows.push(["Name tag on the map canvas", C.paper, C.O, 4.5]);
+  const tb = $("#contrast tbody");
+  tb.innerHTML = "";
+  for (const [label, f, b, min] of rows){
+    if (!/^#[0-9a-f]{6}$/i.test(f) || !/^#[0-9a-f]{6}$/i.test(b)) continue;
+    const r = ratio(f, b), tr = document.createElement("tr");
+    tr.innerHTML = '<th scope="row"></th><td><span class="mini" style="background:' + b + ";color:" + f + '">Aa</span> <code>' + f + "</code> on <code>" + b +
+      "</code></td><td>" + r.toFixed(1) + ":1</td><td>" + (r >= min ? "Passes " + min + ":1" : "Below " + min + ":1") + "</td>";
+    tr.querySelector("th").textContent = label;
+    tb.appendChild(tr);
+  }
+}
+
+/* ---------- 5. scene ---------- */
+const sceneNative = mk(28 * T, 12 * T);
+let sceneBase = null;
+const animTiles = [];
+function buildSceneBase(){
+  sceneBase = mk(28 * T, 12 * T);
+  const x = sceneBase.getContext("2d");
+  animTiles.length = 0;
+  for (let j = 0; j < 12; j++) for (let i = 0; i < 28; i++){
+    const [k, o] = tileFor(SCENE_MAP, i, j);
+    if (ANIM.has(k)) animTiles.push([k, o, i, j]);
+    else drawTile(x, k, i * T, j * T, Object.assign({}, o, { time:0 }));
+  }
+  drawDome(x, 216, 34);
+}
+function drawScene(){
+  const n = sceneNative.getContext("2d"), calm = mqCalm.matches;
+  n.clearRect(0, 0, sceneNative.width, sceneNative.height);
+  n.drawImage(sceneBase, 0, 0);
+  for (const [k, o, i, j] of animTiles) drawTile(n, k, i * T, j * T, Object.assign({}, o, { time:tick }));
+  CAST.forEach((c, i) => {
+    const p = PEOPLE_BY[c.id], ch = SCENE_MAP[c.y][c.x];
+    G = n; OX = c.x * T; OY = c.y * T; SHK = ".pS".includes(ch) ? "stoneM" : "grassD"; SH(4, 14, 8, 2);
+    const step = c.walk && !calm ? (tick & 1) : -1, bob = !calm && !c.walk ? (((tick + i) >> 1) & 1) : 0;
+    drawPerson(n, p, c.x * T, c.y * T, c.f, step, bob);
+  });
+  const d = $("#scene");
+  blitTo(d, sceneNative, 2);
+  const dx = d.getContext("2d");
+  for (const c of CAST){ const p = PEOPLE_BY[c.id]; drawNameTag(dx, p.name, (c.x * T + 8) * 2, (c.y * T - 7) * 2 - 2, p.top[0]); }
+}
+
+/* ---------- theme, animation, reduced motion ---------- */
+function drawAnimated(){ drawSheet(true); drawPeople(); drawScene(); }
+function applyTheme(){
+  usePalette(mqDark.matches ? "dark" : "light");
+  drawSheet(false); buildSceneBase(); drawStory(); drawAnimated(); renderContrast();
+}
+function frame(ts){
+  raf = requestAnimationFrame(frame);
+  if (ts - last < 333) return;
+  last = ts; tick++; drawAnimated();
+}
+function startStop(){
+  cancelAnimationFrame(raf); raf = 0;
+  if (mqCalm.matches){ tick = 0; drawAnimated(); }
+  else raf = requestAnimationFrame(frame);
+}
+
+buildPalettes(); buildTiles(); buildPeople();
+applyTheme(); startStop();
+mqDark.addEventListener("change", applyTheme);
+mqCalm.addEventListener("change", startStop);
+})();
+</script>
+</body>
+</html>

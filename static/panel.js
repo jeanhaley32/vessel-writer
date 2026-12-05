@@ -200,22 +200,24 @@
     flush();
   }
 
-  function appendMsg(role, text, quote, restoring) {
+  function appendMsg(role, text, quote, restoring, at) {
+    const when = restoring ? at : Date.now();   // history kept before times were stored has none, and shows none
     const m = el("div", { class: "msg " + (role === "user" ? "user" : "rodin") });
+    if (when) m.dataset.t = when;
     if (quote) { const q = el("span", { class: "quote" }); q.textContent = quote; m.append(q); }
     appendBody(m, text);
     body().append(m);
     body().scrollTop = body().scrollHeight;
     if (!restoring) {
       const h = load(LS.hist, []);
-      h.push({ role, text, quote: quote || "" });
+      h.push({ role, text, quote: quote || "", t: when });
       save(LS.hist, h.slice(-HIST_CAP));
     }
     return m;
   }
 
   function restoreHistory() {
-    for (const m of load(LS.hist, [])) appendMsg(m.role, m.text, m.quote, true);
+    for (const m of load(LS.hist, [])) appendMsg(m.role, m.text, m.quote, true, m.t);
   }
 
   function receive(text) {
@@ -509,7 +511,7 @@
   }
 
   // --- chat text size (independent of the editor's) ---
-  const CHAT_FS_MIN = 11, CHAT_FS_MAX = 22, CHAT_FS_DEF = 14;
+  const CHAT_FS_MIN = 11, CHAT_FS_MAX = 22, CHAT_FS_DEF = document.body.classList.contains("wren") ? 15 : 14;
   function applyChatFs() {
     const v = load(LS.chatfs, CHAT_FS_DEF);
     panel.style.setProperty("--chat-fs", (Number.isFinite(v) ? v : CHAT_FS_DEF) + "px");

@@ -6,11 +6,11 @@
 <title>Lessons</title>
 <script>window.vesselConfig = /*{{config}}*/null;</script>
 <link rel="stylesheet" href="static/tokens.css?v=tok1">
-<link rel="stylesheet" href="static/style.css?v=les31">
+<link rel="stylesheet" href="static/style.css?v=les44">
 <link rel="stylesheet" href="static/vendor/xterm/xterm.css?v=5.5.0">
 <link rel="stylesheet" href="static/vendor/mathlive/mathlive-static.css?v=0.111.4">
-<link rel="stylesheet" href="static/lessons.css?v=les30">
-<link rel="stylesheet" href="static/wren/m7-tools-lessons.css?v=w1">
+<link rel="stylesheet" href="static/lessons.css?v=les44">
+<link rel="stylesheet" href="static/wren/m7-tools-lessons.css?v=w2">
 </head>
 <body class="lessons" data-conn="connecting">
   <header id="bar">
@@ -30,10 +30,16 @@
     <button id="type-btn" type="button" aria-haspopup="true" aria-expanded="false" title="Typeface and size">Aa</button>
     <div id="type-menu" class="menu" role="menu" hidden></div>
     <button id="history-btn" type="button" aria-haspopup="true" aria-expanded="false">Lessons</button>
+    <nav id="apps" aria-label="Laptop apps" hidden></nav>
+    <button id="story-toggle" type="button" aria-pressed="false" aria-controls="scroll" title="The story so far" hidden>Story</button>
+    <button id="sheet-toggle" type="button" aria-pressed="false" aria-controls="sheet" title="Your sheet and the other tabs" hidden>Sheet</button>
     <button id="ooc-toggle" type="button" aria-pressed="true">Side chat</button>
     <button id="commons-toggle" type="button" aria-pressed="false" hidden>Common room</button>
     <button id="phone-toggle" type="button" aria-pressed="false" title="Phone layout: one screen at a time, built for thumbs">Phone</button>
   </header>
+
+  <section id="stage" aria-label="Campus map" hidden></section>
+  <section id="stage-app" aria-label="Laptop app" hidden></section>
 
   <aside id="sheet" aria-label="Character sheet">
     <nav id="tabs" role="tablist"></nav>
@@ -49,7 +55,7 @@
     <form id="act" autocomplete="off">
       <label for="act-input" class="prompt">&gt;</label>
       <textarea id="act-input" name="text" rows="1" maxlength="2000" spellcheck="false"
-             placeholder="What do you do?" enterkeyhint="send" disabled></textarea>
+             placeholder="What do you do? Try: look, talk to someone, submit" aria-label="Your action" enterkeyhint="send" disabled></textarea>
     </form>
   </main>
 
@@ -99,6 +105,7 @@
       <header class="float-head">
         <span class="term-title"></span>
         <span class="term-state"></span>
+        <button type="button" class="term-crt" aria-pressed="false" title="Green phosphor">CRT</button>
         <button type="button" class="float-close" aria-label="Close terminal">&times;</button>
       </header>
       <div class="term-body"></div>
@@ -108,7 +115,7 @@
 
   <script src="static/vendor/xterm/xterm.js?v=5.5.0"></script>
   <script src="static/vendor/xterm/addon-fit.js?v=0.10.0"></script>
-  <script type="module" src="static/lessons.js?v=les30"></script>
+  <script type="module" src="static/lessons.js?v=les44"></script>
   <script type="module" src="static/lessons-phone.js?v=ph3"></script>
   <script src="static/wren/m7-tools-lessons.js?v=w1"></script>
 </body>

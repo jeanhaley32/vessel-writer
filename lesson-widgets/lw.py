@@ -10,6 +10,7 @@
 The page takes the widget as an html panel. Each widget is the shared base plus its
 own file, joined here, so a fix to widgets/_base.html reaches every widget on its next put.
 """
+import re
 import argparse
 import json
 import os
@@ -21,17 +22,35 @@ import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 DEFAULT_URL = os.environ.get("LESSON_URL", "http://127.0.0.1:8791")
-HTML_CAP = 64 * 1024
+HTML_CAP = 384 * 1024
 
 
 def names() -> list[str]:
     return sorted(p.stem for p in (HERE / "widgets").glob("*.html") if not p.stem.startswith("_"))
 
 
+def _tidy(src: str) -> str:
+    """The stamp drawings without their indentation and comments, so the page stays under its size limit."""
+    src = re.sub(r"^[ \t]+", "", src, flags=re.M)
+    src = re.sub(r"^//.*\n", "", src, flags=re.M)
+    src = re.sub(r"[ \t]*//[^\"'\n]*$", "", src, flags=re.M)
+    src = re.sub(r"/\*.*?\*/", "", src, flags=re.S)                  # block comments
+    src = re.sub(r"\n\s*\n+", "\n", src)                               # blank lines
+    return re.sub(r"(?<=[\d)]), (?=[-\d\"(])", ",", src)            # the space after a comma between numbers and colour names
+
+
 def build(name: str) -> str:
     if name not in names():
         sys.exit(f"no widget {name!r}; have: {', '.join(names())}")
     html = (HERE / "widgets" / "_base.html").read_text() + (HERE / "widgets" / f"{name}.html").read_text()
+    for marker, kit in (("/*STYLE_PIXEL16*/", "pixel16.js"), ("/*STYLE_VGA*/", "vga.js")):      # the explorer's art styles, kept as files of their own
+        if marker in html:
+            kit_src = (HERE / "styles" / kit).read_text()
+            art = HERE / "styles" / "stamps" / kit[:-3]                         # the stamp drawings of this style, one file per group
+            kit_src = kit_src.replace("/*STAMP_ART_%s*/" % kit[:-3].upper(), "\n".join(_tidy(f.read_text()) for f in sorted(art.glob("*.js"))))
+            html = html.replace(marker, kit_src)
+    if "__STAMPS__" in html:          # the explorer's table of stamp sizes: id -> [width, height, solid]
+        html = html.replace('"__STAMPS__"', json.dumps(json.loads((HERE / "stamps.json").read_text()), separators=(",", ":")))
     if len(html.encode()) > HTML_CAP:
         sys.exit(f"{name} is {len(html.encode())} bytes, over the page's {HTML_CAP} limit")
     return html

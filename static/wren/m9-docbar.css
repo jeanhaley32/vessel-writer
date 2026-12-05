@@ -1,0 +1,40 @@
+/* Wren m9-docbar: the Write / Preview switch, status bar read-outs, Focus, document list counts, dates and badges, the legend.
+   Tokens come from wren.css. */
+
+/* document bar */
+.wren .m9-mode button { font-size: var(--fs-2); }
+.wren #bar > .sep { flex: none; }
+
+/* status bar */
+.wren .m9-saved[data-kind="busy"] { color: var(--ink-3); }
+.wren .m9-saved[data-kind="bad"] { color: var(--bad); font-weight: 600; }
+.wren .m9-words, .wren .m9-comments { display: inline-flex; align-items: center; gap: var(--s-2); }
+.wren .sb-btn[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+.wren .sb-btn[aria-pressed="true"] kbd { color: inherit; border-color: currentColor; }
+.wren .sb-btn .i { width: 14px; height: 14px; }
+@media (max-width: 1100px) { .wren .m9-wide { display: none !important; } }      /* the word count and open comments go first; Focus never does */
+
+/* document list: the count shares the header with the two buttons, so they give up a little padding */
+.wren .docs-head > span:first-child { white-space: nowrap; }
+.wren .docs-head .btn { gap: var(--s-1); padding-left: var(--s-1); padding-right: var(--s-1); }
+.wren .m9-when, .wren .m9-folder-count { flex: none; font: var(--fs-1) var(--ui); color: var(--ink-3); white-space: nowrap; }
+.wren .node .m9-count { flex: none; }
+.wren .node.file .label { min-width: 0; white-space: nowrap; }
+.wren .node.file.active:has(.m9-count) .m9-when { display: none; }      /* the open document shows its comment badge, not its date */
+.wren .node.folder .label { flex: 1; min-width: 0; }
+#wren-doclist { container: doclist / inline-size; }
+@container doclist (max-width: 219px) { .wren .m9-when { display: none; } }      /* a narrow list gives the titles the room; the date yields first */
+
+/* legend for the assistant's text, and the tint it explains, in the pinned design's colours */
+.wren .m9-legend { position: absolute; top: var(--s-2); margin: 0; display: flex; align-items: center; justify-content: flex-end; gap: var(--s-2); font: var(--fs-1) var(--ui); color: var(--ink-3); pointer-events: none; }
+.wren .m9-key { width: 10px; height: 10px; background: color-mix(in srgb, var(--agent) 22%, transparent); box-shadow: inset 0 -2px 0 var(--agent); }
+.wren .cm-by-assistant { background: color-mix(in srgb, var(--agent) 13%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--agent) 60%, transparent); }
+
+/* Focus: the paragraph in hand at full strength, the rest and the chrome recede (not Full screen) */
+.wren #editor .cm-content > *, .wren #preview > * { transition: opacity .2s; }
+.wren.m9-focus #editor.m9-lit .cm-content > :not(.m9-current),
+.wren.m9-focus #preview.m9-lit > :not(.m9-current) { opacity: var(--dim, .38); }
+.wren.m9-focus .topbar, .wren.m9-focus #sidebar, .wren.m9-focus .right, .wren.m9-focus #bar { opacity: .45; transition: opacity .2s; }
+.wren.m9-focus .topbar:hover, .wren.m9-focus #sidebar:hover, .wren.m9-focus .right:hover, .wren.m9-focus #bar:hover,
+.wren.m9-focus .topbar:focus-within, .wren.m9-focus #sidebar:focus-within, .wren.m9-focus .right:focus-within, .wren.m9-focus #bar:focus-within { opacity: 1; }
+@media (hover: none), (max-width: 760px) { .wren.m9-focus #bar { opacity: 1; } }

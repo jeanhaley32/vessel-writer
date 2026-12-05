@@ -17,11 +17,12 @@ from fastapi.responses import JSONResponse, RedirectResponse
 # comments is on the list.
 STUDENT_GET = {"/lessons", "/api/lessons/state", "/api/lessons/status", "/api/lessons/stream",
                "/api/lessons/history", "/api/lessons/sessions",
-               "/write", "/api/structure", "/api/doc", "/api/history", "/api/version", "/api/ysync", "/api/hidden"}
+               "/write", "/api/structure", "/api/doc", "/api/history", "/api/version", "/api/ysync", "/api/hidden",
+               "/api/lessons/shell/stream"}      # the Laptop terminal: only this instance's sandbox (lessons.py checks it)
 STUDENT_POST = {"/api/lessons/input", "/api/lessons/action", "/api/lessons/notes",
                 "/api/lessons/presence", "/api/lessons/commons",
                 "/api/mkdir", "/api/rmdir", "/api/move", "/api/delete", "/api/undelete", "/api/yupdate",
-                "/api/awareness"}
+                "/api/awareness", "/api/lessons/shell/input", "/api/lessons/shell/resize"}
 STUDENT_PUT = {"/api/doc"}
 BODY_CAP = 1024 * 1024
 STATIC_PREFIX = "/static/"
@@ -35,6 +36,15 @@ REQUIRED = ("LESSONS_PLAYER_NOTE", "LESSONS_CHARACTER", "LESSONS_ACTOR", "LESSON
 
 def enabled() -> bool:
     return os.environ.get("SCHOOL_MODE", "") == "1"
+
+
+def shell_permitted(container: str) -> bool:
+    """In school mode the only terminal is the student's own Laptop sandbox (LESSON_LAPTOP_CONTAINER): a panel that names
+    any other container is refused, whoever placed it, so a lesson can never hand the student a shell into anything else."""
+    if not enabled():
+        return True
+    own = os.environ.get("LESSON_LAPTOP_CONTAINER", "").strip()
+    return bool(own) and container == own
 
 
 def missing_settings() -> list[str]:

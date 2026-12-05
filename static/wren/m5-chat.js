@@ -3,13 +3,14 @@
 // m5-chat.css), and changes "Ask about this" to put the selection in the box and wait for the question. A minimized panel
 // leaves a "Chat" pill at the bottom right that brings it back. The relay only streams replies and keeps no history, so
 // the transcript lives in the browser (panel.js's vw_chat_hist); a second copy kept here fills in any of your own
-// messages that list is missing after a reload.
+// messages that list is missing after a reload. On a phone the panel is a sheet that the tab bar of m11-phone.js shows
+// (body[data-sheet="chat"]), never remembered from one visit to the next.
 (() => {
   const $ = (s, el = document) => el.querySelector(s);
   const wrap = $("#wren-chat"), body = document.body;
   const AI = (window.vesselConfig && window.vesselConfig.assistant) || "Assistant";
   const OPEN_KEY = "vw_wren_chat", LOG_KEY = "vw_wren_chat_log", LOG_CAP = 200;
-  const phone = window.matchMedia("(max-width: 640px)");
+  const phone = window.matchMedia("(max-width: 760px)");
   const inChatView = () => body.classList.contains("mode-chat");
   let panel = null, open = false;
 
@@ -78,8 +79,9 @@
     hint.className = "wren-hint"; hint.textContent = "Enter sends. Paste or drop an image to attach it.";
     ta.after(hint);
 
+    const isOpen = () => phone.matches ? body.dataset.sheet === "chat" : open;
     const sync = () => {
-      const show = inChatView() || open;
+      const show = inChatView() || isOpen();
       if (wrap.hidden === show) wrap.hidden = !show;
       if (show) head.classList.remove("alert");
       pill.hidden = show;
@@ -90,13 +92,14 @@
       window.vesselShell?.render();
     };
     const setOpen = (v, focus) => {
-      open = v; localStorage.setItem(OPEN_KEY, v ? "1" : "0");
+      if (phone.matches) window.vesselPhone?.setSheet(v ? "chat" : "");
+      else { open = v; localStorage.setItem(OPEN_KEY, v ? "1" : "0"); }
       sync();
       if (v && focus) { ta.focus(); $(".chat-body", panel).scrollTop = 1e9; }
     };
     const toggle = () => {
       if (inChatView()) { ta.focus(); return; }
-      setOpen(!open, true);
+      setOpen(!isOpen(), true);
     };
 
     // our switches win over panel.js and the shell, which would toggle a bar or the old pane
@@ -110,8 +113,7 @@
     panel.addEventListener("click", (e) => { if (!e.target.closest("button")) e.stopPropagation(); }, true);   // no collapsing bar
     expand.onclick = () => window.vesselShell?.go[inChatView() ? "documents" : "chat"]();
     pill.onclick = () => setOpen(true, true);
-    close.onclick = () => setOpen(false);
-    min.onclick = () => { setOpen(false); if (inChatView()) window.vesselShell?.go.documents(); };
+    min.onclick = close.onclick = () => { setOpen(false); if (inChatView()) window.vesselShell?.go.documents(); };   // the phone's Chat view has Close, not Minimize
 
     // "Ask about this": the quoted selection goes into the box and waits for the question
     function ask() {
@@ -135,7 +137,8 @@
     const dot = $(".chat-dot", panel);
     const renderState = () => { state.textContent = dot.classList.contains("offline") ? "Disconnected" : dot.classList.contains("live") ? "Connected" : "Connecting…"; };
     new MutationObserver(renderState).observe(dot, { attributes: true, attributeFilter: ["class"] });
-    new MutationObserver(sync).observe(body, { attributes: true, attributeFilter: ["class"] });
+    new MutationObserver(sync).observe(body, { attributes: true, attributeFilter: ["class", "data-sheet"] });
+    phone.addEventListener("change", sync);
     renderState(); sync();
   }
 

@@ -424,6 +424,13 @@ async def list_comments(path: str, archived: int = 0):
     return {"comments": _open(path), "meta": _meta.get(path, {})}
 
 
+@router.get("/api/comments/counts")
+async def open_counts():
+    """How many comments are open on each document that has any, for a list that shows a badge per row
+    without fetching every document's comments. Documents with none are left out."""
+    return {"counts": {path: len(open_) for path in _by_path if (open_ := _open(path))}}
+
+
 @router.get("/api/comments/stream")
 async def stream(request: Request):
     guest = _is_guest(request)

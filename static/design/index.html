@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interface Examples</title>
+<style>
+:root{--bg:#f3f1ec;--ink:#1b2530;--soft:#46525f;--line:#cfcac0;--card:#fbfaf7;--acc:#0b6b5c}
+@media (prefers-color-scheme:dark){:root{--bg:#141a21;--ink:#e8ecef;--soft:#a9b4bf;--line:#34404c;--card:#1c242d;--acc:#4fc3ae}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 ui-serif,Georgia,serif}
+main{max-width:1100px;margin:0 auto;padding:32px 20px 64px}
+h1{font:700 2rem/1.15 ui-sans-serif,system-ui,sans-serif;margin:0 0 .4rem}
+.lede{color:var(--soft);max-width:60ch;margin:0 0 2rem}
+.opt{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px;margin:0 0 28px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:20px}
+.opt h2{font:700 1.35rem/1.2 ui-sans-serif,system-ui,sans-serif;margin:0 0 .2rem}
+.tag{font:600 .8rem ui-sans-serif,system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--acc)}
+.shots{display:flex;gap:12px;align-items:flex-start}
+.shots img{display:block;border:1px solid var(--line);border-radius:6px;max-width:100%;height:auto}
+.shots .d{flex:1 1 70%}.shots .p{flex:0 0 22%}
+.go{display:inline-block;margin:.4rem 0 .6rem;padding:.7rem 1.1rem;min-height:44px;background:var(--acc);color:#fff;border-radius:8px;font:600 1rem ui-sans-serif,system-ui,sans-serif;text-decoration:none}
+@media (prefers-color-scheme:dark){.go{color:#0b1a17}}
+.go:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+dl{margin:.4rem 0 0}dt{font:700 .85rem ui-sans-serif,system-ui,sans-serif;margin-top:.6rem}dd{margin:0;color:var(--soft)}
+table{border-collapse:collapse;width:100%;font:.95rem/1.4 ui-sans-serif,system-ui,sans-serif;margin-top:.5rem}
+th,td{border:1px solid var(--line);padding:.5rem .6rem;text-align:left;vertical-align:top}th{background:var(--card)}
+.wrap{overflow-x:auto}
+@media (max-width:820px){.opt{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<h1>Interface examples</h1>
+<p class="lede">Three working mockups of a full revamp of the learning room, each built from the same list of problems found in the reviews, and each using the real First morning at MIT content. Walk with the arrow keys or WASD, bump into people, type <code>submit</code> to see a failing then a passing check, and press Hint to climb the ladder. Each one has an About button. Try them on your phone too.</p>
+
+<section class="opt" aria-labelledby="a">
+<div><span class="tag">Example A</span><h2 id="a">Stage and verbs</h2>
+<p>A 90s point-and-click adventure rebuilt for a learner. The map is the stage, drawn with real shapes and name tags. Verbs sit under it and change with what you stand next to. A status line holds the goal in full.</p>
+<a class="go" href="a-stage.html">Open example A</a>
+<dl><dt>Best at</dt><dd>The place and its consequence share one eyeline. It looks like a game, and every action has a button.</dd>
+<dt>Costs</dt><dd>Dense on a laptop: stage, verbs, story, quests and chat are all on screen at once.</dd></dl></div>
+<div class="shots"><img class="d" src="a-desktop.png" alt="Example A on a laptop" loading="lazy"><img class="p" src="a-phone.png" alt="Example A on a phone" loading="lazy"></div>
+</section>
+
+<section class="opt" aria-labelledby="b">
+<div><span class="tag">Example B</span><h2 id="b">Living text</h2>
+<p>An Infocom-style design where the story is the interface. Every person, exit and thing in the prose is a link that runs the command. A permanent status line shows where you are, the full goal and progress. The map is a drawer with a true legend and the route drawn on it.</p>
+<a class="go" href="b-living-text.html">Open example B</a>
+<dl><dt>Best at</dt><dd>Calm, readable, and the closest to the current feel. Teaches by reading. Quietest on a phone.</dd>
+<dt>Costs</dt><dd>The least visual. A beginner has to read before they can act, and the map is secondary.</dd></dl></div>
+<div class="shots"><img class="d" src="b-desktop.png" alt="Example B on a laptop" loading="lazy"><img class="p" src="b-phone.png" alt="Example B on a phone" loading="lazy"></div>
+</section>
+
+<section class="opt" aria-labelledby="c">
+<div><span class="tag">Example C</span><h2 id="c">Mission and trail</h2>
+<p>An edutainment design organised around what the student is trying to do. A Today's mission card with a big Hand in button, a four-stop trail with done, now and locked states, a small map with Show me the way, person cards, and three stacked hint cards.</p>
+<a class="go" href="c-mission.html">Open example C</a>
+<dl><dt>Best at</dt><dd>Always answers what to do next and how far along you are. Strongest on a phone, and the friendliest for a beginner.</dd>
+<dt>Costs</dt><dd>The map is smaller, so exploring feels less like a world and more like errands.</dd></dl></div>
+<div class="shots"><img class="d" src="c-desktop.png" alt="Example C on a laptop" loading="lazy"><img class="p" src="c-phone.png" alt="Example C on a phone" loading="lazy"></div>
+</section>
+
+<h2 style="font:700 1.2rem ui-sans-serif,system-ui,sans-serif">Side by side</h2>
+<div class="wrap"><table>
+<thead><tr><th>Need from the reviews</th><th>A Stage</th><th>B Text</th><th>C Mission</th></tr></thead>
+<tbody>
+<tr><td>Goal always visible in full</td><td>Status line</td><td>Top bar</td><td>Mission card and goal bar</td></tr>
+<tr><td>Map with a legend</td><td>Drawn labels</td><td>Full legend plus route dots</td><td>Legend plus Show me the way</td></tr>
+<tr><td>Verbs for what is next to you</td><td>Verb bar</td><td>Inline links</td><td>Here you can list</td></tr>
+<tr><td>Place and consequence together</td><td>Yes, the stage</td><td>Yes, in the prose</td><td>Partly</td></tr>
+<tr><td>Check result as a block</td><td>Framed card</td><td>Inline block</td><td>Card with table</td></tr>
+<tr><td>Hint ladder one tier at a time</td><td>One button</td><td>Hint verb</td><td>Stacked cards</td></tr>
+<tr><td>Phone nav never covered</td><td>Bottom nav</td><td>Bottom bar</td><td>Bottom nav</td></tr>
+</tbody></table></div>
+<p class="lede" style="margin-top:1.5rem">These are mockups with fake data, not the real room. Tell me what you like in each and I'll build a combined version into the lesson.</p>
+</main>
+</body>
+</html>

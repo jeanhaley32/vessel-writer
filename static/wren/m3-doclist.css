@@ -15,7 +15,7 @@
 .wren .more:hover { color: var(--ink); }
 .wren .node:hover .more, .wren .node.active .more, .wren .node.menu-open .more, .wren .more:focus-visible, .wren .more[aria-expanded="true"] { opacity: 1; }
 .wren .more .i { width: 16px; height: 16px; }
-@media (hover: none), (max-width: 640px) { .wren .more { opacity: 1; } }
+@media (hover: none), (max-width: 760px) { .wren .more { opacity: 1; } }
 
 .wren .row-menu { position: fixed; min-width: 200px; max-width: min(300px, calc(100vw - 16px)); }
 .wren .row-menu .menu-item:disabled { color: var(--ink-3); cursor: default; }
@@ -33,7 +33,7 @@
 
 /* width grip on the list's right edge */
 .wren .docs-grip { display: none; }
-@media (min-width: 641px) {
+@media (min-width: 761px) {
   .wren #sidebar { position: relative; }
   .wren .docs-grip { display: block; position: absolute; top: 0; bottom: 0; right: 0; width: 6px; cursor: col-resize; z-index: 5; }
   .wren .docs-grip:hover, .wren .docs-grip:focus-visible, .wren.col-resizing .docs-grip { background: var(--accent); opacity: .4; }
@@ -51,4 +51,4 @@
 /* the toast: "changed elsewhere", undo for a delete */
 .wren .toast { bottom: calc(44px + env(safe-area-inset-bottom, 0px)); border-radius: var(--r); padding: var(--s-2) var(--s-2) var(--s-2) var(--s-3); gap: var(--s-3); font: var(--fs-2) var(--ui); background: var(--ink); color: var(--surface); box-shadow: 0 12px 32px -12px var(--shadow); }
 .wren .toast button { background: none; color: inherit; border: 1px solid currentColor; border-radius: var(--r); padding: var(--s-1) var(--s-3); font-size: var(--fs-2); }
-@media (max-width: 640px) { .wren .toast { bottom: calc(52px + env(safe-area-inset-bottom, 0px)); max-width: calc(100vw - 16px); } }
+@media (max-width: 760px) { .wren .toast { bottom: calc(52px + env(safe-area-inset-bottom, 0px)); max-width: calc(100vw - 16px); } }

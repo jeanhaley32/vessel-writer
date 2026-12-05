@@ -117,6 +117,38 @@ class VFSTest(unittest.TestCase):
         self.assertIsNone(self.vfs.version_content("a.md", other))
 
 
+class HistoryWordsTest(unittest.TestCase):
+    def setUp(self):
+        self.vfs = VFS(tempfile.mkdtemp())
+        self.addCleanup(self.vfs.close)
+
+    def age_versions(self, seconds):
+        self.vfs.db.execute("UPDATE versions SET at = at - ?", (seconds,))   # saves within 30s share one version slot
+        self.vfs.db.commit()
+
+    def test_each_version_carries_its_word_count_newest_first(self):
+        self.vfs.save("a.md", "# Title\n\none two three\n")
+        self.age_versions(60)
+        self.vfs.save("a.md", "one two\n\n\n")
+        self.age_versions(60)
+        self.vfs.save("a.md", "")
+        versions = self.vfs.history_with_words("a.md")
+        self.assertEqual([v["words"] for v in versions], [0, 2, 5])
+        self.assertEqual([v["hash"] for v in versions], [v["hash"] for v in self.vfs.history("a.md")])
+
+    def test_counts_are_remembered_and_a_missing_blob_has_none(self):
+        digest = self.vfs.save("a.md", "alpha beta")["hash"]
+        self.assertEqual(self.vfs.history_with_words("a.md")[0]["words"], 2)
+        (self.vfs.blobs.dir / digest[:2] / digest).unlink()
+        self.assertEqual(self.vfs.history_with_words("a.md")[0]["words"], 2, "remembered, not read again")
+        fresh = VFS(self.vfs.root)
+        self.addCleanup(fresh.close)
+        self.assertIsNone(fresh.history_with_words("a.md")[0]["words"])
+
+    def test_an_unknown_document_has_no_versions(self):
+        self.assertEqual(self.vfs.history_with_words("nothing.md"), [])
+
+
 class BlobStoreTest(unittest.TestCase):
     def test_a_digest_that_is_not_a_digest_never_becomes_a_path(self):
         store = BlobStore(tempfile.mkdtemp())

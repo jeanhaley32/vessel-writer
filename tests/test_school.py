@@ -193,8 +193,10 @@ class StudentReachTest(unittest.TestCase):
         status, page, _ = self.student("GET", "/write?ui=wren")
         self.assertEqual(status, 200)
         self.assertIn('id="wren-view-board"', page)
+        for hidden in ("wren-view-terminal", "wren-panel-terminal", "wren-tab-terminal", "wren-activity", "wren-board"):
+            self.assertIn(f'id="{hidden}"', page)
         self.assertIn("#rail, #board-btn, #board-pane, #wren-view-board, #wren-view-terminal, "
-                      "#wren-panel-terminal, #wren-activity, #wren-board { display: none !important; }", page)
+                      "#wren-panel-terminal, #wren-tab-terminal, #wren-activity, #wren-board { display: none !important; }", page)
 
     def test_a_student_cannot_save_as_the_assistant_or_externally(self):
         headers = {"Cf-Access-Jwt-Assertion": sign(self.key)}
@@ -223,7 +225,7 @@ class StudentReachTest(unittest.TestCase):
         self.assertIn(status, (200, 307))     # urllib follows the redirect to the page
 
     def test_everything_else_answers_404(self):
-        for method, path in (("GET", "/api/comments/stream"), ("GET", "/api/comments"), ("GET", "/api/listening"),
+        for method, path in (("GET", "/api/comments/stream"), ("GET", "/api/comments"), ("GET", "/api/comments/counts"), ("GET", "/api/listening"),
                              ("GET", "/api/activity/stream"), ("GET", "/api/board"), ("GET", "/api/resources"),
                              ("GET", "/launcher"), ("GET", "/api/upload/x"), ("GET", "/openapi.json"), ("GET", "/docs"),
                              ("POST", "/api/reap"), ("POST", "/api/clientlog"), ("POST", "/api/upload"), ("POST", "/api/board/append"),
@@ -233,7 +235,7 @@ class StudentReachTest(unittest.TestCase):
                              ("POST", "/api/hidden"), ("POST", "/api/lessons/narrate"),
                              ("POST", "/api/lessons/say"), ("POST", "/api/lessons/start"),
                              ("POST", "/api/lessons/panels"), ("POST", "/api/lessons/resume"),
-                             ("POST", "/api/lessons/shell/input"), ("POST", "/api/login"), ("GET", "/login?code=x")):
+                             ("POST", "/api/login"), ("GET", "/login?code=x")):
             status, _, _ = self.student(method, path, {} if method == "POST" else None)
             self.assertEqual(status, 404, f"{method} {path}")
 
@@ -497,3 +499,25 @@ class PeerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StudentShellTest(unittest.TestCase):
+    """A school-mode student reaches the Laptop terminal's routes, and only the instance's own sandbox."""
+
+    def test_shell_routes_are_student_routes(self):
+        import school
+        self.assertTrue(school.student_may("GET", "/api/lessons/shell/stream"))
+        self.assertTrue(school.student_may("POST", "/api/lessons/shell/input"))
+        self.assertTrue(school.student_may("POST", "/api/lessons/shell/resize"))
+        self.assertFalse(school.student_may("POST", "/api/lessons/panels"))
+
+    def test_only_the_own_laptop(self):
+        import school
+        with mock.patch.dict(os.environ, {"SCHOOL_MODE": "1", "LESSON_LAPTOP_CONTAINER": "lesson-laptop-x"}):
+            self.assertTrue(school.shell_permitted("lesson-laptop-x"))
+            self.assertFalse(school.shell_permitted("lesson-laptop"))
+            self.assertFalse(school.shell_permitted("kali-ctf"))
+        with mock.patch.dict(os.environ, {"SCHOOL_MODE": "1", "LESSON_LAPTOP_CONTAINER": ""}):
+            self.assertFalse(school.shell_permitted("lesson-laptop-x"))
+        with mock.patch.dict(os.environ, {"SCHOOL_MODE": ""}):
+            self.assertTrue(school.shell_permitted("kali-ctf"))

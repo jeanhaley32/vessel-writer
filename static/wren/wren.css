@@ -13,6 +13,7 @@ body.wren {
 .wren .push { margin-left: auto; }
 .wren #full-btn.only-full { display: none; }
 .wren.writer-full #full-btn.only-full { display: inline-flex; }
+.wren.writer-full #bar .panels, .wren.writer-full #bar .panels-sep, .wren.writer-full #bar > #toggle-side { display: none; }
 .wren .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; display: inline-block; }
 .wren .dot.off { background: none; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
 .wren .dot.warn { background: var(--warn); }
@@ -81,15 +82,16 @@ body.wren #sidebar { grid-column: 1; grid-row: 1; }
 .wren #rail .rail-head, .wren #rail #rail-live { display: none; }
 .wren #rail[data-state="open"] .rail-feed { max-height: 70vh; }   /* the grip drags up to 70vh (rail.js) */
 
-.wren #main { grid-area: main; height: auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--surface); position: relative; }
-.wren #bar { flex-wrap: nowrap; gap: var(--s-2); padding: 0 var(--s-3); height: 44px; flex: none; border-bottom: 1px solid var(--rule); color: var(--ink-2); position: relative; }
-.wren #path { flex: 1; min-width: 0; font-size: var(--fs-3); padding: var(--s-1) var(--s-2); }
+.wren #main { grid-area: main; height: auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--surface); position: relative; container: editor / inline-size; }
+.wren #bar { flex-wrap: wrap; gap: var(--s-2); padding: 0 var(--s-3) 0 var(--s-5); min-height: 44px; flex: none; border-bottom: 1px solid var(--rule); color: var(--ink-2); position: relative; }
+.wren #bar .crumb { flex: 1 1 10rem; min-width: 8rem; font-size: var(--fs-2); }
 .wren #bar > button, .wren #bar > .seg { flex: none; }
+.wren #bar > #toggle-side { display: none; }      /* View > Hide sidebar is the desktop's switch; the menu button is the phone's drawer */
 .wren #view-btn { background: none; border: 0; padding: var(--s-1) var(--s-3); font-size: var(--fs-2); color: var(--ink-2); }
 .wren #view-btn[aria-pressed="true"] { color: var(--ink); font-weight: 600; }
 .wren #comments-btn, .wren #history-btn { font-size: var(--fs-2); }
 .wren #history, .wren #preview-bar { background: var(--surface); }
-.wren #history { top: 44px; right: var(--s-3); width: 300px; z-index: 40; }
+.wren #history { top: var(--bar-h, 44px); right: var(--s-3); width: 300px; z-index: 40; }
 #wren-stage { flex: 1; min-height: 0; display: flex; position: relative; }
 #wren-doc { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
 #wren-doc #editor { flex: 1; min-height: 0; }
@@ -107,6 +109,11 @@ body.wren #sidebar { grid-column: 1; grid-row: 1; }
 
 /* status bar */
 .wren .statusbar { grid-area: status; display: flex; align-items: center; gap: var(--s-4); padding: 0 var(--s-2) env(safe-area-inset-bottom, 0px) var(--s-4); border-top: 1px solid var(--rule); font-size: var(--fs-1); color: var(--ink-2); white-space: nowrap; overflow: hidden; background: var(--bg); }
+.wren .statusbar > * { flex: none; }
+.wren .statusbar > #listen-slot { flex: 0 1 auto; min-width: 0; }      /* the switch's words give way before Focus does */
+.wren #listen-toggle { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.wren .statusbar > .m9-saved, .wren .statusbar > #wren-save { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wren .statusbar > #wren-conn { flex: 0 1 auto; min-width: 0; }
 .wren .sb-btn { display: inline-flex; align-items: center; gap: var(--s-2); height: 22px; padding: 0 var(--s-2); border: 1px solid transparent; border-radius: var(--r); background: none; color: var(--ink-2); font-size: var(--fs-1); cursor: pointer; }
 .wren .sb-btn:hover { border-color: var(--rule); color: var(--ink); }
 .wren #wren-conn[data-state="off"] { color: var(--bad); }
@@ -116,16 +123,49 @@ body.wren #sidebar { grid-column: 1; grid-row: 1; }
 .wren #listen-slot { display: inline-flex; align-items: center; }
 .wren #listen-toggle { margin: 0; height: 22px; border-radius: var(--r); border-color: transparent; font-size: var(--fs-1); padding: 0 var(--s-2); color: var(--ink-2); }
 .wren #listen-toggle:hover { border-color: var(--rule); }
-.wren #listen-toggle .listen-label { display: none; }
-.wren #listen-toggle::after { content: "Wren sees your edits: Unknown"; }
-.wren #listen-toggle[data-state="listening"]::after { content: "Wren sees your edits: On"; }
-.wren #listen-toggle[data-state="solitude"]::after { content: "Wren sees your edits: Off"; }
+.wren #listen-toggle::after { content: none; }
+.wren #listen-toggle .listen-label { display: inline-flex; font-size: 0; }   /* the words come from the pseudo-elements, so the value can be bold */
+.wren #listen-toggle .listen-label::before { content: var(--assistant-name, "The assistant") " sees your edits: "; white-space: pre; font-size: var(--fs-1); }
+.wren #listen-toggle .listen-label::after { content: "Unknown"; font-size: var(--fs-1); font-weight: 600; color: var(--ink); }
+.wren #listen-toggle[data-state="listening"] .listen-label::after { content: "On"; }
+.wren #listen-toggle[data-state="solitude"] .listen-label::after { content: "Off"; }
 .wren #listen-toggle[data-state="unknown"] .listen-dot, .wren #listen-toggle[data-error] .listen-dot { background: var(--warn); border-color: var(--warn); animation: none; }
 .wren #rodin-busy { display: none !important; }
 
-/* the old stylesheets' phone layout is not loaded; this is the shell's own */
-@media (max-width: 1100px) { .wren .app { --w-docs: 200px; --w-right: 288px; } .wren .lbl { display: none; } }
-@media (max-width: 640px) {
+/* the old stylesheets' phone layout is not loaded; this is the shell's own. The page bar answers to the width of the page
+   column (the container query below), not the window's, so a docked panel or a widened terminal narrows it correctly. */
+@media (max-width: 1100px) {
+  .wren .app { --w-docs: 200px; --w-right: 288px; }
+  .wren .topbar .lbl, .wren .docs-head .lbl { display: none; }
+}
+@media (max-width: 900px) {
+  .wren .app { --w-docs: 176px; --w-right: 264px; }
+  .wren .statusbar { gap: var(--s-3); }
+  .wren .statusbar kbd { display: none; }
+}
+
+/* the page bar: labels fold to icons, then the bar takes more rows with the title across the first, so the title keeps room.
+   The folder shows only where the title still fits beside it. Widths: with labels the buttons take about 720px, as icons 435px. */
+@container editor (max-width: 880px) { #bar .lbl { display: none; } }
+@container editor (max-width: 700px) { #bar .crumb-path { display: none; } }
+@container editor (min-width: 881px) and (max-width: 949px) { #bar .crumb-path { display: none; } }
+@container editor (max-width: 600px) {
+  .wren #bar { padding: var(--s-2) var(--s-3); }
+  .wren #bar .crumb { flex-basis: 100%; }
+  .wren #bar .sep { display: none; }
+}
+/* below this the page is one column: the board goes under it and you scroll down to it */
+@container editor (max-width: 760px) {
+  .wren.mode-board #wren-stage { display: block; overflow-y: auto; overscroll-behavior: contain; }
+  .wren.mode-board #wren-doc { height: auto; min-height: calc(100% - 40px); }
+  .wren.mode-board #wren-doc #editor { flex: none; }
+  .wren.mode-board #wren-doc .cm-editor { height: auto; }
+  .wren.mode-board #wren-doc #preview { flex: none; overflow: visible; }
+  .wren.mode-board #board-pane:not([hidden]) { height: 100%; min-height: 360px; border-left: 0; border-top: 1px solid var(--rule); }
+}
+@container editor (max-width: 420px) { .wren #editor .cm-editor .cm-content { padding-left: var(--s-4); padding-right: var(--s-4); } }
+
+@media (max-width: 760px) {
   body.wren { --sb-h: calc(36px + env(safe-area-inset-bottom, 0px)); }
   .wren .wordmark, .wren .hide-phone { display: none !important; }
   .wren .topbar { gap: var(--s-2); padding: 0 var(--s-2); }
@@ -135,16 +175,13 @@ body.wren #sidebar { grid-column: 1; grid-row: 1; }
   .wren #sidebar { position: fixed; top: 0; left: 0; bottom: 0; z-index: 250; width: min(86vw, 310px); transform: translateX(-102%); transition: transform .2s ease; box-shadow: none; }
   .wren.side-open #sidebar { transform: none; box-shadow: 0 0 40px rgba(0, 0, 0, .35); }
   .wren.zen #sidebar { display: flex; }   /* zen is a desktop state; the drawer is the phone's sidebar */
-  .wren #bar { padding: 0 var(--s-2); }
+  .wren #bar { padding: 0 var(--s-2); flex-wrap: nowrap; }
+  .wren #bar > #toggle-side { display: inline-flex; }
   .wren .right { position: fixed; top: 44px; left: 0; right: 0; bottom: var(--sb-h); width: auto; z-index: 20; }
   .wren #wren-stage { flex-direction: column; }
   .wren .statusbar { gap: var(--s-2); padding: 0 var(--s-2); }
-  .wren #wren-save { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .wren .statusbar > * { flex-shrink: 0; }
-  .wren .statusbar > #wren-save { flex-shrink: 1; }
-  .wren #listen-toggle::after { content: "Edits seen: ?"; }
-  .wren #listen-toggle[data-state="listening"]::after { content: "Edits seen: On"; }
-  .wren #listen-toggle[data-state="solitude"]::after { content: "Edits seen: Off"; }
+  .wren .statusbar > #wren-save, .wren .statusbar > .m9-saved { flex-shrink: 1; }
 }
 @media (prefers-reduced-motion: reduce) { .wren * { transition: none !important; animation: none !important; } }
 

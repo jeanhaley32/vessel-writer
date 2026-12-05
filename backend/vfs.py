@@ -97,6 +97,7 @@ class VFS:
         self.root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self.blobs = BlobStore(self.root)
+        self._words = functools.lru_cache(maxsize=4096)(self._count_words)   # blobs never change, so a count never goes stale
         self.db = sqlite3.connect(self.root / "index.sqlite", check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -152,6 +153,17 @@ class VFS:
             "SELECT hash, at FROM versions WHERE doc_id=? ORDER BY at DESC", (r["id"],)
         ).fetchall()
         return [dict(x) for x in rows]
+
+    def _count_words(self, digest: str) -> int | None:
+        try:
+            return len(self.blobs.get(digest).decode("utf-8", "replace").split())
+        except (OSError, ValueError):
+            return None
+
+    def history_with_words(self, path: str) -> list[dict]:
+        """The versions of history() with each one's word count, for the page's list of earlier versions. The
+        counts are read outside the lock and remembered, so opening the list twice costs one pass over the blobs."""
+        return [dict(v, words=self._words(v["hash"])) for v in self.history(path)]
 
     @_locked
     def version_content(self, path: str, digest: str) -> str | None:
