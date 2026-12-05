@@ -1,1 +1,75 @@
-/* Wren m5-chat: filled in by its own milestone. */
+/* Wren m5-chat: the chat as a docked panel in the right column. The old floating pane, pill, bubble and split bar are not
+   used here; panel.css still styles their parts, so each is switched off or overridden below. */
+body.wren #chat-pill, body.wren #chat-bubble { display: none !important; }
+body.wren .chat-to-write, body.wren .chat-dock, body.wren .chat-full, body.wren .chat-min, body.wren .chat-close,
+body.wren .chat-fs-dec, body.wren .chat-fs-inc, body.wren .chat-split-grip { display: none !important; }   /* text size lives in Appearance */
+body.no-relay #wren-view-chat, body.no-relay [data-panel=chat] { display: none; }
+
+#wren-chat { flex: 1; min-height: 0; display: flex; }
+body.wren #wren-chat #chat-panel {
+  position: relative; inset: auto; z-index: auto; flex: 1; width: auto; height: auto; min-width: 0; min-height: 0; max-width: none; max-height: none;
+  border: 0; border-radius: 0; box-shadow: none; resize: none; background: var(--surface); color: var(--ink); font-family: var(--ui-font);
+  --chat-fs: 15px;
+}
+
+/* dock-width grip: the panel's left edge; panel.js drags it and keeps vw_chat_dockw */
+@media (min-width: 641px) {
+  .wren .right { width: var(--chat-dock-w, var(--w-right)); max-width: 60vw; }
+  body.wren #wren-chat #chat-panel .chat-dock-grip { display: block; position: absolute; left: 0; top: 0; width: 6px; height: 100%; cursor: col-resize; z-index: 2; touch-action: none; }
+  body.wren #wren-chat #chat-panel .chat-dock-grip:hover { background: var(--accent); opacity: .5; }
+}
+.wren .right:has(> #wren-chat[hidden]):not(:has(> #wren-tickets:not(:empty))) { display: none; }
+
+/* header */
+body.wren #wren-chat #chat-panel .chat-head { cursor: default; background: none; border: 0; padding: var(--s-4) var(--s-4) 0; gap: var(--s-2); align-items: center; }
+body.wren #wren-chat #chat-panel .chat-title { flex: none; font: italic 400 var(--fs-4)/1.2 var(--text); letter-spacing: 0; text-transform: none; color: var(--ink); }
+body.wren #wren-chat #chat-panel .chat-dot { order: 0; width: 8px; height: 8px; background: var(--ink-3); }
+body.wren #wren-chat #chat-panel .chat-dot.live { background: var(--ok); }
+body.wren #wren-chat #chat-panel .chat-dot.offline { background: var(--bad); box-shadow: none; }
+body.wren #wren-chat #chat-panel .chat-title { order: 1; }
+.wren-state { order: 2; flex: 1; font-size: var(--fs-1); color: var(--ink-3); }
+body.wren #wren-chat #chat-panel .chat-head .wren-expand, body.wren #wren-chat #chat-panel .chat-head .wren-close { order: 3; display: inline-flex; align-items: center; color: var(--ink-2); font-size: var(--fs-2); padding: var(--s-1) var(--s-2); border-radius: var(--r); }
+body.wren #wren-chat #chat-panel .chat-head .wren-expand:hover, body.wren #wren-chat #chat-panel .chat-head .wren-close:hover { color: var(--ink); background: var(--bg); }
+.wren-expand[aria-pressed="true"] { color: var(--ink); background: var(--bg); }
+body.wren #wren-chat #chat-panel .chat-head .wren-close { display: none; }
+
+/* transcript: flat turns with a name above, as drawn */
+body.wren #wren-chat #chat-panel .chat-body { gap: var(--s-3); padding: var(--s-3) var(--s-4); font-family: var(--text); }
+body.wren #wren-chat #chat-panel .msg { align-self: stretch; max-width: none; padding: 0; background: none; border: 0; border-radius: 0; font: var(--chat-fs)/1.5 var(--text); color: var(--ink); }
+body.wren #wren-chat #chat-panel .msg::before { display: block; font: 600 var(--fs-1)/1.6 var(--ui-font); color: var(--ink-3); }
+body.wren #wren-chat #chat-panel .msg.user { color: var(--ink-2); }
+body.wren #wren-chat #chat-panel .msg.user::before { content: "You"; }
+body.wren #wren-chat #chat-panel .msg.rodin::before { content: var(--wren-ai, "Assistant"); }
+body.wren #wren-chat #chat-panel .msg.pending { opacity: .55; border: 0; }
+body.wren #wren-chat #chat-panel .msg .quote { border-left-color: var(--accent); color: var(--ink-3); font-size: var(--fs-2); }
+body.wren #wren-chat #chat-panel .msg a { color: var(--accent); }
+
+/* composer and image chips */
+body.wren #wren-chat #chat-panel .chat-input { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--s-4) var(--s-4); background: none; border-top: 1px solid var(--rule); }
+body.wren #wren-chat #chat-panel .chat-input textarea { grid-column: 1 / -1; min-height: 2.6rem; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--r); color: var(--ink); font: var(--chat-fs)/1.45 var(--text); padding: var(--s-2) var(--s-3); }
+body.wren #wren-chat #chat-panel .chat-input textarea:focus { border-color: var(--accent); outline: 0; }
+.wren-hint { font-size: var(--fs-1); color: var(--ink-3); }
+body.wren #wren-chat #chat-panel .chat-input .chat-send { padding: var(--s-1) var(--s-4); border: 1px solid var(--accent); border-radius: var(--r); background: var(--accent); color: var(--paper); font-size: var(--fs-2); }
+body.wren #wren-chat #chat-panel .chat-input .chat-send:hover { opacity: .88; background: var(--accent); }
+body.wren #wren-chat #chat-panel .chat-input .chat-send:disabled { opacity: .45; background: none; color: var(--ink-3); border-color: var(--rule); }
+body.wren #wren-chat #chat-panel .chat-attach { grid-column: 1 / -1; gap: var(--s-2); }
+body.wren #wren-chat #chat-panel .chat-chip { display: inline-flex; align-items: center; gap: var(--s-2); padding: var(--s-1) var(--s-1) var(--s-1) var(--s-1); border: 1px solid var(--rule); border-radius: 999px; background: var(--bg); }
+body.wren #wren-chat #chat-panel .chat-chip img { height: 28px; width: 28px; max-width: none; border: 0; border-radius: 50%; }
+body.wren #wren-chat #chat-panel .chat-input .chat-chip button { position: static; width: 20px; height: 20px; border: 0; border-radius: 50%; background: none; color: var(--ink-2); font-size: var(--fs-3); display: inline-flex; align-items: center; justify-content: center; }
+body.wren #wren-chat #chat-panel .chat-input .chat-chip button:hover { background: var(--rule); color: var(--ink); }
+body.wren #wren-chat #chat-panel .chat-banner { font-size: var(--fs-1); margin: var(--s-2) var(--s-4) 0; border-radius: var(--r); }
+body.wren #wren-chat #chat-panel .chat-banner:not([hidden]) { display: flex; }
+
+/* Chat view: the conversation takes the writing area */
+@media (min-width: 641px) {
+  .wren.mode-chat .right { grid-area: auto; grid-column: 2 / 4; grid-row: 1; width: auto; max-width: none; border-left: 0; }
+  .wren.mode-chat #wren-chat #chat-panel .chat-dock-grip { display: none; }
+  .wren.mode-chat #wren-chat #chat-panel .chat-head, .wren.mode-chat #wren-chat #chat-panel .chat-body, .wren.mode-chat #wren-chat #chat-panel .chat-input, .wren.mode-chat #wren-chat #chat-panel .chat-banner { width: min(100%, 720px); margin-inline: auto; box-sizing: border-box; }
+}
+
+/* phone: the panel is a sheet over the page; Close returns to it */
+@media (max-width: 640px) {
+  .wren .right { z-index: 200; }   /* above the page bar */
+  body.wren:not(.mode-chat) #wren-chat #chat-panel .chat-head .wren-close { display: inline-flex; }
+  body.wren #wren-chat #chat-panel .chat-head .wren-expand { display: none; }
+}
