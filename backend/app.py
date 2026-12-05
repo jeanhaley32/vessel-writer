@@ -1035,13 +1035,20 @@ def index(request: Request):
     if school.enabled():
         shown["relay"] = ""         # the student has no business with the owner's chat relay
     config = json.dumps(shown).replace("</", "<\\/")
-    page = (STATIC / "index.html").read_text()
+    wren = os.environ.get("WRITER_UI") == "wren" or request.query_params.get("ui") == "wren"
+    page = (STATIC / ("wren.html" if wren else "index.html")).read_text()
     page = page.replace("{{assistant}}", html.escape(siteconfig.ASSISTANT_NAME))
     page = page.replace("/*{{config}}*/null", config)
     if school.enabled():     # the owner's activity feed and boards are not his to see
-        page = page.replace("</head>", "<style>#rail, #board-btn, #board-pane { display: none !important; }</style></head>", 1)
+        hidden = "#rail, #board-btn, #board-pane"
+        if wren:
+            hidden += ", #wren-view-board, #wren-view-terminal, #wren-panel-terminal, #wren-activity, #wren-board"
+        page = page.replace("</head>", f"<style>{hidden} {{ display: none !important; }}</style></head>", 1)
     elif siteconfig.GUEST:   # the activity feed and the terminal behind it are admin-only
-        page = page.replace("</head>", "<style>#rail, #lesson-btn, .board-clear, .board-delete { display: none !important; }</style></head>", 1)
+        hidden = "#rail, #lesson-btn, .board-clear, .board-delete"
+        if wren:
+            hidden += ", #wren-view-lessons, #wren-view-terminal, #wren-panel-terminal, #wren-activity"
+        page = page.replace("</head>", f"<style>{hidden} {{ display: none !important; }}</style></head>", 1)
     return HTMLResponse(page)
 
 

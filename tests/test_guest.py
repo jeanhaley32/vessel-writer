@@ -88,6 +88,23 @@ class GuestPageTest(unittest.TestCase):
         finally:
             server.stop()
 
+    def test_wren_page_hides_the_admin_views_from_a_guest_and_not_from_the_owner(self):
+        guest = Server(env_extra={"WRITER_GUEST": "1", "WRITER_UI": "wren"})
+        try:
+            page = guest.request("GET", "/")[1]
+            self.assertIn('id="wren-view-lessons"', page)
+            self.assertIn("#rail, #lesson-btn, .board-clear, .board-delete, #wren-view-lessons, #wren-view-terminal, "
+                          "#wren-panel-terminal, #wren-activity { display: none !important; }", page)
+        finally:
+            guest.stop()
+        owner = Server()
+        try:
+            self.assertNotIn("#wren-view-lessons, ", owner.request("GET", "/?ui=wren")[1])
+            self.assertIn('id="wren-view-lessons"', owner.request("GET", "/?ui=wren")[1])
+            self.assertNotIn('id="wren-view-lessons"', owner.request("GET", "/")[1])
+        finally:
+            owner.stop()
+
     def test_guest_page_hides_the_rail_and_owner_page_does_not(self):
         guest = Server(env_extra={"WRITER_GUEST": "1"})
         try:

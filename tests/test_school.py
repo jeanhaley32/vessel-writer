@@ -180,6 +180,13 @@ class StudentReachTest(unittest.TestCase):
         self.assertEqual((status, json.loads(body)["content"]), (200, "hello\n"))
         self.assertEqual(self.student("GET", "/api/structure")[0], 200)
 
+    def test_the_wren_page_hides_the_owners_views_from_the_student(self):
+        status, page, _ = self.student("GET", "/write?ui=wren")
+        self.assertEqual(status, 200)
+        self.assertIn('id="wren-view-board"', page)
+        self.assertIn("#rail, #board-btn, #board-pane, #wren-view-board, #wren-view-terminal, "
+                      "#wren-panel-terminal, #wren-activity, #wren-board { display: none !important; }", page)
+
     def test_a_student_cannot_save_as_the_assistant_or_externally(self):
         headers = {"Cf-Access-Jwt-Assertion": sign(self.key)}
         for extra in ({"author": "assistant"}, {"external": True}):

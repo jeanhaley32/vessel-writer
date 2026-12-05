@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vessel-writer</title>
+<script>window.vesselConfig = /*{{config}}*/null;</script>
+<link rel="stylesheet" href="static/tokens.css?v=tok1">
+<link rel="stylesheet" href="static/style.css?v=msr3">
+<link rel="stylesheet" href="static/panel.css?v=chat2">
+<link rel="stylesheet" href="static/rail.css?v=brd9">
+<link rel="stylesheet" href="static/comments.css?v=cmt11">
+<link rel="stylesheet" href="static/listening.css?v=brd9">
+<link rel="stylesheet" href="static/board.css?v=brd10">
+<link rel="stylesheet" href="static/tickets.css?v=tk1">
+<link rel="stylesheet" href="static/wren/wren.css?v=w1">
+<link rel="stylesheet" href="static/wren/m3-doclist.css?v=w1">
+<link rel="stylesheet" href="static/wren/m4-margin.css?v=w1">
+<link rel="stylesheet" href="static/wren/m5-chat.css?v=w1">
+<link rel="stylesheet" href="static/wren/m6-board-tickets.css?v=w1">
+<link rel="stylesheet" href="static/wren/m7-tools-lessons.css?v=w1">
+</head>
+<body class="wren">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 16 16"><path d="M2 4.5h12M2 8h12M2 11.5h8"/></symbol>
+    <symbol id="i-note" viewBox="0 0 16 16"><path d="M2.5 3h11v7.5H8L5 13v-2.5H2.5z"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/></symbol>
+    <symbol id="i-half" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11M8 5.5h3.8M8 8h5M8 10.5h3.8"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 16 16"><path d="M4 2h5.5L12 4.5V14H4zM6 7h4M6 9.5h4"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7H9l-3 2.5v-2.5H2.5z"/><path d="M5.5 6.2h5M5.5 8.2h3"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2.5 9.5 4.3 3h7.4l1.8 6.5v3.5h-11zM2.5 9.5h3.2l.8 1.6h3l.8-1.6h3.2"/></symbol>
+    <symbol id="i-focus" viewBox="0 0 16 16"><path d="M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3M5.5 8h5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path d="m3 8.5 3.2 3L13 4.5"/></symbol>
+    <symbol id="i-back" viewBox="0 0 16 16"><path d="M9.5 3.5 5 8l4.5 4.5"/></symbol>
+    <symbol id="i-view" viewBox="0 0 16 16"><path d="M2.5 3.5h11v9h-11zM6 3.5v9"/></symbol>
+    <symbol id="i-term" viewBox="0 0 16 16"><path d="M2.5 3.5h11v9h-11zM5 6.5 7 8l-2 1.5M8.5 10H11"/></symbol>
+    <symbol id="i-wide" viewBox="0 0 16 16"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 16 16"><path d="M3.5 8h.01M8 8h.01M12.5 8h.01" stroke-width="2.2"/></symbol>
+  </svg>
+
+  <header class="topbar">
+    <span class="wordmark">Writer</span>
+    <nav class="views" aria-label="Views">
+      <a href="#" data-view="documents">Documents</a>
+      <a href="#" data-view="chat" id="wren-view-chat">Chat<span class="unread" hidden title="New reply"></span></a>
+      <a href="#" data-view="board" id="wren-view-board">Board</a>
+      <a href="#" data-view="tickets" id="wren-view-tickets" hidden>Tickets</a>
+      <a href="#" data-view="terminal" id="wren-view-terminal">Terminal</a>
+      <a href="lessons" data-view="lessons" id="wren-view-lessons">Lessons<span class="live-dot" hidden></span></a>
+    </nav>
+    <div id="wren-lessons-header"></div>
+    <button class="btn plain push" data-menu="m-view" aria-haspopup="menu" aria-expanded="false" title="Sidebar, full screen, keyboard shortcuts"><svg class="i"><use href="#i-view"/></svg><span class="lbl">View</span></button>
+    <button class="btn plain" data-menu="m-appearance" aria-haspopup="menu" aria-expanded="false" title="Theme, typeface, text size and width"><svg class="i"><use href="#i-half"/></svg><span class="lbl">Appearance</span></button>
+  </header>
+
+  <div class="menu top" id="m-view" role="menu" hidden>
+    <button class="menu-item" role="menuitem" data-act="side">Hide sidebar<kbd>Ctrl \</kbd></button>
+    <button class="menu-item" role="menuitem" data-act="full">Full screen<kbd>Ctrl Alt F</kbd></button>
+    <hr>
+    <button class="menu-item" role="menuitem" data-menu="m-keys" aria-haspopup="dialog" aria-expanded="false">Keyboard shortcuts</button>
+  </div>
+  <div class="menu top" id="m-keys" role="dialog" aria-label="Keyboard shortcuts" hidden>
+    <div class="menu-h">Keyboard shortcuts</div>
+    <dl class="keys">
+      <dt>Chat with {{assistant}}</dt><dd><kbd>Ctrl</kbd> <kbd>J</kbd></dd>
+      <dt>Preview or write</dt><dd><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>P</kbd></dd>
+      <dt>New document</dt><dd><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>N</kbd></dd>
+      <dt>Comment on the selection</dt><dd><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>M</kbd></dd>
+      <dt>Save now</dt><dd><kbd>Ctrl</kbd> <kbd>S</kbd></dd>
+      <dt>Hide sidebar</dt><dd><kbd>Ctrl</kbd> <kbd>\</kbd></dd>
+      <dt>Full screen (Esc leaves)</dt><dd><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>F</kbd></dd>
+    </dl>
+    <p class="menu-note">Select text and right-click to ask {{assistant}} about it or to comment on it. On a Mac, use &#8984; in place of Ctrl.</p>
+  </div>
+  <div class="menu top" id="m-appearance" role="menu" hidden>
+    <div class="menu-h">Theme</div><div class="menu-grid"><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="system" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Match the system</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="light" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Light</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="sepia" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Sepia</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="dark" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Dark</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="night" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Night</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="rose" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Rosé Pine</button></div>
+    <hr><div class="menu-h">Typeface</div><div class="menu-grid"><button class="menu-item" role="menuitemradio" data-pref="font" data-v="book" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Book serif</button><button class="menu-item" role="menuitemradio" data-pref="font" data-v="modern" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Modern serif</button><button class="menu-item" role="menuitemradio" data-pref="font" data-v="sans" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Humanist sans</button><button class="menu-item" role="menuitemradio" data-pref="font" data-v="mono" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Monospace</button></div>
+    <hr><div class="menu-h">Text size</div>
+    <div class="menu-row"><span>Document</span><span class="seg" role="group" aria-label="Document text size"><button data-fs="editor" data-d="-1" title="Smaller text" aria-label="Smaller document text">A&minus;</button><output id="fs-editor" aria-live="polite"></output><button data-fs="editor" data-d="1" title="Larger text" aria-label="Larger document text">A+</button></span></div>
+    <div class="menu-row only-relay"><span>Chat</span><span class="seg" role="group" aria-label="Chat text size"><button data-fs="chat" data-d="-1" title="Smaller text" aria-label="Smaller chat text">A&minus;</button><output id="fs-chat" aria-live="polite"></output><button data-fs="chat" data-d="1" title="Larger text" aria-label="Larger chat text">A+</button></span></div>
+    <hr class="hide-phone"><div class="menu-h hide-phone">Width</div><div class="menu-grid hide-phone"><button class="menu-item" role="menuitemradio" data-pref="width" data-v="centered" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Centered</button><button class="menu-item" role="menuitemradio" data-pref="width" data-v="full" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Full width</button></div>
+    <p class="menu-note hide-phone">Drag the ticks at the page edge to set a width.</p>
+  </div>
+
+  <div id="wren-legacy" hidden>
+    <button id="chat-btn" title="Chat with {{assistant}} (&#8984;J)">&#128172;</button>
+    <button class="fs-step fs-dec" id="editor-fs-dec">A&minus;</button>
+    <button class="fs-step fs-inc" id="editor-fs-inc">A+</button>
+    <button id="appearance-btn" aria-haspopup="true" aria-expanded="false">Aa</button>
+    <button id="help-btn" aria-haspopup="true" aria-expanded="false">?</button>
+    <div id="mode-switch" role="group" aria-label="Layout">
+      <button class="mode-toggle" data-mode="writer">Write</button>
+      <button id="board-btn" class="board-toggle" type="button">Board</button>
+      <button id="tickets-btn" class="board-toggle" type="button" hidden aria-pressed="false">Tickets</button>
+      <a id="lesson-btn" class="board-toggle lesson-toggle" href="lessons">Play</a>
+    </div>
+    <div id="help"></div>
+    <div id="appearance">
+      <div class="choice-group" data-kind="theme">
+        <button data-value="system"></button><button data-value="light"></button><button data-value="sepia"></button><button data-value="dark"></button><button data-value="night"></button><button data-value="rose"></button>
+      </div>
+      <div class="choice-group" data-kind="font">
+        <button data-value="book"></button><button data-value="modern"></button><button data-value="sans"></button><button data-value="mono"></button>
+      </div>
+      <div class="choice-group" data-kind="width"><button data-value="centered"></button><button data-value="full"></button></div>
+    </div>
+  </div>
+
+  <div class="app">
+    <aside id="sidebar" class="docs" aria-label="Documents">
+      <div class="docs-head">
+        <span>Documents</span>
+        <span class="side-actions">
+          <button id="new-folder" class="btn" title="New folder"><svg class="i"><use href="#i-plus"/></svg><span class="lbl">Folder</span></button>
+          <button id="new-doc" class="btn" title="New document (Ctrl Alt N)"><svg class="i"><use href="#i-plus"/></svg><span class="lbl">Doc</span></button>
+        </span>
+      </div>
+      <div id="wren-doclist"><div id="tree" aria-label="files"></div></div>
+      <div class="activity" id="wren-activity">
+        <span class="dot off"></span><span id="wren-activity-text">{{assistant}} is idle</span>
+        <button class="link" id="wren-feed" aria-expanded="false" aria-controls="rail-feed" title="What {{assistant}} is doing">Activity</button>
+      </div>
+      <div id="rail" data-state="collapsed" data-conn="connecting">
+        <div id="rail-grip" title="Drag to resize"></div>
+        <div class="rail-head" role="button" tabindex="0" aria-expanded="false" title="What {{assistant}} is doing">
+          <span class="rail-dot"></span><span class="rail-label">Activity</span>
+          <span class="rail-controls"><span id="rail-status">live</span><button type="button" data-rail-action="full" title="Open the live terminal">&#9974;</button></span>
+        </div>
+        <div id="rail-live" aria-live="polite"></div>
+        <div id="rail-feed" class="rail-feed" role="log" aria-label="activity feed"></div>
+      </div>
+    </aside>
+
+    <div id="rail-modal">
+      <div class="rail-modal-head"><span>{{assistant}} &middot; live terminal <span class="rail-term-note">typing goes straight into the session</span></span><button id="rail-close" title="Close the terminal">&times;</button></div>
+      <div id="rail-modal-slot"></div>
+    </div>
+
+    <main id="main">
+      <header id="bar">
+        <button id="toggle-side" class="btn plain" title="Documents (Ctrl \)" aria-label="Documents"><svg class="i"><use href="#i-menu"/></svg></button>
+        <input id="path" spellcheck="false" placeholder="untitled.md" aria-label="document path">
+        <span class="seg" role="group" aria-label="Mode"><button id="view-btn" aria-pressed="false" title="Preview (Ctrl Shift P)">Preview</button></span>
+        <button id="comments-btn" class="btn plain" type="button" hidden title="Comments on this document" aria-pressed="false"><svg class="i"><use href="#i-note"/></svg><span class="lbl">Comments</span> <span class="count">0</span></button>
+        <button id="history-btn" class="btn plain" title="Earlier versions of this document" aria-haspopup="true" aria-expanded="false"><svg class="i"><use href="#i-clock"/></svg><span class="lbl">History</span></button>
+        <span class="sep hide-phone"></span>
+        <span class="seg panels hide-phone" role="group" aria-label="Panels beside the document">
+          <button data-panel="tickets" id="wren-panel-tickets" aria-pressed="false" hidden><svg class="i"><use href="#i-inbox"/></svg><span class="lbl">Tickets</span></button>
+          <button data-panel="chat" aria-pressed="false" title="Chat with {{assistant}} (Ctrl J)"><svg class="i"><use href="#i-chat"/></svg><span class="lbl">Chat</span></button>
+          <button data-panel="terminal" id="wren-panel-terminal" aria-pressed="false" title="{{assistant}}'s live terminal"><svg class="i"><use href="#i-term"/></svg><span class="lbl">Terminal</span></button>
+        </span>
+        <button id="full-btn" class="btn only-full" aria-pressed="false">Leave full screen <kbd>Esc</kbd></button>
+      </header>
+      <div id="history" hidden><h3>Earlier versions of this document</h3><div id="history-list"></div></div>
+      <div id="preview-bar" hidden>
+        <span id="preview-label"></span>
+        <span class="preview-actions"><button id="preview-restore">Restore this version</button><button id="preview-exit">Back to current</button></span>
+      </div>
+      <div id="wren-stage">
+        <div id="wren-doc"><div id="editor"></div><article id="preview" class="rendered" hidden></article></div>
+        <aside id="wren-margin" aria-label="Comments"></aside>
+        <div id="wren-board"><section id="board-pane" hidden aria-label="board">
+          <div class="board-head"><div class="board-tabs" role="tablist" aria-label="boards"></div><button type="button" class="board-delete" title="Delete this board and its tab" hidden>Delete</button><button type="button" class="board-clear" title="Clear this board">Clear</button></div>
+          <div class="board-canvas"></div>
+        </section></div>
+      </div>
+    </main>
+
+    <section id="wren-tools" aria-label="Tools"></section>
+    <div class="right">
+      <div id="wren-tickets"></div>
+      <div id="wren-chat"></div>
+    </div>
+
+    <footer class="statusbar">
+      <button class="sb-btn" id="wren-conn" title="Connection to {{assistant}}"><span class="dot off"></span><span id="wren-conn-text">Connecting&hellip;</span></button>
+      <span id="wren-save">&mdash;</span>
+      <span id="listen-slot" class="push"></span>
+      <button class="sb-btn" id="wren-savebtn" title="Save now"><span>Save now</span> <kbd class="hide-phone">Ctrl S</kbd></button>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="static/vendor/marked/marked.min.js"></script>
+  <script src="static/vendor/mermaid/mermaid.min.js"></script>
+  <script type="module" src="static/app.js?v=msr3"></script>
+  <script src="static/panel.js?v=chat4"></script>
+  <script src="static/rail.js?v=brd9"></script>
+  <script src="static/listening.js?v=brd9"></script>
+  <script src="static/board.js?v=brd9"></script>
+  <script src="static/tickets.js?v=tk1"></script>
+  <script src="static/lesson-link.js?v=les5"></script>
+  <script src="static/wren/shell.js?v=w1"></script>
+  <script src="static/wren/m3-doclist.js?v=w1"></script>
+  <script src="static/wren/m4-margin.js?v=w1"></script>
+  <script src="static/wren/m5-chat.js?v=w1"></script>
+  <script src="static/wren/m6-board-tickets.js?v=w1"></script>
+  <script src="static/wren/m7-tools-lessons.js?v=w1"></script>
+</body>
+</html>
