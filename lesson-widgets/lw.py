@@ -39,10 +39,21 @@ def _tidy(src: str) -> str:
     return re.sub(r"(?<=[\d)]), (?=[-\d\"(])", ",", src)            # the space after a comma between numbers and colour names
 
 
+def _unindent(src: str) -> str:
+    """The widget without its leading indentation, which the page never needs. Lines inside a multi-line
+    template string keep theirs, since there the spaces are part of the text."""
+    out, in_template = [], False
+    for line in src.split("\n"):
+        out.append(line if in_template else line.lstrip(" "))
+        if line.count("`") % 2:
+            in_template = not in_template
+    return "\n".join(out)
+
+
 def build(name: str) -> str:
     if name not in names():
         sys.exit(f"no widget {name!r}; have: {', '.join(names())}")
-    html = (HERE / "widgets" / "_base.html").read_text() + (HERE / "widgets" / f"{name}.html").read_text()
+    html = (HERE / "widgets" / "_base.html").read_text() + _unindent((HERE / "widgets" / f"{name}.html").read_text())
     for marker, kit in (("/*STYLE_PIXEL16*/", "pixel16.js"), ("/*STYLE_VGA*/", "vga.js")):      # the explorer's art styles, kept as files of their own
         if marker in html:
             kit_src = (HERE / "styles" / kit).read_text()
