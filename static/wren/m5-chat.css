@@ -28,16 +28,26 @@ body.wren #wren-chat #chat-panel .chat-dot.live { background: var(--ok); }
 body.wren #wren-chat #chat-panel .chat-dot.offline { background: var(--bad); box-shadow: none; }
 body.wren #wren-chat #chat-panel .chat-title { order: 1; }
 .wren-state { order: 2; flex: 1; font-size: var(--fs-1); color: var(--ink-3); }
-body.wren #wren-chat #chat-panel .chat-head .wren-expand, body.wren #wren-chat #chat-panel .chat-head .wren-close { order: 3; display: inline-flex; align-items: center; color: var(--ink-2); font-size: var(--fs-2); padding: var(--s-1) var(--s-2); border-radius: var(--r); }
-body.wren #wren-chat #chat-panel .chat-head .wren-expand:hover, body.wren #wren-chat #chat-panel .chat-head .wren-close:hover { color: var(--ink); background: var(--bg); }
+body.wren #wren-chat #chat-panel .chat-head .wren-expand, body.wren #wren-chat #chat-panel .chat-head .wren-min, body.wren #wren-chat #chat-panel .chat-head .wren-close { order: 3; display: inline-flex; align-items: center; color: var(--ink-2); font-size: var(--fs-2); padding: var(--s-1) var(--s-2); border-radius: var(--r); }
+body.wren #wren-chat #chat-panel .chat-head .wren-expand:hover, body.wren #wren-chat #chat-panel .chat-head .wren-min:hover, body.wren #wren-chat #chat-panel .chat-head .wren-close:hover { color: var(--ink); background: var(--bg); }
 .wren-expand[aria-pressed="true"] { color: var(--ink); background: var(--bg); }
 body.wren #wren-chat #chat-panel .chat-head .wren-close { display: none; }
+
+/* the pill a minimized panel leaves behind: bottom right, above the status bar */
+#wren-chat-pill { position: fixed; right: var(--s-4); bottom: calc(var(--sb-h, 28px) + var(--s-4)); z-index: 150; display: inline-flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-4); border: 1px solid var(--rule); border-radius: 999px; background: var(--surface); color: var(--ink); font: 600 var(--fs-2)/1 var(--ui-font); box-shadow: 0 2px 10px rgba(0, 0, 0, .18); cursor: pointer; }
+#wren-chat-pill:hover { border-color: var(--accent); }
+#wren-chat-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#wren-chat-pill[hidden] { display: none; }
+#wren-chat-pill .i { width: 16px; height: 16px; }
+#wren-chat-pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+#wren-chat-pill .dot[hidden] { display: none; }
+body.no-relay #wren-chat-pill { display: none; }
 
 /* transcript: flat turns with a name above, as drawn */
 body.wren #wren-chat #chat-panel .chat-body { gap: var(--s-3); padding: var(--s-3) var(--s-4); font-family: var(--text); }
 body.wren #wren-chat #chat-panel .msg { align-self: stretch; max-width: none; padding: 0; background: none; border: 0; border-radius: 0; font: var(--chat-fs)/1.5 var(--text); color: var(--ink); }
 body.wren #wren-chat #chat-panel .msg::before { display: block; font: 600 var(--fs-1)/1.6 var(--ui-font); color: var(--ink-3); }
-body.wren #wren-chat #chat-panel .msg.user { color: var(--ink-2); }
+body.wren #wren-chat #chat-panel .msg.user { color: var(--ink); }
 body.wren #wren-chat #chat-panel .msg.user::before { content: "You"; }
 body.wren #wren-chat #chat-panel .msg.rodin::before { content: var(--wren-ai, "Assistant"); }
 body.wren #wren-chat #chat-panel .msg.pending { opacity: .55; border: 0; }
@@ -71,5 +81,6 @@ body.wren #wren-chat #chat-panel .chat-banner:not([hidden]) { display: flex; }
 @media (max-width: 640px) {
   .wren .right { z-index: 200; }   /* above the page bar */
   body.wren:not(.mode-chat) #wren-chat #chat-panel .chat-head .wren-close { display: inline-flex; }
+  body.wren:not(.mode-chat) #wren-chat #chat-panel .chat-head .wren-min { display: none; }
   body.wren #wren-chat #chat-panel .chat-head .wren-expand { display: none; }
 }

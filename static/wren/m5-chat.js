@@ -1,14 +1,49 @@
 // Wren m5-chat: the chat as a docked panel. panel.js still owns the transcript, the stream and sending; this moves its
 // pane into #wren-chat, owns whether the panel is shown (the pill, bubble, floating and split geometries are hidden by
-// m5-chat.css), and changes "Ask about this" to put the selection in the box and wait for the question.
+// m5-chat.css), and changes "Ask about this" to put the selection in the box and wait for the question. A minimized panel
+// leaves a "Chat" pill at the bottom right that brings it back. The relay only streams replies and keeps no history, so
+// the transcript lives in the browser (panel.js's vw_chat_hist); a second copy kept here fills in any of your own
+// messages that list is missing after a reload.
 (() => {
   const $ = (s, el = document) => el.querySelector(s);
   const wrap = $("#wren-chat"), body = document.body;
   const AI = (window.vesselConfig && window.vesselConfig.assistant) || "Assistant";
-  const OPEN_KEY = "vw_wren_chat";
+  const OPEN_KEY = "vw_wren_chat", LOG_KEY = "vw_wren_chat_log", LOG_CAP = 200;
   const phone = window.matchMedia("(max-width: 640px)");
   const inChatView = () => body.classList.contains("mode-chat");
   let panel = null, open = false;
+
+  // --- transcript copy: every message shown is also kept in LOG_KEY, and a reload puts back the ones panel.js lost ---
+  const roleOf = (n) => (n.classList.contains("user") ? "user" : "rodin");
+  const textOf = (n) => { const c = n.cloneNode(true); c.querySelector(".quote")?.remove(); return c.textContent.trim(); };
+  const same = (n, e) => roleOf(n) === e.role && textOf(n).slice(0, 40) === e.text.slice(0, 40);
+  const readLog = () => { try { return JSON.parse(localStorage.getItem(LOG_KEY)) || []; } catch { return []; } };
+  const writeLog = (log) => { try { localStorage.setItem(LOG_KEY, JSON.stringify(log.slice(-LOG_CAP))); } catch { /* storage full or private mode: the page session still shows everything */ } };
+  const msgs = (b) => [...b.children].filter((n) => n.classList && n.classList.contains("msg"));
+
+  function remember(transcript) {
+    let log = readLog();
+    const have = msgs(transcript);
+    if (log.length) {
+      // walk the log against what panel.js drew; a user message with no node goes back in before the next one that matches
+      let i = 0;
+      for (const e of log) {
+        if (have[i] && same(have[i], e)) { i++; continue; }
+        if (e.role !== "user" || !e.text) continue;
+        const n = document.createElement("div");
+        n.className = "msg user"; n.textContent = e.text;
+        if (have[i]) have[i].before(n); else transcript.append(n);
+      }
+      transcript.scrollTop = transcript.scrollHeight;
+    }
+    log = msgs(transcript).map((n) => ({ role: roleOf(n), text: textOf(n) }));
+    writeLog(log);
+    new MutationObserver((muts) => {
+      const add = [];
+      for (const m of muts) for (const n of m.addedNodes) if (n.classList && n.classList.contains("msg")) add.push({ role: roleOf(n), text: textOf(n) });
+      if (add.length) writeLog(readLog().concat(add));
+    }).observe(transcript, { childList: true });
+  }
 
   function init() {
     panel = $("#chat-panel");
@@ -28,10 +63,17 @@
     const expand = document.createElement("button");
     expand.className = "wren-expand"; expand.type = "button";
     expand.innerHTML = '<svg class="i"><use href="#i-wide"/></svg>';
+    const min = document.createElement("button");
+    min.className = "wren-min"; min.type = "button"; min.textContent = "Minimize"; min.title = `Minimize the chat with ${AI}`;
     const close = document.createElement("button");
     close.className = "wren-close"; close.type = "button"; close.textContent = "Close"; close.title = `Close the chat with ${AI}`;
     $(".chat-title", panel).after(state);
-    head.append(expand, close);
+    head.append(expand, min, close);
+    const pill = document.createElement("button");
+    pill.id = "wren-chat-pill"; pill.type = "button"; pill.hidden = true;
+    pill.innerHTML = `<svg class="i"><use href="#i-chat"/></svg><span>Chat</span><i class="dot" hidden></i>`;
+    pill.title = `Open the chat with ${AI} (Ctrl J)`;
+    body.append(pill);
     const hint = document.createElement("span");
     hint.className = "wren-hint"; hint.textContent = "Enter sends. Paste or drop an image to attach it.";
     ta.after(hint);
@@ -40,6 +82,8 @@
       const show = inChatView() || open;
       if (wrap.hidden === show) wrap.hidden = !show;
       if (show) head.classList.remove("alert");
+      pill.hidden = show;
+      $(".dot", pill).hidden = !head.classList.contains("alert");
       const chat = inChatView();
       expand.title = expand.ariaLabel = chat ? "Back to the document" : "Chat view: give the conversation the writing area";
       expand.setAttribute("aria-pressed", String(chat));
@@ -65,7 +109,9 @@
     }, true);
     panel.addEventListener("click", (e) => { if (!e.target.closest("button")) e.stopPropagation(); }, true);   // no collapsing bar
     expand.onclick = () => window.vesselShell?.go[inChatView() ? "documents" : "chat"]();
+    pill.onclick = () => setOpen(true, true);
     close.onclick = () => setOpen(false);
+    min.onclick = () => { setOpen(false); if (inChatView()) window.vesselShell?.go.documents(); };
 
     // "Ask about this": the quoted selection goes into the box and waits for the question
     function ask() {
@@ -81,7 +127,10 @@
     new MutationObserver((muts) => {
       if (!wrap.hidden) return;
       for (const m of muts) for (const n of m.addedNodes) if (n.classList && n.classList.contains("rodin")) head.classList.add("alert");
+      sync();
     }).observe($(".chat-body", panel), { childList: true });
+
+    remember($(".chat-body", panel));
 
     const dot = $(".chat-dot", panel);
     const renderState = () => { state.textContent = dot.classList.contains("offline") ? "Disconnected" : dot.classList.contains("live") ? "Connected" : "Connecting…"; };
