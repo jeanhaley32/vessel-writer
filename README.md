@@ -11,7 +11,7 @@ optional and off unless configured.
 
 ## Writing
 
-- **Editor.** CodeMirror 6 with markdown highlighting, a reading view that
+- **Editor.** CodeMirror 6 with markdown highlighting, a preview that
   renders markdown and mermaid diagrams, themes, typefaces, and adjustable text
   size. No build step and no CDN: every browser dependency is vendored.
 - **Live co-editing.** Every tab on a document joins one server-side Yjs session,
@@ -32,7 +32,7 @@ optional and off unless configured.
 
 - **Inline comments.** The assistant anchors comments to exact quoted spans. Each
   comment opens a thread you can reply in, and you can start threads of your own
-  on selected text. Comments are additive and dismissible, and dismissing one
+  on selected text. Comments are additive and resolvable, and resolving one
   archives it rather than deleting it.
 - **Anchored edits.** The assistant writes into a document the way a co-author
   would: insert after or before a quoted passage, replace a quoted span, or

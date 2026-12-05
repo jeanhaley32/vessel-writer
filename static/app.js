@@ -4,7 +4,7 @@ import {
   indentWithTab, markdown, syntaxHighlighting, defaultHighlightStyle, yCollab,
   Awareness, encodeAwarenessUpdate, applyAwarenessUpdate,
 } from "./vendor/editor/vessel-editor.bundle.mjs";
-import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=brd9";
+import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=cmt12";
 import { imageExtensions } from "./images.js?v=brd9";
 import { authorshipExtension } from "./authorship.js?v=brd9";
 
@@ -293,12 +293,12 @@ async function openDoc(path) {
 async function save(immediate) {
   if (previewing) return;              // never write while viewing history
   const path = pathInput.value.trim(), content = getContent();
-  if (!path) { setStatus("needs a path"); return; }
+  if (!path) { setStatus("Name this document to save it"); return; }
   // SAFETY GUARD: never let autosave write an empty document over one that had
   // content — a blank open / seeding glitch must never be able to truncate a file.
   if (content.trim() === "" && lastSaved && lastSaved.trim() !== "") {
     clog("warn", "BLOCKED empty-overwrite save of " + path + " (lastSaved had " + lastSaved.length + " chars)");
-    setStatus("save held (blank)"); dirty = false; return;
+    setStatus("Not saved: the document is empty"); dirty = false; return;
   }
   if (content === lastSaved && path === current) { dirty = false; setStatus("saved"); return; }
   if (rejoinRefused === path) { setStatus("save failed"); return; }
@@ -1007,8 +1007,8 @@ function renderPreviewThread(comment, anchorRect) {
   const label = document.createElement("span");
   label.textContent = "Comment";
   const dismiss = document.createElement("button");
-  dismiss.type = "button"; dismiss.className = "vw-thread-dismiss"; dismiss.textContent = "Dismiss";
-  dismiss.title = "Dismiss this comment. It leaves the page and can be restored.";
+  dismiss.type = "button"; dismiss.className = "vw-thread-dismiss"; dismiss.textContent = "Resolve";
+  dismiss.title = "Resolve this comment. It leaves the page and can be restored.";
   dismiss.onclick = async () => {
     try { await fetch("api/comments/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: current, id: comment.id }) }); } catch (_) { return; }
     closePreviewThread();

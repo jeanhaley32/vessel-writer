@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>vessel-writer</title>
 <script>window.vesselConfig = /*{{config}}*/null;</script>
-<link rel="stylesheet" href="static/style.css?v=msr1">
+<link rel="stylesheet" href="static/style.css?v=msr2">
 <link rel="stylesheet" href="static/panel.css?v=chat2">
 <link rel="stylesheet" href="static/rail.css?v=brd9">
 <link rel="stylesheet" href="static/comments.css?v=cmt11">
@@ -50,7 +50,7 @@
       <button id="toggle-side" title="Toggle sidebar (⌘\)">&#9776;</button>
       <input id="path" spellcheck="false" placeholder="untitled.md" aria-label="document path">
       <span id="status">—</span>
-      <button id="view-btn" title="Reading view (⌘⇧P)" aria-pressed="false">&#128065;</button>
+      <button id="view-btn" title="Preview (⌘⇧P)" aria-pressed="false">&#128065;</button>
       <button id="history-btn" title="Version history" aria-haspopup="true" aria-expanded="false">&#9719;</button>
       <div id="mode-switch" role="group" aria-label="Layout">
         <button class="mode-toggle" data-mode="writer" title="Write mode. Click for Chat mode">Write</button>
@@ -71,11 +71,12 @@
       <h3>Shortcuts</h3>
       <dl class="shortcuts">
         <dt>Chat with {{assistant}}</dt><dd><kbd>⌘</kbd><kbd>J</kbd></dd>
-        <dt>Reading view ↔ edit</dt><dd><kbd>⌘</kbd><kbd>⇧</kbd><kbd>P</kbd></dd>
+        <dt>Preview ↔ edit</dt><dd><kbd>⌘</kbd><kbd>⇧</kbd><kbd>P</kbd></dd>
         <dt>New document</dt><dd><kbd>⌘</kbd><kbd>⌥</kbd><kbd>N</kbd></dd>
         <dt>Save now</dt><dd><kbd>⌘</kbd><kbd>S</kbd></dd>
         <dt>Zen mode</dt><dd><kbd>⌘</kbd><kbd>\</kbd></dd>
         <dt>Fullscreen writer (Esc leaves)</dt><dd><kbd>⌘</kbd><kbd>⌥</kbd><kbd>F</kbd></dd>
+        <dt>Comment on selected text</dt><dd><kbd>⌘</kbd><kbd>⌥</kbd><kbd>M</kbd></dd>
       </dl>
       <p class="help-note">Tip: select text in your draft, right-click → “Ask {{assistant}} about this.” On Windows/Linux use Ctrl in place of ⌘.</p>
     </div>
@@ -130,7 +131,7 @@
 
   <script src="static/vendor/marked/marked.min.js"></script>
   <script src="static/vendor/mermaid/mermaid.min.js"></script>
-  <script type="module" src="static/app.js?v=msr1"></script>
+  <script type="module" src="static/app.js?v=msr2"></script>
   <script src="static/panel.js?v=chat4"></script>
   <script src="static/rail.js?v=brd9"></script>
   <script src="static/listening.js?v=brd9"></script>

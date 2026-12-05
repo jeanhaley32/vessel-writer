@@ -381,8 +381,8 @@ function renderThread() {
   const label = document.createElement("span");
   label.textContent = "Comment";
   const dismiss = document.createElement("button");
-  dismiss.type = "button"; dismiss.className = "vw-thread-dismiss"; dismiss.textContent = "Dismiss";
-  dismiss.title = "Dismiss this comment. It leaves the page and can be restored.";
+  dismiss.type = "button"; dismiss.className = "vw-thread-dismiss"; dismiss.textContent = "Resolve";
+  dismiss.title = "Resolve this comment. It leaves the page and can be restored.";
   dismiss.onclick = async () => {
     const id = comment.id, path = active.path;
     try { await post("api/comments/resolve", { path, id }); } catch (_) { return; }
