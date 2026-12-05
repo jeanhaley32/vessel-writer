@@ -770,6 +770,9 @@ async def page(request: Request):
     if os.environ.get("SCHOOL_MODE") == "1":
         text = text.replace('<a class="back" href="./" title="Back to the writer">Write</a>',
                             '<a class="back" href="write" title="Your own writer">Write</a>')
+        text = text.replace('<a href="./?ui=wren" id="wren-nav-documents">', '<a href="write?ui=wren" id="wren-nav-documents">')
+    if os.environ.get("WRITER_UI") == "wren" or request.query_params.get("ui") == "wren":
+        text = text.replace('<body class="lessons"', '<body class="lessons wren-ui"', 1)
     return HTMLResponse(text)
 
 

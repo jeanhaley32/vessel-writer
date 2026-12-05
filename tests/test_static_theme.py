@@ -58,6 +58,14 @@ class ThemeTest(unittest.TestCase):
             page = read(name)
             self.assertLess(page.index("static/tokens.css"), page.index("static/style.css"), name)
 
+    def test_the_lessons_page_carries_the_shared_bar_links_and_the_m7_files(self):
+        page = read("lessons.html")
+        for needle in ('class="views"', 'id="wren-nav-documents"', 'id="wren-nav-tools"', "static/wren/m7-tools-lessons.css", "static/wren/m7-tools-lessons.js"):
+            self.assertIn(needle, page)
+        self.assertIn('id="wren-nav-tools" hidden', page)       # shown only when the list can be read
+        for old in ('id="type-btn"', 'id="history-btn"', 'id="ooc-toggle"', 'id="commons-toggle"', 'id="phone-toggle"', 'id="editor-link"'):
+            self.assertIn(old, page)
+
     def test_the_theme_menu_offers_the_five_and_the_system_setting(self):
         menu = re.search(r'<div class="choice-group" data-kind="theme">(.*?)</div>', read("index.html"), re.S).group(1)
         self.assertEqual(re.findall(r'data-value="(\w+)"', menu), ["system", "light", "sepia", "dark", "night", "rose"])

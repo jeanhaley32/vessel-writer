@@ -171,6 +171,15 @@ class StudentReachTest(unittest.TestCase):
         self.assertEqual(self.student("GET", "/static/lessons.js")[0], 200)
         self.assertEqual(self.student("GET", "/api/lessons/status")[0], 200)
 
+    def test_the_wren_lessons_page_takes_the_shared_bar_and_sends_the_student_to_his_own_writer(self):
+        _, plain, _ = self.student("GET", "/lessons")
+        self.assertNotIn("wren-ui", plain.split("</head>")[1].split(">")[0])
+        status, page, _ = self.student("GET", "/lessons?ui=wren")
+        self.assertEqual(status, 200)
+        self.assertIn('<body class="lessons wren-ui"', page)
+        self.assertIn('<a href="write?ui=wren" id="wren-nav-documents">', page)
+        self.assertEqual(self.student("GET", "/api/resources")[0], 404)     # so the Tools link stays hidden
+
     def test_the_student_has_a_writer_of_his_own(self):
         self.assertEqual(self.student("GET", "/write")[0], 200)
         status, _, _ = self.server.request("PUT", "/api/doc", {"path": "notes.md", "content": "hello\n"},
