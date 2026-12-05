@@ -127,6 +127,12 @@ class BoardTest(unittest.TestCase):
         status, _, _ = self.server.request("GET", "/board-render?path=a.md&theme=<x>")
         self.assertEqual(status, 400)
 
+    def test_a_cut_theme_renders_as_the_dark_or_light_nearest_it(self):
+        for old, new in (("nord", "dark"), ("gruvbox", "dark"), ("forest", "dark"), ("solarized", "light")):
+            status, raw, _ = self.server.request("GET", f"/board-render?path=a.md&theme={old}")
+            self.assertEqual(status, 200)
+            self.assertIn(f'data-theme="{new}"', raw)
+
     def test_boards_are_written_to_the_state_file(self):
         self.append("h.md", node("kept"))
         state = f"{self.server.tmp}/state/boards.json"

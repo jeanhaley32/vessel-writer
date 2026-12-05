@@ -4,6 +4,7 @@ import {
   indentWithTab, markdown, syntaxHighlighting, defaultHighlightStyle, yCollab,
   Awareness, encodeAwarenessUpdate, applyAwarenessUpdate,
 } from "./vendor/editor/vessel-editor.bundle.mjs";
+import { storedTheme } from "./theme.js?v=th1";
 import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=cmt12";
 import { imageExtensions } from "./images.js?v=brd9";
 import { authorshipExtension } from "./authorship.js?v=brd9";
@@ -556,7 +557,7 @@ window.addEventListener("beforeunload", () => { if (dirty) save(true); });
 // --- appearance (theme + typeface), persisted locally ---
 const appearanceBtn = $("#appearance-btn"), appearancePop = $("#appearance");
 const prefs = {
-  theme: localStorage.getItem("vw_theme") || "system",
+  theme: storedTheme(),
   font: localStorage.getItem("vw_font") || "book",
   width: localStorage.getItem("vw_width") || "centered",
 };
@@ -1081,7 +1082,7 @@ function renderMermaid() {
     (code.closest("pre") || code).replaceWith(holder);
   });
   const dt = document.documentElement.getAttribute("data-theme");
-  const theme = (dt === "dark" || dt === "night") ? "dark"
+  const theme = (dt === "dark" || dt === "night" || dt === "rose") ? "dark"
     : (dt === "sepia") ? "neutral"
     : (dt ? "default" : (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "default"));
   try {

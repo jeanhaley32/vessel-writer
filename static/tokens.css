@@ -1,0 +1,61 @@
+/* The shared design tokens, loaded before every other stylesheet.
+   Scale: six type sizes, six spacing steps, one radius. Colour: a palette per
+   theme (paper/ink/side/hair/accent/sel/panel/line) plus the semantic colours
+   (ok, warn, bad, agent, mark). Five themes; "Match the system" sets no
+   data-theme and takes Light or Dark from the OS. */
+:root {
+  --fs-1: 12px; --fs-2: 13px; --fs-3: 15px; --fs-4: 18px; --fs-5: 23px; --fs-6: 36px;
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 40px;
+  --r: 4px;
+}
+
+/* Light: the default, and what the OS gets when it is not dark */
+:root {
+  --paper: #faf8f3; --ink: #23201a; --ink-soft: #6b6456; --hair: #e7e0d2;
+  --accent: #7a5c2e; --side: #f2ede1; --sel: #e8dcc0; --shadow: rgba(35, 32, 26, .18);
+  --panel: #fffdf8; --line: rgba(35, 32, 26, .2);   /* raised card (comment threads, bubbles) and its border */
+  --agent: #23688c; --mark: #fbeeb8; --mark-line: #b98a12;
+  --ok: #2f7550; --warn: #96600a; --bad: #a8321f;
+}
+@media (prefers-color-scheme: dark) {
+  /* Only "Match the system" (no explicit data-theme set) follows the OS into
+     dark. Any explicit data-theme owns its palette in its own block below. */
+  :root:not([data-theme]) {
+    --paper: #16140f; --ink: #e9e0cf; --ink-soft: #9b917d; --hair: #2c281f;
+    --accent: #d0a25a; --side: #100e0a; --sel: #3a3320; --shadow: rgba(0, 0, 0, .6);
+    --panel: #201d16; --line: rgba(233, 224, 207, .18);
+    --agent: #82c2e2; --mark: #4b3e14; --mark-line: #d9ae3f;
+    --ok: #7fbf97; --warn: #e0a94a; --bad: #ef8a76;
+  }
+}
+/* Sepia: aged paper, always warm-light even if the OS is dark */
+:root[data-theme="sepia"] {
+  --paper: #f3e9d2; --ink: #433019; --ink-soft: #7d6a4a; --hair: #e0d2b0;
+  --accent: #8c5a22; --side: #ebdfc2; --sel: #e2cf9f; --shadow: rgba(67, 48, 25, .22);
+  --panel: #f8f1de; --line: rgba(67, 48, 25, .22);
+  --agent: #1f5f80; --mark: #f0da93; --mark-line: #a47810;
+  --ok: #2c6e4b; --warn: #8a5808; --bad: #9c2d1b;
+}
+:root[data-theme="dark"] {
+  --paper: #16140f; --ink: #e9e0cf; --ink-soft: #9b917d; --hair: #2c281f;
+  --accent: #d0a25a; --side: #100e0a; --sel: #3a3320; --shadow: rgba(0, 0, 0, .6);
+  --panel: #201d16; --line: rgba(233, 224, 207, .18);
+  --agent: #82c2e2; --mark: #4b3e14; --mark-line: #d9ae3f;
+  --ok: #7fbf97; --warn: #e0a94a; --bad: #ef8a76;
+}
+/* Night: near-black, higher contrast, lamp-lit accent */
+:root[data-theme="night"] {
+  --paper: #0b0b0d; --ink: #e8e6e1; --ink-soft: #8f8d86; --hair: #232326;
+  --accent: #c9b47a; --side: #070708; --sel: #33301f; --shadow: rgba(0, 0, 0, .75);
+  --panel: #131316; --line: rgba(232, 230, 225, .16);
+  --agent: #82c2e2; --mark: #33301f; --mark-line: #c9b47a;
+  --ok: #7fbf97; --warn: #e0a94a; --bad: #ef8a76;
+}
+/* Rosé Pine: muted mauve dark */
+:root[data-theme="rose"] {
+  --paper: #191724; --ink: #e0def4; --ink-soft: #908caa; --hair: #26233a;
+  --accent: #ebbcba; --side: #1f1d2e; --sel: #403d52; --shadow: rgba(0, 0, 0, .6);
+  --panel: #211f31; --line: rgba(224, 222, 244, .16);
+  --agent: #c4a7e7; --mark: #403a2a; --mark-line: #f6c177;
+  --ok: #9ccfd8; --warn: #f6c177; --bad: #eb8fa8;
+}

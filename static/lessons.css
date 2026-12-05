@@ -12,8 +12,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) { --ok: #7fbf8c; --bad: #e08a78; }
 }
-:root[data-theme="dark"], :root[data-theme="night"], :root[data-theme="nord"],
-:root[data-theme="gruvbox"], :root[data-theme="forest"] { --ok: #7fbf8c; --bad: #e08a78; }
+:root[data-theme="dark"], :root[data-theme="night"], :root[data-theme="rose"] { --ok: #7fbf8c; --bad: #e08a78; }
 
 body.lessons {
   display: grid; height: 100vh; height: 100dvh; overflow: hidden;

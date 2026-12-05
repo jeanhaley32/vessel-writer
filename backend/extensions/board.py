@@ -73,7 +73,9 @@ FIELDS = {
 }
 
 STATIC = Path(__file__).resolve().parent.parent.parent / "static"
-THEMES = ("light", "sepia", "dark", "night", "nord", "gruvbox", "forest", "rose", "solarized")
+THEMES = ("light", "sepia", "dark", "night", "rose")
+# Cut themes still render, as the one of light or dark nearest in brightness.
+RETIRED_THEMES = {"nord": "dark", "gruvbox": "dark", "forest": "dark", "solarized": "light"}
 
 router = APIRouter()
 
@@ -476,6 +478,7 @@ async def render(path: str, theme: str = "light", board: str | None = None):
     headless browser. Behind the same login as everything else: the auth
     middleware sees every route, this one included."""
     path, name = _clean_path(path), _clean_name(board)
+    theme = RETIRED_THEMES.get(theme, theme)
     if theme not in THEMES:
         raise HTTPException(400, f"theme must be one of {', '.join(THEMES)}")
     page = (STATIC / "board-render.html").read_text()

@@ -5,6 +5,7 @@
 // tick) has exactly one owner that closes it.
 
 import { slateNode } from "./lessons-slate.js?v=les29";
+import { storedTheme } from "./theme.js?v=th1";
 
 const cfg = window.vesselConfig || {};
 const $ = (id) => document.getElementById(id);
@@ -22,8 +23,7 @@ const store = {
 };
 
 (() => {
-  let theme = "system";
-  try { theme = localStorage.getItem("vw_theme") || "system"; } catch { /* default */ }
+  const theme = storedTheme();
   if (theme !== "system") document.documentElement.setAttribute("data-theme", theme);
 })();
 
