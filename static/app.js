@@ -1208,4 +1208,9 @@ window.vesselWriter = {
   currentPath: () => current,
   setMode,
   onDocOpened(fn) { docOpenedHandlers.push(fn); },
+  // the tree's own operations, for a document list that draws its own row menu (static/wren/m3-doclist.js)
+  renameNode(path) { pending = { mode: "rename", oldPath: path }; render(); },
+  newIn(folder, kind) { selectedFolder = folder; if (folder) { expanded.add(folder); persistExpanded(); } kind === "folder" ? newFolder() : newDoc(); },
+  movePath: move,
+  deletePath(path, dir) { return doDelete({ path, dir, name: nameOf(path) }); },
 };

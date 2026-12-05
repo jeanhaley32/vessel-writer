@@ -126,5 +126,28 @@ class WordingTest(unittest.TestCase):
         self.assertRegex(sheet, r"Comment on selected text</dt><dd><kbd>⌘</kbd><kbd>⌥</kbd><kbd>M</kbd>")
 
 
+class DocListTest(unittest.TestCase):
+    """The Wren document list reaches app.js only through window.vesselWriter, and its banner keys on app.js's status words."""
+    def test_app_exposes_what_the_row_menu_calls(self):
+        app, m3 = read("app.js"), read("wren/m3-doclist.js")
+        for name in sorted(set(re.findall(r"writer\.(renameNode|newIn|movePath|deletePath)\(", m3))):
+            self.assertRegex(app, rf"\b{name}\b", name)
+
+    def test_the_failure_banner_follows_the_save_status_words(self):
+        app, m3 = read("app.js"), read("wren/m3-doclist.js")
+        self.assertIn('setStatus("save failed")', app)
+        self.assertIn("save failed", m3)
+        for word in ("saved", "opened", "restored"):
+            self.assertIn(word, m3)
+
+    def test_the_stub_is_loaded_by_the_wren_page(self):
+        self.assertIn("static/wren/m3-doclist.js", read("wren.html"))
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_the_script_parses(self):
+        r = subprocess.run(["node", "--check", str(STATIC / "wren/m3-doclist.js")], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
