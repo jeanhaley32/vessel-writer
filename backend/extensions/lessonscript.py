@@ -658,17 +658,53 @@ def _close_head(book: dict, slot: list) -> None:
         _start(book, _current(slot[0]))
 
 
-def _askable(script: dict, book: dict, flags: set, qid: str) -> bool:
+def _askable(script: dict, book: dict, flags: set, qid: str, first: bool = True) -> bool:
+    """Whether a beat may open this question. Only the first of a set is checked against the quest's order now: the others
+    are checked when their turn comes, since passing the ones before them is what puts a quest's steps in order."""
     q = (script.get("_questions") or {}).get(qid)
     if q is None:
         log.warning("lesson script: a beat asks question %r, which is missing or not valid", qid)
         return False
     if _passed(book, qid) or qid in _queued(book):
         return False
-    if out_of_order(script, q["set"], flags):       # passing it would set a quest step's flag before its turn
+    if first and out_of_order(script, q["set"], flags):       # passing it would set a quest step's flag before its turn
         log.warning("lesson script: question %r is not opened, its flags are out of order", qid)
         return False
     return True
+
+
+def _prune(script: dict, book: dict) -> bool:
+    """Finish the entries whose current question is no longer a valid question of the script (it was removed or broken since
+    it opened), so they do not hold their place for the session. True if any place changed."""
+    valid = script.get("_questions") or {}
+    changed = False
+    for slot in book["slots"].values():
+        while slot and _current(slot[0]) not in valid:
+            slot.pop(0)
+            changed = True
+            if slot and _current(slot[0]) in valid:
+                _start(book, _current(slot[0]))
+    return changed
+
+
+def _open(script: dict, mine: dict, book: dict, ids: list[str]) -> list[str]:
+    """Put the questions of a beat in their place: the first of a set is the one asked, the rest follow as each is passed. One
+    for a place that has a finished card replaces it, and one for a place with a card still to answer waits behind it. Returns
+    the ids put in place."""
+    flags = set(mine["flags"]) | lessonstubs.flags()
+    asked: list[str] = []
+    for qid in dict.fromkeys(ids):
+        if _askable(script, book, flags, qid, first=not asked):
+            asked.append(qid)
+    if not asked:
+        return []
+    slot = book["slots"].setdefault(script["_questions"][asked[0]]["by"], [])
+    if slot and _finished(book, slot[0]):
+        _close_head(book, slot)
+    slot.append({"set": asked, "pos": 0})
+    if len(slot) == 1:
+        _start(book, asked[0])
+    return asked
 
 
 def open_questions(session: str, ids: list[str]) -> bool:
@@ -680,18 +716,11 @@ def open_questions(session: str, ids: list[str]) -> bool:
         state = _read_state()
         mine = state.setdefault(session, {"flags": [], "used": {}})
         book = _book(mine)
-        flags = set(mine["flags"]) | lessonstubs.flags()
-        asked = [i for i in dict.fromkeys(ids) if _askable(script, book, flags, i)]
-        if not asked:
-            return False
-        slot = book["slots"].setdefault(script["_questions"][asked[0]]["by"], [])
-        if slot and _finished(book, slot[0]):
-            _close_head(book, slot)
-        slot.append({"set": asked, "pos": 0})
-        if len(slot) == 1:
-            _start(book, asked[0])
-        _write_state(state)
-        return True
+        changed = _prune(script, book)
+        opened = bool(_open(script, mine, book, ids))
+        if changed or opened:
+            _write_state(state)
+        return changed or opened
 
 
 def _similar_pool(script: dict, f: _Found) -> list[str]:
@@ -711,7 +740,10 @@ def cards(session: str) -> list[dict]:
     """The cards the player has open now, the story's first: what the page shows. Never holds an answer before it is resolved."""
     with _lock:
         script = _load()
-        book = (_read_state().get(session) or {}).get("questions") or {}
+        state = _read_state()
+        book = (state.get(session) or {}).get("questions") or {}
+        if book and _prune(script, book):
+            _write_state(state)
     valid = script.get("_questions") or {}
     out = []
     for place in sorted(book.get("slots") or {}):
@@ -724,17 +756,18 @@ def cards(session: str) -> list[dict]:
 
 
 def open_guard(session: str) -> list[str]:
-    """What no fast reply may say now: the answers of the session's questions that are open and not yet resolved."""
+    """What no fast reply may say now: the answers of the session's questions that are open and not yet resolved, and of the
+    later questions of a set in progress."""
     with _lock:
         valid = _load().get("_questions") or {}
         book = (_read_state().get(session) or {}).get("questions") or {}
     terms = []
     for slot in (book.get("slots") or {}).values():
         for entry in slot:
-            qid = _current(entry)
-            rec = book["asked"].get(qid)
-            if qid in valid and (rec is None or rec["result"] is None):
-                terms += lessonquestions.guard_terms(valid[qid])
+            for qid in entry["set"][entry["pos"]:]:
+                rec = book["asked"].get(qid)
+                if qid in valid and (rec is None or rec["result"] is None):
+                    terms += lessonquestions.guard_terms(valid[qid])
     return terms
 
 
@@ -744,6 +777,8 @@ def _find(session: str, qid: str) -> _Found:
     state = _read_state()
     mine = state.setdefault(session, {"flags": [], "used": {}})
     book = _book(mine)
+    if _prune(script, book):
+        _write_state(state)
     q = (script.get("_questions") or {}).get(qid)
     for place, slot in book["slots"].items():
         if q and slot and _current(slot[0]) == qid and qid in book["asked"]:
@@ -751,16 +786,21 @@ def _find(session: str, qid: str) -> _Found:
     raise lessonquestions.Refused(404, "that question is not open")
 
 
-def _next_in_set(script: dict, book: dict, entry: dict) -> str | None:
-    """Move a set on to its next question that can still be asked, and start it; None at the end."""
+def _next_in_set(script: dict, book: dict, entry: dict, flags: set) -> str | None:
+    """Move a set on to its next question that can still be asked, and start it; None at the end. A question whose flags
+    would still come before their turn in a quest is skipped."""
     valid = script.get("_questions") or {}
     for pos in range(entry["pos"] + 1, len(entry["set"])):
         qid = entry["set"][pos]
-        if qid in valid and not _passed(book, qid):
-            entry["pos"] = pos
-            entry.pop("origin", None)
-            _start(book, qid)
-            return qid
+        if qid not in valid or _passed(book, qid):
+            continue
+        if out_of_order(script, valid[qid]["set"], flags):
+            log.warning("lesson script: question %r is skipped in its set, its flags are out of order", qid)
+            continue
+        entry["pos"] = pos
+        entry.pop("origin", None)
+        _start(book, qid)
+        return qid
     return None
 
 
@@ -784,7 +824,7 @@ def answer(session: str, qid: str, given) -> Marked:
             f.rec["result"] = {"correct": True, "explained": False}
             origin = _pass_origin(_load(), f)
             _record(f.mine, set(f.mine["flags"]) | set(f.q["set"]) | set(origin.get("set") or []), session)
-            following = _next_in_set(_load(), f.book, f.entry)
+            following = _next_in_set(_load(), f.book, f.entry, set(f.mine["flags"]) | lessonstubs.flags())
         _write_state(f.state)
     reply = {"correct": verdict.correct, "tries_used": f.rec["tries"], "can_explain": lessonquestions.can_explain(f.q, f.rec),
              "why": verdict.why, "result": lessonquestions.result(f.q, f.rec), "next": following}
@@ -852,14 +892,30 @@ def similar(session: str, qid: str) -> dict:
         return _card(session, script, f._replace(q=script["_questions"][pool[0]], rec=f.book["asked"][pool[0]]))
 
 
+def _chained(script: dict, f: _Found) -> list[str]:
+    """The questions the "then" beats of this one, and of the one a similar one stood in for, ask: what passing would have
+    opened next."""
+    valid = script.get("_questions") or {}
+    ids: list[str] = []
+    for q in (f.q, valid.get(f.entry.get("origin") or "")):
+        for beat in (q or {}).get("then") or []:
+            ids += lessonquestions.split(beat, script.get("questions"))[1]
+    return list(dict.fromkeys(ids))
+
+
 def skip(session: str, qid: str) -> str | None:
-    """Move on from an explained question: close its card and open the next question of its set, which is returned (None
-    when the set is over). No flags are set."""
+    """Move on from an explained question: close its card and open the next question of its set, which is returned. At the end
+    of the set, the questions its "then" beats would have asked open instead, so a lesson chained through them goes on (the
+    first of them is returned); None when there is none. No flags are set and no text is played."""
     with _lock:
+        script = _load()
         f = _find_explained(session, qid)
-        following = _next_in_set(_load(), f.book, f.entry)
+        flags = set(f.mine["flags"]) | lessonstubs.flags()
+        following = _next_in_set(script, f.book, f.entry, flags)
         if following is None:
+            chained = _chained(script, f)
             _close_head(f.book, f.book["slots"][f.place])
+            following = next(iter(_open(script, f.mine, f.book, chained)), None)
         _write_state(f.state)
         return following
 

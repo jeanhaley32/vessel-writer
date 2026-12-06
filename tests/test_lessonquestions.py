@@ -371,6 +371,100 @@ class ScriptStateTest(unittest.TestCase):
         self.assertEqual(self.s.cards("L1"), [])
         self.assertNotIn("checked:where", self.s.flags("L1"))
 
+    CHAIN = {
+        "questions": {
+            "q1": {**TEXT, "by": "marlow", "accept": ["a"], "tries": 1, "set": ["done:q1"], "similar": ["q1b"], "working": "It is a.",
+                   "then": [{"text": "Now the second.", "speaker": "Mr. Marlow", "ask": "q2"}]},
+            "q1b": {**TEXT, "by": "marlow", "accept": ["b"], "tries": 1, "set": [], "working": "It is b."},
+            "q2": {**TEXT, "by": "marlow", "accept": ["c"], "tries": 1, "set": ["done:q2"], "then": [{"ask": "q3"}]},
+            "q3": {**TEXT, "by": "marlow", "accept": ["d"], "set": ["done:q3"]}},
+        "acts": {}}
+
+    def explain_wrong(self, qid):
+        self.s.answer("L1", qid, "zzz")
+        return self.s.explain("L1", qid)
+
+    def test_moving_on_from_a_question_chained_through_then_opens_the_question_its_then_beat_asks(self):
+        self.write(self.CHAIN)
+        self.s.open_questions("L1", ["q1"])
+        self.explain_wrong("q1")
+        self.assertEqual(self.s.skip("L1", "q1"), "q2")
+        self.assertEqual([(c["id"], c["position"]) for c in self.s.cards("L1")], [("q2", 1)])
+        self.assertFalse({"done:q1", "done:q2"} & self.s.flags("L1"), "no flag is set by moving on")
+        self.explain_wrong("q2")
+        self.assertEqual(self.s.skip("L1", "q2"), "q3", "and the chain goes on")
+        self.assertEqual([c["id"] for c in self.s.cards("L1")], ["q3"])
+
+    def test_moving_on_after_a_similar_question_opens_what_the_original_chained_to(self):
+        self.write(self.CHAIN)
+        self.s.open_questions("L1", ["q1"])
+        self.explain_wrong("q1")
+        self.assertEqual(self.s.similar("L1", "q1")["id"], "q1b")
+        self.explain_wrong("q1b")
+        self.assertEqual(self.s.skip("L1", "q1b"), "q2")
+        self.assertEqual([c["id"] for c in self.s.cards("L1")], ["q2"])
+        self.assertNotIn("done:q1", self.s.flags("L1"))
+
+    def test_moving_on_from_a_question_that_asks_nothing_next_just_closes_the_card(self):
+        self.write(self.CHAIN)
+        self.s.open_questions("L1", ["q3"])
+        self.s.answer("L1", "q3", "zzz")
+        self.s.answer("L1", "q3", "zzz")
+        self.s.answer("L1", "q3", "zzz")
+        self.s.explain("L1", "q3")
+        self.assertIsNone(self.s.skip("L1", "q3"))
+        self.assertEqual(self.s.cards("L1"), [])
+
+    def test_a_set_whose_questions_are_consecutive_quest_steps_is_asked_whole(self):
+        quest = {"id": "c", "title": "C", "given": "start", "steps": [{"flag": "c:q1"}, {"flag": "c:q2"}, {"flag": "c:q3"}]}
+        self.write({"questions": {"q1": {**TEXT, "accept": ["a"], "set": ["c:q1"]}, "q2": {**TEXT, "accept": ["b"], "set": ["c:q2"]},
+                                  "q3": {**TEXT, "accept": ["c"], "set": ["c:q3"]}}, "quests": [quest]})
+        self.s.set_flag("L1", "start")
+        self.assertTrue(self.s.open_questions("L1", ["q1", "q2", "q3"]))
+        self.assertEqual([(c["id"], c["of"]) for c in self.s.cards("L1")], [("q1", 3)])
+        self.assertEqual(self.s.answer("L1", "q1", "a").reply["next"], "q2")
+        self.assertEqual(self.s.answer("L1", "q2", "b").reply["next"], "q3")
+        self.assertTrue({"c:q1", "c:q2", "c:q3"} - self.s.flags("L1") == {"c:q3"})
+
+    def test_a_later_question_still_out_of_order_when_its_turn_comes_is_skipped_with_a_log_line(self):
+        quest = {"id": "c", "title": "C", "given": "start", "steps": [{"flag": "c:q1"}, {"flag": "c:mid"}, {"flag": "c:q3"}]}
+        self.write({"questions": {"q1": {**TEXT, "accept": ["a"], "set": ["c:q1"]}, "q2": {**TEXT, "accept": ["b"], "set": ["c:q3"]},
+                                  "q3": {**TEXT, "accept": ["c"], "set": []}}, "quests": [quest]})
+        self.s.set_flag("L1", "start")
+        self.s.open_questions("L1", ["q1", "q2", "q3"])
+        with self.assertLogs("vessel-writer.lessonscript", "WARNING") as logged:
+            self.assertEqual(self.s.answer("L1", "q1", "a").reply["next"], "q3")
+        self.assertIn("'q2' is skipped", logged.output[0])
+
+    def test_the_first_of_a_set_that_is_out_of_order_is_dropped_and_the_next_opens(self):
+        quest = {"id": "c", "title": "C", "given": "start", "steps": [{"flag": "c:q1"}, {"flag": "c:q2"}]}
+        self.write({"questions": {"q1": {**TEXT, "accept": ["a"], "set": ["c:q2"]}, "q2": {**TEXT, "accept": ["b"], "set": []}}, "quests": [quest]})
+        self.s.set_flag("L1", "start")
+        with self.assertLogs("vessel-writer.lessonscript", "WARNING"):
+            self.assertTrue(self.s.open_questions("L1", ["q1", "q2"]))
+        self.assertEqual([(c["id"], c["of"]) for c in self.s.cards("L1")], [("q2", 1)])
+
+    def test_a_question_that_goes_away_while_open_does_not_block_its_place(self):
+        self.s.open_questions("L1", ["budget"])
+        broken = {k: v for k, v in self.SCRIPT["questions"]["budget"].items() if k != "answer"}
+        self.write({**self.SCRIPT, "questions": {**self.SCRIPT["questions"], "budget": broken}})
+        with self.assertLogs(level="WARNING"):
+            self.assertEqual(self.s.cards("L1"), [], "its card is gone, not left standing")
+        self.assertTrue(self.s.open_questions("L1", ["budget2"]))
+        card, = self.s.cards("L1")
+        self.assertEqual(card["id"], "budget2")
+        self.assertTrue(self.s.answer("L1", "budget2", "30").reply["correct"])
+
+    def test_a_waiting_question_takes_the_place_of_one_that_went_away(self):
+        self.s.open_questions("L1", ["budget"])
+        self.s.open_questions("L1", ["budget2"])
+        self.write({**self.SCRIPT, "questions": {k: v for k, v in self.SCRIPT["questions"].items() if k != "budget"}})
+        with self.assertRaises(self.s.lessonquestions.Refused) as caught:
+            self.s.answer("L1", "budget", "12")
+        self.assertEqual(caught.exception.status, 404)
+        self.assertEqual([c["id"] for c in self.s.cards("L1")], ["budget2"])
+        self.assertTrue(self.s.answer("L1", "budget2", "30").reply["correct"])
+
     def test_a_wrong_answer_in_a_form_the_question_cannot_take_costs_no_try(self):
         self.s.open_questions("L1", ["budget"])
         with self.assertRaises(self.s.lessonquestions.Refused):
