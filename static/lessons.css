@@ -195,7 +195,46 @@ body.phone #commons .float-grip { display: none; }
 #ooc-input:focus { outline: none; border-color: var(--accent); }
 
 /* --- a person's conversation window --- */
-#talk { left: 1.2rem; top: 5rem; width: 22rem; height: 26rem; }
+#talk { left: 1.2rem; top: 5rem; width: 44rem; height: 28rem; max-width: calc(100vw - 1rem); }
+/* two panes: the conversation (left) and the desk (right) scroll on their own and never size each other */
+#talk-panes { flex: 1; min-height: 0; display: flex; }
+#talk-convo { flex: 11 1 0; min-width: 14rem; min-height: 0; display: flex; flex-direction: column; }
+#talk-desk-pane { flex: 9 1 0; min-width: 12rem; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--hair); background: var(--side); }
+#talk-desk-pane[hidden] { display: none; }
+#talk-desk-pane.folded { flex: none; width: 2.8rem; min-width: 0; }
+.desk-bar { flex: none; display: flex; align-items: stretch; border-bottom: 1px solid var(--hair); }
+.desk-tabs { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+#talk-tabs { flex: 1; }
+.desk-tabs button { position: relative; flex: none; display: inline-flex; align-items: center; gap: .3rem; font: 600 .74rem var(--ui-font); padding: .5rem .8rem;
+  border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ink-soft); cursor: pointer; }
+.desk-tabs button:hover, .desk-tabs button:focus-visible { color: var(--accent); }
+.desk-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.desk-tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+.desk-initial { display: none; }
+.desk-dot { width: .45rem; height: .45rem; flex: none; border-radius: 50%; background: var(--accent); }
+.desk-fold { flex: none; border: 0; background: none; color: var(--ink-soft); font-size: 1.1rem; line-height: 1; padding: 0 .6rem; cursor: pointer; }
+.desk-fold:hover, .desk-fold:focus-visible { color: var(--accent); }
+.desk-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.desk-panel { flex: 1; min-height: 0; overflow-y: auto; }
+.desk-panel[hidden] { display: none; }
+#desk-question { display: flex; flex-direction: column; overflow: hidden; }
+#desk-question[hidden] { display: none; }
+#talk-desk-pane.folded .desk-panel { display: none; }
+#talk-desk-pane.folded .desk-bar { flex-direction: column; align-items: center; border-bottom: 0; }
+#talk-desk-pane.folded #talk-tabs { flex: none; flex-direction: column; overflow: visible; }
+#talk-desk-pane.folded .desk-tabs button { padding: .5rem .3rem; border-bottom: 0; }
+#talk-desk-pane.folded .desk-label { display: none; }
+#talk-desk-pane.folded .desk-initial { display: inline; }
+#talk-desk-pane.folded .desk-tabs button[aria-selected="true"] { color: var(--accent); }
+/* a window too narrow for two panes (set from its width by the page): the panes become views behind a switch */
+#talk-views { flex: none; border-bottom: 1px solid var(--hair); background: var(--side); }
+#talk-views[hidden] { display: none; }
+#talk-views button { flex: 1; justify-content: center; min-height: 44px; }
+#talk.narrow #talk-convo { min-width: 0; flex: 1; }
+#talk.narrow #talk-desk-pane { flex: 1; min-width: 0; width: auto; border-left: 0; }
+#talk.narrow #talk-desk-pane .desk-bar { display: none; }
+#talk.narrow[data-view="talk"] #talk-desk-pane { display: none; }
+#talk.narrow:not([data-view="talk"]) #talk-convo { display: none; }
 .talk-who { display: flex; align-items: center; gap: .55rem; min-width: 0; }
 #talk-face { width: 2.2rem; height: 2.2rem; flex: none; border-radius: 50%; overflow: hidden; display: grid; place-items: center;
   background: var(--accent); color: #fff; font: 700 1rem Georgia, serif; }
@@ -216,8 +255,7 @@ body.phone #commons .float-grip { display: none; }
 .talk-msg > b { display: block; font: 600 .7rem var(--ui-font); color: var(--ink-soft); }
 .talk-empty, .talk-typing { margin: auto 0 0; align-self: center; font: italic .8rem var(--ui-font); color: var(--ink-soft); }
 .talk-typing { margin: 0; align-self: flex-start; }
-#talk-choices { display: flex; flex-direction: column; gap: .3rem; padding: .1rem .6rem .45rem; max-height: 40%; overflow-y: auto; }
-#talk-choices[hidden] { display: none; }
+#talk-choices { display: flex; flex-direction: column; gap: .3rem; padding: .6rem; }
 #talk-choices button { text-align: left; font: 600 .82rem/1.3 var(--ui-font); padding: .4rem .6rem; border-radius: 6px; border: 1px solid var(--hair);
   background: transparent; color: var(--ink); cursor: pointer; }
 #talk-choices button:hover, #talk-choices button:focus-visible { border-color: var(--accent); color: var(--accent); }
@@ -228,11 +266,11 @@ body.phone #commons .float-grip { display: none; }
 #talk-input:focus { outline: none; border-color: var(--accent); }
 #talk-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .talk-link { font: inherit; }
-@media (pointer: coarse) { #talk-choices button { min-height: 44px; } #talk-people button { min-height: 36px; } }
-body.phone #talk { position: fixed !important; left: 0 !important; right: 0 !important; top: auto !important; width: auto !important;
-  bottom: 0 !important; height: min(55dvh, 30rem) !important; z-index: 13; border-radius: 10px 10px 0 0; padding-bottom: env(safe-area-inset-bottom); }
+@media (pointer: coarse) { #talk-choices button { min-height: 44px; } #talk-people button { min-height: 36px; } .desk-tabs button, .desk-fold { min-height: 44px; } }
+body.phone #talk { position: fixed !important; left: 0 !important; right: 0 !important; top: var(--bar-h, 3rem) !important; bottom: 0 !important;
+  width: auto !important; height: auto !important; max-width: none; z-index: 13; border-radius: 0; padding-bottom: env(safe-area-inset-bottom); }
 body.phone #talk .float-grip { display: none; }
-body.phone #talk .float-head { cursor: default; }
+body.phone #talk .float-head { cursor: default; border-radius: 0; }
 body.phone #talk-input { font-size: 16px; min-height: 2.6rem; }
 
 /* --- question cards: under the story, or at the foot of a person's window above the chat line ---
@@ -241,7 +279,7 @@ body.phone #talk-input { font-size: 16px; min-height: 2.6rem; }
    card is taller than the room it is the question that gives way; the other regions keep their layout. */
 .q-host { max-height: var(--q-room, 45dvh); flex: none; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .q-host[hidden] { display: none; }
-#talk-desk { --q-room: 62%; }
+#talk-desk { --q-room: 100%; }
 #story-question { --q-room: 45dvh; border-top: 1px solid var(--hair); background: var(--side); }
 .q-card { display: flex; flex-direction: column; min-height: 0; box-sizing: border-box; width: calc(100% - 1.2rem); max-width: 46rem; margin: .4rem auto .5rem; overflow: hidden;
   border: 1px solid var(--accent); border-radius: 8px; background: var(--panel); color: var(--ink); font: .85rem/1.45 var(--ui-font); }
@@ -296,7 +334,6 @@ body.phone #talk-input { font-size: 16px; min-height: 2.6rem; }
 @media (pointer: coarse) { .q-go { min-height: 44px; } .q-opt { min-height: 44px; align-items: center; } .q-field input { min-height: 44px; } }
 body.phone .q-field input { font-size: 16px; }
 body.phone #story-question { --q-room: 40dvh; }
-body.phone #talk-desk { --q-room: 70%; }
 
 .term { width: 40rem; height: 24rem; left: 22rem; top: 6rem; background: #0e0f11; }
 .term .float-head { background: #17191c; color: #b9bcc2; border-color: #26292e; }

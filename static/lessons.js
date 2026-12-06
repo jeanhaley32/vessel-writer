@@ -517,7 +517,7 @@ function makeFloating(el, key) {
   const persist = () => {
     if (!key) return;
     const r = el.getBoundingClientRect();
-    store.set(`lessons_float_${key}`, { x: r.left, y: r.top, w: r.width, h: r.height });
+    store.set(`lessons_float_${key}`, { ...store.get(`lessons_float_${key}`, {}), x: r.left, y: r.top, w: r.width, h: r.height });
   };
   const drag = (ev, mode) => {
     if (ev.button !== 0 || (mode === "move" && ev.target.closest("button"))) return;
@@ -1569,7 +1569,7 @@ addEventListener("message", (e) => {
 // What is typed here goes to POST api/lessons/talk; their answers come back as narrations with "to" set, scripted at once or
 // from the assistant speaking as them, and land in their thread. Only one window shows; switching keeps every thread.
 
-const talk = { who: null, threads: new Map(), faces: new Map(), topics: new Map(), waiting: null, unread: new Set() };
+const talk = { who: null, threads: new Map(), faces: new Map(), topics: new Map(), waiting: null, unread: new Set(), picks: 0 };
 const PORTRAIT = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 
 function worldThing(id) {
@@ -1601,6 +1601,8 @@ function showTalk(id, focus) {
   if (!id) return;
   talk.who = id;
   talk.unread.delete(id);
+  desk.active = waitingOn(id) ? "question" : "ask";
+  desk.talkView = !waitingOn(id);
   const t = worldThing(id);
   if (t && typeof t.portrait === "string" && /^[\w-]+\.(png|jpg|webp|gif)$/.test(t.portrait)) {      // the world's own picture of them
     talk.faces.set(id, { ...talk.faces.get(id), src: `api/lessons/portrait?id=${encodeURIComponent(id)}&v=${encodeURIComponent(t.portrait)}` });
@@ -1687,17 +1689,20 @@ function renderTalk() {
   renderQuestions();
 }
 
-// Their topics show under the thread: the choices on their last line if it has some, else their own standing topics.
+// Their topics are the desk's Ask tab: the choices on their last line if it has some, else their own standing topics.
 function renderTalkChoices(id, lines) {
   const box = $("talk-choices");
   const last = lines[lines.length - 1];
   const picks = last && last.from === "them" && Array.isArray(last.choices) && last.choices.length ? last.choices : talk.topics.get(id) || [];
-  box.replaceChildren(...picks.slice(0, 8).map((c) => {
+  const shown = $("talk-input").disabled ? [] : picks.slice(0, 8);
+  talk.picks = shown.length;
+  box.replaceChildren(...shown.map((c) => {
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = c.label;
     b.addEventListener("click", async () => {
       for (const x of box.querySelectorAll("button")) x.disabled = true;
+      desk.talkView = true;         // on a narrow screen the answer is in the conversation
       try {
         const r = await api("api/lessons/talk", { to: id, choose: c.id, label: c.label });
         talk.topics.set(id, r.topics || []);
@@ -1706,7 +1711,6 @@ function renderTalkChoices(id, lines) {
     });
     return b;
   }));
-  box.hidden = !picks.length || $("talk-input").disabled;
 }
 
 function renderTalkPeople() {
@@ -1731,6 +1735,8 @@ $("talk-form").addEventListener("submit", async (ev) => {
   const input = $("talk-input"), text = input.value.trim(), id = talk.who;
   if (!text || !id) return;
   input.value = "";
+  desk.talkView = true;         // on a narrow screen a line sent brings the conversation back
+  renderDesk();
   try {
     const r = await api("api/lessons/talk", { to: id, text });
     talk.topics.set(id, r.topics || []);
@@ -1746,7 +1752,120 @@ $("talk-form").addEventListener("submit", async (ev) => {
 multiline($("talk-input"), $("talk-form"));
 $("talk-input").addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); closeTalk(); } });
 $("talk").querySelector(".float-close").addEventListener("click", closeTalk);
+{
+  // The window used to hold one pane. A size remembered from then is widened once, to the width of two.
+  const saved = store.get("lessons_float_talk", null);
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  if (saved && !saved.panes) store.set("lessons_float_talk", { ...saved, w: Math.max(saved.w || 0, 44 * rem), panes: true });
+}
 makeFloating($("talk"), "talk");
+
+// --- the desk: the right-hand pane of a conversation window, a set of tabs ---
+// Each tab is data: an id, a label, the panel it shows, whether it exists now, and an optional marker. A later tab (a quiz,
+// a test) is one more entry in deskTabs. Where the window is too narrow for two panes, the conversation and the tabs become
+// views behind a segmented switch (Talk | Ask | Question), and the same markers show on it.
+
+const NARROW_REM = 34;          // below this width a window is a single pane
+const desk = { active: "ask", folded: store.get("lessons_desk_folded", false) === true, talkView: true, narrow: false, seen: new Map() };
+const deskTabs = [
+  { id: "ask", label: "Ask", panel: $("desk-ask"), exists: () => talk.picks > 0, marker: () => false },
+  { id: "question", label: "Question", panel: $("desk-question"), exists: () => !!talk.who && (asking.held.has(talk.who) || asking.cards.has(talk.who)), marker: () => !!talk.who && waitingOn(talk.who) },
+];
+
+// A strip of tab buttons with roving focus: arrows, Home and End move between them.
+function paintTabs(strip, items, selected, onSelect) {
+  const focused = strip.contains(document.activeElement) ? document.activeElement.dataset.tab : null;
+  strip.replaceChildren(...items.map((t) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.id = `${strip.id}-${t.id}`;
+    b.dataset.tab = t.id;
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", String(t.id === selected));
+    b.setAttribute("aria-controls", t.panelId);
+    b.tabIndex = t.id === selected ? 0 : -1;
+    b.innerHTML = `<span class="desk-initial" aria-hidden="true">${esc(t.label.charAt(0))}</span><span class="desk-label">${esc(t.label)}</span>`
+      + (t.marker ? '<span class="desk-dot" role="img" aria-label="waiting"></span>' : "");
+    b.addEventListener("click", () => onSelect(t.id));
+    return b;
+  }));
+  const back = focused && strip.querySelector(`[data-tab="${focused}"]`);
+  if (back) back.focus();
+}
+
+function tabKeys(strip) {
+  strip.addEventListener("keydown", (ev) => {
+    const tabs = [...strip.querySelectorAll('[role="tab"]')];
+    const at = tabs.indexOf(document.activeElement);
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
+    const to = ev.key === "Home" ? 0 : ev.key === "End" ? tabs.length - 1 : step && at >= 0 ? (at + step + tabs.length) % tabs.length : -1;
+    if (to < 0) return;
+    ev.preventDefault();
+    const id = tabs[to].dataset.tab;
+    tabs[to].click();
+    const now = strip.querySelector(`[data-tab="${id}"]`);
+    if (now) now.focus();
+  });
+}
+
+function selectDeskTab(id) {
+  if (desk.folded && !desk.narrow) { desk.folded = false; store.set("lessons_desk_folded", false); }
+  desk.active = id;
+  desk.talkView = false;
+  renderDesk();
+}
+
+function selectView(id) {
+  if (id === "talk") desk.talkView = true;
+  else { desk.talkView = false; desk.active = id; }
+  renderDesk();
+}
+
+function renderDesk() {
+  const here = deskTabs.filter((t) => t.exists());
+  if (here.length && !here.some((t) => t.id === desk.active)) desk.active = here[0].id;
+  const root = $("talk"), pane = $("talk-desk-pane");
+  const rail = desk.folded && !desk.narrow;
+  const item = (t) => ({ id: t.id, label: t.label, panelId: t.panel.id, marker: t.marker() });
+  root.classList.toggle("narrow", desk.narrow);
+  root.dataset.view = desk.narrow && here.length && !desk.talkView ? desk.active : "talk";
+  pane.hidden = !here.length;
+  pane.classList.toggle("folded", rail);
+  for (const t of deskTabs) t.panel.hidden = !(here.includes(t) && t.id === desk.active);
+  paintTabs($("talk-tabs"), here.map(item), desk.active, selectDeskTab);
+  const views = $("talk-views");
+  views.hidden = !(desk.narrow && here.length);
+  if (!views.hidden) paintTabs(views, [{ id: "talk", label: "Talk", panelId: "talk-convo", marker: false }, ...here.map(item)], root.dataset.view, selectView);
+  const fold = $("talk-fold");
+  fold.setAttribute("aria-expanded", String(!rail));
+  fold.setAttribute("aria-label", rail ? "Unfold the desk" : "Fold the desk");
+  fold.title = fold.getAttribute("aria-label");
+  fold.textContent = rail ? "\u2039" : "\u203a";
+}
+
+// A question newly open for the person showing brings the desk to the Question tab; a player in the middle of typing on a
+// narrow screen is not taken out of the line, and sees the marker instead.
+function noteNewQuestion() {
+  const card = talk.who && asking.cards.get(talk.who);
+  const fresh = card && !card.result && desk.seen.get(talk.who) !== card.id;
+  for (const [place, c] of asking.cards) desk.seen.set(place, c.id);
+  if (!fresh) return;
+  desk.active = "question";
+  if (document.activeElement !== $("talk-input")) desk.talkView = false;
+}
+
+tabKeys($("talk-tabs"));
+tabKeys($("talk-views"));
+$("talk-fold").addEventListener("click", () => {
+  desk.folded = !desk.folded;
+  store.set("lessons_desk_folded", desk.folded);
+  renderDesk();
+});
+new ResizeObserver(() => {
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const narrow = document.body.classList.contains("phone") || $("talk").clientWidth < NARROW_REM * rem;
+  if (narrow !== desk.narrow) { desk.narrow = narrow; renderDesk(); }
+}).observe($("talk"));
 
 // --- question cards: a question a person or the story asks, marked by the server (see backend/extensions/lessonquestions.py) ---
 // One card per place: a person's window, or under the story. The server sends the open cards (GET state, and an event when
@@ -1771,6 +1890,8 @@ function renderQuestions(focus) {
   paintQuestion($("story-question"), "", focus);
   paintQuestion($("talk-desk"), talk.who, focus);
   $("talk-wait").hidden = !talk.who || !waitingOn(talk.who);
+  noteNewQuestion();
+  renderDesk();
   renderTalkPeople();
 }
 

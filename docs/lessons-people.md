@@ -1,6 +1,7 @@
 # People and objects: conversation windows
 
-On the campus map a click on a person opens a small window for just them, with
+On the campus map a click on a person opens a window for just them (the conversation on the left, a desk of tabs on the right; see
+[lessons-questions.md](lessons-questions.md)), with
 their name and portrait. Each person keeps their own thread for the whole
 lesson, so a question asked an hour ago is still there. Right-click (or a long
 press on a phone) on anything shows what can be done with it: talk, read, look.
@@ -81,7 +82,7 @@ what the person has, in the same shape (`GET /api/lessons/person?id=pell` too).
   everything), an endless repeat of a group that itself repeats or has
   alternatives (`(\w+\s?)+`), and back-references. `library|books`,
   `^\s*(hi|hello)\s*$` and `where.*is.*library` are all fine.
-- `topics` are the person's dialogue tree, shown as buttons under the thread.
+- `topics` are the person's dialogue tree, shown as buttons on the desk's Ask tab, to the right of the thread.
   A topic's own `topics` are offered after it is picked. `set`, `needs` and
   `unless` take flag names. A topic with the same `id` is replaced. At most 12
   topics on a level, 4 levels deep, 40 in all.

@@ -92,12 +92,27 @@
       <button type="button" class="float-close" aria-label="Close the conversation">&times;</button>
     </header>
     <nav id="talk-people" aria-label="Others you have spoken with" hidden></nav>
-    <div id="talk-log" role="log" aria-live="polite"></div>
-    <div id="talk-choices" hidden></div>
-    <div id="talk-desk" class="q-host" hidden></div>
-    <form id="talk-form" autocomplete="off">
-      <textarea id="talk-input" rows="1" maxlength="2000" placeholder="Say something" enterkeyhint="send" disabled></textarea>
-    </form>
+    <div id="talk-views" class="desk-tabs" role="tablist" aria-label="Views" hidden></div>
+    <div id="talk-panes">
+      <div id="talk-convo">
+        <div id="talk-log" role="log" aria-live="polite"></div>
+        <form id="talk-form" autocomplete="off">
+          <textarea id="talk-input" rows="1" maxlength="2000" placeholder="Say something" enterkeyhint="send" disabled></textarea>
+        </form>
+      </div>
+      <aside id="talk-desk-pane" aria-label="Desk" hidden>
+        <div class="desk-bar">
+          <div id="talk-tabs" class="desk-tabs" role="tablist" aria-label="Desk"></div>
+          <button type="button" id="talk-fold" class="desk-fold" aria-expanded="true" aria-controls="talk-desk-pane" aria-label="Fold the desk" title="Fold the desk">&rsaquo;</button>
+        </div>
+        <div id="desk-ask" class="desk-panel" role="tabpanel" aria-labelledby="talk-tabs-ask" hidden>
+          <div id="talk-choices"></div>
+        </div>
+        <div id="desk-question" class="desk-panel" role="tabpanel" aria-labelledby="talk-tabs-question" hidden>
+          <div id="talk-desk" class="q-host" hidden></div>
+        </div>
+      </aside>
+    </div>
     <span class="float-grip" aria-hidden="true"></span>
   </section>
 

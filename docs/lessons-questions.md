@@ -1,7 +1,7 @@
 # Question cards
 
 A question a teacher or the story asks is data in the lesson script, and the server marks the answer. The player sees a
-card: in the person's conversation window, just above the chat line, or under the story pane when the question has no
+card: on the desk of the person's conversation window (the Question tab, beside the conversation), or under the story pane when the question has no
 person. The answer key never reaches the page until the question is resolved. Nothing here is scored or graded: a wrong
 answer costs nothing, and tries are unlimited.
 
@@ -132,8 +132,35 @@ section.q-card
 `q-answer` is shown while the question is open and `q-result` once it is resolved, so a card never holds both. `q-ask` scrolls
 on its own (both ways) and is the region that gives way when the card is taller than its room, a person's window or the
 space under the story; the others keep their layout. Colours come from the page's custom properties (`--panel`, `--side`,
-`--hair`, `--accent`, `--ok`, `--bad`), so every theme applies. The hosts are `#talk-desk` (in a person's window, above the
-chat line) and `#story-question` (above the story's input), both `.q-host`.
+`--hair`, `--accent`, `--ok`, `--bad`), so every theme applies. The hosts are `#talk-desk` (the desk's Question tab) and
+`#story-question` (above the story's input), both `.q-host`. The card is drawn by `mountQuestion(host, card, place)` into whatever
+container it is given and assumes nothing about the window around it.
+
+## The conversation window and its desk
+
+A person's window has two panes. On the left is the conversation (`#talk-log` and the text input), which always has the full
+height. On the right is the desk, a small tab strip over a panel. Each pane scrolls on its own, and what one holds never changes
+the size or scroll position of the other.
+
+- Tab **Ask** holds the things the player can ask this person (their topics, as buttons; picking one sends the same request as
+  before). Tab **Question** holds the question card. A tab exists only when it has something: with no open question the
+  Question tab is hidden, with no topics the Ask tab is, and with neither the desk is hidden and the conversation takes the
+  full width.
+- A question newly open for the person showing switches the desk to Question. The Question tab carries a dot while a question is
+  open and unanswered. The conversation's text input keeps focus: nothing here moves it, and on a narrow window a player who is
+  in the middle of a line sees the dot instead of being switched.
+- The fold control at the end of the tab strip collapses the desk to a narrow rail that shows only the tabs' markers (a click on a
+  tab there unfolds it onto that tab). The choice is kept in the browser (`lessons_desk_folded`) when storage is available.
+- The window is about 44rem wide by default, split near 55/45, each pane with a minimum, and it is still dragged and resized
+  as before. A size remembered from the one-pane window is widened once.
+- Below about 34rem of window width (and in the phone layout, where the window fills the screen) two panes do not fit, so
+  the panes become views behind a segmented switch, **Talk | Ask | Question** (only the ones that exist, with the dot on
+  Question). An open question switches to Question, a line sent switches to Talk, and so does picking a topic. Its targets are
+  44px tall.
+- The tab strip is a `tablist` of `tab`s over `tabpanel`s; the arrow keys, Home and End move between tabs. The conversation
+  stays `role="log"`.
+- The tabs are data (`deskTabs` in lessons.js: id, label, panel, `exists()`, `marker()`), so a later tab, a quiz or a test, is one
+  more entry. The page-level test is `tests/lessons_desk.test.mjs`.
 
 ## The fast model
 
