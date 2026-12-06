@@ -24,6 +24,31 @@ optional and off unless configured.
 - **Files.** Folders, drag-to-move, rename in place, and a delete that can be
   undone. `POST /api/reap` purges what has stayed deleted past a grace
   period (seven days by default); run it from a timer.
+- **Export.** Any document downloads as its own markdown file, any folder as a
+  zip, and the whole writer as one zip, from the document list: a row's menu
+  has Download (Download folder (.zip) on a folder), and a line under the list
+  has Download everything (.zip). Over the API:
+
+  ```
+  GET /api/export?path=notes/idea.md   # the text, as an attachment named idea.md
+  GET /api/export?folder=notes         # notes.zip, one top folder "notes/"
+  GET /api/export?all=1                # writer-export-YYYY-MM-DD.zip
+  ```
+
+  Give exactly one of the three, or it is a 400. A document's file name is its
+  last path segment, with `.md` added when it has no extension, sent as both
+  `filename=` (ASCII) and `filename*=UTF-8''` so other scripts keep their
+  letters. A zip holds the live documents only, as they are now: nothing
+  deleted and no earlier versions. Entries keep the path below the folder's
+  parent, empty folders are directory entries, and each entry is stamped with
+  the document's last change. Names are cleaned from the stored paths, so
+  unpacking can never write outside the folder (no absolute path, `..`,
+  backslash, NUL or drive letter; paths that clean to the same name get
+  ` (2)`, ` (3)`). A zip is built in a temporary file and streamed, and an
+  export of more than 5,000 documents or 500 MB of text is refused with a 413
+  that says to export a smaller folder. It only reads: it is open wherever
+  `GET /api/doc` is (the owner, the assistant's token, a guest in their own
+  writer, a student in theirs), and costs a guest no storage.
 - **Images.** Paste or drop a screenshot into a document or the chat. Images are
   stored once, named by the hash of their bytes. Only PNG, JPEG, GIF and WebP are
   accepted; SVG is refused because it can carry script.
@@ -215,6 +240,7 @@ backend/
   auth.py           owner-token authentication
   mergework.py      merges a whole-document write into a live session, in a worker process
   textdiff.py       bounded minimal diffs, for merging whole-document writes
+  exporter.py       document downloads and zip exports (GET /api/export)
   vfs.py            the virtual filesystem over the blobs (SQLite + manifest)
   blobstore.py      content-addressed blob store
   extensions/       features that hook in rather than edit the core:
@@ -226,7 +252,7 @@ backend/
     resources.py      the launcher page's list
 static/             the browser app, no build step
 cmd/writer-mcp/     the MCP adapter (Go)
-tests/              storage and auth tests
+tests/              storage, auth and export tests (and browser tests, *.test.mjs)
 ```
 
 Extensions register hook callbacks (`on_save`, `on_change`, `on_delete`,
