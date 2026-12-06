@@ -232,14 +232,14 @@ const acts = async (p) => (await p.acts()).filter((a) => !("room" in a));
   truthy("explorer: walks around the counter", (await loc()).includes("(19,12)"));
   truthy("explorer: a stranger shows by description, not name", (await p.locator("#look").textContent()).includes("grey cardigan") && !(await p.locator("#look").textContent()).includes("Dean"));
   await press("ArrowRight");
-  expect("explorer: bumping a person talks", await acts(p), [{ talk: "dean", at: [19, 12] }]);
+  expect("explorer: bumping a person opens their window, not a story act", await acts(p), []);
   expect("explorer: a bump does not move", (await loc()).includes("(19,12)"), true);
   truthy("explorer: after the bump the name is known", (await p.locator("#look").textContent()).includes("Dean Holloway"));
   await p.waitForTimeout(1200);
   await press("ArrowLeft", 9);
   truthy("explorer: stands on the frontier", (await loc()).includes("(10,12)"));
   await p.waitForTimeout(1300);
-  expect("explorer: frontier asked once", (await acts(p)).slice(1), [{ frontier: "west", at: [10, 12] }]);
+  expect("explorer: frontier asked once", (await acts(p)), [{ frontier: "west", at: [10, 12] }]);
   truthy("explorer: says the door sticks", (await p.locator("#look").textContent()).includes("sticks"));
   const grown = { ...data, map: [...data.map, "#".repeat(data.map[0].length)], things: data.things.filter((t) => t.id !== "west") };
   await p.push(grown);
@@ -248,7 +248,7 @@ const acts = async (p) => (await p.acts()).filter((a) => !("room" in a));
   truthy("explorer: a new nonce resets", (await loc()).includes("(15,7)"));
   await press("ArrowUp");
   await p.waitForTimeout(2600);       // acts go out at least a second apart, and the room report takes a slot too
-  expect("explorer: a course door reports enter", (await acts(p)).slice(2), [{ enter: "c102", at: [15, 6] }]);
+  expect("explorer: a course door reports enter", (await acts(p)).slice(1), [{ enter: "c102", at: [15, 6] }]);
   noErrors("explorer", p);
 }
 

@@ -1145,11 +1145,7 @@ html.stage body{height:100%;min-height:0}
     if (nowMs - (lastBump[t.id] || 0) <= 2500) return;           // a hammered key asks once, not once per press
     lastBump[t.id] = nowMs;
     if (typeof t.text === "string" && verbs(t).indexOf("talk") < 0) { readThing(t); return; }      // a sign with its own words is read, not asked
-    act({talk: t.id, at: [pos.x, pos.y]});
-    if (!cur || cur.kind === "speech") {
-      storyQ = storyQ.filter(function (x) { return x.kind !== "speech"; }); storyQ.unshift({kind: "speech", who: label(t), text: "\u2026", placeholder: true}); playNext();
-      phTimer = setTimeout(function () { if (cur && cur.placeholder) { cur.text = "(" + label(t) + " has nothing to say just now.)"; $("#bl").textContent = cur.text; } }, 4000);
-    }
+    talkTo(t);                                   // walking into someone opens their window, as a click does
   }
   function step(dx, dy) {
     var nx = pos.x + dx, ny = pos.y + dy, t = thingAt(nx, ny);
