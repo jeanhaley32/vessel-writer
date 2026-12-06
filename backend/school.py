@@ -21,6 +21,7 @@ STUDENT_GET = {"/lessons", "/api/lessons/state", "/api/lessons/status", "/api/le
                "/api/lessons/shell/stream"}      # the Laptop terminal: only this instance's sandbox (lessons.py checks it)
 STUDENT_POST = {"/api/lessons/input", "/api/lessons/action", "/api/lessons/notes", "/api/lessons/talk",
                 "/api/lessons/presence", "/api/lessons/commons",
+                "/api/lessons/answer", "/api/lessons/hint", "/api/lessons/explain", "/api/lessons/similar", "/api/lessons/skip",
                 "/api/mkdir", "/api/rmdir", "/api/move", "/api/delete", "/api/undelete", "/api/yupdate",
                 "/api/awareness", "/api/lessons/shell/input", "/api/lessons/shell/resize"}
 STUDENT_PUT = {"/api/doc"}

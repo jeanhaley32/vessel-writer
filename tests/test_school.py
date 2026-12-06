@@ -164,8 +164,11 @@ class StudentTalkTest(unittest.TestCase):
         (world / "world.json").write_text(json.dumps({"name": "T", "player": {"x": 2, "y": 2},
             "rooms": [{"id": "hall", "name": "Hall", "x": 0, "y": 0, "w": 8, "h": 6, "tpl": "empty"}],
             "things": [{"id": "pell", "kind": "npc", "x": 4, "y": 2, "name": "Mr. Pell"}]}))
-        (world / "script.json").write_text(json.dumps({"acts": {"talk:pell": {
-            "repeat": [{"text": "Yes?", "speaker": "Mr. Pell"}],
+        (world / "script.json").write_text(json.dumps({"questions": {"hours": {
+            "by": "pell", "type": "number", "ask": "How many hours in a working day?", "answer": 8, "hints": ["Think of a shift."], "tries": 1,
+            "working": "Eight.", "similar": ["hours2"]},
+            "hours2": {"by": "pell", "type": "number", "ask": "Half of 16?", "answer": 8}}, "acts": {"talk:pell": {
+            "repeat": [{"text": "Yes?", "speaker": "Mr. Pell", "ask": "hours"}],
             "choices": [{"id": "hours", "label": "Hours?", "beats": [{"text": "Six.", "speaker": "Mr. Pell"}]}]}}}))
         cls.server = Server(token=TOKEN, env_extra={
             **ENV, **SCHOOL_ENV, "LISTEN_INJECT_URL": "http://127.0.0.1:9/never", "LESSONS_PG_DSN": "",
@@ -196,6 +199,24 @@ class StudentTalkTest(unittest.TestCase):
         self.assertEqual(self.student("POST", "/api/lessons/talk", {"to": "pell", "choose": "talk:pell/hours"})[0], 200)
         self.assertEqual(self.student("POST", "/api/lessons/talk", {"to": "pell", "choose": "talk:pell/hours"})[0], 429)
 
+    def test_a_student_answers_a_question_card_takes_a_hint_and_moves_on(self):
+        time.sleep(INPUT_GAP)
+        self.assertEqual(self.student("POST", "/api/lessons/talk", {"to": "pell"})[0], 200)
+        status, state = self.student("GET", "/api/lessons/state")
+        self.assertEqual((status, [c["id"] for c in state["questions"]]), (200, ["hours"]))
+        status, card = self.student("POST", "/api/lessons/hint", {"id": "hours"})
+        self.assertEqual((status, card["hints"]), (200, ["Think of a shift."]), card)
+        time.sleep(ANSWER_GAP)
+        status, marked = self.student("POST", "/api/lessons/answer", {"id": "hours", "answer": "7"})
+        self.assertEqual((status, marked["correct"], marked["can_explain"]), (200, False, True), marked)
+        status, card = self.student("POST", "/api/lessons/explain", {"id": "hours"})
+        self.assertEqual((status, card["result"]["explained"]), (200, True), card)
+        self.assertEqual(self.student("POST", "/api/lessons/similar", {"id": "hours"})[1]["id"], "hours2")
+        time.sleep(ANSWER_GAP)
+        status, marked = self.student("POST", "/api/lessons/answer", {"id": "hours2", "answer": "8"})
+        self.assertEqual((status, marked["correct"]), (200, True), marked)
+        self.assertEqual(self.student("POST", "/api/lessons/answer", {"id": "hours2", "close": True})[0], 200)
+
     def test_a_student_may_fetch_a_portrait_but_not_write_people_or_things(self):
         status, body = self.student("GET", "/api/lessons/portrait?id=pell")
         self.assertEqual((status, body.get("detail")), (404, "no portrait"), "the route is open; this person has no picture")
@@ -208,6 +229,7 @@ class StudentTalkTest(unittest.TestCase):
 
 
 INPUT_GAP = 1.6
+ANSWER_GAP = 0.6
 
 
 @unittest.skipIf(jwt is None, "needs PyJWT and the app's dependencies (run with .venv/bin/python)")
