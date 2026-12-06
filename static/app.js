@@ -235,11 +235,22 @@ function rowActions(child) {
   const rename = document.createElement("button");
   rename.textContent = "✎"; rename.title = "Rename";
   rename.onclick = (e) => { e.stopPropagation(); pending = { mode: "rename", oldPath: child.path }; render(); };
+  const save = document.createElement("button");
+  save.textContent = "⤓"; save.title = child.dir ? "Download folder (.zip)" : "Download";
+  save.onclick = (e) => { e.stopPropagation(); download((child.dir ? "folder=" : "path=") + encodeURIComponent(child.path)); };
   const del = document.createElement("button");
   del.textContent = "×"; del.title = "Delete";
   del.onclick = (e) => { e.stopPropagation(); doDelete(child); };
-  box.append(rename, del);
+  box.append(rename, save, del);
   return box;
+}
+
+// A temporary link with `download` hands the file to the browser without reading it into the page, and an error
+// answer is a failed download, not a page that replaces the editor. The relative URL keeps the page's base path.
+function download(query) {
+  const a = document.createElement("a");
+  a.href = "api/export?" + query; a.download = ""; a.hidden = true;
+  document.body.append(a); a.click(); a.remove();
 }
 
 function onDrop(folderPath) {
@@ -507,6 +518,7 @@ async function buildEditor(path, content, yseed, session, writer) {
 pathInput.addEventListener("change", () => { current = null; scheduleSave(); });
 $("#new-doc").onclick = () => { selectedFolder = ""; newDoc(); };
 $("#new-folder").onclick = () => { selectedFolder = ""; newFolder(); };
+$("#download-all")?.addEventListener("click", () => download("all=1"));      // the classic list's own button; Wren puts it in its list menu
 // On a phone the sidebar is a drawer over the page, so the same button opens
 // and closes that instead of zen. The drawer is never persisted: a fold or an
 // unfold changes which of the two the button means, and the page follows.
@@ -1473,5 +1485,6 @@ window.vesselWriter = {
   renameNode(path) { pending = { mode: "rename", oldPath: path }; render(); },
   newIn(folder, kind) { selectedFolder = folder; if (folder) { expanded.add(folder); persistExpanded(); } kind === "folder" ? newFolder() : newDoc(); },
   movePath: move,
+  download,
   deletePath(path, dir) { return doDelete({ path, dir, name: nameOf(path) }); },
 };

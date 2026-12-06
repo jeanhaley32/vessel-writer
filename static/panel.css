@@ -151,6 +151,7 @@ body.col-resizing { cursor: col-resize; user-select: none; }
    back, since the header's mode switch is hidden with the document. */
 body.mode-chat #main,
 body.mode-chat #tree,
+body.mode-chat .side-foot,
 body.mode-chat .side-head,
 body.mode-chat #sidebar-grip,
 body.mode-chat #rail-grip,

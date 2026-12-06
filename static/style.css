@@ -58,6 +58,9 @@ body.zen #sidebar-grip { display: none; }
   height: 26px; padding: 0 .4rem; border-radius: 6px; font-size: .8rem; cursor: pointer; line-height: 1; }
 .side-actions button:hover { color: var(--accent); border-color: var(--accent); }
 #tree { padding: .4rem 0; }
+.side-foot { flex: none; align-self: flex-start; margin: .1rem 1rem .6rem; padding: .2rem 0; background: none; border: 0;
+  color: var(--ink-soft); font: inherit; font-size: .8rem; cursor: pointer; }
+.side-foot:hover { color: var(--accent); text-decoration: underline; }
 .node { display: flex; align-items: center; gap: .3rem; padding: .38rem .6rem .38rem 0;
   font-size: .88rem; color: var(--ink-soft); cursor: pointer; white-space: nowrap;
   border-left: 2px solid transparent; }
