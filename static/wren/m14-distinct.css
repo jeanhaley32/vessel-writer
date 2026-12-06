@@ -1,0 +1,13 @@
+/* Each part of the page reads as its own thing. The page itself stays plain paper; what surrounds it gets a ground and an
+   edge that say what it is: chrome is a shade deeper than the side ground, the tickets dock carries the accent, the terminal
+   the "ok" green, comments the marker's line (the chat's wash of the assistant's colour is in m5-chat.css).
+   Only tokens and color-mix, so every theme follows. Desktop and tablet; the phone sheets keep their own grounds. */
+.wren .topbar { background: color-mix(in srgb, var(--ink) 6%, var(--bg)); border-bottom: 1px solid color-mix(in srgb, var(--ink) 14%, var(--rule)); }
+.wren .statusbar { background: color-mix(in srgb, var(--ink) 6%, var(--bg)); border-top-color: color-mix(in srgb, var(--ink) 14%, var(--rule)); }
+.wren #bar { background: color-mix(in srgb, var(--bg) 45%, var(--surface)); }
+
+@media (min-width: 761px) {
+  .wren #wren-tickets:not(:empty) { background: color-mix(in srgb, var(--accent) 6%, var(--surface)); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 60%, transparent); }
+  .wren #wren-terminal:not(:empty) { box-shadow: inset 2px 0 0 color-mix(in srgb, var(--ok) 60%, transparent); }
+  .wren #wren-margin .m4-thread { padding: var(--s-2) var(--s-3) var(--s-3); background: color-mix(in srgb, var(--mark) 38%, var(--surface)); border-radius: 0 0 var(--r) var(--r); }
+}
