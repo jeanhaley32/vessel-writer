@@ -248,18 +248,17 @@ class TalkWindowTest(unittest.TestCase):
         self.assertFalse(body["scripted"], "a second opening with nothing new due stays quiet")
         self.assertEqual(len(self.state()["threads"]["pell"]), 1)
 
-    def test_a_typed_line_takes_their_own_scripted_answer_before_the_general_ones(self):
+    def test_a_typed_line_takes_their_own_scripted_answer_and_the_narrator_stays_out_of_the_window(self):
         self.talk(to="pell")
         _, body = self.talk(to="pell", text="Is the library open?")
         self.assertTrue(body["scripted"])
+        self.assertEqual(self.told(0.3), [])
         _, body = self.talk(to="pell", text="help")
-        self.assertTrue(body["scripted"], "a rule for no one in particular answers in a window too")
+        self.assertFalse(body.get("scripted"), "a narrator's rule does not answer in a person's window; the assistant does, as them")
         thread = self.state()["threads"]["pell"]
         self.assertEqual([(ln["from"], ln["text"]) for ln in thread],
-                         [("them", "Welcome, new one."), ("you", "Is the library open?"), ("them", "Shut at six."),
-                          ("you", "help"), ("them", "How to play.")])
+                         [("them", "Welcome, new one."), ("you", "Is the library open?"), ("them", "Shut at six."), ("you", "help")])
         self.assertEqual([e["body"] for e in self.state()["events"] if e["kind"] == "exchange"], ["You spoke with Mr. Pell"])
-        self.assertEqual(self.told(0.3), [])
 
     def test_a_rule_for_someone_in_their_window_does_not_answer_in_the_story(self):
         self.call("POST", "/api/lessons/input", {"text": "library"})

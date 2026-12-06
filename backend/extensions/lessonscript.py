@@ -40,6 +40,7 @@ import fcntl
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 from datetime import datetime, timezone
@@ -505,8 +506,28 @@ def squash(text: str) -> str:
     return " ".join(text.split())       # a line typed over several rows matches like one
 
 
-def typed_open(session: str, text: str, to: str | None = None) -> list[tuple[dict, str]]:
-    """The typed rules that could answer this line now, in the order they are tried, each with its use key."""
+_TITLES = {"mr", "mrs", "ms", "miss", "dr", "prof", "the", "a", "an", "of"}
+
+
+def _name_words(name) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9']+", str(name or "").lower()) if w not in _TITLES}
+
+
+def fits_window(rule: dict, ident: str, name: str | None) -> bool:
+    """Whether a rule with no "to" may answer inside one person's conversation window. It may when that person speaks one of
+    its beats, or when nobody speaks in it and it belongs to a place or a step in progress ("room", "when"): an exercise
+    going on around the conversation. A passer-by or the narrator answering in someone's window reads as that person
+    turning into somebody else, so such a rule is left out there and the line goes to the assistant, who answers as them."""
+    speakers = [b.get("speaker") for b in rule.get("beats") or [] if isinstance(b, dict) and b.get("speaker")]
+    if not speakers:
+        return bool(rule.get("room") or rule.get("when"))
+    mine = _name_words(name) | {ident.lower()}
+    return any(_name_words(sp) & mine for sp in speakers)
+
+
+def typed_open(session: str, text: str, to: str | None = None, to_name: str | None = None) -> list[tuple[dict, str]]:
+    """The typed rules that could answer this line now, in the order they are tried, each with its use key. With `to_name`
+    (the name of the person whose window the line was said in), rules without "to" are kept only if they fit that window."""
     with _lock:
         mine = _read_state().get(session) or {"flags": [], "used": {}}
         rules = [r for r in _load().get("typed") or [] if isinstance(r, dict) and r.get("to") in (None, to)]
@@ -515,6 +536,8 @@ def typed_open(session: str, text: str, to: str | None = None) -> list[tuple[dic
         for rule in sorted(rules, key=lambda r: r.get("to") is None):
             if not isinstance(rule.get("match"), str):
                 log.warning("lesson script: a typed rule has no match")
+                continue
+            if to and to_name is not None and rule.get("to") is None and not fits_window(rule, to, to_name):
                 continue
             if not set(rule.get("when") or []) <= have or set(rule.get("unless") or []) & have:
                 continue

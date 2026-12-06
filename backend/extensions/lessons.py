@@ -371,7 +371,13 @@ def _person_named(name: str) -> str | None:
 async def _typed(session: str, text: str, to: str | None = None) -> list[dict] | None:
     """lessonscript.on_typed, with the matching (which may wait out a slow pattern) in a worker thread and the rest here:
     the script's lock is never held while it waits, and the flags a rule sets reach the record from this thread."""
-    rules = lessonscript.typed_open(session, text, to)
+    name = None
+    if to:
+        try:
+            name = (lessontalk.thing(lessonworld.read(), to) or {}).get("name") or ""
+        except Exception:
+            name = ""       # an unreadable world still keeps the narrator out of the window
+    rules = lessonscript.typed_open(session, text, to, name)
     if not rules:
         return None
     found = await asyncio.to_thread(lessonmatch.search, [r["match"] for r, _ in rules], lessonscript.squash(text))

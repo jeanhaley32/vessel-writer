@@ -63,6 +63,30 @@ class ScriptTest(unittest.TestCase):
         self.script(voice={"x": 1}, personas={"dean": "brisk"})
         self.assertEqual(self.s.persona("dean"), "brisk")
 
+    WINDOW = [{"match": "maths", "beats": [{"text": "a passer-by answers", "speaker": "A student"}], "repeat": True},
+              {"match": "watch", "beats": [{"text": "she opens it"}, {"text": "never wrong", "speaker": "Provost Lindqvist"}], "repeat": True},
+              {"match": "^sit$", "room": "c101", "beats": [{"text": "you sit"}], "repeat": True},
+              {"match": "^help$", "beats": [{"text": "how to play"}], "repeat": True},
+              {"match": "well", "to": "bedel", "beats": [{"text": "old", "speaker": "Mr. Pell"}], "repeat": True}]
+
+    def matches(self, to, name):
+        return [r["match"] for r, _ in self.s.typed_open("w", "x", to, name)]
+
+    def test_in_a_window_only_that_person_or_an_exercise_answers(self):
+        self.script(typed=self.WINDOW)
+        got = self.matches("bedel", "Mr. Pell, the Bedel")
+        self.assertIn("well", got)
+        self.assertNotIn("maths", got)      # a passing student does not speak in Mr. Pell's window
+        self.assertNotIn("watch", got)      # nor the Provost
+        self.assertNotIn("^help$", got)     # nor the narrator, with nothing going on
+        self.assertIn("watch", self.matches("provost", "Provost Lindqvist"))
+        self.assertIn("watch", self.matches("lindqvist", ""))    # matched by id when the name is unknown
+
+    def test_outside_a_window_every_rule_is_tried_as_before(self):
+        self.script(typed=self.WINDOW)
+        got = [r["match"] for r, _ in self.s.typed_open("w", "x")]
+        self.assertEqual(sorted(got), sorted(["maths", "watch", "^help$"]))     # no room entered, no window
+
     def texts(self, session, value):
         beats = self.s.on_action(session, value)
         return None if beats is None else [b["text"] for b in beats]
