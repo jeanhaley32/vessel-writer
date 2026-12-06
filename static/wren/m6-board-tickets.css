@@ -20,13 +20,20 @@
 .wren .w-btn:hover { border-color: var(--ink-3); }
 .wren .w-btn.danger { background: var(--bad); border-color: var(--bad); color: var(--surface); }
 
-/* ---- Preview: the width toggle of each table is always visible and labelled, not a hover-only arrow ---- */
-.wren .table-wrap { margin-top: var(--s-5); }
-.wren .table-wide-btn { opacity: 1; height: auto; padding: 0 var(--s-1); font: var(--fs-1) var(--ui); color: var(--ink-3); transform: translateY(-120%); }
-.wren .table-wide-btn::before { content: "Widen table"; }
-.wren .table-wide-btn[aria-pressed="true"]::before { content: "Fit to column"; }
-.wren .table-wide-btn:hover, .wren .table-wide-btn[aria-pressed="true"] { color: var(--accent); text-decoration: underline; }
-.wren .table-wide-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* ---- Preview: each table's control row (cell text, width, reset) is always visible and labelled, not hover-only ---- */
+.wren .table-wrap { margin: 0 0 var(--s-5); }
+.wren .table-ctl { opacity: 1; gap: 0 var(--s-1); min-height: 0; margin-bottom: var(--s-1); font: var(--fs-1)/1.2 var(--ui); }
+.wren .table-ctl button { padding: var(--s-1) var(--s-2); color: var(--ink-3); border-radius: var(--r); }
+.wren .table-ctl button:hover { color: var(--ink); background: none; }
+.wren .table-mode-btn[aria-pressed="true"] { background: var(--bg); color: var(--ink); }
+.wren .table-wide-btn { margin-left: var(--s-2); }
+.wren .table-wide-btn[aria-pressed="true"] { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.wren .table-wide-btn:hover { color: var(--accent); }
+.wren .table-ctl button:focus-visible, .wren .table-wrap td[tabindex]:focus-visible, .wren .table-wrap th[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.wren .table-wrap td[tabindex]:focus-visible, .wren .table-wrap th[tabindex]:focus-visible { outline-offset: -2px; }
+.wren .table-pop { font: var(--fs-2)/1.55 var(--ui); background: var(--surface); border-color: var(--rule); padding: var(--s-3) var(--s-4); border-radius: var(--r); }
+.wren .table-pop code { font: .9em ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--bg); padding: 1px var(--s-1); border-radius: var(--r); }
+@media (pointer: coarse), (max-width: 760px) { .wren .table-ctl button { padding: var(--s-2) var(--s-3); } }
 
 /* ---- Tickets view ---- */
 /* tickets.css places the pane for the old layout with a longer selector; the shell's own placement wins here */

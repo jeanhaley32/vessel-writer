@@ -223,7 +223,7 @@ body.zen #bar:hover, body.zen #bar:focus-within { opacity: 1; }
 #preview.rendered {
   flex: 1; overflow-y: auto; background: var(--paper); color: var(--ink);
   font-family: var(--editor-font); font-size: 1.18rem; line-height: 1.75;
-  padding: 5vh 1.5rem 30vh;
+  --pad-top: 5vh; padding: var(--pad-top) 1.5rem 30vh;
 }
 #preview.rendered > * { max-width: var(--measure); margin-inline: auto; }   /* id outranks the per-tag margin shorthands */
 :root[data-width="full"] #preview.rendered > * { max-width: none; }
@@ -259,20 +259,70 @@ body.zen #bar:hover, body.zen #bar:focus-within { opacity: 1; }
 .rendered pre code { background: none; padding: 0; font-size: .92rem; }
 .rendered table { border-collapse: collapse; margin: 0 0 1rem; display: block; overflow-x: auto; }
 .rendered th, .rendered td { border: 1px solid var(--hair); padding: .35rem .6rem; text-align: left; }
-/* A table in the reading view sits in a wrapper (app.js wrapPreviewTables) so it
-   can break out of the text column on its own; the toggle shows above its top right. */
-.table-wrap { position: relative; }
+/* A table in the reading view sits in a wrapper (app.js wrapPreviewTables): a control row above it, then a
+   scroller that holds the table. Labels are CSS content so the controls add no text to the page. A table
+   wider than its column scrolls inside the scroller. Where it fits, the scroller does not scroll, so a
+   tall table's head row sticks to the top of the reading view; a table that is both wider and taller than
+   70vh scrolls in its own box instead (an overflow ancestor stops sticky from following the page). */
+.table-wrap { position: relative; margin: 0 0 1rem; }
 #preview.rendered > .table-wrap.wide { max-width: none; }
-.table-wrap.wide > table { width: fit-content; max-width: 100%; margin-inline: auto; }
-.table-wide-btn { position: absolute; top: 0; right: 0; transform: translateY(-100%);
-  height: 1.1rem; min-width: 1.5rem; padding: 0 .3rem; background: none; border: none;
-  color: var(--ink-soft); cursor: pointer; font-size: .8rem; line-height: 1;
-  opacity: 0; transition: opacity .15s ease; user-select: none; }
-.table-wide-btn::before { content: "\2194"; }
-.table-wrap:hover > .table-wide-btn, .table-wide-btn:focus-visible { opacity: .7; }
-.table-wide-btn:hover { opacity: 1; color: var(--accent); }
+#preview .table-scroll { max-width: 100%; }
+#preview .table-wrap.hscroll > .table-scroll { overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+#preview .table-wrap.hscroll.tall > .table-scroll { overflow: auto; max-height: 70vh; }
+#preview .table-wrap.hscroll.tall th { top: 0; }
+#preview .table-scroll > table { display: table; width: auto; max-width: none; margin: 0; overflow: visible; }
+#preview .table-wrap.wide > .table-scroll > table { margin-inline: auto; }
+#preview .table-wrap th { position: sticky; top: calc(-1 * var(--pad-top, 0px));   /* sticky measures from inside the reading view's padding */ z-index: 1; background: var(--side); box-shadow: inset 0 -1px 0 var(--hair); }
+/* Clip: one line per cell, cut off with an ellipsis. Cut-off cells open a popover (app.js). */
+.table-wrap.clip th, .table-wrap.clip td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 24rem; }
+.table-wrap.clip td[tabindex], .table-wrap.clip th[tabindex] { cursor: pointer; }
+.table-wrap td[tabindex]:focus-visible, .table-wrap th[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* A dragged column width: fixed layout, the widths set on the head cells. */
+.table-wrap table.fixed { table-layout: fixed; }
+.table-wrap table.fixed th, .table-wrap table.fixed td { box-sizing: border-box; max-width: none; overflow-wrap: anywhere; }
+.table-wrap.clip table.fixed th, .table-wrap.clip table.fixed td { overflow-wrap: normal; }
+.col-grip { position: absolute; top: 0; right: 0; bottom: 0; width: 9px; cursor: col-resize; touch-action: none; user-select: none; z-index: 2; }
+.col-grip::after { content: ""; position: absolute; top: 20%; bottom: 20%; right: 3px; width: 2px; border-radius: 1px;
+  background: var(--accent); opacity: 0; transition: opacity .15s ease; }
+th:hover > .col-grip::after, .col-grip:hover::after, .col-grip:focus-visible::after, .col-grip.dragging::after { opacity: .75; }
+.col-grip:focus-visible { outline: none; }
+.table-ctl { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: .1rem; min-height: 1.5rem;
+  margin: 0 0 .1rem; font-family: var(--ui-font); font-size: .8rem; line-height: 1.2; opacity: .7; transition: opacity .15s ease; }
+.table-wrap:hover > .table-ctl, .table-ctl:focus-within { opacity: 1; }
+.table-ctl [hidden] { display: none; }
+.table-ctl button { background: none; border: none; border-radius: 3px; padding: .15rem .45rem; font: inherit;
+  color: var(--ink-soft); cursor: pointer; user-select: none; }
+.table-ctl button:hover { color: var(--accent); }
+.table-ctl button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.table-mode-btn[aria-pressed="true"] { background: var(--side); color: var(--ink); }
+.table-wide-btn { margin-left: .4rem; }
 .table-wide-btn[aria-pressed="true"] { color: var(--accent); }
+.table-wrap-btn::before { content: "Wrap"; }
+.table-clip-btn::before { content: "Clip"; }
+.table-wide-btn::before { content: "Widen table"; }
+.table-wide-btn[aria-pressed="true"]::before { content: "Fit to column"; }
+.table-reset-btn::before { content: "Reset"; }
 :root[data-width="full"] .table-wide-btn { display: none; }
+.table-pop { position: fixed; z-index: 60; box-sizing: border-box; min-width: 8rem; max-width: min(32rem, calc(100vw - 16px));
+  max-height: min(22rem, 60vh); overflow: auto; padding: .6rem .8rem; background: var(--panel); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 24px var(--shadow);
+  font: .92rem/1.55 var(--ui-font); text-align: left; overflow-wrap: anywhere; }
+.table-pop a { color: var(--accent); }
+.table-pop code { font-family: ui-monospace, Menlo, monospace; font-size: .88em; background: var(--side); padding: .1rem .3rem; border-radius: 4px; }
+@media (pointer: coarse), (max-width: 760px) {
+  .col-grip { width: 20px; }
+  .col-grip::after { opacity: .35; right: 8px; }
+  .table-ctl { opacity: 1; }
+  .table-ctl button { padding: .4rem .6rem; }
+}
+@media (prefers-reduced-motion: reduce) { .table-ctl, .col-grip::after { transition: none; } }
+@media print {
+  .table-ctl, .col-grip, .table-pop { display: none !important; }
+  #preview .table-wrap > .table-scroll { overflow: visible !important; max-height: none !important; }
+  .table-wrap table { table-layout: auto !important; width: auto !important; }
+  .table-wrap th, .table-wrap td { width: auto !important; max-width: none !important; white-space: normal !important;
+    overflow: visible !important; text-overflow: clip !important; position: static !important; }
+}
 .rendered img { max-width: 100%; }
 .rendered .mermaid { margin: 0 0 1.2rem; text-align: center; }
 .rendered .mermaid svg { max-width: 100%; height: auto; }

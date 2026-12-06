@@ -54,7 +54,7 @@ body.wren .cm-editor .cm-line.cm-md-h5, body.wren .cm-editor .cm-line.cm-md-h6 {
 /* Preview */
 body.wren #preview.rendered {
   font-family: var(--editor-font); font-size: var(--page-fs); line-height: 1.72;
-  padding: var(--s-6) max(32px, calc(50% - 260px)) 120px;
+  --pad-top: var(--s-6); padding: var(--pad-top) max(32px, calc(50% - 260px)) 120px;
 }
 html[data-width="full"] body.wren #preview.rendered { padding-inline: 32px; }
 body.wren .rendered h1, body.wren .rendered h2, body.wren .rendered h3, body.wren .rendered h4 { font-family: var(--editor-font); text-wrap: balance; }
@@ -78,7 +78,7 @@ body.wren .rendered th { background: var(--bg); font-weight: 600; }
 
 @media (max-width: 760px) {
   body.wren .cm-editor .cm-content { padding: var(--s-5) 20px var(--s-6); }
-  body.wren #preview.rendered { padding: var(--s-5) max(20px, calc(50% - 260px)) var(--s-6); }
+  body.wren #preview.rendered { --pad-top: var(--s-5); padding: var(--pad-top) max(20px, calc(50% - 260px)) var(--s-6); }
   body.wren .cm-editor .cm-line.cm-md-h1 { font-size: 1.28em; line-height: 1.2; }
   body.wren .cm-editor .cm-line.cm-md-h2 { font-size: 1em; }
   body.wren .rendered h1 { font-size: calc(var(--page-fs) * 1.28); line-height: 1.2; }

@@ -829,42 +829,273 @@ function sanitize(html) {
   });
   return doc.body.innerHTML;
 }
-// Each top-level table gets a wrapper and a toggle that lets it break out of
-// the text column. The choice is keyed by document path and table position, so
-// a table added above shifts the indexes. Storage failures must not break the
-// render, hence the guards. The button has no text node of its own: comment
-// anchoring matches against the preview's textContent.
-const wideKey = (path, n) => `vw_wide_table:${path}:${n}`;
-function wideGet(path, n) { try { return localStorage.getItem(wideKey(path, n)) === "1"; } catch (_) { return false; } }
-function wideSet(path, n, on) {
-  try { if (on) localStorage.setItem(wideKey(path, n), "1"); else localStorage.removeItem(wideKey(path, n)); } catch (_) {}
+// Each top-level table gets a wrapper, a control row above it and a scroller around it. The row has
+// three settings: how long text sits in a cell (Wrap, or Clip to one line with an ellipsis that opens
+// the whole cell), whether the table may break out of the text column, and Reset for column widths a
+// reader dragged. A table wider than its column scrolls sideways in its scroller. Every choice is
+// keyed by document path and table position, so a table added above shifts the indexes. Storage
+// failures must not break the render, hence the guards and the in-memory copy. Nothing here adds a
+// text node to the preview (labels are CSS content, names are attributes): comment anchoring
+// matches against the preview's textContent. The markdown itself is never touched.
+const tableKey = (kind, path, n) => `vw_${kind}:${path}:${n}`;
+const wideKey = (path, n) => tableKey("wide_table", path, n);
+const tableMem = new Map();      // what could not be stored, so a re-render still finds it
+function tableRead(key) {
+  try { return localStorage.getItem(key); } catch (_) { return tableMem.has(key) ? tableMem.get(key) : null; }
+}
+function tableWrite(key, value) {
+  try { if (value == null) localStorage.removeItem(key); else localStorage.setItem(key, value); }
+  catch (_) { if (value == null) tableMem.delete(key); else tableMem.set(key, value); }
+}
+function wideGet(path, n) { return tableRead(wideKey(path, n)) === "1"; }
+function wideSet(path, n, on) { tableWrite(wideKey(path, n), on ? "1" : null); }
+const modeGet = (path, n) => (tableRead(tableKey("table_mode", path, n)) === "clip" ? "clip" : "wrap");
+const modeSet = (path, n, mode) => tableWrite(tableKey("table_mode", path, n), mode === "clip" ? "clip" : null);
+const COL_MIN = 48, COL_MAX = 4000, COL_STEP = 16;
+function colsGet(path, n, count) {
+  try {
+    const cols = JSON.parse(tableRead(tableKey("table_cols", path, n)));
+    if (!Array.isArray(cols) || cols.length !== count) return null;
+    const ok = cols.map((w) => (typeof w === "number" && isFinite(w) ? Math.min(COL_MAX, Math.max(COL_MIN, Math.round(w))) : null));
+    return ok.some((w) => w != null) ? ok : null;
+  } catch (_) { return null; }
+}
+function colsSet(path, n, cols) {
+  tableWrite(tableKey("table_cols", path, n), cols && cols.some((w) => w != null) ? JSON.stringify(cols) : null);
+}
+
+const headCells = (table) => [...(table.tHead?.rows[0] || table.rows[0] || { cells: [] }).cells];
+const cellName = (table, cell) => {
+  const head = headCells(table)[cell.cellIndex];
+  return ((head && head.textContent) || "").trim().slice(0, 60);
+};
+// The widths each column would take on its own, measured with the stored ones lifted.
+function naturalWidths(table) {
+  const heads = headCells(table), held = heads.map((th) => th.style.width), fixed = table.classList.contains("fixed"), tw = table.style.width;
+  table.classList.remove("fixed"); table.style.width = ""; heads.forEach((th) => { th.style.width = ""; });
+  const out = heads.map((th) => Math.round(th.getBoundingClientRect().width));
+  heads.forEach((th, i) => { th.style.width = held[i]; });
+  table.classList.toggle("fixed", fixed); table.style.width = tw;
+  return out;
+}
+// Fixed layout takes its column widths from the head row; a column left automatic keeps the width it
+// has on its own.
+function applyCols(table, cols) {
+  const heads = headCells(table);
+  if (!cols || !cols.some((w) => w != null) || cols.length !== heads.length) {
+    table.classList.remove("fixed"); table.style.width = "";
+    heads.forEach((th) => { th.style.width = ""; });
+    return;
+  }
+  const own = cols.some((w) => w == null) ? naturalWidths(table) : [];
+  const widths = cols.map((w, i) => (w == null ? Math.max(COL_MIN, own[i]) : w));
+  heads.forEach((th, i) => { th.style.width = widths[i] + "px"; });
+  table.style.width = widths.reduce((a, b) => a + b, 0) + "px";
+  table.classList.add("fixed");
+}
+// A cell is cut off when its text is wider than the cell.
+const isClipped = (cell) => cell.scrollWidth > cell.clientWidth + 1;
+
+let tablePop = null, tablePopCell = null, tableWatch = null, tableDragging = false;
+const tableFitQueue = new Set();
+function closeTablePop() {
+  if (!tablePop) return;
+  const cell = tablePopCell, hadFocus = tablePop.contains(document.activeElement);
+  tablePop.remove(); tablePop = tablePopCell = null;
+  if (cell) cell.removeAttribute("aria-expanded");
+  if (hadFocus && cell && cell.isConnected) cell.focus({ preventScroll: true });
+}
+function openTablePop(cell) {
+  closeTablePop();
+  const wrap = cell.closest(".table-wrap"), table = cell.closest("table");
+  const pop = document.createElement("div");
+  pop.className = "table-pop"; pop.setAttribute("role", "dialog"); pop.tabIndex = -1;
+  const name = cellName(table, cell);
+  pop.setAttribute("aria-label", name ? `Cell text, ${name}` : "Cell text");
+  for (const node of cell.childNodes) if (!(node.nodeType === 1 && node.classList.contains("col-grip"))) pop.append(node.cloneNode(true));
+  document.body.append(pop);
+  const r = cell.getBoundingClientRect(), pw = pop.offsetWidth, ph = pop.offsetHeight, gap = 4, edge = 8;
+  const below = r.bottom + gap + ph <= innerHeight - edge || r.top - gap - ph < edge;
+  pop.style.left = Math.max(edge, Math.min(r.left, innerWidth - pw - edge)) + "px";
+  pop.style.top = Math.max(edge, below ? r.bottom + gap : r.top - gap - ph) + "px";
+  cell.setAttribute("aria-expanded", "true");
+  tablePop = pop; tablePopCell = cell;
+  pop.focus({ preventScroll: true });
+  return wrap;
+}
+// In Clip mode a cell is focusable only while its text is cut off.
+function fitTable(wrap) {
+  if (!wrap.isConnected) return;
+  const table = wrap.querySelector("table");
+  const wider = table.getBoundingClientRect().width > wrap.clientWidth + 1;
+  const tall = table.getBoundingClientRect().height > innerHeight * (wrap.classList.contains("tall") ? 0.62 : 0.7);
+  wrap.classList.toggle("hscroll", wider); wrap.classList.toggle("tall", tall);
+  const clip = wrap.classList.contains("clip");
+  for (const cell of table.querySelectorAll("td, th")) {
+    if (clip && isClipped(cell)) { if (!cell.hasAttribute("tabindex")) cell.tabIndex = 0; }
+    else if (cell.hasAttribute("tabindex")) { cell.removeAttribute("tabindex"); if (cell === tablePopCell) closeTablePop(); }
+  }
+  wrap.querySelector(".table-reset-btn").hidden = !table.classList.contains("fixed");
+}
+function queueTableFit(wrap) {
+  tableFitQueue.add(wrap);
+  if (tableFitQueue.size > 1) return;
+  requestAnimationFrame(() => { const all = [...tableFitQueue]; tableFitQueue.clear(); all.forEach(fitTable); });
+}
+
+function ctlButton(cls, label) {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = cls;
+  if (label) b.setAttribute("aria-label", label);
+  return b;
 }
 function wrapPreviewTables() {
   const path = current || "";
+  tableWatch?.disconnect();
+  tableWatch = typeof ResizeObserver === "function"
+    ? new ResizeObserver((entries) => entries.forEach((e) => queueTableFit(e.target.closest(".table-wrap") || e.target)))
+    : null;
+  const wraps = [];
   preview.querySelectorAll(":scope > table").forEach((table, n) => {
-    const wrap = document.createElement("div");
-    wrap.className = "table-wrap";
-    const btn = document.createElement("button");
-    btn.type = "button"; btn.className = "table-wide-btn";
-    const sync = () => {
+    const wrap = document.createElement("div"), ctl = document.createElement("div"), scroller = document.createElement("div");
+    wrap.className = "table-wrap"; scroller.className = "table-scroll";
+    ctl.className = "table-ctl"; ctl.setAttribute("role", "group"); ctl.setAttribute("aria-label", "Table display");
+    const wrapBtn = ctlButton("table-mode-btn table-wrap-btn", "Wrap cell text");
+    const clipBtn = ctlButton("table-mode-btn table-clip-btn", "Clip cell text to one line");
+    const wideBtn = ctlButton("table-wide-btn", "Widen table");
+    const resetBtn = ctlButton("table-reset-btn", "Reset column widths");
+    resetBtn.hidden = true;
+    ctl.append(wrapBtn, clipBtn, wideBtn, resetBtn);
+    const count = headCells(table).length;
+    let cols = colsGet(path, n, count);
+    const syncMode = () => {
+      const clip = wrap.classList.contains("clip");
+      wrapBtn.setAttribute("aria-pressed", String(!clip)); clipBtn.setAttribute("aria-pressed", String(clip));
+    };
+    const syncWide = () => {
       const wide = wrap.classList.contains("wide");
-      btn.setAttribute("aria-pressed", String(wide));
-      btn.title = wide ? "Fit this table to the text column" : "Show this table at full width";
+      wideBtn.setAttribute("aria-pressed", String(wide));
+      wideBtn.title = wide ? "Fit this table to the text column" : "Show this table at full width";
+    };
+    const setCols = (next) => { cols = next; applyCols(table, cols); colsSet(path, n, cols); fitTable(wrap); };
+    const setMode = (mode) => {
+      wrap.classList.toggle("clip", mode === "clip"); modeSet(path, n, mode); syncMode();
+      if (mode !== "clip") closeTablePop();
+      fitTable(wrap);
     };
     wrap.classList.toggle("wide", wideGet(path, n));
-    btn.onclick = () => { wrap.classList.toggle("wide"); wideSet(path, n, wrap.classList.contains("wide")); sync(); };
+    wrap.classList.toggle("clip", modeGet(path, n) === "clip");
+    wrapBtn.onclick = () => setMode("wrap");
+    clipBtn.onclick = () => setMode("clip");
+    wideBtn.onclick = () => { wrap.classList.toggle("wide"); wideSet(path, n, wrap.classList.contains("wide")); syncWide(); fitTable(wrap); };
+    resetBtn.onclick = () => setCols(null);
     table.replaceWith(wrap);
-    wrap.append(btn, table);
-    sync();
+    scroller.append(table);
+    wrap.append(ctl, scroller);
+    syncMode(); syncWide();
+    // the grips: empty, so they add nothing to the text
+    headCells(table).forEach((th, i) => {
+      const grip = document.createElement("span");
+      grip.className = "col-grip"; grip.tabIndex = 0; grip.setAttribute("role", "separator"); grip.setAttribute("aria-orientation", "vertical");
+      grip.setAttribute("aria-label", `Resize column ${cellName(table, th) || i + 1}`);
+      th.append(grip);
+      const widthNow = () => Math.round(th.getBoundingClientRect().width);
+      const settle = () => { grip.setAttribute("aria-valuenow", String(widthNow())); grip.setAttribute("aria-valuemin", String(COL_MIN)); };
+      // The first drag fixes every column at the width it has now, so the others stay where they are.
+      const start = () => (cols && cols.every((w) => w != null) ? cols.slice() : headCells(table).map((h) => Math.round(h.getBoundingClientRect().width)));
+      const setWidth = (all, w, save) => {
+        all[i] = Math.min(COL_MAX, Math.max(COL_MIN, Math.round(w)));
+        cols = all; applyCols(table, cols); fitTable(wrap);
+        if (save) colsSet(path, n, cols);
+        settle();
+      };
+      let drag = null;
+      grip.addEventListener("pointerdown", (e) => {
+        if (e.pointerType === "mouse" && e.button !== 0) return;
+        e.preventDefault(); e.stopPropagation();
+        closeTablePop();
+        grip.setPointerCapture(e.pointerId);
+        drag = { x: e.clientX, from: widthNow(), all: start() };
+        tableDragging = true; grip.classList.add("dragging");
+      });
+      grip.addEventListener("pointermove", (e) => { if (drag) setWidth(drag.all, drag.from + e.clientX - drag.x, true); });
+      const end = (e) => {
+        if (!drag) return;
+        setWidth(drag.all, drag.from + e.clientX - drag.x, true);
+        drag = null; tableDragging = false; grip.classList.remove("dragging");
+      };
+      grip.addEventListener("pointerup", end);
+      grip.addEventListener("pointercancel", () => { if (drag) { drag = null; tableDragging = false; grip.classList.remove("dragging"); } });
+      grip.addEventListener("click", (e) => e.stopPropagation());
+      grip.addEventListener("dblclick", (e) => {
+        e.stopPropagation();
+        const next = cols ? cols.slice() : null;
+        if (next) { next[i] = null; setCols(next); }
+      });
+      grip.addEventListener("keydown", (e) => {
+        const dir = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+        if (!dir) return;
+        e.preventDefault(); e.stopPropagation();
+        setWidth(start(), widthNow() + dir * COL_STEP, true);
+      });
+      grip.addEventListener("focus", settle);
+    });
+    if (cols) applyCols(table, cols);
+    wraps.push(wrap);
   });
+  for (const wrap of wraps) { fitTable(wrap); tableWatch?.observe(wrap); tableWatch?.observe(wrap.querySelector("table")); }
 }
+// One set of listeners for every table, however often the preview is rendered: the cells open their
+// popover, and the page closes it.
+let tableListeners = false;
+function listenForTables() {
+  if (tableListeners) return;
+  tableListeners = true;
+  const cellOf = (e) => {
+    const cell = e.target.closest && e.target.closest(".table-wrap.clip td, .table-wrap.clip th");
+    return cell && preview.contains(cell) ? cell : null;
+  };
+  preview.addEventListener("click", (e) => {
+    const cell = cellOf(e);
+    if (!cell || e.target.closest("a, .col-grip")) return;
+    const sel = getSelection();
+    if (sel && !sel.isCollapsed && cell.contains(sel.anchorNode)) return;      // a drag that selected text
+    if (cell === tablePopCell) closeTablePop();
+    else if (isClipped(cell)) openTablePop(cell);
+  });
+  preview.addEventListener("keydown", (e) => {
+    if ((e.key !== "Enter" && e.key !== " ") || e.target.tagName !== "TD" && e.target.tagName !== "TH") return;
+    const cell = cellOf(e);
+    if (!cell || e.target !== cell) return;
+    e.preventDefault();
+    if (cell === tablePopCell) closeTablePop();
+    else if (isClipped(cell)) openTablePop(cell);
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (tablePop && !tablePop.contains(e.target) && !(tablePopCell && tablePopCell.contains(e.target))) closeTablePop();
+  }, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !tablePop) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    const cell = tablePopCell;
+    closeTablePop();
+    if (cell && cell.isConnected) cell.focus({ preventScroll: true });
+  }, true);
+  document.addEventListener("scroll", (e) => { if (tablePop && !tablePop.contains(e.target)) closeTablePop(); }, { capture: true, passive: true });
+  addEventListener("resize", closeTablePop);
+}
+listenForTables();
 function renderPreview() {
+  if (tableDragging) { setTimeout(renderPreview, 250); return; }      // a column is being dragged: let it finish, the width is kept as it moves
   const md = getContent();
   const scrollTop = preview.scrollTop;
+  const inner = [...preview.querySelectorAll(":scope > .table-wrap > .table-scroll")].map((n) => [n.scrollLeft, n.scrollTop]);
+  closeTablePop();
   preview.classList.remove("raw");
   preview.innerHTML = window.marked ? sanitize(marked.parse(md, { gfm: true })) : md;
   preview.dataset.path = current || "";
   wrapPreviewTables();
+  preview.querySelectorAll(":scope > .table-wrap > .table-scroll").forEach((n, i) => { if (inner[i]) { n.scrollLeft = inner[i][0]; n.scrollTop = inner[i][1]; } });
   renderMermaid();
   annotatePreviewComments();
   preview.scrollTop = scrollTop;
