@@ -5,7 +5,7 @@ A question is data in the lesson script (the "questions" object, id to question)
 docs/lessons-questions.md. This module holds no state; the session's open questions live with the script's own state
 (lessonscript), which calls in here.
 
-    {"by": "kessler", "type": "number", "ask": "...", "answer": 7.2, "tolerance": 0.05, "unit": "minutes",
+    {"by": "kestrel", "type": "number", "ask": "...", "answer": 7.2, "tolerance": 0.05, "unit": "minutes",
      "working": "...", "hints": ["...", "..."], "tries": 3, "set": ["flag"], "then": [beats], "similar": ["other-id"]}
 
 Tries are unlimited and cost nothing; "tries" is how many wrong ones it takes before the card offers "Explain this".

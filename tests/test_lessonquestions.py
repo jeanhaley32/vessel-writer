@@ -730,7 +730,7 @@ class QuestionCardsHttpTest(unittest.TestCase):
     WORLD = {"name": "T", "player": {"x": 2, "y": 2},
              "rooms": [{"id": "hall", "name": "The hall", "x": 0, "y": 0, "w": 9, "h": 7, "tpl": "empty"}],
              "things": [{"id": "marlow", "kind": "npc", "x": 4, "y": 2, "name": "Mr. Marlow", "note": "the tutor"},
-                        {"id": "kessler", "kind": "npc", "x": 6, "y": 2, "name": "Ms. Kessler", "note": "the porter"}]}
+                        {"id": "kestrel", "kind": "npc", "x": 6, "y": 2, "name": "Ms. Kestrel", "note": "the porter"}]}
     MARLOW = staticmethod(lambda text, **more: {"text": text, "speaker": "Mr. Marlow", "style": "dialogue", **more})
     SCRIPT = {
         "questions": {"budget": {**NUMBER, "by": "marlow", "similar": ["budget2"],
@@ -983,9 +983,9 @@ class QuestionCardsHttpTest(unittest.TestCase):
 
     def test_a_line_to_someone_else_is_handed_over_with_whose_question_is_open(self):
         self.talk(to="marlow")
-        self.talk(to="kessler", text="What is the allowance, roughly?")
+        self.talk(to="kestrel", text="What is the allowance, roughly?")
         sent = self.told()
-        self.assertTrue(sent and "to kessler" in sent[0], "the open answer is guarded in every window")
+        self.assertTrue(sent and "to kestrel" in sent[0], "the open answer is guarded in every window")
         self.assertIn("A question from Mr. Marlow is open; do not state its answer: explain the method on other numbers.", sent[0])
         self.assertNotIn("on their desk", sent[0])
 

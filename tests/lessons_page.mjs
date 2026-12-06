@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const REPO = dirname(dirname(fileURLToPath(import.meta.url)));
-const UVICORN = process.env.UVICORN || "/home/jeanh/vessel-writer/.venv/bin/uvicorn";
+const UVICORN = process.env.UVICORN || join(REPO, ".venv/bin/uvicorn");
 
 export function playwright(pwDir) {
   return createRequire(pwDir + "/")("playwright-core").chromium;
