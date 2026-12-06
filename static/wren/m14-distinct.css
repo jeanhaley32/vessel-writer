@@ -11,3 +11,11 @@
   .wren #wren-terminal:not(:empty) { box-shadow: inset 2px 0 0 color-mix(in srgb, var(--ok) 60%, transparent); }
   .wren #wren-margin .m4-thread { padding: var(--s-2) var(--s-3) var(--s-3); background: color-mix(in srgb, var(--mark) 38%, var(--surface)); border-radius: 0 0 var(--r) var(--r); }
 }
+
+/* The tickets view is laid over the page beside the sidebar, outside .app, so it has to be told the sidebar's width the same
+   way .app is: the narrower breakpoints and the width the owner dragged it to. Without this it kept the default 240px and
+   sat over, or away from, a resized sidebar. */
+@media (max-width: 1100px) { .wren #tickets-pane { --w-docs: 200px; } }
+@media (max-width: 900px) { .wren #tickets-pane { --w-docs: 176px; } }
+.wren.has-docs-w:not(.zen):not(.writer-full) #tickets-pane { --w-docs: var(--docs-w); }
+.wren.writer-full.view-tickets #tickets-pane:not([hidden]) { left: 0; }
