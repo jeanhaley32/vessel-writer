@@ -38,13 +38,20 @@ The script gets a top-level `questions` object, id to question. Ids are 1 to 60 
 By type:
 
 - `choice`: `options` is 2 to 8 of `{"text", "correct", "why"}`, exactly one `correct`. `why` is shown when that wrong option is picked.
-- `choices`: the same, at least one `correct`. All the correct options and no wrong one must be picked.
+- `choices`: the same, at least one `correct`. All the correct options and no wrong one must be picked. A wrong try says only
+  "Not yet.": no option's `why` is shown then (it would turn all-or-nothing into feedback option by option). The `why` lines of
+  the wrong options appear in the result once the question is resolved.
 - `number`: `answer` and an absolute `tolerance` (default 0), and an optional `unit` shown after the box.
-- `text`: `accept` is a list of accepted answers, compared after trimming, collapsing spaces and lowercasing.
+- `text`: `accept` is a list of accepted answers. An answer and the accepted ones are compared after Unicode NFKC, casefolding,
+  curly quotes made straight, surrounding backticks and quotes and one trailing full stop taken off, and inner spaces collapsed:
+  `` `PWD`. `` and `"pwd"` both match `pwd`.
 
-A number the player types may carry words and units. The first number in it is read: `43.2 minutes`, `about 7.2 min`.
-A comma is a decimal mark only when it cannot be a thousands mark: `7,2` is 7.2, `1,440` is 1440, `1,2,3` is refused. An
-answer with no number is refused (400) and does not count as a try.
+A number the player types is read as one number, with words and units around it ignored: `43.2 minutes`, `about 7.2 min`, `~7.2`,
+`97.5%`. It may begin with its decimal mark and keeps its sign: `.5` is 0.5, `-.5` and `−0.5` are -0.5. A space or thin
+space is a thousands mark (`1 440` is 1440). A comma is a decimal mark only when it cannot be a thousands mark: `7,2` is 7.2,
+`1,440` is 1440, `1,2,3` is refused. Nothing is guessed: an answer with no number, with separators that do not add up, with a
+number too big to be one (400 digits, infinity), or with more than one number (`3/4`, `1e3`, `43 min 12 s`, `1404/1440 = 97.5%`)
+is refused with 400 and does not count as a try. The message for more than one number is "Give just the number."
 
 A question is checked when the script loads. One that is wrong is logged and never opened; the rest of the lesson
 carries on.
@@ -59,6 +66,12 @@ A beat with only `ask` and no text says nothing and just opens the question.
 Each place holds one card: one per person and one for the story. Opening another question for a place replaces a
 finished card there and waits behind an unfinished one. A question already passed, or already open, is not opened again.
 State is kept per session with the script's own state, so it survives a restart.
+
+Of a set, only the first question is checked against the quests' order when the set opens (a question whose `set` flags would
+come before their turn in a sequential quest is not opened); each later one is checked when its turn comes, with the flags as
+they are then, and is skipped with a log line if it is still out of order. So a set of consecutive quest steps is asked whole.
+A question that is removed from the script or becomes invalid while it is open does not hold its place: its entry is finished
+and the place goes on to what waits behind it.
 
 ## What the page gets
 
@@ -78,10 +91,12 @@ wrong tries. `result` is null until the question is resolved, then
 
 ## Endpoints
 
-All are the player's own moves from his browser, as `/api/lessons/talk` is: a student may use them, the assistant's
-bearer may not.
+All are the player's own moves from his browser, as `/api/lessons/talk` is: a student may use them (they are on the school
+gate's list), the assistant's bearer may not.
 
-- `POST /api/lessons/answer {"id", "answer"}` where `answer` is a text, a number, or a list of option texts. Reply:
+- `POST /api/lessons/answer {"id", "answer"}` where `answer` is a text, a number, or a list of option texts. One answer per half
+  second per session (like `/talk`): a second one in a rush gets 429 "one at a time, please", is not marked and counts no try.
+  Reply:
   `{"correct", "tries_used", "can_explain", "why", "result", "next"}`. `result` is set only for a right answer; `next` is the
   id of the next card of the set. A right answer is recorded, sets the question's flags, plays `then`, and opens the next
   question of the set. A wrong one is counted and nothing else.
@@ -93,8 +108,10 @@ bearer may not.
 - `POST /api/lessons/similar {"id"}`, after an explanation, when `can_similar`: the next question of `similar` that has not
   been passed or explained, opened in the same place and the same position of the set. Passing it sets its own flags and
   those of the question it stood in for, and plays that question's `then` too. Returns the new card.
-- `POST /api/lessons/skip {"id"}`, after an explanation: closes the card and opens the next question of the set. No flags
-  are set. Returns `{"ok", "next"}`.
+- `POST /api/lessons/skip {"id"}`, after an explanation: closes the card and opens the next question of the set. At the end of
+  the set it opens the questions that the `then` beats of the question (and of the one a similar question stood in for) ask, so a
+  lesson chained through `then` beats (q1's then-beat asks q2, and so on) goes on; the beat that asks q1 can not fire again. No
+  flags are set and no text is played. Returns `{"ok", "next"}`, `next` being the first question opened.
 
 Refusals: 404 when the question is not open, 409 when it cannot take that move now (finished, no hint left, not yet
 explainable), 400 for an answer not in a form the question takes.
@@ -110,10 +127,23 @@ from the person. An explained question puts the `working` into the thread (nothi
 
 "Ms. Okoro asks", "2 of 4" in a set, the question, the control for the type (radio list, checkbox list, a number box with
 its unit, a text box), Submit, Hint while hints remain, and **Explain this** once `tries` wrong tries are in. After a wrong
-try: "Not yet." and the option's `why`. When resolved: "Correct." with Next (a card follows) or Close; or "Here is how it
-works." with the working and the right answer, and **Try a similar one** (when there is one) and **Move on**. Enter submits
-from the number and text boxes. A person with an unanswered card shows a "Question" marker on their window title, and a `?`
-on their name in the list of people.
+try: "Not yet." and, for a `choice`, the option's `why`. When resolved: "Correct." with Next (a card follows) or Close; or
+"Here is how it works." with the working and the right answer, and **Try a similar one** (when there is one) and **Move on**.
+Enter submits from the number and text boxes. There is one primary button in each state (Submit, Next or Close, or Try a
+similar one, which is Move on when there is none). A person with an unanswered card has a dot on the Question tab, and a `?`
+on their name in the list of people; the window's title also says "Question", but only while the tab is out of sight (the
+desk is folded, or another tab or view is showing).
+
+What the page does with an answer: the buttons wait while a request runs. After a right answer the open cards are fetched
+again before Next or Close is drawn, so it is the right one. A 404 on any move (the card was closed from somewhere else, or the
+lesson moved on) fetches the cards again and shows no error. A 429 shows "One at a time, please." and keeps what was typed. A
+refusal for any other reason shows under the card. Focus goes only to the card that changed, so a card elsewhere never pulls
+the keys.
+
+The text of a question, a hint, the working, an option and a note is the lesson's markup, escaped first: `<script>`, tags and
+quotes show as text and run nothing. The markup includes pipe tables (a header row, a separator row such as
+`|:--|:-:|--:|` for left, centre and right, then rows; cells are inline text, `\|` is a pipe in a cell). A wide table scrolls
+sideways inside the question. Without browser storage the card works the same; only the folded desk is not remembered.
 
 ### Structure, for styling
 
@@ -123,18 +153,26 @@ formatted without disturbing the others:
 ```
 section.q-card
   header.q-head        h3 (who asks), span.q-pos ("2 of 4")
-  div.q-ask            the question text only: the lesson's markdown, maths, code blocks
-  div.q-answer         div.q-note (after a wrong try), form.q-form: .q-options / .q-field (+ .q-unit), .q-actions (.q-go)
-  div.q-hints          the hints revealed so far
-  div.q-result         .q-verdict, .q-working (same renderer as q-ask), .q-key, .q-actions; ok or explained
+  div.q-ask            the question text only: the lesson's markdown, maths, code blocks, tables
+  div.q-answer         form.q-form: .q-options / .q-field (+ .q-unit), .q-actions (.q-go); then .q-note (status), after a wrong try
+  div.q-hints          h4.q-label "Hints", the hints revealed so far as a numbered list (while the question is open)
+  div.q-result         h4.q-label "Result", .q-verdict, .q-working (same renderer as q-ask), .q-key; a status region; ok or explained
+  div.q-actions.q-next the buttons that follow the result
 ```
 
-`q-answer` is shown while the question is open and `q-result` once it is resolved, so a card never holds both. `q-ask` scrolls
-on its own (both ways) and is the region that gives way when the card is taller than its room, a person's window or the
-space under the story; the others keep their layout. Colours come from the page's custom properties (`--panel`, `--side`,
-`--hair`, `--accent`, `--ok`, `--bad`), so every theme applies. The hosts are `#talk-desk` (the desk's Question tab) and
-`#story-question` (above the story's input), both `.q-host`. The card is drawn by `mountQuestion(host, card, place)` into whatever
-container it is given and assumes nothing about the window around it.
+`q-answer` is shown while the question is open and `q-result` once it is resolved, so a card never holds both; once resolved
+the working takes the hints' place. `q-ask` scrolls on its own (both ways) and is the region that gives way when the card is
+taller than its room, a person's window or the space under the story; when the options are still too many for what is left,
+they scroll with a shadow at the edge that has more behind it, and the buttons stay in view. The card has no frame of its own:
+the desk or the strip under the story is the frame, and the regions are told apart by a hairline, with a label where it helps.
+What appears later (a note, a hint, the result) comes below what is already there and eases in (opacity and a short slide), so
+nothing already on screen moves, and not at all under `prefers-reduced-motion`. Spacing, type and radius are the page's tokens
+(`--s-1`..`--s-6`, `--fs-1`..`--fs-6`, `--r`), and the colours are its custom properties (`--panel`, `--side`, `--hair`,
+`--line`, `--accent`, `--ok` for Correct, `--warn` for Not yet, `--bad` for a refusal), so every theme applies. The hosts are
+`#talk-desk` (the desk's Question tab) and `#story-question` (above the story's input), both `.q-host`. The card is drawn by
+`mountQuestion(host, card, place)` into whatever container it is given and assumes nothing about the window around it. A redraw of
+the same card keeps the `.q-result` and `.q-note` status regions that are already there when their text is unchanged (they are
+live regions, and a screen reader reads a region that is made again), and only what is new is made.
 
 ## The conversation window and its desk
 
@@ -149,6 +187,11 @@ the size or scroll position of the other.
 - A question newly open for the person showing switches the desk to Question. The Question tab carries a dot while a question is
   open and unanswered. The conversation's text input keeps focus: nothing here moves it, and on a narrow window a player who is
   in the middle of a line sees the dot instead of being switched.
+- A question newly open for a person whose window is closed, or is showing someone else, opens that person's window on the
+  Question tab and raises it, without taking the keys from wherever the player is typing. If the desk is folded the marker shows
+  on the rail and in the title; on a narrow window the Question view is selected. Two cases it leaves alone: a line half typed in
+  the conversation's input (it would go to the wrong person; the asking person's chip in the list of people shows a `?` instead),
+  and a question that was already open when the page loaded.
 - The fold control at the end of the tab strip collapses the desk to a narrow rail that shows only the tabs' markers (a click on a
   tab there unfolds it onto that tab). The choice is kept in the browser (`lessons_desk_folded`) when storage is available.
 - The window is about 44rem wide by default, split near 55/45, each pane with a minimum, and it is still dragged and resized
@@ -158,12 +201,25 @@ the size or scroll position of the other.
   Question). An open question switches to Question, a line sent switches to Talk, and so does picking a topic. Its targets are
   44px tall.
 - The tab strip is a `tablist` of `tab`s over `tabpanel`s; the arrow keys, Home and End move between tabs. The conversation
-  stays `role="log"`.
+  stays `role="log"`. In the Talk | Ask | Question switch the conversation is the Talk tab's `tabpanel`; a panel is labelled by the
+  tab that is on screen in the current layout (the desk's strip in two panes, the switch in one); a folded desk selects no tab
+  while its panel is hidden.
 - The tabs are data (`deskTabs` in lessons.js: id, label, panel, `exists()`, `marker()`), so a later tab, a quiz or a test, is one
   more entry. The page-level test is `tests/lessons_desk.test.mjs`.
 
 ## The fast model
 
 While a question is open and unresolved, its answers (the number as written, each accepted text, each correct option) are
-added to the script's `guard` for the fast reply, so a teacher cannot give one away in conversation. A short answer such
-as `2` stops any fast reply that contains that digit; the line then goes to the assistant as before.
+added to the script's `guard` for the fast reply, so a teacher cannot give one away in conversation. The guard covers the
+current question of each place and the later questions of a set in progress. A term of one or two characters is matched only as a
+whole token (an answer of `2` stops "2 minutes" and "it is 2." but not "12" or "2.5"); a longer one stays a substring match,
+case-insensitive. When the fast reply is not shown, the line goes to the assistant as before, and when it comes from the window
+of a person who has an open unresolved question, the assistant's note says "A question is open on their desk; do not state its
+answer: explain the method on other numbers."
+
+## Tests
+
+`tests/test_lessonquestions.py` (data, marking, state and the endpoints), `test_lessonscript.py`, `test_lessonfast.py`,
+`test_school.py` (a student's moves), and in the browser `tests/lessons_desk.test.mjs` and `tests/lessons_card.test.mjs` on the
+stub in `tests/lessons_page.mjs`. `tests/lessons_card_shots.mjs` writes a screenshot of every state of the card, at desktop and
+phone width in the light theme and a dark one, for looking at.
