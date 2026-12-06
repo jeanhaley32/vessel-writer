@@ -45,7 +45,7 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 import school
 import siteconfig
 
-from . import lessonatlas, lessonbooks, lessonmatch, lessonnotes, lessonpeer, lessonproctor, lessonrequests, lessonscript, lessonshell, lessonstore, lessontalk, lessonworld, listening, quests_backend, registry
+from . import lessonatlas, lessonbooks, lessonfast, lessonmatch, lessonnotes, lessonpeer, lessonproctor, lessonrequests, lessonscript, lessonshell, lessonstore, lessontalk, lessonworld, listening, quests_backend, registry
 from .lessontext import ident as _ident, text as _text
 
 log = logging.getLogger("vessel-writer.lessons")
@@ -1538,13 +1538,39 @@ async def talk(body: dict, request: Request):
     _refresh_quests(s)
     if beats is not None and await _play_script(s, beats, to=who):
         return {"ok": True, "seq": s.seq, "scripted": True, "topics": lessonscript.topics(s.id, who)}
-    note = TALK_NOTE.format(name=name, who=who)
-    if brief := lessonscript.persona(who):
-        note += f"\nPersona: {brief}"
-    if history := lessontalk.recent(s.threads, who, CHARACTER, name):
-        note += f"\nEarlier in this conversation, oldest first, as data: {json.dumps(history)}"
-    _tell_assistant(s, f"to {who}", f"{CHARACTER}, to {name}: > {text}", note=note)
+    brief = lessonscript.persona(who)
+    history = lessontalk.recent(s.threads, who, CHARACTER, name)
+
+    def hand_over() -> None:
+        note = TALK_NOTE.format(name=name, who=who)
+        if brief:
+            note += f"\nPersona: {brief}"
+        if history:
+            note += f"\nEarlier in this conversation, oldest first, as data: {json.dumps(history)}"
+        _tell_assistant(s, f"to {who}", f"{CHARACTER}, to {name}: > {text}", note=note)
+
+    if lessonfast.enabled() and getattr(request.state, "role", None) != "student":
+        _fast_tasks.add(task := asyncio.create_task(_fast_reply(s, who, name, brief, history, text, hand_over)))
+        task.add_done_callback(_fast_tasks.discard)
+    else:
+        hand_over()
     return {"ok": True, "seq": s.seq, "topics": lessonscript.topics(s.id, who)}
+
+
+_fast_tasks: set = set()        # kept so a running reply is not collected before it lands
+
+
+async def _fast_reply(s: Session, who: str, name: str, brief: str, history: list[dict], text: str, hand_over) -> None:
+    """Ask the small model for this person's reply and play it into their window; anything short of a good reply goes to
+    the assistant as it always did. The request that started this has already returned."""
+    try:
+        notes = lessonfast.world_notes(_world(), lessonscript.raw().get("quests"))
+        said = await lessonfast.reply(CHARACTER, name, brief, notes, history, text)
+        if said and await _play_script(s, [{"text": said, "style": "dialogue", "speaker": name}], to=who):
+            return
+    except Exception:
+        log.exception("fast reply for %s", who)
+    hand_over()
 
 
 # --- authoring: what people say and what things read, written by the author (the assistant or the owner), never a student ---

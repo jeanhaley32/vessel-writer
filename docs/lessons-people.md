@@ -151,3 +151,13 @@ Persona: For every character in this world: <voice> For this character: voice: .
 
 A person with no persona of their own is still given the world's voice. Set `"voice"` by editing the script file;
 `lesson_person` does not change it.
+
+## A fast answer first
+
+With `LESSON_FAST_REPLY=1` on an instance, a line said in a person's window that nothing scripted answers goes first to a
+small model (`LESSON_FAST_MODEL`, default `haiku`) through the `claude` command and the login already on the machine.
+It is given the world's voice, the person's persona, a list of who is where and the open tasks, and the thread; it has
+no tools. Its reply is played into the window within a few seconds. When it answers `ESCALATE` (a graded answer, a
+request to change something, a fact it was not given), fails or is slow, the line reaches the assistant as before.
+A student's lines never take this path. `LESSON_FAST_LOG` names a `.jsonl` of what it was asked and what it said, for
+the author to read and turn the good answers into scripted lines.
