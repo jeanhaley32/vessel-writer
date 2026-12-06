@@ -138,3 +138,16 @@ The same data, written straight into the world's files:
   person's window, and is tried there before the rules without `to` (which
   answer in a window too). An act `read:<id>` answers a reading. Nothing else is
   new; a world with none of these fields plays as before.
+
+## One voice for the world, one persona per person
+
+The lesson script may carry a top-level `"voice"`: a paragraph that holds for every character in that world (how
+plainly they speak, what they never do). Each person's `persona` then says only what makes them different. With every
+unscripted line the assistant is given both, the world's first:
+
+```
+Persona: For every character in this world: <voice> For this character: voice: ...; vocabulary: ...; never: ...
+```
+
+A person with no persona of their own is still given the world's voice. Set `"voice"` by editing the script file;
+`lesson_person` does not change it.

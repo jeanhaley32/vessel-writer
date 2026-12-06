@@ -41,6 +41,28 @@ class ScriptTest(unittest.TestCase):
     def tearDown(self):
         self.dir.cleanup()
 
+    def script(self, **more):
+        Path(os.environ["LESSON_SCRIPT"]).write_text(json.dumps({**SCRIPT, **more}))
+        self.load()
+
+    def test_a_persona_alone_reads_as_before(self):
+        self.script(personas={"dean": {"voice": "brisk", "never": "never gossips"}})
+        self.assertEqual(self.s.persona("dean"), "voice: brisk; never: never gossips")
+        self.assertEqual(self.s.persona("nobody"), "")
+
+    def test_the_worlds_voice_comes_before_a_characters_own(self):
+        self.script(voice=" Plain words first. ", personas={"dean": {"voice": "brisk"}})
+        self.assertEqual(self.s.persona("dean"),
+                         "For every character in this world: Plain words first. For this character: voice: brisk")
+
+    def test_a_character_with_no_persona_still_gets_the_worlds_voice(self):
+        self.script(voice="Plain words first.")
+        self.assertEqual(self.s.persona("porter"), "For every character in this world: Plain words first.")
+
+    def test_a_voice_that_is_not_text_is_ignored(self):
+        self.script(voice={"x": 1}, personas={"dean": "brisk"})
+        self.assertEqual(self.s.persona("dean"), "brisk")
+
     def texts(self, session, value):
         beats = self.s.on_action(session, value)
         return None if beats is None else [b["text"] for b in beats]

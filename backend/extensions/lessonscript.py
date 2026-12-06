@@ -20,6 +20,10 @@ A typed rule answers once per lesson unless it has "repeat": true ("rev", which 
 rewritten line count as new). A rule with "to" answers only a line said to that
 person in their conversation window, and is tried there before the rules without one; those answer in a window too.
 
+"voice" (a string) is the world's top-level prompt: how every character speaks, whoever they are. "personas" maps a
+character's id to what makes them different (voice, vocabulary, interests, habits, never, lines). The assistant is
+given both with every unscripted line, the world's first.
+
 A beat is the body of a narrate call: text, style, speaker, optionally panels
 and atlas. `steps` run once each, in order; a step waits while its `when`
 flags are not all set. After the steps (or while one waits) `repeat` plays,
@@ -238,15 +242,24 @@ def persona(ident: str) -> str:
     """The persona brief for a character, if the script has one: how they talk, what they care about, what they never say.
     The assistant is told it with every unscripted line for that character, so each one keeps their own voice."""
     with _lock:
-        entry = (_load().get("personas") or {}).get(ident)
+        script = _load()
+    entry = (script.get("personas") or {}).get(ident)
+    house = script.get("voice")
+    house = house.strip() if isinstance(house, str) else ""
     if isinstance(entry, str):
-        return entry
-    if not isinstance(entry, dict):
-        return ""
-    parts = [f"{k}: {entry[k]}" for k in ("voice", "vocabulary", "interests", "habits", "never") if entry.get(k)]
-    if entry.get("lines"):
-        parts.append("sample lines: " + " / ".join(entry["lines"]))
-    return "; ".join(parts)
+        own = entry
+    elif isinstance(entry, dict):
+        parts = [f"{k}: {entry[k]}" for k in ("voice", "vocabulary", "interests", "habits", "never") if entry.get(k)]
+        if entry.get("lines"):
+            parts.append("sample lines: " + " / ".join(entry["lines"]))
+        own = "; ".join(parts)
+    else:
+        own = ""
+    if not house:
+        return own
+    # The script's "voice" holds for everyone in the world and is given first, so what makes one character
+    # different is read as a variation on it and never as a reason to break it.
+    return f"For every character in this world: {house}" + (f" For this character: {own}" if own else "")
 
 
 def on_action(session: str, value) -> list[dict] | None:
