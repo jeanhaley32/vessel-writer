@@ -209,7 +209,9 @@ def split(beat: dict, declared) -> tuple[dict, list[str]]:
 # --- reading an answer ---
 
 _SPACES = " \u00a0\u2009\u202f"      # a space, no-break space, thin space, narrow no-break space: thousands marks as people type them
-_NUMBER = re.compile(rf"(?:(?<![\w.,])([-\u2212]))?(\d{{1,3}}(?:[{_SPACES}]\d{{3}})+(?:[.,]\d+)?(?!\d)|\d(?:[\d.,]*\d)?|(?<![\d.,])[.,]\d+)")
+_DASHES = "-\u2212\u2013"        # hyphen-minus, minus sign, en dash
+# A minus sign is a hyphen or a minus sign not stuck to the word or number before it, or an en dash at the start, after a space or after an opening bracket.
+_NUMBER = re.compile(rf"((?<![\w.,])[-\u2212]|(?<![^\s(\[{{])\u2013)?(\d{{1,3}}(?:[{_SPACES}]\d{{3}})+(?:[.,]\d+)?(?!\d)|\d(?:[\d.,]*\d)?|(?<![\d.,])[.,]\d+)")
 _SPACE_MARK = re.compile(f"[{_SPACES}]")
 
 
@@ -243,6 +245,16 @@ def _value(token: str) -> float | None:
     return float(f"{whole}.{frac}")
 
 
+def _unclear(text: str, found: re.Match) -> bool:
+    """Whether the number found is stuck to something that changes what it means: a fraction or a superscript or subscript digit
+    (1½, 10²), or a dash that is not its minus sign (T-7)."""
+    start, end = found.start(2), found.end(2)
+    if not found.group(1) and start and text[start - 1] in _DASHES:
+        return True
+    near = text[max(start - 1, 0):start] + text[end:end + 1]
+    return any(unicodedata.category(c) == "No" for c in near)
+
+
 def read_number(text) -> float:
     """The number the player wrote, "43.2 minutes", "7,2", "about 7.2 min", "1 440" or "97.5%": one number, with the words and
     units around it ignored. Raises Refused (400, no try counted) when there is no number, its separators are unclear, or
@@ -258,7 +270,7 @@ def read_number(text) -> float:
             raise Refused(400, "I could not find a number in that")
         return value
     found = list(_NUMBER.finditer(text)) if isinstance(text, str) else []
-    if len(found) > 1:
+    if len(found) > 1 or found and _unclear(text, found[0]):
         raise Refused(400, "Give just the number.")
     try:
         value = _value(found[0].group(2)) if found else None

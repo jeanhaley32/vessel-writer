@@ -675,8 +675,11 @@ def _askable(script: dict, book: dict, flags: set, qid: str, first: bool = True)
 
 def _prune(script: dict, book: dict) -> bool:
     """Finish the entries whose current question is no longer a valid question of the script (it was removed or broken since
-    it opened), so they do not hold their place for the session. True if any place changed."""
-    valid = script.get("_questions") or {}
+    it opened), so they do not hold their place for the session. True if any place changed. Nothing is pruned while the script
+    has not loaded (the file was unreadable and there is no good copy yet): that is not a script that asks nothing."""
+    if "_questions" not in script:
+        return False
+    valid = script["_questions"]
     changed = False
     for slot in book["slots"].values():
         while slot and _current(slot[0]) not in valid:
@@ -819,16 +822,20 @@ def answer(session: str, qid: str, given) -> Marked:
         f.rec["why"] = verdict.why
         event = {"question": qid, "answer": given, "correct": verdict.correct, "tries_used": f.rec["tries"],
                  "hints_used": f.rec["hints"], "seconds": round(time.time() - f.rec["opened"], 1)}
-        following, origin = None, {}
+        following, origin, later = None, {}, []
         if verdict.correct:
             f.rec["result"] = {"correct": True, "explained": False}
             origin = _pass_origin(_load(), f)
             _record(f.mine, set(f.mine["flags"]) | set(f.q["set"]) | set(origin.get("set") or []), session)
             following = _next_in_set(_load(), f.book, f.entry, set(f.mine["flags"]) | lessonstubs.flags())
+            if following is None:
+                later = f.entry.pop("later", [])       # what the questions moved on from in this set would have asked
         _write_state(f.state)
     reply = {"correct": verdict.correct, "tries_used": f.rec["tries"], "can_explain": lessonquestions.can_explain(f.q, f.rec),
              "why": verdict.why, "result": lessonquestions.result(f.q, f.rec), "next": following}
     then = (origin.get("then") or []) + f.q["then"] if verdict.correct else []
+    if later:
+        then = [{"ask": later}] + then
     return Marked(reply, event, lessonquestions.said(given), verdict.why, then, f.place)
 
 
@@ -904,20 +911,28 @@ def _chained(script: dict, f: _Found) -> list[str]:
 
 
 def skip(session: str, qid: str) -> str | None:
-    """Move on from an explained question: close its card and open the next question of its set, which is returned. At the end
-    of the set, the questions its "then" beats would have asked open instead, so a lesson chained through them goes on (the
-    first of them is returned); None when there is none. No flags are set and no text is played."""
+    """Move on from an explained question: close its card and open the next question of its set, which is returned. What its
+    "then" beats would have asked is kept until the set ends, then opens in order (with what other moved-on questions of the
+    set would have asked), so a lesson chained through them goes on; the first of them is returned when the set ends here,
+    None when there is none. No flags are set and no text is played."""
     with _lock:
         script = _load()
         f = _find_explained(session, qid)
         flags = set(f.mine["flags"]) | lessonstubs.flags()
+        f.entry["later"] = list(dict.fromkeys(f.entry.get("later", []) + _chained(script, f)))
         following = _next_in_set(script, f.book, f.entry, flags)
         if following is None:
-            chained = _chained(script, f)
-            _close_head(f.book, f.book["slots"][f.place])
-            following = next(iter(_open(script, f.mine, f.book, chained)), None)
+            following = _open_later(script, f)
         _write_state(f.state)
         return following
+
+
+def _open_later(script: dict, f: _Found) -> str | None:
+    """Close the card a set ended on and open the questions that moved-on ones of the set would have asked, the first of
+    which is returned."""
+    later = f.entry.get("later", [])
+    _close_head(f.book, f.book["slots"][f.place])
+    return next(iter(_open(script, f.mine, f.book, later)), None)
 
 
 def close(session: str, qid: str) -> None:
@@ -926,5 +941,5 @@ def close(session: str, qid: str) -> None:
         f = _find(session, qid)
         if f.rec["result"] is None:
             raise lessonquestions.Refused(409, "answer that question first")
-        _close_head(f.book, f.book["slots"][f.place])
+        _open_later(_load(), f)
         _write_state(f.state)

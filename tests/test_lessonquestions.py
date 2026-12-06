@@ -116,7 +116,7 @@ class NumberTest(unittest.TestCase):
 
     def test_one_number_is_read_out_of_words_and_units(self):
         for text, want in (("43.2 minutes", 43.2), ("about 7.2 min", 7.2), ("  12  ", 12), ("It is -3 degrees", -3), ("−3", -3),
-                           ("7.2.", 7.2), ("x-3", 3), (5, 5), (2.5, 2.5), ("~7.2", 7.2), ("97.5%", 97.5), ("12 min", 12),
+                           ("7.2.", 7.2), (5, 5), (2.5, 2.5), ("~7.2", 7.2), ("97.5%", 97.5), ("12 min", 12),
                            ("1 440", 1440), ("1\u2009440", 1440), ("1\u00a0440 minutes", 1440), ("12 345 678", 12345678), ("1 440,5", 1440.5)):
             self.assertEqual(self.q.parse_number(text), want, text)
         for text in ("none", "", None, True, "...", {"a": 1}):
@@ -128,11 +128,35 @@ class NumberTest(unittest.TestCase):
             self.assertEqual(self.q.parse_number(text), want, text)
 
     def test_more_than_one_number_is_refused_not_guessed(self):
-        for text in ("1404/1440 = 97.5%", "0.005 x 1440 = 7.2", "3/4", "1e3", "43 min 12 s", "1 4400", "2026-12-06", "3-4", "1, 2", "10 or 12"):
+        for text in ("1404/1440 = 97.5%", "0.005 x 1440 = 7.2", "3/4", "1e3", "43 min 12 s", "1 4400", "2026-12-06", "3-4", "1, 2", "10 or 12", "3\u20134"):
             self.assertIsNone(self.q.parse_number(text), text)
             with self.assertRaises(self.q.Refused) as caught:
                 self.q.read_number(text)
             self.assertEqual((caught.exception.status, str(caught.exception)), (400, "Give just the number."), text)
+
+    def test_a_fraction_or_superscript_stuck_to_a_digit_is_refused_not_read_as_its_digits(self):
+        for text in ("1\u00bd", "\u00bd1", "10\u00b2", "2\u2083", "about 3\u00be minutes", "10\u00b2 minutes", "1\u00b3"):
+            self.assertIsNone(self.q.parse_number(text), text)
+            with self.assertRaises(self.q.Refused) as caught:
+                self.q.read_number(text)
+            self.assertEqual((caught.exception.status, str(caught.exception)), (400, "Give just the number."), text)
+        q = self.q.validate("n", NUMBER)
+        with self.assertRaises(self.q.Refused) as caught:
+            self.q.judge(q, "1\u00bd")
+        self.assertEqual(caught.exception.status, 400, "no try is counted")
+
+    def test_an_en_dash_or_minus_sign_in_front_of_a_number_is_a_minus_where_a_minus_can_be(self):
+        for text, want in (("\u20133", -3), ("\u22123", -3), ("about \u20133.5 degrees", -3.5), ("(\u20133)", -3), ("[\u22123]", -3), ("\u2013.5", -0.5),
+                           ("1.440", 1.44), ("-3", -3), ("It is -3 degrees", -3)):
+            self.assertEqual(self.q.parse_number(text), want, text)
+
+    def test_a_dash_stuck_to_a_word_before_a_number_is_refused_not_dropped(self):
+        for text in ("T-7", "x-3", "T\u22127", "T\u20137", "abc\u20133", "=\u20133", "COVID-19"):
+            self.assertIsNone(self.q.parse_number(text), text)
+            with self.assertRaises(self.q.Refused) as caught:
+                self.q.read_number(text)
+            self.assertEqual((caught.exception.status, str(caught.exception)), (400, "Give just the number."), text)
+        self.assertEqual(self.q.parse_number("12-minute window"), 12, "a dash after the number is not a sign")
 
     def test_a_number_that_is_not_finite_or_far_too_long_is_refused_and_never_an_error(self):
         for given in (10 ** 400, float("inf"), float("nan"), "9" * 400, "inf", "1" + "0" * 5000):
@@ -456,6 +480,66 @@ class ScriptStateTest(unittest.TestCase):
         self.assertIsNone(self.s.skip("L1", "q3"))
         self.assertEqual(self.s.cards("L1"), [])
 
+    MIDDLE = {
+        "questions": {
+            "q1": {**TEXT, "by": "marlow", "accept": ["a"], "tries": 1, "set": ["done:q1"], "working": "It is a.",
+                   "then": [{"text": "Now the ninth.", "speaker": "Mr. Marlow", "ask": "q9"}]},
+            "q2": {**TEXT, "by": "marlow", "accept": ["b"], "tries": 1, "set": ["done:q2"], "working": "It is b.",
+                   "then": [{"ask": ["q8", "q9"]}]},
+            "q8": {**TEXT, "by": "marlow", "accept": ["h"], "set": ["done:q8"]},
+            "q9": {**TEXT, "by": "marlow", "accept": ["i"], "set": ["done:q9"]}},
+        "acts": {}}
+
+    def pass_and_play(self, qid, given):
+        """What lessons.py does for an answer: mark it, then open what the then beats ask."""
+        marked = self.s.answer("L1", qid, given)
+        for beat in marked.then:
+            self.s.open_questions("L1", self.s.lessonquestions.split(beat, self.s.script().get("questions"))[1])
+        return marked
+
+    def test_moving_on_in_the_middle_of_a_set_keeps_what_the_question_chained_to_until_the_set_ends(self):
+        self.write(self.MIDDLE)
+        self.s.open_questions("L1", ["q1", "q2"])
+        self.explain_wrong("q1")
+        self.assertEqual(self.s.skip("L1", "q1"), "q2")
+        self.assertEqual([c["id"] for c in self.s.cards("L1")], ["q2"], "the chained question waits for the end of the set")
+        self.pass_and_play("q2", "b")
+        self.assertEqual([c["id"] for c in self.s.cards("L1")], ["q9"], "q9 from q1's chain, then q2's own beat adds q8 behind it")
+        self.assertEqual(self.s.cards("L1")[0]["position"], 1)
+        self.s.answer("L1", "q9", "i")
+        self.s.close("L1", "q9")
+        self.assertEqual([c["id"] for c in self.s.cards("L1")], ["q8"], "q9 is not opened a second time")
+
+    def test_moving_on_from_the_last_of_a_set_opens_the_chains_of_each_moved_on_question_in_order_once(self):
+        self.write(self.MIDDLE)
+        self.s.open_questions("L1", ["q1", "q2"])
+        self.explain_wrong("q1")
+        self.s.skip("L1", "q1")
+        self.explain_wrong("q2")
+        self.assertEqual(self.s.skip("L1", "q2"), "q9")
+        self.assertEqual([(c["id"], c["of"]) for c in self.s.cards("L1")], [("q9", 2)], "q9 once, then q8, as one set")
+        self.assertEqual(self.s.answer("L1", "q9", "i").reply["next"], "q8")
+
+    def test_a_chained_question_already_passed_is_not_opened_again_when_the_set_ends(self):
+        self.write(self.MIDDLE)
+        self.s.open_questions("L1", ["q9"])
+        self.s.answer("L1", "q9", "i")
+        self.s.close("L1", "q9")
+        self.s.open_questions("L1", ["q1", "q2"])
+        self.explain_wrong("q1")
+        self.s.skip("L1", "q1")
+        self.pass_and_play("q2", "b")
+        self.assertEqual([c["id"] for c in self.s.cards("L1")], ["q8"])
+
+    def test_closing_the_last_card_of_a_set_opens_the_chains_kept_from_moved_on_questions(self):
+        self.write(self.MIDDLE)
+        self.s.open_questions("L1", ["q1", "q2"])
+        self.explain_wrong("q1")
+        self.s.skip("L1", "q1")
+        self.explain_wrong("q2")
+        self.s.close("L1", "q2")
+        self.assertEqual([c["id"] for c in self.s.cards("L1")], ["q9"])
+
     def test_a_set_whose_questions_are_consecutive_quest_steps_is_asked_whole(self):
         quest = {"id": "c", "title": "C", "given": "start", "steps": [{"flag": "c:q1"}, {"flag": "c:q2"}, {"flag": "c:q3"}]}
         self.write({"questions": {"q1": {**TEXT, "accept": ["a"], "set": ["c:q1"]}, "q2": {**TEXT, "accept": ["b"], "set": ["c:q2"]},
@@ -495,6 +579,29 @@ class ScriptStateTest(unittest.TestCase):
         card, = self.s.cards("L1")
         self.assertEqual(card["id"], "budget2")
         self.assertTrue(self.s.answer("L1", "budget2", "30").reply["correct"])
+
+    def test_a_script_that_cannot_be_read_does_not_close_the_open_cards(self):
+        self.s.open_questions("L1", ["budget", "budget2"])
+        path = Path(os.environ["LESSON_SCRIPT"])
+        path.write_text("")
+        self.load()                                  # a fresh start with no good copy to fall back on
+        with self.assertLogs(level="WARNING"):
+            self.assertEqual(self.s.cards("L1"), [], "nothing can be shown while the script cannot be read")
+        with self.assertRaises(self.s.lessonquestions.Refused):
+            self.s.answer("L1", "budget", "12")
+        path.unlink()
+        self.load()
+        self.assertEqual(self.s.cards("L1"), [])
+        self.write(self.SCRIPT)
+        self.assertEqual([c["id"] for c in self.s.cards("L1")], ["budget"], "the question is still open when the script is back")
+        self.assertTrue(self.s.answer("L1", "budget", "12").reply["correct"])
+
+    def test_a_script_that_loads_with_no_questions_closes_the_cards_of_the_ones_it_dropped(self):
+        self.s.open_questions("L1", ["budget"])
+        self.write({"questions": {}})
+        self.assertEqual(self.s.cards("L1"), [])
+        self.write(self.SCRIPT)
+        self.assertEqual(self.s.cards("L1"), [], "a script that really lost the question closed its card")
 
     def test_a_waiting_question_takes_the_place_of_one_that_went_away(self):
         self.s.open_questions("L1", ["budget"])
@@ -622,7 +729,8 @@ class QuestionCardsHttpTest(unittest.TestCase):
 
     WORLD = {"name": "T", "player": {"x": 2, "y": 2},
              "rooms": [{"id": "hall", "name": "The hall", "x": 0, "y": 0, "w": 9, "h": 7, "tpl": "empty"}],
-             "things": [{"id": "marlow", "kind": "npc", "x": 4, "y": 2, "name": "Mr. Marlow", "note": "the tutor"}]}
+             "things": [{"id": "marlow", "kind": "npc", "x": 4, "y": 2, "name": "Mr. Marlow", "note": "the tutor"},
+                        {"id": "kessler", "kind": "npc", "x": 6, "y": 2, "name": "Ms. Kessler", "note": "the porter"}]}
     MARLOW = staticmethod(lambda text, **more: {"text": text, "speaker": "Mr. Marlow", "style": "dialogue", **more})
     SCRIPT = {
         "questions": {"budget": {**NUMBER, "by": "marlow", "similar": ["budget2"],
@@ -824,6 +932,16 @@ class QuestionCardsHttpTest(unittest.TestCase):
         time.sleep(0.55)
         self.assertEqual(self.call("POST", "/api/lessons/answer", {"id": "budget", "answer": "2"})[0], 200)
 
+    def test_a_refused_answer_does_not_use_up_the_window_for_the_next_one(self):
+        self.talk(to="marlow")
+        time.sleep(0.55)
+        status, body = self.call("POST", "/api/lessons/answer", {"id": "budget", "answer": "1404/1440 = 97.5%"})
+        self.assertEqual((status, body["detail"]), (400, "Give just the number."))
+        status, body = self.call("POST", "/api/lessons/answer", {"id": "budget", "answer": "12"})
+        self.assertEqual((status, body["correct"]), (200, True), "marked, not 429")
+        status, body = self.call("POST", "/api/lessons/answer", {"id": "tool", "answer": "ls"})
+        self.assertEqual(status, 429, "the marked one did use the window")
+
     def test_only_the_players_browser_answers_not_the_assistants_bearer(self):
         self.talk(to="marlow")
         bearer = {"Authorization": "Bearer x"}
@@ -862,6 +980,34 @@ class QuestionCardsHttpTest(unittest.TestCase):
         self.assertTrue(sent and "to marlow" in sent[0], "the fast model's reply held the open answer, so the assistant got the line")
         self.assertIn("A question is open on their desk; do not state its answer: explain the method on other numbers.", sent[0])
         self.assertNotIn("The allowance is 12 minutes, near enough.", self.thread())
+
+    def test_a_line_to_someone_else_is_handed_over_with_whose_question_is_open(self):
+        self.talk(to="marlow")
+        self.talk(to="kessler", text="What is the allowance, roughly?")
+        sent = self.told()
+        self.assertTrue(sent and "to kessler" in sent[0], "the open answer is guarded in every window")
+        self.assertIn("A question from Mr. Marlow is open; do not state its answer: explain the method on other numbers.", sent[0])
+        self.assertNotIn("on their desk", sent[0])
+
+    def test_a_line_typed_in_the_story_pane_is_handed_over_with_the_open_question_noted(self):
+        self.talk(to="marlow")
+        Inbox.got = []
+        self.call("POST", "/api/lessons/input", {"text": "what is the allowance?"})
+        sent = self.told()
+        self.assertTrue(sent and "world" in sent[0])
+        self.assertIn("A question from Mr. Marlow is open; do not state its answer: explain the method on other numbers.", sent[0])
+        self.answer("budget", "12")
+        self.answer("tool", "ls")
+        self.answer("where", "pwd")
+        Inbox.got = []
+        self.call("POST", "/api/lessons/input", {"text": "anything else here?"})
+        self.assertNotIn("is open", " ".join(self.told()), "nothing is open now, so no note")
+
+    def test_a_story_question_is_named_as_the_storys_in_a_note_to_someone_else(self):
+        self.call("POST", "/api/lessons/input", {"text": "start"})
+        Inbox.got = []
+        self.call("POST", "/api/lessons/input", {"text": "what shell is it?"})
+        self.assertIn("A question from the story is open; do not state its answer", " ".join(self.told()))
 
     def test_once_the_question_is_resolved_the_same_fast_reply_is_shown(self):
         self.talk(to="marlow")

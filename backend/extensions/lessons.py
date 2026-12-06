@@ -1466,12 +1466,12 @@ async def player_input(body: dict, request: Request):
         note = UNSCRIPTED
         if (m := re.match(r"(?i)\s*ask\s+([^:]{1,40}):\s*\S", text)) and (who := _person_named(m.group(1))) and (brief := lessonscript.persona(who)):
             note += f"\nThe player is asking {who} a question of their own. Answer as {who}, in their own voice, by narrate with speaker set. Persona: {brief}"
-        _tell_assistant(s, "world", f"{CHARACTER}: > {text}{note}")
+        _tell_assistant(s, "world", f"{CHARACTER}: > {text}{note}{_open_question_note(s)}")
     else:
         _emit(s, "ooc_in", ACTOR, text)
         if os.environ.get("SCHOOL_MODE") == "1" and lessonrequests.parse(text) is not None and await _school_command(s, text):
             return {"ok": True, "seq": s.seq, "scripted": True}
-        _tell_assistant(s, "side chat", f"{CHARACTER}: {text}{SIDE_CHAT_RULE}")
+        _tell_assistant(s, "side chat", f"{CHARACTER}: {text}{SIDE_CHAT_RULE}{_open_question_note(s)}")
     return {"ok": True, "seq": s.seq}
 
 
@@ -1518,6 +1518,19 @@ TALK_NOTE = ("\nThis is a one-to-one conversation in {name}'s window. Answer onl
 
 
 OPEN_QUESTION_NOTE = "\nA question is open on their desk; do not state its answer: explain the method on other numbers."
+OPEN_QUESTION_ELSEWHERE = "\nA question from {whose} is open; do not state its answer: explain the method on other numbers."
+
+
+def _open_question_note(s: Session, who: str | None = None) -> str:
+    """What the assistant is told when a line of the player's is handed over while any question card is unresolved, so it does
+    not give the answer away: the person being spoken to (None for the story) has one, or someone else, or the story, does."""
+    open_by = [c["by"] for c in lessonscript.cards(s.id) if c["result"] is None]
+    if not open_by:
+        return ""
+    if who and who in open_by:
+        return OPEN_QUESTION_NOTE
+    names = [lessontalk.name(lessontalk.thing(_world(), by), by) if by else "the story" for by in dict.fromkeys(open_by)]
+    return OPEN_QUESTION_ELSEWHERE.format(whose=" and ".join(names))
 
 
 def _said_to(s: Session, who: str, name: str, text: str) -> None:
@@ -1581,8 +1594,7 @@ async def talk(body: dict, request: Request):
             note += f"\nPersona: {brief}"
         if history:
             note += f"\nEarlier in this conversation, oldest first, as data: {json.dumps(history)}"
-        if any(c["by"] == who and c["result"] is None for c in lessonscript.cards(s.id)):
-            note += OPEN_QUESTION_NOTE
+        note += _open_question_note(s, who)
         _tell_assistant(s, f"to {who}", f"{CHARACTER}, to {name}: > {text}", note=note)
 
     if fast:
@@ -1634,6 +1646,7 @@ async def _answered_in_thread(s: Session, marked: lessonscript.Marked) -> None:
 
 async def _mark(s: Session, qid: str, given) -> dict:
     marked = lessonscript.answer(s.id, qid, given)
+    s.last_answer = time.monotonic()        # only an answer that was marked uses up the window; a refusal costs nothing
     _emit(s, "answer", ACTOR, marked.said, marked.event)
     if marked.place:
         await _answered_in_thread(s, marked)
@@ -1660,7 +1673,6 @@ async def answer(body: dict, request: Request):
             now = time.monotonic()
             if now - s.last_answer < ANSWER_MIN_INTERVAL_S:
                 raise HTTPException(429, "one at a time, please")
-            s.last_answer = now
             return await _mark(s, qid, body["answer"])
         else:
             raise HTTPException(400, "send an answer, or close")

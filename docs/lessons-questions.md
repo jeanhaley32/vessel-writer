@@ -47,11 +47,16 @@ By type:
   `` `PWD`. `` and `"pwd"` both match `pwd`.
 
 A number the player types is read as one number, with words and units around it ignored: `43.2 minutes`, `about 7.2 min`, `~7.2`,
-`97.5%`. It may begin with its decimal mark and keeps its sign: `.5` is 0.5, `-.5` and `−0.5` are -0.5. A space or thin
+`97.5%`. It may begin with its decimal mark and keeps its sign: `.5` is 0.5, `-.5` and `−0.5` are -0.5. A hyphen, a minus sign
+(U+2212) or an en dash (U+2013) is a minus when it comes right before the number at the start, after a space or after an opening
+bracket (a hyphen or minus sign also after a sign such as `=` or `~`); one stuck to a word, as in `T-7`, is not read as a sign
+and the answer is refused. A space or thin
 space is a thousands mark (`1 440` is 1440). A comma is a decimal mark only when it cannot be a thousands mark: `7,2` is 7.2,
 `1,440` is 1440, `1,2,3` is refused. Nothing is guessed: an answer with no number, with separators that do not add up, with a
 number too big to be one (400 digits, infinity), or with more than one number (`3/4`, `1e3`, `43 min 12 s`, `1404/1440 = 97.5%`)
-is refused with 400 and does not count as a try. The message for more than one number is "Give just the number."
+is refused with 400 and does not count as a try. The message for more than one number is "Give just the number." The same
+message and no try for a digit stuck to a vulgar fraction or a superscript or subscript digit (`1½`, `10²`), and for a dash
+stuck to a word before the number (`T-7`).
 
 A question is checked when the script loads. One that is wrong is logged and never opened; the rest of the lesson
 carries on.
@@ -71,7 +76,8 @@ Of a set, only the first question is checked against the quests' order when the 
 come before their turn in a sequential quest is not opened); each later one is checked when its turn comes, with the flags as
 they are then, and is skipped with a log line if it is still out of order. So a set of consecutive quest steps is asked whole.
 A question that is removed from the script or becomes invalid while it is open does not hold its place: its entry is finished
-and the place goes on to what waits behind it.
+and the place goes on to what waits behind it. That is done only for a script that loaded: while the file cannot be read and
+there is no earlier good copy, nothing is closed, and the cards come back when the script does.
 
 ## What the page gets
 
@@ -96,6 +102,7 @@ gate's list), the assistant's bearer may not.
 
 - `POST /api/lessons/answer {"id", "answer"}` where `answer` is a text, a number, or a list of option texts. One answer per half
   second per session (like `/talk`): a second one in a rush gets 429 "one at a time, please", is not marked and counts no try.
+  The window starts once an answer has been marked; a refused one (400, 404, 409) does not use it up.
   Reply:
   `{"correct", "tries_used", "can_explain", "why", "result", "next"}`. `result` is set only for a right answer; `next` is the
   id of the next card of the set. A right answer is recorded, sets the question's flags, plays `then`, and opens the next
@@ -108,10 +115,12 @@ gate's list), the assistant's bearer may not.
 - `POST /api/lessons/similar {"id"}`, after an explanation, when `can_similar`: the next question of `similar` that has not
   been passed or explained, opened in the same place and the same position of the set. Passing it sets its own flags and
   those of the question it stood in for, and plays that question's `then` too. Returns the new card.
-- `POST /api/lessons/skip {"id"}`, after an explanation: closes the card and opens the next question of the set. At the end of
-  the set it opens the questions that the `then` beats of the question (and of the one a similar question stood in for) ask, so a
-  lesson chained through `then` beats (q1's then-beat asks q2, and so on) goes on; the beat that asks q1 can not fire again. No
-  flags are set and no text is played. Returns `{"ok", "next"}`, `next` being the first question opened.
+- `POST /api/lessons/skip {"id"}`, after an explanation: closes the card and opens the next question of the set. The questions
+  that the `then` beats of the question (and of the one a similar question stood in for) ask are kept for the end of the set,
+  and open then, in order and without repeats, the ones already passed left out: whether the set ends by passing its last
+  question, moving on from it or closing it. So a lesson chained through `then` beats (q1's then-beat asks q2, and so on) goes on,
+  also when q1 was moved on from in the middle of a set; the beat that asks q1 can not fire again. No flags are set and no
+  text is played. Returns `{"ok", "next"}`, `next` being the next question of the set or, at its end, the first question opened.
 
 Refusals: 404 when the question is not open, 409 when it cannot take that move now (finished, no hint left, not yet
 explainable), 400 for an answer not in a form the question takes.
@@ -215,7 +224,9 @@ current question of each place and the later questions of a set in progress. A t
 whole token (an answer of `2` stops "2 minutes" and "it is 2." but not "12" or "2.5"); a longer one stays a substring match,
 case-insensitive. When the fast reply is not shown, the line goes to the assistant as before, and when it comes from the window
 of a person who has an open unresolved question, the assistant's note says "A question is open on their desk; do not state its
-answer: explain the method on other numbers."
+answer: explain the method on other numbers." The note is added whenever any card of the session is unresolved: when the card is
+someone else's (or the story's) it says "A question from Ms. Okoro is open; ..." ("from the story" for the story's), and the
+same goes for a line typed in the story pane or the side chat that is handed to the assistant.
 
 ## Tests
 
