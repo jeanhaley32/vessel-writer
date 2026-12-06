@@ -114,12 +114,34 @@ class NumberTest(unittest.TestCase):
     def setUp(self):
         self.q = load("lessonquestions")
 
-    def test_the_first_number_is_read_out_of_words_and_units(self):
+    def test_one_number_is_read_out_of_words_and_units(self):
         for text, want in (("43.2 minutes", 43.2), ("about 7.2 min", 7.2), ("  12  ", 12), ("It is -3 degrees", -3), ("−3", -3),
-                           ("7.2.", 7.2), ("1e3", 1), ("43 min 12 s", 43), ("x-3", 3), (5, 5), (2.5, 2.5)):
+                           ("7.2.", 7.2), ("x-3", 3), (5, 5), (2.5, 2.5), ("~7.2", 7.2), ("97.5%", 97.5), ("12 min", 12),
+                           ("1 440", 1440), ("1\u2009440", 1440), ("1\u00a0440 minutes", 1440), ("12 345 678", 12345678), ("1 440,5", 1440.5)):
             self.assertEqual(self.q.parse_number(text), want, text)
         for text in ("none", "", None, True, "...", {"a": 1}):
             self.assertIsNone(self.q.parse_number(text), text)
+
+    def test_a_number_may_begin_with_its_decimal_mark_and_keeps_its_sign(self):
+        for text, want in ((".5", 0.5), ("-.5", -0.5), ("\u22120.5", -0.5), ("−.5", -0.5), (",5", 0.5), ("about .25 s", 0.25), ("0.5", 0.5),
+                           ("-0,5", -0.5)):
+            self.assertEqual(self.q.parse_number(text), want, text)
+
+    def test_more_than_one_number_is_refused_not_guessed(self):
+        for text in ("1404/1440 = 97.5%", "0.005 x 1440 = 7.2", "3/4", "1e3", "43 min 12 s", "1 4400", "2026-12-06", "3-4", "1, 2", "10 or 12"):
+            self.assertIsNone(self.q.parse_number(text), text)
+            with self.assertRaises(self.q.Refused) as caught:
+                self.q.read_number(text)
+            self.assertEqual((caught.exception.status, str(caught.exception)), (400, "Give just the number."), text)
+
+    def test_a_number_that_is_not_finite_or_far_too_long_is_refused_and_never_an_error(self):
+        for given in (10 ** 400, float("inf"), float("nan"), "9" * 400, "inf", "1" + "0" * 5000):
+            self.assertIsNone(self.q.parse_number(given), repr(given)[:30])
+        q = self.q.validate("n", NUMBER)
+        for given in (10 ** 400, float("inf"), float("nan"), "9" * 400):
+            with self.assertRaises(self.q.Refused) as caught:
+                self.q.judge(q, given)
+            self.assertEqual(caught.exception.status, 400)
 
     def test_a_comma_is_a_decimal_mark_only_when_it_cannot_be_a_thousands_mark(self):
         for text, want in (("7,2", 7.2), ("7,25", 7.25), ("0,500", 0.5), ("1,440", 1440), ("12,345,678", 12345678), ("1234,567", 1234.567),
@@ -158,6 +180,17 @@ class TextAndChoiceTest(unittest.TestCase):
             self.assertFalse(self.q.judge(q, given).correct, given)
         self.assertEqual(self.q.norm_text("  A  b\n"), "a b")
 
+    def test_text_is_compared_forgivingly_quotes_backticks_a_full_stop_and_unicode_forms(self):
+        q = self.q.validate("t", {**TEXT, "accept": ["it's `pwd`", "Caf\u00e9"]})
+        for given in ("It\u2019s `pwd`.", "\u201cit's `pwd`\u201d", "it's   `pwd`", "'it's `pwd`'.", "cafe\u0301", "CAF\u00c9.", "\uff23af\u00e9"):
+            self.assertTrue(self.q.judge(q, given).correct, given)
+        for given in ("its pwd", "it's `pwd`..x", "cafe"):
+            self.assertFalse(self.q.judge(q, given).correct, given)
+        self.assertEqual(self.q.norm_text("\u201cPWD.\u201d"), "pwd")
+        self.assertEqual(self.q.norm_text("pwd.."), "pwd.", "only one full stop comes off")
+        accepts_dotted = self.q.validate("t", {**TEXT, "accept": ["Print working directory."]})
+        self.assertTrue(self.q.judge(accepts_dotted, "print working directory").correct, "the accepted answers are read the same way")
+
     def test_one_choice_takes_one_option_and_says_why_a_wrong_one_is_wrong(self):
         q = self.q.validate("c", CHOICE)
         self.assertEqual(self.q.judge(q, "ls"), (True, ""))
@@ -173,9 +206,17 @@ class TextAndChoiceTest(unittest.TestCase):
         self.assertTrue(self.q.judge(q, ["cat", "ls"]).correct)
         self.assertTrue(self.q.judge(q, ["ls", "cat", "ls"]).correct)
         self.assertFalse(self.q.judge(q, ["ls"]).correct, "a right option missing")
-        self.assertEqual(self.q.judge(q, ["ls", "cat", "rm"]), (False, "rm deletes."), "a wrong one picked")
+        self.assertEqual(self.q.judge(q, ["ls", "cat", "rm"]), (False, ""), "a wrong one picked; no option is named wrong on a try")
         with self.assertRaises(self.q.Refused):
             self.q.judge(q, [])
+
+    def test_the_whys_of_choices_appear_only_in_the_result_once_resolved(self):
+        q = self.q.validate("c", CHOICES)
+        self.assertEqual(self.q.result(q, {"result": None}), None)
+        done = self.q.result(q, {"result": {"correct": True, "explained": False}, "why": ""})
+        self.assertEqual(done["why"], "rm deletes.")
+        one = self.q.validate("c", CHOICE)
+        self.assertEqual(self.q.result(one, {"result": {"correct": False, "explained": True}, "why": "cat prints a file."})["why"], "cat prints a file.")
 
     def test_options_are_shuffled_the_same_way_for_a_session_and_differently_between_them(self):
         texts = [f"option {i}" for i in range(8)]
@@ -552,6 +593,12 @@ class ScriptStateTest(unittest.TestCase):
         self.assertEqual([c["id"] for c in self.s.cards("L1")], ["where"])
         self.assertEqual(self.s.cards("L2"), [], "another lesson has its own")
 
+    def test_the_guard_covers_the_later_questions_of_a_set_in_progress(self):
+        self.s.open_questions("L1", ["tool", "where", "read"])
+        self.assertEqual(sorted(self.s.open_guard("L1")), sorted(["ls", "pwd", "print working directory", "ls", "cat"]))
+        self.s.answer("L1", "tool", "ls")
+        self.assertEqual(sorted(self.s.open_guard("L1")), sorted(["pwd", "print working directory", "ls", "cat"]))
+
     def test_a_question_whose_flags_would_come_before_their_turn_is_not_opened(self):
         script = {**self.SCRIPT, "quests": [{"id": "q", "title": "T", "given": "start", "steps": [{"flag": "s1"}, {"flag": "checked:tool"}]}]}
         self.write(script)
@@ -637,6 +684,7 @@ class QuestionCardsHttpTest(unittest.TestCase):
         return self.state()["questions"]
 
     def answer(self, qid, given, **more):
+        time.sleep(0.55)                       # an answer is one at a time too
         return self.call("POST", "/api/lessons/answer", {"id": qid, "answer": given, **more})
 
     def test_opening_their_window_asks_the_question_and_the_state_carries_the_card_without_the_key(self):
@@ -758,12 +806,23 @@ class QuestionCardsHttpTest(unittest.TestCase):
         self.assertEqual(self.answer("nothing", "x")[0], 404)
         self.assertEqual(self.answer("tool", "ls")[0], 404, "waiting, not open")
         self.assertEqual(self.answer("budget", "lots")[0], 400)
+        status, body = self.answer("budget", "1404/1440 = 97.5%")
+        self.assertEqual((status, body["detail"]), (400, "Give just the number."))
         self.assertEqual(self.cards()[0]["tries_used"], 0, "and no try was counted")
         self.assertEqual(self.call("POST", "/api/lessons/answer", {"id": "budget"})[0], 400)
         self.assertEqual(self.call("POST", "/api/lessons/answer", {"answer": "12"})[0], 400)
         self.assertEqual(self.call("POST", "/api/lessons/answer", {"id": "budget", "again": True})[0], 400, "there is no again")
         self.assertEqual(self.call("POST", "/api/lessons/similar", {"id": "budget"})[0], 409)
         self.assertEqual(self.call("POST", "/api/lessons/hint", {"id": "nothing"})[0], 404)
+
+    def test_answers_come_one_at_a_time_and_the_second_in_a_rush_is_told_so(self):
+        self.talk(to="marlow")
+        self.assertEqual(self.answer("budget", "1")[0], 200)
+        status, body = self.call("POST", "/api/lessons/answer", {"id": "budget", "answer": "2"})
+        self.assertEqual((status, body["detail"]), (429, "one at a time, please"))
+        self.assertEqual(self.cards()[0]["tries_used"], 1, "the rushed one was not marked")
+        time.sleep(0.55)
+        self.assertEqual(self.call("POST", "/api/lessons/answer", {"id": "budget", "answer": "2"})[0], 200)
 
     def test_only_the_players_browser_answers_not_the_assistants_bearer(self):
         self.talk(to="marlow")
@@ -801,6 +860,7 @@ class QuestionCardsHttpTest(unittest.TestCase):
         self.talk(to="marlow", text="What is the allowance, roughly?")
         sent = self.told()
         self.assertTrue(sent and "to marlow" in sent[0], "the fast model's reply held the open answer, so the assistant got the line")
+        self.assertIn("A question is open on their desk; do not state its answer: explain the method on other numbers.", sent[0])
         self.assertNotIn("The allowance is 12 minutes, near enough.", self.thread())
 
     def test_once_the_question_is_resolved_the_same_fast_reply_is_shown(self):

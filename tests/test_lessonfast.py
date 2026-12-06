@@ -59,6 +59,19 @@ class FastReplyTest(unittest.TestCase):
         self.assertIsNone(self.ask(self.load("cat >/dev/null; sleep 5; echo '\"late\"'\n")))
         self.assertIsNone(asyncio.run(self.load_missing().reply("Jean", "Pell", "", "", [], "hi")))
 
+    def test_a_short_guard_term_is_matched_as_a_whole_token_and_a_longer_one_as_text(self):
+        mod = self.load("")
+        for reply in ('"You have 2 minutes."', '"Try 2."', '"It is 2, then."', '"(2)"'):
+            self.assertIsNone(mod.acceptable(reply, ["2"]), reply)
+        for reply in ('"That is 12 minutes."', '"About 2.5 minutes."', '"Version 1.2 is out."', '"Use route A2."', '"It took 20 s."'):
+            self.assertEqual(mod.acceptable(reply, ["2"]), reply, reply)
+        self.assertIsNone(mod.acceptable('"Run LS now."', ["ls"]))
+        self.assertEqual(mod.acceptable('"The tools are fine."', ["ls"]), '"The tools are fine."')
+        self.assertIsNone(mod.acceptable('"The answer is pwd."', ["pwd"]))
+        self.assertEqual(mod.acceptable('"That gives 12x."', ["12"]), '"That gives 12x."', "two characters is still a whole token")
+        self.assertIsNone(mod.acceptable('"That gives 125."', ["125"]), "three characters or more is plain text")
+        self.assertIsNone(mod.acceptable('"It is 10x faster."', ["10x"]))
+
     def load_missing(self):
         mod = self.load("")
         mod.COMMAND = str(Path(self.dir.name) / "missing")

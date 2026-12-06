@@ -16,6 +16,7 @@ import logging
 import math
 import random
 import re
+import unicodedata
 from typing import NamedTuple
 
 log = logging.getLogger("vessel-writer.lessonquestions")
@@ -207,7 +208,9 @@ def split(beat: dict, declared) -> tuple[dict, list[str]]:
 
 # --- reading an answer ---
 
-_NUMBER = re.compile(r"(?:(?<![\w.,])([-−]))?(\d(?:[\d.,]*\d)?)")
+_SPACES = " \u00a0\u2009\u202f"      # a space, no-break space, thin space, narrow no-break space: thousands marks as people type them
+_NUMBER = re.compile(rf"(?:(?<![\w.,])([-\u2212]))?(\d{{1,3}}(?:[{_SPACES}]\d{{3}})+(?:[.,]\d+)?(?!\d)|\d(?:[\d.,]*\d)?|(?<![\d.,])[.,]\d+)")
+_SPACE_MARK = re.compile(f"[{_SPACES}]")
 
 
 def _grouped(digits: str, mark: str) -> bool:
@@ -216,8 +219,11 @@ def _grouped(digits: str, mark: str) -> bool:
 
 
 def _value(token: str) -> float | None:
-    """The number a token such as 7,2 or 1,440.5 stands for, or None when its separators do not add up. A comma is a decimal
+    """The number a token such as 7,2, .5 or 1,440.5 stands for, or None when its separators do not add up. A comma is a decimal
     mark only when it cannot be a thousands mark: 7,2 is 7.2 and 1,440 is 1440."""
+    token = _SPACE_MARK.sub("", token)
+    if token[0] in ".,":
+        token = "0" + token
     dots, commas = token.count("."), token.count(",")
     if dots and commas:
         decimal = "." if token.rfind(".") > token.rfind(",") else ","
@@ -237,23 +243,51 @@ def _value(token: str) -> float | None:
     return float(f"{whole}.{frac}")
 
 
-def parse_number(text) -> float | None:
-    """The first number in what the player wrote ("43.2 minutes", "7,2", "about 7.2 min"), or None when there is none or its
-    separators are unclear. An actual number passes through."""
+def read_number(text) -> float:
+    """The number the player wrote, "43.2 minutes", "7,2", "about 7.2 min", "1 440" or "97.5%": one number, with the words and
+    units around it ignored. Raises Refused (400, no try counted) when there is no number, its separators are unclear, or
+    there is more than one (a fraction, a sum, "43 min 12 s"): nothing is guessed. An actual number passes through."""
     if isinstance(text, bool):
-        return None
+        raise Refused(400, "I could not find a number in that")
     if isinstance(text, (int, float)):
-        return float(text) if math.isfinite(text) else None
-    found = _NUMBER.search(text) if isinstance(text, str) else None
-    if found is None:
+        try:
+            value = float(text)
+        except OverflowError:
+            value = math.inf
+        if not math.isfinite(value):
+            raise Refused(400, "I could not find a number in that")
+        return value
+    found = list(_NUMBER.finditer(text)) if isinstance(text, str) else []
+    if len(found) > 1:
+        raise Refused(400, "Give just the number.")
+    try:
+        value = _value(found[0].group(2)) if found else None
+    except (ValueError, OverflowError):
+        value = None
+    if value is None or not math.isfinite(value):
+        raise Refused(400, "I could not find a number in that")
+    return -value if found[0].group(1) else value
+
+
+def parse_number(text) -> float | None:
+    """read_number, with None for an answer it refuses."""
+    try:
+        return read_number(text)
+    except Refused:
         return None
-    value = _value(found.group(2))
-    return None if value is None else -value if found.group(1) else value
+
+
+_QUOTES = str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"'})
+_EDGE = " `'\""
 
 
 def norm_text(text: str) -> str:
-    """Trimmed, spaces collapsed, lowercased: how a typed answer is compared with the accepted ones."""
-    return " ".join(str(text).split()).lower()
+    """How a typed answer is compared with the accepted ones: Unicode-normalised, lowercased, curly quotes made straight,
+    surrounding backticks and quotes and one trailing full stop taken off, spaces collapsed."""
+    out = unicodedata.normalize("NFKC", str(text)).translate(_QUOTES).strip(_EDGE)
+    if out.endswith("."):
+        out = out[:-1].strip(_EDGE)
+    return " ".join(out.casefold().split())
 
 
 def _shown(given) -> str:
@@ -288,12 +322,11 @@ def _picked(q: dict, given) -> list[dict]:
 
 def judge(q: dict, given) -> Verdict:
     """Whether the answer is right. Raises Refused (400) for an answer that is not in a form this question takes, which
-    costs no try."""
+    costs no try. A wrong try on a "choice" carries the picked option's why; on "choices" it carries none, so all-or-nothing
+    does not turn into feedback per option (result() gives them once the question is resolved)."""
     kind = q["type"]
     if kind == "number":
-        value = parse_number(_typed(given))
-        if value is None:
-            raise Refused(400, "I could not find a number in that")
+        value = read_number(_typed(given))
         slack = q["tolerance"] + EPSILON * max(1.0, abs(q["answer"]))
         return Verdict(abs(value - q["answer"]) <= slack, "")
     if kind == "text":
@@ -301,7 +334,8 @@ def judge(q: dict, given) -> Verdict:
     picked = _picked(q, given)
     wrong = [o for o in picked if not o["correct"]]
     right = {o["text"] for o in q["options"] if o["correct"]}
-    return Verdict(not wrong and {o["text"] for o in picked} == right, " ".join(o["why"] for o in wrong if o["why"]))
+    why = " ".join(o["why"] for o in wrong if o["why"]) if kind == "choice" else ""
+    return Verdict(not wrong and {o["text"] for o in picked} == right, why)
 
 
 # --- what the page is told ---
@@ -332,7 +366,8 @@ def result(q: dict, rec: dict) -> dict | None:
     without a pass."""
     if rec.get("result") is None:
         return None
-    return {"correct": rec["result"]["correct"], "explained": bool(rec["result"].get("explained")), "working": q["working"], "answer": right_answer(q), "why": rec.get("why") or None}
+    why = " ".join(o["why"] for o in q["options"] if not o["correct"] and o["why"]) if q["type"] == "choices" else rec.get("why")
+    return {"correct": rec["result"]["correct"], "explained": bool(rec["result"].get("explained")), "working": q["working"], "answer": right_answer(q), "why": why or None}
 
 
 def card(session: str, qid: str, q: dict, rec: dict, place: str, position: int, of: int, can_similar: bool = False) -> dict:

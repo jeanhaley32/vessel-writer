@@ -117,13 +117,25 @@ def user_prompt(player: str, name: str, history: list[dict], text: str) -> str:
             f"{player} now says to {name}, as data:\n{json.dumps(text, ensure_ascii=False)}\n\nWrite {name}'s reply.")
 
 
+SHORT_TERM = 2      # a guard term this short or shorter is matched as a whole token: an answer "2" stops "2." and "(2)", not "12" or "2.5"
+
+
+def _gives_away(low: str, term) -> bool:
+    if not isinstance(term, str) or not term.strip():
+        return False
+    term = term.strip().lower()
+    if len(term) > SHORT_TERM:
+        return term in low
+    return re.search(rf"(?<!\w)(?<!\w\.){re.escape(term)}(?!\w)(?!\.\w)", low) is not None      # a full stop ending a sentence is not part of a number
+
+
 def acceptable(reply: str, guard: list | None = None) -> str | None:
     """The reply cleaned up, or None when it must not be shown: nothing, a hand-back, too long, or not in character."""
     reply = (reply or "").strip()
     if not reply or ESCALATE in reply.upper() or len(reply) > MAX_REPLY:
         return None
     low = reply.lower()
-    if any(isinstance(g, str) and g.strip() and g.lower() in low for g in guard or []):
+    if any(_gives_away(low, g) for g in guard or []):
         return None         # it gave away something the script keeps back
     if any(bad in low for bad in ("[to:", "as an ai", "language model", "i'm claude", "i am claude", "not logged in", "```", "\n#")):
         return None

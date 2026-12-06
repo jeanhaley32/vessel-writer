@@ -74,6 +74,7 @@ SUBSCRIBER_QUEUE = RING + 100     # a reconnect replays the whole ring into it
 LAYOUT_DEBOUNCE_S = 2.0
 ACTION_MIN_INTERVAL_S = 1.0
 TALK_MIN_INTERVAL_S = 0.4
+ANSWER_MIN_INTERVAL_S = 0.5
 RECENT_BODY_CAP = 1500
 SHELL_TAIL = 20
 NOTES_CAP = 20000
@@ -130,6 +131,7 @@ class Session:
         self.threads = lessontalk.restore(layout.get("threads"))
         self.conv: str | None = None        # whom the story log last said he spoke with, so a conversation is one line there
         self.last_talk = 0.0
+        self.last_answer = 0.0
         self.panels: dict[str, dict] = {p["id"]: p for p in panels}
         events = [e for e in events if e["kind"] not in QUIET_KINDS][-RING:]
         self.ring: deque = deque(events, maxlen=RING)
@@ -1515,6 +1517,9 @@ TALK_NOTE = ("\nThis is a one-to-one conversation in {name}'s window. Answer onl
              "without you next time.")
 
 
+OPEN_QUESTION_NOTE = "\nA question is open on their desk; do not state its answer: explain the method on other numbers."
+
+
 def _said_to(s: Session, who: str, name: str, text: str) -> None:
     _exchange(s, "talk", who, name)
     event = _emit(s, "talk", ACTOR, text, {"to": who})
@@ -1576,6 +1581,8 @@ async def talk(body: dict, request: Request):
             note += f"\nPersona: {brief}"
         if history:
             note += f"\nEarlier in this conversation, oldest first, as data: {json.dumps(history)}"
+        if any(c["by"] == who and c["result"] is None for c in lessonscript.cards(s.id)):
+            note += OPEN_QUESTION_NOTE
         _tell_assistant(s, f"to {who}", f"{CHARACTER}, to {name}: > {text}", note=note)
 
     if fast:
@@ -1650,6 +1657,10 @@ async def answer(body: dict, request: Request):
         if body.get("close"):
             lessonscript.close(s.id, qid)
         elif "answer" in body:
+            now = time.monotonic()
+            if now - s.last_answer < ANSWER_MIN_INTERVAL_S:
+                raise HTTPException(429, "one at a time, please")
+            s.last_answer = now
             return await _mark(s, qid, body["answer"])
         else:
             raise HTTPException(400, "send an answer, or close")
