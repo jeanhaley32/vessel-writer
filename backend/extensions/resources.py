@@ -22,6 +22,8 @@ from pathlib import Path
 from fastapi import APIRouter
 from fastapi.responses import FileResponse
 
+import siteconfig
+
 from . import registry, statefile
 
 log = logging.getLogger("vessel-writer.resources")
@@ -38,7 +40,9 @@ def list_file() -> Path:
     if override:
         return Path(override)
     owners = statefile.STATE_DIR / "resources.json"
-    return owners if owners.is_file() else STARTER_LIST
+    if owners.is_file() or not siteconfig.GUEST:
+        return owners if owners.is_file() else STARTER_LIST
+    return owners                 # a guest instance never falls back to the starter list: no list of its own means no tools
 
 
 @router.get("/api/resources")
@@ -47,6 +51,8 @@ def resources():
     rather than a 500 — a launcher is a convenience and must not be able to
     take the writer down with it."""
     path = list_file()
+    if not path.is_file():
+        return {"resources": []}
     try:
         return json.loads(path.read_text())
     except (OSError, ValueError):
