@@ -30,7 +30,7 @@ TICKETS = "/api/tickets"
 # /api/doc/edit and /api/reap (the assistant's), /api/hidden, /api/reconcile, the board's writes,
 # comments/meta, and the launcher and its resources.
 GET = {"/", "/write", "/favicon.ico",
-       "/api/tree", "/api/structure", "/api/doc", "/api/history", "/api/version",
+       "/api/tree", "/api/structure", "/api/doc", "/api/export", "/api/history", "/api/version",
        "/api/ysync",
        "/api/comments", "/api/comments/stream",
        "/api/listening",

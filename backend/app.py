@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 from pycrdt import Doc, Text
 
 import auth
+import exporter
 import guest
 import school
 import mergework
@@ -170,6 +171,43 @@ async def get_doc(path: str, collab: bool = False):
         # assistant's), so a tab can attribute text by client id.
         doc["ywriter"] = session["doc"].client_id
     return doc
+
+
+@app.get("/api/export")
+def export(path: str | None = None, folder: str | None = None, all: bool = False):
+    """One document as a file, or a folder or everything as a zip. Reads only: nothing is written or counted."""
+    if [path is not None, folder is not None, all].count(True) != 1:
+        raise HTTPException(400, "give exactly one of path, folder or all")
+    if path is not None:
+        return _export_document(path)
+    if folder is not None and not _norm(folder):
+        raise HTTPException(400, "name a folder, or use all=1 for everything")
+    return _export_zip(_norm(folder or ""))
+
+
+def _download_headers(name: str, **extra: str) -> dict:
+    return {"Content-Disposition": exporter.disposition(name), "X-Content-Type-Options": "nosniff", **extra}
+
+
+def _export_document(path: str) -> Response:
+    doc = vfs.read(path, live_only=True)
+    if doc is None:
+        raise HTTPException(404, "not found")
+    return Response(doc["content"].encode("utf-8"), media_type="text/markdown; charset=utf-8",
+                    headers=_download_headers(exporter.document_name(doc["path"])))
+
+
+def _export_zip(folder: str) -> StreamingResponse:
+    try:
+        out = exporter.build_zip(vfs, folder)
+    except exporter.NotFound:
+        raise HTTPException(404, "not found")
+    except exporter.TooLarge as e:
+        raise HTTPException(413, str(e))
+    size = out.seek(0, os.SEEK_END)
+    out.seek(0)
+    return StreamingResponse(exporter.stream(out), media_type="application/zip",
+                             headers=_download_headers(exporter.zip_name(folder), **{"Content-Length": str(size)}))
 
 
 @app.put("/api/doc")

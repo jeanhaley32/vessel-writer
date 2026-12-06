@@ -134,14 +134,35 @@ class VFS:
         return {"folders": self.folders(), "documents": self.tree()}
 
     @_locked
-    def read(self, path: str) -> dict | None:
+    def read(self, path: str, live_only: bool = False) -> dict | None:
         path = norm(path)
         r = self.db.execute("SELECT * FROM documents WHERE path=?", (path,)).fetchone()
-        if not r:
+        if not r or (live_only and r["deleted_at"] is not None):
             return None
         content = self.blobs.get(r["current_hash"]).decode("utf-8", "replace")
         return {"path": r["path"], "title": r["title"], "hash": r["current_hash"],
                 "content": content, "created_at": r["created_at"], "updated_at": r["updated_at"]}
+
+    @_locked
+    def live_documents(self, folder: str = "") -> list[dict]:
+        """Path and updated_at of every live document, in path order: all of them, or those below `folder`."""
+        folder = norm(folder)
+        low, high = _under(folder) if folder else ("", "\U0010ffff")
+        rows = self.db.execute(
+            "SELECT path, updated_at FROM documents WHERE deleted_at IS NULL AND path >= ? AND path < ? ORDER BY path",
+            (low, high)).fetchall()
+        return [dict(r) for r in rows]
+
+    @_locked
+    def folders_in(self, folder: str = "") -> list[str]:
+        """The folder rows: all of them, or `folder` itself and the ones below it."""
+        if not folder:
+            return self.folders()
+        folder = norm(folder)
+        low, high = _under(folder)
+        return [r["path"] for r in self.db.execute(
+            "SELECT path FROM folders WHERE path=? OR (path >= ? AND path < ?) ORDER BY path",
+            (folder, low, high)).fetchall()]
 
     @_locked
     def history(self, path: str) -> list[dict]:
