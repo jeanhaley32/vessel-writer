@@ -149,6 +149,35 @@ try {
     await page.context().close();
   }
 
+  // --- a table that is too big is plain text; a small one is a table wherever the text is shown ---
+  {
+    const grid = (cols, rows) => [`| ${Array.from({ length: cols }, (_, i) => `h${i}`).join(" | ")} |`, `|${"---|".repeat(cols)}`,
+      ...Array.from({ length: rows }, (_, r) => `| ${Array.from({ length: cols }, (_, i) => `${r}.${i}`).join(" | ")} |`)].join("\n");
+    const ask = (id, body) => ({ ...CARD, id, type: "text", unit: "", ask: `Before.\n\n${body}\n\nAfter.` });
+    const shape = (page) => page.evaluate(() => ({ tables: document.querySelectorAll("#talk-desk .q-ask table").length, paragraphs: document.querySelectorAll("#talk-desk .q-ask > p").length,
+      cls: document.querySelector("#talk-desk .q-ask table")?.className ?? null }));
+    for (const [what, body, want] of [
+      ["3x3", grid(3, 3), { tables: 1, paragraphs: 2, cls: "md-table" }],
+      ["20 columns", grid(20, 2), { tables: 1, paragraphs: 2, cls: "md-table" }],
+      ["21 columns", grid(21, 2), { tables: 0, paragraphs: 3, cls: null }],
+      ["400 columns", grid(400, 2), { tables: 0, paragraphs: 3, cls: null }],
+      ["200 rows", grid(3, 200), { tables: 1, paragraphs: 2, cls: "md-table" }],
+      ["201 rows", grid(3, 201), { tables: 0, paragraphs: 3, cls: null }],
+    ]) {
+      const { page } = await open(browser, server.base, { width: 700, questions: [ask("big", body)] });
+      expect(`table size: ${what}`, await shape(page), want);
+      if (!want.tables) truthy(`table size: ${what} keeps its text`, (await text(page, "#talk-desk .q-ask")).includes("h0"));
+      await page.context().close();
+    }
+
+    const message = { seq: 3, from: "them", speaker: "Mr. Marlow", style: "dialogue", text: `Here:\n\n${grid(3, 3)}` };
+    const { page } = await open(browser, server.base, { width: 700, threads: { marlow: [line(null), message] } });
+    const look = await page.evaluate(() => { const t = document.querySelector("#talk-log table, #talk table"); if (!t) return null;
+      const td = t.querySelector("td"), cs = getComputedStyle(td); return { cls: t.className, rows: t.querySelectorAll("tr").length, border: cs.borderTopWidth, collapse: getComputedStyle(t).borderCollapse, over: getComputedStyle(t).overflowX, inCard: !!t.closest(".q-card") }; });
+    expect("table elsewhere: a conversation line gets the same table and its styling", look, { cls: "md-table", rows: 4, border: "1px", collapse: "collapse", over: "auto", inCard: false });
+    await page.context().close();
+  }
+
   // --- the 429 message and the typed answer ---
   {
     const { page, world } = await open(browser, server.base, { width: 1400, questions: [CARD] });
@@ -329,6 +358,25 @@ try {
     await o.page.waitForFunction(() => document.getElementById("talk-name").textContent === "Mr. Marlow", null, { timeout: 5000 });
     expect("narrow: the Question view is selected, marked", (await tabs(o.page, "#talk-views")).filter((t) => t.selected === "true" || t.dot).map((t) => [t.id, t.selected, t.dot]), [["question", "true", true]]);
     expect("narrow: the card is on screen", await visible(o.page, "#talk-desk .q-card"), true);
+    await o.page.context().close();
+
+    // narrow: a player typing in the story, the side chat or the conversation box is not put in another window
+    for (const field of ["act-input", "ooc-input", "talk-input"]) {
+      o = await open(browser, server.base, { width: 500, threads, talking: "okoro" });
+      await o.page.evaluate((id) => { const e = document.getElementById(id); e.disabled = false; e.focus(); }, field);
+      o.world.ask(asked);
+      await o.page.waitForTimeout(700);
+      expect(`narrow typing in ${field}: the window stays with Ms. Okoro`, [await text(o.page, "#talk-name"), await active(o.page)], ["Ms. Okoro", field]);
+      expect(`narrow typing in ${field}: only the marker shows`, await o.page.locator("#talk-people button.asking").allInnerTexts(), ["Mr. Marlow"]);
+      await o.page.context().close();
+    }
+    // and on the person who is asking, the view stays on the conversation
+    o = await open(browser, server.base, { width: 500, threads, talking: "marlow" });
+    await o.page.evaluate(() => { const e = document.getElementById("act-input"); e.disabled = false; e.focus(); });
+    o.world.ask(asked);
+    await o.page.waitForTimeout(700);
+    const views = await tabs(o.page, "#talk-views");
+    expect("narrow typing in the story: the conversation stays up, the marker is on Question", [views.filter((t) => t.selected === "true").map((t) => t.id), views.filter((t) => t.dot).map((t) => t.id)], [["talk"], ["question"]]);
     await o.page.context().close();
 
     // a card that was already open when the page loaded does not pop a window up

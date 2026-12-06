@@ -74,19 +74,23 @@ function block(p) {
 }
 
 // A pipe table: a header row, a separator row (|---|:--:|---:|) and body rows. It needs the separator to be one, so a line
-// that merely holds a pipe stays a paragraph. The text is escaped already; a cell is read as inline text, nothing more.
+// that merely holds a pipe stays a paragraph, and so does one past TABLE_COLS columns or TABLE_ROWS rows (it renders as ordinary
+// text, not as a page-wide grid). The text is escaped already; a cell is read as inline text, nothing more. The table carries
+// the md-table class, which is what the page styles, wherever the text is shown.
+const TABLE_COLS = 20, TABLE_ROWS = 200;
 const cellsOf = (line) => line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
 function table(p) {
   const lines = p.split("\n");
   if (lines.length < 2 || !lines[0].includes("|")) return null;
   const head = cellsOf(lines[0]), rule = cellsOf(lines[1]);
-  if (head.length < 2 || rule.length !== head.length || !rule.every((c) => /^:?-+:?$/.test(c))) return null;
+  if (head.length < 2 || head.length > TABLE_COLS || rule.length !== head.length || !rule.every((c) => /^:?-+:?$/.test(c))) return null;
   const align = rule.map((c) => (c.startsWith(":") ? (c.endsWith(":") ? "c" : "l") : c.endsWith(":") ? "r" : ""));
   const cell = (tag, text, i) => `<${tag}${align[i] ? ` class="al-${align[i]}"` : ""}>${inline(text)}</${tag}>`;
   const body = lines.slice(2), end = body.findIndex((l) => !l.includes("|"));
+  if ((end < 0 ? body.length : end) > TABLE_ROWS) return null;
   const rows = (end < 0 ? body : body.slice(0, end)).map((l) => { const c = cellsOf(l); return `<tr>${head.map((_, i) => cell("td", c[i] || "", i)).join("")}</tr>`; });
   const rest = end < 0 ? "" : body.slice(end).join("\n");
-  return `<table><thead><tr>${head.map((h, i) => cell("th", h, i)).join("")}</tr></thead>${rows.length ? `<tbody>${rows.join("")}</tbody>` : ""}</table>${rest ? block(rest) : ""}`;
+  return `<table class="md-table"><thead><tr>${head.map((h, i) => cell("th", h, i)).join("")}</tr></thead>${rows.length ? `<tbody>${rows.join("")}</tbody>` : ""}</table>${rest ? block(rest) : ""}`;
 }
 
 // Equations: $$...$$ is a display line, $...$ is inline (no space inside the dollars, so prices
@@ -1876,10 +1880,20 @@ function renderDesk() {
   $("talk-wait").hidden = !talk.who || !waitingOn(talk.who) || onQuestion;      // the tab's dot says it while the Question tab is in view; the title says it when it is not
 }
 
-// A question newly open for a person: for the one showing, the desk goes to the Question tab (a player in the middle of a line
-// on a narrow screen is not taken out of it and sees the marker instead); for another, whose window is closed or on someone
-// else, that window is brought up on Question without the keys. Returns that person when there is one.
+// Whether the player is typing: a text field has the keys, or a line is half written in the story, side chat or conversation box.
+function typing() {
+  const a = document.activeElement;
+  if (a && a.matches("textarea, input:not([type=radio]):not([type=checkbox]):not([type=button]):not([type=submit]):not([type=range])")) return true;
+  return ["act-input", "ooc-input", "talk-input"].some((id) => $(id).value.trim());
+}
+
+// A question newly open for a person: for the one showing, the desk goes to the Question tab; for another, whose window is
+// closed or on someone else, that window is brought up on Question without the keys. Where the window fills the screen (a phone,
+// a narrow window), a player typing in any text field is not taken out of it: the marker says it instead. Returns that person
+// when there is one.
 function noteNewQuestions() {
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const holdBack = (document.body.classList.contains("phone") || innerWidth < NARROW_REM * rem) && typing();      // a window that covers the story
   const fresh = [];
   for (const [place, c] of asking.cards) {
     if (!c.result && desk.seen.get(place) !== c.id) fresh.push(place);
@@ -1889,8 +1903,8 @@ function noteNewQuestions() {
     if (!place) continue;
     if (place === talk.who && !$("talk").hidden) {
       desk.active = "question";
-      if (document.activeElement !== $("talk-input")) desk.talkView = false;
-    } else if (asking.ready && !$("talk-input").value.trim()) return place;      // a line half typed would otherwise go to the wrong person
+      if (document.activeElement !== $("talk-input") && !holdBack) desk.talkView = false;
+    } else if (asking.ready && !$("talk-input").value.trim() && !holdBack) return place;      // a line half typed would otherwise go to the wrong person
   }
   return null;
 }

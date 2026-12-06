@@ -152,7 +152,9 @@ the keys.
 The text of a question, a hint, the working, an option and a note is the lesson's markup, escaped first: `<script>`, tags and
 quotes show as text and run nothing. The markup includes pipe tables (a header row, a separator row such as
 `|:--|:-:|--:|` for left, centre and right, then rows; cells are inline text, `\|` is a pipe in a cell). A wide table scrolls
-sideways inside the question. Without browser storage the card works the same; only the folded desk is not remembered.
+sideways inside its container. A table of more than 20 columns or 200 rows is shown as ordinary paragraphs instead. The renderer
+puts the class `md-table` on every table it makes, and the table styling hangs on that class, so a table in the story, a
+conversation or a panel looks like one in a card. Without browser storage the card works the same; only the folded desk is not remembered.
 
 ### Structure, for styling
 
@@ -195,12 +197,14 @@ the size or scroll position of the other.
   full width.
 - A question newly open for the person showing switches the desk to Question. The Question tab carries a dot while a question is
   open and unanswered. The conversation's text input keeps focus: nothing here moves it, and on a narrow window a player who is
-  in the middle of a line sees the dot instead of being switched.
+  in the middle of a line sees the dot instead of being switched (on a phone or a viewport narrower than a window's single-pane
+  width, this holds while any text field has the keys, or a line is half written in the story, side chat or conversation box).
 - A question newly open for a person whose window is closed, or is showing someone else, opens that person's window on the
   Question tab and raises it, without taking the keys from wherever the player is typing. If the desk is folded the marker shows
-  on the rail and in the title; on a narrow window the Question view is selected. Two cases it leaves alone: a line half typed in
+  on the rail and in the title; on a narrow window the Question view is selected. Three cases it leaves alone: a line half typed in
   the conversation's input (it would go to the wrong person; the asking person's chip in the list of people shows a `?` instead),
-  and a question that was already open when the page loaded.
+  a phone or narrow viewport where the player is typing in any text field (the window would cover the story: only the marker
+  shows), and a question that was already open when the page loaded.
 - The fold control at the end of the tab strip collapses the desk to a narrow rail that shows only the tabs' markers (a click on a
   tab there unfolds it onto that tab). The choice is kept in the browser (`lessons_desk_folded`) when storage is available.
 - The window is about 44rem wide by default, split near 55/45, each pane with a minimum, and it is still dragged and resized
@@ -233,4 +237,8 @@ same goes for a line typed in the story pane or the side chat that is handed to 
 `tests/test_lessonquestions.py` (data, marking, state and the endpoints), `test_lessonscript.py`, `test_lessonfast.py`,
 `test_school.py` (a student's moves), and in the browser `tests/lessons_desk.test.mjs` and `tests/lessons_card.test.mjs` on the
 stub in `tests/lessons_page.mjs`. `tests/lessons_card_shots.mjs` writes a screenshot of every state of the card, at desktop and
-phone width in the light theme and a dark one, for looking at.
+phone width in the light theme and a dark one, for looking at. With no folder given it writes to a fresh temporary one and prints
+its path.
+
+The page declares `color-scheme` on the root (`light`, or `dark` for the dark themes and a dark system), so the browser's own
+radios, checkboxes, inputs and scrollbars match the theme; the option controls in a card also take `accent-color: var(--accent)`.

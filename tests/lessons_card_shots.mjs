@@ -3,13 +3,15 @@
 // dark one. Not a test: nothing is asserted, the PNGs are the output.
 //
 //   node tests/lessons_card_shots.mjs <playwright-core dir> <chromium> [out dir] [only]
+// With no out dir the PNGs go in a fresh temporary folder, whose path is printed at the end.
 // `only` is a substring of a state name, a viewport name or a theme to limit what is drawn (for example "phone" or "explained").
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { playwright, startServer, open, CARD } from "./lessons_page.mjs";
 
 const [pwDir, chromiumPath, outArg, only = ""] = process.argv.slice(2);
-const OUT = outArg || "/tmp/claude-1000/-home-jeanh-agent-relay/eca19390-8f90-4b99-8bb8-2309b3a6025d/scratchpad/qcards";
+const OUT = outArg || mkdtempSync(join(tmpdir(), "qcards-"));
 mkdirSync(OUT, { recursive: true });
 const chromium = playwright(pwDir);
 
@@ -72,3 +74,4 @@ try {
   server.stop();
 }
 console.log(written.join("\n"));
+console.log(`written to ${OUT}`);
