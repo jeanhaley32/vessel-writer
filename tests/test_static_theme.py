@@ -139,7 +139,7 @@ class DocListTest(unittest.TestCase):
     """The Wren document list reaches app.js only through window.vesselWriter, and its banner keys on app.js's status words."""
     def test_app_exposes_what_the_row_menu_calls(self):
         app, m3 = read("app.js"), read("wren/m3-doclist.js")
-        for name in sorted(set(re.findall(r"writer\.(renameNode|newIn|movePath|deletePath)\(", m3))):
+        for name in sorted(set(re.findall(r"writer\.(renameNode|newIn|movePath|deletePath|download)\(", m3))):
             self.assertRegex(app, rf"\b{name}\b", name)
 
     def test_the_failure_banner_follows_the_save_status_words(self):

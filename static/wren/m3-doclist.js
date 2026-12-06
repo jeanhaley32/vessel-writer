@@ -1,12 +1,13 @@
-// Wren m3-doclist: the document list's row menu (rename, new here, move to, delete), the click-to-rename title in the bar,
+// Wren m3-doclist: the document list's row menu (rename, new here, move to, download, delete), the click-to-rename title in the bar,
 // the sidebar's width grip and the banner that stays up while a save is failing. Opening, drag-to-folder, folder
-// collapse and the changed-elsewhere toast stay in app.js; this only reaches it through window.vesselWriter.
+// collapse and the changed-elsewhere toast stay in app.js; this only reaches it through window.vesselWriter. Downloads
+// go through writer.download, a plain link to api/export, so the browser saves the file and nothing is read into the page.
 // app.js is a deferred module, so window.vesselWriter exists only once the document has been parsed.
 const m3DocList = () => {
   const $ = (s, el = document) => el.querySelector(s);
   const writer = window.vesselWriter;
   const tree = $("#tree"), pathInput = $("#path");
-  if (!writer || !writer.renameNode || !tree || !pathInput) return;     // an older app.js: leave the list as it is
+  if (!writer || !writer.renameNode || !writer.download || !tree || !pathInput) return;     // an older app.js: leave the list as it is
   const make = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
   const nameOf = (p) => p.slice(p.lastIndexOf("/") + 1);
   const parentOf = (p) => p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
@@ -31,6 +32,8 @@ const m3DocList = () => {
     if (dir) menu.append(item("New document here", () => { closeRowMenu(); writer.newIn(path, "doc"); }));
     menu.append(item("Rename", () => { closeRowMenu(); writer.renameNode(path); }),
       item("Move to…", showFolders),
+      dir ? item("Download folder (.zip)", () => { closeRowMenu(); writer.download("folder=" + encodeURIComponent(path)); })
+          : item("Download", () => { closeRowMenu(); writer.download("path=" + encodeURIComponent(path)); }),
       make("hr"),
       item("Delete", () => { closeRowMenu(); writer.deletePath(path, dir); }));
     focusFirst();
@@ -104,6 +107,13 @@ const m3DocList = () => {
     if (row && e.target === row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); row.click(); }
     else if (row && e.target === row && e.key === "F2") { e.preventDefault(); writer.renameNode(row.dataset.path); }
   });
+
+  // ---- the whole list: a quiet line under it, because the list's head has no room for another button ----
+  const foot = make("div", "docs-foot");
+  const all = make("button", "docs-download", "Download everything (.zip)"); all.type = "button";
+  all.addEventListener("click", () => writer.download("all=1"));
+  foot.append(all);
+  $("#wren-doclist").after(foot);
 
   // ---- the title in the bar: click to rename ----
   const crumb = make("div", "crumb");
