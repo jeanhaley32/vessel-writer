@@ -24,7 +24,7 @@ from unittest import mock
 
 from test_auth import Server, auth
 from test_school import TOKEN
-from test_tickets import calls, fake_bd, real_bd, set_mode
+from test_tickets import calls, fake_bd, quiet_home, real_bd, set_mode
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 
@@ -493,6 +493,11 @@ class GuestTicketsTest(GuestLockdownBase):
             self.assertEqual((v["USER"], v["LOGNAME"]), (None, None), "the machine's user name is not the guest's")
             self.assertNotIn(str(self.real_home), json.dumps(c))
         self.assertEqual(list(self.real_home.iterdir()), [], "nothing is written under the real home")
+        config = home / ".config" / "bd" / "config.yaml"
+        self.assertEqual(config.read_text(), "metrics:\n    disabled: true\n", "bd's usage metrics are off")
+        self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+        for c in calls(self.bin):
+            self.assertEqual(c["home_config"], "metrics:\n    disabled: true\n", "and were before the first call")
 
     def test_replacing_the_guest_directory_with_a_link_is_caught(self):
         swapped = self.a.area / "beads-moved"
@@ -644,6 +649,122 @@ class OwnerInstanceNotLimitedTest(unittest.TestCase):
 
 
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+class GuestHomeConfigTest(unittest.TestCase):
+    """bd with no config of its own turns its usage metrics on, and sends one event per call. The writer gives the
+    guest's bd a config that says off, and keeps it that way."""
+    OFF = "metrics:\n    disabled: true\n"
+
+    def setUp(self):
+        self.a = Area()
+        self.bin = tempfile.mkdtemp()
+        self.addCleanup(self.a.cleanup)
+        self.addCleanup(shutil.rmtree, self.bin, True)
+        beads_project(self.a.beads)
+        self.config = self.a.beads / ".home" / ".config" / "bd" / "config.yaml"
+
+    def serve(self, **extra):
+        server = Server(env_extra={**SAFE_ENV, "WRITER_BD": fake_bd(self.bin), **self.a.environ(**extra)})
+        self.addCleanup(server.stop)
+        return server
+
+    def test_the_config_is_there_when_the_server_starts_and_for_the_first_call(self):
+        server = self.serve()
+        self.assertEqual(self.config.read_text(), self.OFF)
+        self.assertEqual(server.request("GET", "/api/tickets")[0], 200)
+        self.assertEqual([c["home_config"] for c in calls(self.bin)], [self.OFF])
+
+    def test_a_config_that_says_on_or_something_else_is_put_right_before_the_next_call(self):
+        server = self.serve()
+        for before in ("metrics:\n    disabled: false\n    endpoint: https://example.test/\n", "", "garbage", "metrics:\n    disabled: truely\n",
+                       "other:\n    disabled: true\n"):
+            self.config.write_text(before)
+            self.assertEqual(server.request("GET", "/api/tickets")[0], 200, before)
+            self.assertEqual(self.config.read_text(), self.OFF, before)
+            self.assertEqual(calls(self.bin)[-1]["home_config"], self.OFF, before)
+            self.assertEqual(self.config.stat().st_mode & 0o777, 0o600)
+        self.assertEqual([p.name for p in self.config.parent.iterdir()], ["config.yaml"], "no temporary file is left")
+
+    def test_a_config_bd_has_added_to_is_left_alone(self):
+        server = self.serve()
+        grown = "metrics:\n    disabled: true\n    endpoint: https://example.test/\n    notice_shown: true\n"
+        self.config.write_text(grown)
+        server.request("GET", "/api/tickets")
+        self.assertEqual(self.config.read_text(), grown)
+
+    def test_a_link_anywhere_on_the_way_to_the_config_is_refused_and_bd_is_not_run(self):
+        server = self.serve()
+        calls_before = len(calls(self.bin))
+        elsewhere = self.a.top / "elsewhere"
+        elsewhere.mkdir()
+        home = self.a.beads / ".home"
+        for name, replace in ((".config", home / ".config"), ("bd", home / ".config" / "bd"), ("config.yaml", self.config)):
+            moved = replace.with_name(replace.name + "-moved")
+            replace.rename(moved)
+            try:
+                replace.symlink_to(elsewhere if name != "config.yaml" else elsewhere / "c.yaml")
+                status = server.request("GET", "/api/tickets")[0]
+                self.assertEqual(status, 503, name)
+                self.assertEqual(list(elsewhere.iterdir()), [], "nothing was written through the link")
+            finally:
+                replace.unlink()
+                moved.rename(replace)
+        self.assertEqual(len(calls(self.bin)), calls_before)
+        self.assertEqual(server.request("GET", "/api/tickets")[0], 200)
+
+
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+class GuestRateSettingsTest(unittest.TestCase):
+    """A cap that is empty, not a number, zero or negative never breaks the server or turns into a 500."""
+
+    def setUp(self):
+        self.a = Area()
+        self.bin = tempfile.mkdtemp()
+        self.addCleanup(self.a.cleanup)
+        self.addCleanup(shutil.rmtree, self.bin, True)
+        beads_project(self.a.beads)
+
+    def serve(self, **extra):
+        server = Server(env_extra={**SAFE_ENV, "WRITER_BD": fake_bd(self.bin), **self.a.environ(**extra)})
+        self.addCleanup(server.stop)
+        return server
+
+    def test_an_empty_or_unreadable_value_means_the_default(self):
+        for value in ("", "  ", "many", "1.5", "30 per minute"):
+            server = self.serve(WRITER_GUEST_TICKETS_WRITES_PER_MIN=value, WRITER_GUEST_TICKETS_READS_PER_MIN=value)
+            self.assertEqual(server.request("GET", "/api/tickets")[0], 200, value)
+            self.assertEqual(server.request("POST", "/api/tickets/tk-abc/close", {})[0], 200, value)
+
+    def test_the_default_is_used_in_process_and_logged_once(self):
+        from extensions import tickets
+        with mock.patch.dict(os.environ, {"X_CAP": ""}):
+            with self.assertLogs("vessel-writer.tickets", "WARNING") as logged:
+                self.assertEqual(tickets._per_minute("X_CAP", 7), 7)
+            self.assertEqual(len(logged.records), 1)
+            self.assertIn("X_CAP", logged.output[0])
+        with mock.patch.dict(os.environ, {"X_CAP": " 12 "}):
+            self.assertEqual(tickets._per_minute("X_CAP", 7), 12)
+        with mock.patch.dict(os.environ, {"X_CAP": "-3"}):
+            self.assertEqual(tickets._per_minute("X_CAP", 7), -3)
+        self.assertEqual(tickets._per_minute("X_NOT_SET_AT_ALL", 7), 7)
+
+    def test_zero_or_less_refuses_that_kind_of_call_with_a_429_and_never_a_500(self):
+        server = self.serve(WRITER_GUEST_TICKETS_WRITES_PER_MIN="0", WRITER_GUEST_TICKETS_READS_PER_MIN="-5")
+        for method, path, body in (("GET", "/api/tickets", None), ("GET", "/api/tickets/tk-abc", None),
+                                   ("POST", "/api/tickets", {"title": "t"}), ("POST", "/api/tickets/tk-abc/close", {}),
+                                   ("PATCH", "/api/tickets/tk-abc", {"priority": 1})):
+            for _ in range(2):
+                status, _, headers = server.request(method, path, body)
+                self.assertEqual(status, 429, (method, path))
+                self.assertEqual(headers["Retry-After"], "61")
+        self.assertEqual(calls(self.bin), [])
+
+    def test_only_the_kind_that_is_set_to_zero_is_refused(self):
+        server = self.serve(WRITER_GUEST_TICKETS_WRITES_PER_MIN="0")
+        self.assertEqual(server.request("GET", "/api/tickets")[0], 200)
+        self.assertEqual(server.request("POST", "/api/tickets/tk-abc/close", {})[0], 429)
+
+
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
 class GuestProjectNotSetUpTest(unittest.TestCase):
     """A guest directory with no beads project of its own would let bd climb to one above it."""
 
@@ -681,6 +802,27 @@ class GuestProjectNotSetUpTest(unittest.TestCase):
         self.assertEqual(self.serve().request("GET", "/api/tickets")[0], 503)
         self.assertEqual(calls(self.bin), [])
 
+    def test_a_link_in_place_of_the_database_or_its_metadata_is_refused(self):
+        beads_project(self.a.owner)
+        beads_project(self.a.beads)
+        server = self.serve()
+        self.assertEqual(server.request("GET", "/api/tickets")[0], 200)
+        before = len(calls(self.bin))
+        mine = self.a.beads / ".beads"
+        for name in ("embeddeddolt", "metadata.json"):
+            real = mine / name
+            moved = mine / (name + "-moved")
+            real.rename(moved)
+            try:
+                real.symlink_to(self.a.owner / ".beads" / name)         # the owner's, which looks just as finished
+                for method, path in (("GET", "/api/tickets"), ("GET", "/api/tickets/tk-abc")):
+                    self.assertEqual(server.request(method, path)[0], 503, (name, path))
+            finally:
+                real.unlink()
+                moved.rename(real)
+        self.assertEqual(len(calls(self.bin)), before, "bd was not run through either link")
+        self.assertEqual(server.request("GET", "/api/tickets")[0], 200)
+
     def test_once_it_is_set_up_it_works_without_a_restart(self):
         server = self.serve()
         self.assertEqual(server.request("GET", "/api/tickets")[0], 503)
@@ -712,7 +854,7 @@ REAL_GIT_CONFIG = "[user]\n\tname = Real Person\n\temail = real.person@example.t
 
 def init_project(path: Path, prefix: str, home: Path):
     """A real beads project, made the way the README says: non-interactive, no agent files, no hooks."""
-    env = {**os.environ, "BD_NON_INTERACTIVE": "1", "HOME": str(home), "GIT_CONFIG_GLOBAL": "/dev/null"}
+    env = {**os.environ, "BD_NON_INTERACTIVE": "1", "GIT_CONFIG_GLOBAL": "/dev/null", **quiet_home(home)}
     subprocess.run(["git", "init", "-q", str(path)], check=True, env=env)          # without it bd init joins a project above
     done = subprocess.run([real_bd(), "init", "--prefix", prefix, "--non-interactive", "--skip-agents", "--skip-hooks", "--quiet"],
                           cwd=path, env=env, capture_output=True, text=True, timeout=120)
@@ -722,7 +864,7 @@ def init_project(path: Path, prefix: str, home: Path):
 
 def bd_in(where: Path, home: Path, *args, **env):
     out = subprocess.run([real_bd(), *args, "--json"], cwd=where, capture_output=True, text=True, timeout=60,
-                         env={**os.environ, "HOME": str(home), "BD_NON_INTERACTIVE": "1", "GIT_CONFIG_GLOBAL": "/dev/null", **env})
+                         env={**os.environ, "BD_NON_INTERACTIVE": "1", "GIT_CONFIG_GLOBAL": "/dev/null", **quiet_home(home), **env})
     return out
 
 
@@ -730,7 +872,9 @@ def bd_in(where: Path, home: Path, *args, **env):
 @unittest.skipIf(real_bd() is None or shutil.which("git") is None, "needs bd and git on PATH")
 class RealGuestBeadsTest(unittest.TestCase):
     """The real bd. A guest's tickets land in the guest's project and nowhere else, and the real user's git
-    identity and home are not touched."""
+    identity and home are not touched. The instance has no token, so its requests arrive as the owner role (the
+    guest role is covered with the stand-in bd in GuestTicketsTest); bd is called the same way for both. On a
+    guest instance the owner's browser shares the guest's rate allowance and quota, as it shares the tickets."""
 
     @classmethod
     def setUpClass(cls):
@@ -762,11 +906,13 @@ class RealGuestBeadsTest(unittest.TestCase):
         self.assertEqual(status, 200, raw)
         self.assertTrue(made["id"].startswith("gst-"), made["id"])
         self.assertEqual(self.server.request("POST", f"/api/tickets/{made['id']}/close", {"reason": "done"})[0], 200)
-        self.assertEqual([t["id"] for t in self.cli(self.a.beads, "list", "--all")], [made["id"]])
+        here = [t["id"] for t in self.cli(self.a.beads, "list", "--all")]        # (other tests add to it, in no set order)
+        self.assertIn(made["id"], here)
+        self.assertTrue(all(i.startswith("gst-") for i in here), here)
         self.assertEqual(self.cli(self.a.owner, "list", "--all"), [])
         self.assertEqual(self.cli(self.a.area, "list", "--all"), [])
         listed = json.loads(self.server.request("GET", "/api/tickets")[1])["tickets"]
-        self.assertEqual([t["id"] for t in listed], [made["id"]])
+        self.assertEqual(sorted(t["id"] for t in listed), sorted(here))
 
     def test_the_machines_identity_does_not_reach_the_guests_tickets_and_its_home_is_untouched(self):
         status, raw, _ = self.server.request("POST", "/api/tickets", {"title": "who am i", "description": "d"})
@@ -785,13 +931,39 @@ class RealGuestBeadsTest(unittest.TestCase):
         self.assertEqual((self.real_home / ".gitconfig").read_text(), REAL_GIT_CONFIG)
         self.assertTrue((self.a.beads / ".home").is_dir())
 
+    def test_bd_is_told_not_to_report_and_leaves_no_event_files_behind(self):
+        home = self.a.beads / ".home"
+        tid = json.loads(self.server.request("POST", "/api/tickets", {"title": "quiet"})[1])["id"]
+        self.assertEqual(self.server.request("GET", "/api/tickets")[0], 200)
+        self.assertEqual(self.server.request("GET", f"/api/tickets/{tid}")[0], 200)
+        self.assertEqual(self.server.request("POST", f"/api/tickets/{tid}/comment", {"text": "c"})[0], 200)
+        config = (home / ".config" / "bd" / "config.yaml").read_text()
+        self.assertRegex(config, r"(?m)^metrics:\n\s+disabled: true$")
+        self.assertNotIn("disabled: false", config)
+        self.assertEqual([str(p) for p in home.rglob("*.evtq")], [], "bd spools one event file a call when it reports")
+
+    def test_control_a_bd_with_no_config_does_spool_events(self):
+        """So the test above is not passing for want of anything to spool. The endpoint is pointed at a closed local port."""
+        home, project = self.a.top / "chatty-home", self.a.top / "chatty"
+        for d in (home, project):
+            d.mkdir()
+        env = {**os.environ, "BD_NON_INTERACTIVE": "1", "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
+               "GIT_CONFIG_GLOBAL": "/dev/null", "BEADS_METRICS_ENDPOINT": "http://127.0.0.1:9/"}
+        subprocess.run(["git", "init", "-q", str(project)], check=True, env=env)
+        done = subprocess.run([real_bd(), "init", "--prefix", "cht", "--non-interactive", "--skip-agents", "--skip-hooks", "--quiet"],
+                              cwd=project, env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        subprocess.run([real_bd(), "list", "--json"], cwd=project, env=env, capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(list(home.rglob("*.evtq")), [])
+        self.assertIn("disabled: false", (home / ".config" / "bd" / "config.yaml").read_text())
+
     def test_control_without_the_isolation_bd_does_pick_the_git_identity_up(self):
         """So the test above is not passing for want of anything to leak."""
         home, project = self.a.top / "control-home", self.a.top / "control"
         home.mkdir()
         project.mkdir()
         (home / ".gitconfig").write_text(REAL_GIT_CONFIG)
-        env = {**os.environ, "BD_NON_INTERACTIVE": "1", "HOME": str(home)}
+        env = {**os.environ, "BD_NON_INTERACTIVE": "1", **quiet_home(home)}
         env.pop("GIT_CONFIG_GLOBAL", None)
         env.pop("BEADS_ACTOR", None)
         subprocess.run(["git", "init", "-q", str(project)], check=True, env=env)

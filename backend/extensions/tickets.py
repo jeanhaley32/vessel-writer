@@ -25,8 +25,11 @@ of those flags. On a guest instance bd also gets a home of its own (<project>/.h
 identity, BEADS_DIR pinned to the project's own .beads, and the project must hold what `bd init` makes
 (.beads/metadata.json and .beads/embeddeddolt): bd passes over a .beads with less and opens the database of any
 project above it, and the pin does not stop that. The project is also the very directory resolved at start-up,
-so swapping it for a link is caught. Every bd write on a guest instance is charged to the quota (each grows
-the journal by about 20 KB) and the calls are rate-limited.
+so swapping it for a link is caught. That home holds a config that turns bd's anonymous usage metrics off (bd
+otherwise turns them on and reports every call, reads included), rewritten if it ever says otherwise. Every bd
+write on a guest instance is charged to the quota (each grows the journal by about 20 KB) and the calls are
+rate-limited. The owner's own browser on a guest instance is served the guest's tickets and shares that
+allowance and quota.
 Free text goes in on stdin or as --flag=value, so a title or note that starts with a dash cannot
 be read as an option. Ids, labels, statuses and priorities are checked against strict patterns
 first. bd's embedded database allows one process at a time, so calls are taken one at a time, and
@@ -43,6 +46,7 @@ import selectors
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 from collections import deque
@@ -76,8 +80,21 @@ CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")      # tabs and newlines are t
 BEADS_SUBDIR = ".beads"
 GUEST_HOME = ".home"              # a guest instance's bd gets this as HOME, inside its own project directory
 # Guest instance only: bd calls a minute through the routes, so a script cannot keep a core busy or grow the journal.
-WRITES_PER_MIN = int(os.environ.get("WRITER_GUEST_TICKETS_WRITES_PER_MIN", "30"))
-READS_PER_MIN = int(os.environ.get("WRITER_GUEST_TICKETS_READS_PER_MIN", "120"))
+def _per_minute(name: str, default: int) -> int:
+    """A cap from the environment. Empty or not a number: the default, with a line in the log. Zero or less is kept
+    and means that kind of call is always refused."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw.strip())
+    except ValueError:
+        log.warning("%s=%r is not a whole number; using %d", name, raw, default)
+        return default
+
+
+WRITES_PER_MIN = _per_minute("WRITER_GUEST_TICKETS_WRITES_PER_MIN", 30)
+READS_PER_MIN = _per_minute("WRITER_GUEST_TICKETS_READS_PER_MIN", 120)
 # What one bd write adds to the embedded database's journal, measured at 17-20 KB; the quota is charged this much
 # (and the body) for every write, so a loop of small ones cannot outrun the measuring of the disk.
 WRITE_COST_BYTES = 24 * 1024
@@ -127,7 +144,8 @@ def rate_limit(request: Request):
     if not siteconfig.GUEST_TICKETS:
         return
     read = request.method in ("GET", "HEAD")
-    wait = (_reads if read else _writes).take(READS_PER_MIN if read else WRITES_PER_MIN)
+    limit = READS_PER_MIN if read else WRITES_PER_MIN
+    wait = (_reads if read else _writes).take(limit) if limit > 0 else 60
     if wait:
         raise HTTPException(429, "too many ticket requests; try again in a moment", headers={"Retry-After": str(int(wait) + 1)})
 
@@ -169,16 +187,61 @@ def _env(project: str) -> dict:
     return env
 
 
+METRICS_OFF = "metrics:\n    disabled: true\n"
+
+
 def _guest_home(project: str) -> str:
-    """The guest project's own HOME, made if it is not there. It must be a real directory, not a link."""
+    """The guest project's own HOME, made if it is not there, with bd's anonymous usage metrics switched off in
+    it. Without a config of its own bd turns them on and sends an event to an outside address on every call, reads
+    included. Nothing on the way to the file may be a link."""
     home = os.path.join(project, GUEST_HOME)
     if os.path.islink(home) or os.path.realpath(home) != home:
         raise BdError(503, "the guest's bd home is not a plain directory")
     try:
         os.makedirs(home, mode=0o700, exist_ok=True)
+        folder = home
+        for part in (".config", "bd"):
+            folder = os.path.join(folder, part)
+            if os.path.islink(folder):
+                raise BdError(503, "the guest's bd home holds a link where bd's config should be")
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+        _write_metrics_off(os.path.join(folder, "config.yaml"))
     except OSError as e:
         raise BdError(503, f"the guest's bd home could not be made: {e.strerror}") from e
     return home
+
+
+def _metrics_off(text: str) -> bool:
+    inside = False
+    for line in text.splitlines():
+        if line and not line[0].isspace():
+            inside = line.strip() == "metrics:"
+        elif inside and line.strip() == "disabled: true":
+            return True
+    return False
+
+
+def _write_metrics_off(path: str):
+    """Make path say `metrics: disabled: true`: made if missing, rewritten if it says anything else."""
+    if os.path.islink(path):
+        raise BdError(503, "the guest's bd config is a link")
+    try:
+        with open(path) as f:
+            if _metrics_off(f.read()):
+                return
+    except FileNotFoundError:
+        pass
+    fd, temp = tempfile.mkstemp(prefix=".config-", dir=os.path.dirname(path))      # new, mode 0600, beside it
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(METRICS_OFF)
+        os.replace(temp, path)
+    except BaseException:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+        raise
 
 
 def _binary() -> str:
@@ -202,7 +265,9 @@ def _project() -> str:
 def _initialised(beads: str) -> bool:
     """What `bd init` leaves. A .beads with less (only metadata.json, say) is passed over by bd, which then opens the
     database of a project above it."""
-    return os.path.isfile(os.path.join(beads, "metadata.json")) and os.path.isdir(os.path.join(beads, "embeddeddolt"))
+    meta, database = os.path.join(beads, "metadata.json"), os.path.join(beads, "embeddeddolt")
+    return (os.path.isfile(meta) and os.path.isdir(database) and not os.path.islink(meta) and not os.path.islink(database)
+            and os.path.realpath(meta) == meta and os.path.realpath(database) == database)
 
 
 def _own_beads(path: str):

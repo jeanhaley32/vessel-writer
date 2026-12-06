@@ -35,7 +35,9 @@ with open(os.path.join(here, "calls.jsonl"), "a") as log:
     log.write(json.dumps({{"argv": sys.argv[1:], "stdin": stdin, "cwd": os.getcwd(),
                           "env": sorted(os.environ), "beads_dir": os.environ.get("BEADS_DIR"), "start": start,
                           "vars": {{k: os.environ.get(k) for k in ("HOME", "USER", "LOGNAME", "BEADS_ACTOR", "BD_ACTOR", "GIT_CONFIG_GLOBAL",
-                                                                  "GIT_CONFIG_NOSYSTEM", "XDG_CONFIG_HOME", "XDG_DATA_HOME")}}}}) + "\\n")
+                                                                  "GIT_CONFIG_NOSYSTEM", "XDG_CONFIG_HOME", "XDG_DATA_HOME")}},
+                          "home_config": (open(os.path.join(os.environ["HOME"], ".config", "bd", "config.yaml")).read()
+                                          if os.path.exists(os.path.join(os.environ.get("HOME", "/"), ".config", "bd", "config.yaml")) else None)}}) + "\\n")
 beads = os.environ.get("BEADS_DIR")
 if sys.argv[1] in ("create", "update", "close", "reopen", "note", "comment") and beads and os.path.isdir(beads):
     with open(os.path.join(beads, "journal"), "ab") as journal:     # what a real write adds to bd's database
@@ -78,6 +80,15 @@ def fake_bd(directory: str) -> str:
     script.write_text(FAKE_BD.format(python=sys.executable))
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
     return str(script)
+
+
+def quiet_home(home) -> dict:
+    """A home for a real bd to use in a test, with its anonymous usage metrics off, so a test run sends nothing anywhere
+    (bd with no config of its own turns them on and reports every command). Returns the environment that points bd at it."""
+    home = Path(home)
+    (home / ".config" / "bd").mkdir(parents=True, exist_ok=True)
+    (home / ".config" / "bd" / "config.yaml").write_text("metrics:\n    disabled: true\n")
+    return {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / ".local" / "share")}
 
 
 def calls(directory: str) -> list:
@@ -396,26 +407,30 @@ class RealBeadsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.project = tempfile.mkdtemp()
-        env = {**os.environ, "BD_NON_INTERACTIVE": "1"}
+        cls.home = tempfile.mkdtemp()
+        cls.env = {**os.environ, "BD_NON_INTERACTIVE": "1", **quiet_home(cls.home)}
+        env = cls.env
         subprocess.run(["git", "init", "-q", cls.project], check=True, env=env)
         init = subprocess.run([real_bd(), "init", "--prefix", "tk", "--non-interactive", "--quiet"], cwd=cls.project,
                               env=env, capture_output=True, text=True, timeout=120)
         if init.returncode != 0:
             shutil.rmtree(cls.project, ignore_errors=True)
+            shutil.rmtree(cls.home, ignore_errors=True)
             raise unittest.SkipTest("bd init failed here: " + init.stderr.strip()[:200])
-        cls.server = Server(env_extra={"WRITER_TICKETS": "1", "WRITER_TICKETS_DIR": cls.project})
+        cls.server = Server(env_extra={"WRITER_TICKETS": "1", "WRITER_TICKETS_DIR": cls.project, **quiet_home(cls.home)})
 
     @classmethod
     def tearDownClass(cls):
         cls.server.stop()
         shutil.rmtree(cls.project, ignore_errors=True)
+        shutil.rmtree(cls.home, ignore_errors=True)
 
     def call(self, method, path, body=None):
         status, raw, _ = self.server.request(method, path, body)
         return status, json.loads(raw)
 
     def cli(self, *args):
-        out = subprocess.run([real_bd(), *args, "--json"], cwd=self.project, capture_output=True, text=True, timeout=60)
+        out = subprocess.run([real_bd(), *args, "--json"], cwd=self.project, capture_output=True, text=True, timeout=60, env=self.env)
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
@@ -455,7 +470,8 @@ class RealBeadsTest(unittest.TestCase):
     def test_dependencies_are_shown_both_ways(self):
         blocker = self.call("POST", "/api/tickets", {"title": "blocker"})[1]["id"]
         blocked = self.call("POST", "/api/tickets", {"title": "blocked"})[1]["id"]
-        done = subprocess.run([real_bd(), "dep", "add", blocked, blocker], cwd=self.project, capture_output=True, text=True, timeout=60)
+        done = subprocess.run([real_bd(), "dep", "add", blocked, blocker], cwd=self.project, capture_output=True, text=True, timeout=60,
+                              env=self.env)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual([d["id"] for d in self.call("GET", f"/api/tickets/{blocked}")[1]["dependencies"]], [blocker])
         self.assertEqual([d["id"] for d in self.call("GET", f"/api/tickets/{blocker}")[1]["dependents"]], [blocked])

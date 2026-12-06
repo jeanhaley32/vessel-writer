@@ -169,10 +169,15 @@ optional and off unless configured.
   change status or priority or remove a label, but only up to 10% past the
   quota. Writes are capped at 30 a minute and reads at 120
   (`WRITER_GUEST_TICKETS_WRITES_PER_MIN`, `WRITER_GUEST_TICKETS_READS_PER_MIN`),
-  and past that the answer is a 429. A guest instance's owner login and the
-  guest both see these tickets; the assistant's token still gets a 403. bd
-  sends anonymous command-name metrics home unless `bd metrics off` was run
-  as the user whose home it uses; here that is `<directory>/.home`.
+  and past that the answer is a 429. A `0` or negative cap refuses that kind
+  of call outright; an empty or unreadable value uses the default and logs a
+  line. A guest instance's owner login and the guest both see these tickets
+  and share the one rate allowance and quota; the assistant's token still gets
+  a 403. bd's anonymous usage metrics would otherwise be on in that home (bd
+  turns them on when it finds no config, and sends an event to an outside
+  address on every call, reads included), so the writer puts
+  `metrics: disabled: true` in `<directory>/.home/.config/bd/config.yaml` at
+  start-up and rewrites it before a call if it ever says anything else.
 - **Lessons.** A MUD-style room at `lessons` for learning a system by playing
   through it. The assistant narrates a world in the story scroll and builds the
   player's sheet on the left out of panels (list, kv, text, tree, gauge, timer,
