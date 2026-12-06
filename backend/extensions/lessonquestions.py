@@ -6,7 +6,9 @@ docs/lessons-questions.md. This module holds no state; the session's open questi
 (lessonscript), which calls in here.
 
     {"by": "kessler", "type": "number", "ask": "...", "answer": 7.2, "tolerance": 0.05, "unit": "minutes",
-     "working": "...", "hints": ["...", "..."], "tries": 3, "set": ["flag"], "then": [beats]}
+     "working": "...", "hints": ["...", "..."], "tries": 3, "set": ["flag"], "then": [beats], "similar": ["other-id"]}
+
+Tries are unlimited and cost nothing; "tries" is how many wrong ones it takes before the card offers "Explain this".
 """
 from __future__ import annotations
 
@@ -24,7 +26,7 @@ PERSON = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 ASK_CAP = WORKING_CAP = 4000
 OPTION_CAP = HINT_CAP = 400
 ANSWER_CAP = 300
-OPTIONS_MAX, HINTS_MAX, TRIES_MAX, THEN_MAX, ACCEPT_MAX, FLAGS_MAX = 8, 8, 10, 8, 20, 12
+OPTIONS_MAX, HINTS_MAX, TRIES_MAX, THEN_MAX, ACCEPT_MAX, FLAGS_MAX, SIMILAR_MAX = 8, 8, 10, 8, 20, 12, 8
 DEFAULT_TRIES = 3
 EPSILON = 1e-9
 
@@ -91,6 +93,23 @@ def _beats(raw: dict) -> list[dict]:
     return value
 
 
+def _similar(raw: dict, qid: str, declared) -> list[str]:
+    """The questions that stand in for this one once it has been explained. An entry that is not another question of the
+    script is logged and ignored."""
+    value = raw.get("similar")
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > SIMILAR_MAX:
+        raise Invalid(f"similar must be a list of at most {SIMILAR_MAX} question ids")
+    keep = []
+    for other in value:
+        if not isinstance(other, str) or other == qid or (declared is not None and other not in declared):
+            log.warning("lesson script: question %r lists %r as similar, which is not another question; ignored", qid, other)
+        elif other not in keep:
+            keep.append(other)
+    return keep
+
+
 def _person(raw: dict) -> str:
     value = raw.get("by")
     if value is None or value == "":
@@ -142,8 +161,9 @@ def _text(raw: dict) -> dict:
 _BY_TYPE = {"choice": lambda r: _options(r, "choice"), "choices": lambda r: _options(r, "choices"), "number": _number, "text": _text}
 
 
-def validate(qid, raw) -> dict:
-    """The question as the rest of the code reads it, with its defaults filled in. Raises Invalid with what is wrong."""
+def validate(qid, raw, declared=None) -> dict:
+    """The question as the rest of the code reads it, with its defaults filled in. Raises Invalid with what is wrong.
+    `declared` (the script's questions) lets "similar" be checked against the questions that exist."""
     if not isinstance(qid, str) or not ID.fullmatch(qid):
         raise Invalid("its id must be 1-60 letters, digits, . : _ or -")
     if not isinstance(raw, dict):
@@ -152,7 +172,7 @@ def validate(qid, raw) -> dict:
         raise Invalid(f"type must be one of {', '.join(TYPES)}")
     return {"type": raw["type"], "by": _person(raw), "ask": _line(raw, "ask", ASK_CAP, required=True),
             "working": _line(raw, "working", WORKING_CAP), "hints": _lines(raw, "hints", HINT_CAP, HINTS_MAX),
-            "tries": _tries(raw), "set": _flags(raw), "then": _beats(raw), **_BY_TYPE[raw["type"]](raw)}
+            "tries": _tries(raw), "set": _flags(raw), "then": _beats(raw), "similar": _similar(raw, qid, declared), **_BY_TYPE[raw["type"]](raw)}
 
 
 def clean(script: dict) -> dict[str, dict]:
@@ -166,7 +186,7 @@ def clean(script: dict) -> dict[str, dict]:
     good = {}
     for qid, raw in declared.items():
         try:
-            good[qid] = validate(qid, raw)
+            good[qid] = validate(qid, raw, declared)
         except Invalid as exc:
             log.warning("lesson script: question %r is not opened (%s)", qid, exc)
     return good
@@ -302,18 +322,24 @@ def right_answer(q: dict):
     return [o["text"] for o in q["options"] if o["correct"]]
 
 
+def can_explain(q: dict, rec: dict) -> bool:
+    """Whether the card offers "Explain this": enough wrong tries, and the question not yet resolved."""
+    return rec["result"] is None and rec["tries"] >= q["tries"]
+
+
 def result(q: dict, rec: dict) -> dict | None:
-    """What a resolved question shows, key included; None while it is unanswered."""
+    """What a resolved question shows, key included; None while it is unanswered. A question explained is resolved
+    without a pass."""
     if rec.get("result") is None:
         return None
-    return {"correct": rec["result"]["correct"], "working": q["working"], "answer": right_answer(q), "why": rec.get("why") or None}
+    return {"correct": rec["result"]["correct"], "explained": bool(rec["result"].get("explained")), "working": q["working"], "answer": right_answer(q), "why": rec.get("why") or None}
 
 
-def card(session: str, qid: str, q: dict, rec: dict, place: str, position: int, of: int) -> dict:
+def card(session: str, qid: str, q: dict, rec: dict, place: str, position: int, of: int, can_similar: bool = False) -> dict:
     """A question as the page gets it. Nothing here gives the answer away until the question is resolved."""
     return {"id": qid, "by": place or None, "type": q["type"], "ask": q["ask"],
             "options": shuffled(session, qid, [o["text"] for o in q["options"]]) if "options" in q else [],
-            "unit": q.get("unit", ""), "tries_left": max(0, q["tries"] - rec["tries"]),
+            "unit": q.get("unit", ""), "tries_used": rec["tries"], "can_explain": can_explain(q, rec), "can_similar": can_similar,
             "hints": q["hints"][:rec["hints"]], "hints_more": rec["hints"] < len(q["hints"]),
             "position": position, "of": of, "result": result(q, rec)}
 

@@ -587,7 +587,8 @@ def typed_take(session: str, rules: list[tuple[dict, str]], found: dict) -> list
 #
 # A session's questions are state["<session>"]["questions"]: "slots" maps a place (a person's id, or "" for the story) to the
 # entries asked there, the first being the one the player sees, and "asked" holds what each opened question has used.
-# An entry is {"set": [ids], "pos": n}: a set asked in order, and where it has got to.
+# An entry is {"set": [ids], "pos": n}: a set asked in order, and where it has got to; "origin" names the question a similar
+# one stands in for at that position. A question's "result" is None while unanswered, else {"correct": bool, "explained": bool}.
 
 class _Found(NamedTuple):
     state: dict
@@ -606,6 +607,13 @@ class Marked(NamedTuple):
     why: str            # what the script says about a wrong option picked
     then: list          # beats to play after a pass
     place: str          # where the question was asked: a person's id, or "" for the story
+
+
+class Explained(NamedTuple):
+    card: dict
+    event: dict
+    working: str        # the walk-through, for the person's thread
+    place: str
 
 
 def _book(mine: dict) -> dict:
@@ -628,6 +636,15 @@ def _finished(book: dict, entry: dict) -> bool:
 def _passed(book: dict, qid: str) -> bool:
     result = (book["asked"].get(qid) or {}).get("result")
     return bool(result and result["correct"])
+
+
+def _done(book: dict, qid: str) -> bool:
+    """Passed or explained: not a question to offer again as a similar one."""
+    return (book["asked"].get(qid) or {}).get("result") is not None
+
+
+def _explained(rec: dict) -> bool:
+    return rec["result"] is not None and not rec["result"]["correct"]
 
 
 def _queued(book: dict) -> set[str]:
@@ -677,22 +694,32 @@ def open_questions(session: str, ids: list[str]) -> bool:
         return True
 
 
-def _card(session: str, f: _Found) -> dict:
-    return lessonquestions.card(session, _current(f.entry), f.q, f.rec, f.place, f.entry["pos"] + 1, len(f.entry["set"]))
+def _similar_pool(script: dict, f: _Found) -> list[str]:
+    """The similar questions of the one this place started from that have not been passed, explained or opened yet."""
+    valid = script.get("_questions") or {}
+    origin = valid.get(f.entry.get("origin") or "") or f.q
+    taken = _queued(f.book)
+    return [i for i in origin["similar"] if i in valid and i not in taken and not _done(f.book, i)]
+
+
+def _card(session: str, script: dict, f: _Found) -> dict:
+    similar = _explained(f.rec) and bool(_similar_pool(script, f))
+    return lessonquestions.card(session, _current(f.entry), f.q, f.rec, f.place, f.entry["pos"] + 1, len(f.entry["set"]), similar)
 
 
 def cards(session: str) -> list[dict]:
     """The cards the player has open now, the story's first: what the page shows. Never holds an answer before it is resolved."""
     with _lock:
-        valid = _load().get("_questions") or {}
+        script = _load()
         book = (_read_state().get(session) or {}).get("questions") or {}
+    valid = script.get("_questions") or {}
     out = []
     for place in sorted(book.get("slots") or {}):
         slot = book["slots"][place]
         qid = _current(slot[0]) if slot else None
         if qid in valid and qid in book["asked"]:
             f = _Found({}, {}, book, place, slot[0], valid[qid], book["asked"][qid])
-            out.append(_card(session, f))
+            out.append(_card(session, script, f))
     return out
 
 
@@ -731,35 +758,45 @@ def _next_in_set(script: dict, book: dict, entry: dict) -> str | None:
         qid = entry["set"][pos]
         if qid in valid and not _passed(book, qid):
             entry["pos"] = pos
+            entry.pop("origin", None)
             _start(book, qid)
             return qid
     return None
 
 
 def answer(session: str, qid: str, given) -> Marked:
-    """Mark an answer to an open question. A right one is recorded, sets the question's flags like any other flag and opens
-    the next question of its set; a wrong one uses a try, and the last try resolves the question as not passed. Raises
-    lessonquestions.Refused when the question is not open, is finished, or the answer is not in a form it takes."""
+    """Mark an answer to an open question. A right one is recorded, sets the question's flags like any other flag (and those
+    of the question a similar one stands in for) and opens the next question of its set; a wrong one is counted, and
+    costs nothing else: tries are unlimited. Raises lessonquestions.Refused when the question is not open, is finished, or
+    the answer is not in a form it takes."""
     with _lock:
         f = _find(session, qid)
         if f.rec["result"] is not None:
-            raise lessonquestions.Refused(409, "that question is finished; try it again or close it")
+            raise lessonquestions.Refused(409, "that question is finished")
         verdict = lessonquestions.judge(f.q, given)
-        f.rec["tries"] += 1
+        if not verdict.correct:
+            f.rec["tries"] += 1
+        f.rec["why"] = verdict.why
         event = {"question": qid, "answer": given, "correct": verdict.correct, "tries_used": f.rec["tries"],
                  "hints_used": f.rec["hints"], "seconds": round(time.time() - f.rec["opened"], 1)}
-        f.rec["why"] = verdict.why
-        resolved = verdict.correct or f.rec["tries"] >= f.q["tries"]
-        if resolved:
-            f.rec["result"] = {"correct": verdict.correct, "tries": f.rec["tries"]}
         following = None
         if verdict.correct:
-            _record(f.mine, set(f.mine["flags"]) | set(f.q["set"]), session)
+            f.rec["result"] = {"correct": True, "explained": False}
+            _record(f.mine, set(f.mine["flags"]) | set(f.q["set"]) | _pass_origin(_load(), f), session)
             following = _next_in_set(_load(), f.book, f.entry)
         _write_state(f.state)
-    reply = {"correct": verdict.correct, "tries_left": max(0, f.q["tries"] - f.rec["tries"]), "why": verdict.why,
-             "result": lessonquestions.result(f.q, f.rec), "next": following}
+    reply = {"correct": verdict.correct, "tries_used": f.rec["tries"], "can_explain": lessonquestions.can_explain(f.q, f.rec),
+             "why": verdict.why, "result": lessonquestions.result(f.q, f.rec), "next": following}
     return Marked(reply, event, lessonquestions.said(given), verdict.why, f.q["then"] if verdict.correct else [], f.place)
+
+
+def _pass_origin(script: dict, f: _Found) -> set:
+    """Passing a similar question counts as passing the one it stands in for: that one is marked passed, and its flags returned."""
+    origin = f.entry.get("origin")
+    if not origin:
+        return set()
+    f.book["asked"].setdefault(origin, {"opened": time.time(), "tries": 0, "hints": 0})["result"] = {"correct": True, "explained": False}
+    return set(((script.get("_questions") or {}).get(origin) or {}).get("set") or [])
 
 
 def hint(session: str, qid: str) -> dict:
@@ -770,18 +807,58 @@ def hint(session: str, qid: str) -> dict:
             raise lessonquestions.Refused(409, "there is no hint to give for that")
         f.rec["hints"] += 1
         _write_state(f.state)
-        return _card(session, f)
+        return _card(session, _load(), f)
 
 
-def again(session: str, qid: str) -> dict:
-    """Give a question the player did not pass a fresh set of tries, and return its card."""
+def explain(session: str, qid: str) -> Explained:
+    """Resolve a question as explained, not passed, once enough wrong tries are in: its card then shows the working and the
+    right answer. No flags are set."""
     with _lock:
         f = _find(session, qid)
-        if f.rec["result"] is None or f.rec["result"]["correct"]:
-            raise lessonquestions.Refused(409, "only a question that was not passed can be tried again")
-        f.rec.update(tries=0, result=None, why="", opened=time.time())
+        if f.rec["result"] is not None:
+            raise lessonquestions.Refused(409, "that question is finished")
+        if not lessonquestions.can_explain(f.q, f.rec):
+            raise lessonquestions.Refused(409, "have a few more tries first")
+        f.rec["result"] = {"correct": False, "explained": True}
+        event = {"question": qid, "answer": None, "correct": False, "explained": True, "tries_used": f.rec["tries"],
+                 "hints_used": f.rec["hints"], "seconds": round(time.time() - f.rec["opened"], 1)}
         _write_state(f.state)
-        return _card(session, f)
+        return Explained(_card(session, _load(), f), event, f.q["working"], f.place)
+
+
+def _find_explained(session: str, qid: str) -> _Found:
+    f = _find(session, qid)
+    if not _explained(f.rec):
+        raise lessonquestions.Refused(409, "only a question that was explained can be moved on from")
+    return f
+
+
+def similar(session: str, qid: str) -> dict:
+    """Put the next unused similar question where an explained one stood, in the same place and position of its set, and
+    return its card. Passing it also sets the flags of the question it stands in for."""
+    with _lock:
+        script = _load()
+        f = _find_explained(session, qid)
+        pool = _similar_pool(script, f)
+        if not pool:
+            raise lessonquestions.Refused(409, "there is no similar question left to try")
+        f.entry["origin"] = f.entry.get("origin") or qid
+        f.entry["set"][f.entry["pos"]] = pool[0]
+        _start(f.book, pool[0])
+        _write_state(f.state)
+        return _card(session, script, f._replace(q=script["_questions"][pool[0]], rec=f.book["asked"][pool[0]]))
+
+
+def skip(session: str, qid: str) -> str | None:
+    """Move on from an explained question: close its card and open the next question of its set, which is returned (None
+    when the set is over). No flags are set."""
+    with _lock:
+        f = _find_explained(session, qid)
+        following = _next_in_set(_load(), f.book, f.entry)
+        if following is None:
+            _close_head(f.book, f.book["slots"][f.place])
+        _write_state(f.state)
+        return following
 
 
 def close(session: str, qid: str) -> None:

@@ -1640,26 +1640,23 @@ async def _mark(s: Session, qid: str, given) -> dict:
 @router.post("/api/lessons/answer")
 async def answer(body: dict, request: Request):
     """The player's answer to a question card: {"id", "answer"} marks it (an answer is a text, a number, or the list of option
-    texts picked), {"id", "again": true} gives a question he did not pass a fresh set of tries, {"id", "close": true} puts a
-    finished card away. The answer key reaches the page only in the result of a resolved question."""
+    texts picked); {"id", "close": true} puts a finished card away. Tries are unlimited. The answer key reaches the page only
+    in the result of a resolved question."""
     _owner_only(request, "answering a question")
     await _ensure_restored()
     s = _live()
     qid = _text(body.get("id"), "id", 80, required=True)
     try:
-        if body.get("again"):
-            card = lessonscript.again(s.id, qid)
-        elif body.get("close"):
+        if body.get("close"):
             lessonscript.close(s.id, qid)
-            card = None
         elif "answer" in body:
             return await _mark(s, qid, body["answer"])
         else:
-            raise HTTPException(400, "send an answer, or again, or close")
+            raise HTTPException(400, "send an answer, or close")
     except lessonquestions.Refused as exc:
         raise _refused(exc)
     _announce_questions(s)
-    return card or {"ok": True}
+    return {"ok": True}
 
 
 @router.post("/api/lessons/hint")
@@ -1674,6 +1671,53 @@ async def hint(body: dict, request: Request):
         raise _refused(exc)
     _announce_questions(s)
     return card
+
+
+@router.post("/api/lessons/explain")
+async def explain(body: dict, request: Request):
+    """"Explain this", offered after enough wrong tries: the question is resolved as explained, not passed. Its card shows the
+    working and the right answer, no flags are set, and a person's window keeps the working as a line from them."""
+    _owner_only(request, "asking for an explanation")
+    await _ensure_restored()
+    s = _live()
+    try:
+        explained = lessonscript.explain(s.id, _text(body.get("id"), "id", 80, required=True))
+    except lessonquestions.Refused as exc:
+        raise _refused(exc)
+    _emit(s, "answer", ACTOR, "explained", explained.event)
+    _announce_questions(s)
+    if explained.place and explained.working:
+        name = lessontalk.name(lessontalk.thing(_world(), explained.place), explained.place)
+        await _play_script(s, [{"text": explained.working, "speaker": name, "style": "dialogue"}], to=explained.place)
+    return explained.card
+
+
+@router.post("/api/lessons/similar")
+async def similar(body: dict, request: Request):
+    """"Try a similar one", after an explanation: the next unused similar question takes the explained one's place."""
+    _owner_only(request, "trying a similar question")
+    await _ensure_restored()
+    s = _live()
+    try:
+        card = lessonscript.similar(s.id, _text(body.get("id"), "id", 80, required=True))
+    except lessonquestions.Refused as exc:
+        raise _refused(exc)
+    _announce_questions(s)
+    return card
+
+
+@router.post("/api/lessons/skip")
+async def skip(body: dict, request: Request):
+    """"Move on", after an explanation: the card closes and the next question of its set opens, if there is one. No flags are set."""
+    _owner_only(request, "moving on from a question")
+    await _ensure_restored()
+    s = _live()
+    try:
+        following = lessonscript.skip(s.id, _text(body.get("id"), "id", 80, required=True))
+    except lessonquestions.Refused as exc:
+        raise _refused(exc)
+    _announce_questions(s)
+    return {"ok": True, "next": following}
 
 
 # --- authoring: what people say and what things read, written by the author (the assistant or the owner), never a student ---

@@ -89,6 +89,15 @@ class ValidationTest(unittest.TestCase):
         self.bad({**TEXT, "then": ["x"]}, "then must be a list")
         self.bad({**TEXT, "by": "not a person!"}, "by must be a person")
 
+    def test_similar_names_other_questions_and_a_bad_entry_is_logged_and_ignored(self):
+        declared = {"q1": {}, "q2": {}, "q3": {}}
+        with self.assertLogs("vessel-writer.lessonquestions", "WARNING") as logged:
+            got = self.q.validate("q1", {**TEXT, "similar": ["q2", "q1", "nothing", 7, "q2", "q3"]}, declared)
+        self.assertEqual(got["similar"], ["q2", "q3"])
+        self.assertEqual(len(logged.output), 3, "itself, a question that does not exist, and a non-id")
+        self.assertEqual(self.q.validate("q1", TEXT)["similar"], [])
+        self.bad({**TEXT, "similar": "q2"}, "similar must be a list")
+
     def test_a_bad_question_is_logged_and_left_out_and_the_rest_stay(self):
         script = {"questions": {"good": TEXT, "bad": {"type": "number", "ask": "x"}}}
         with self.assertLogs("vessel-writer.lessonquestions", "WARNING") as logged:
@@ -188,7 +197,9 @@ class ScriptStateTest(unittest.TestCase):
     """The per-session question state in lessonscript: opening, marking, sets, places, and surviving a reload."""
 
     SCRIPT = {
-        "questions": {"budget": {**NUMBER, "by": "marlow", "then": [{"text": "Well done.", "speaker": "Mr. Marlow"}]},
+        "questions": {"budget": {**NUMBER, "by": "marlow", "then": [{"text": "Well done.", "speaker": "Mr. Marlow"}], "similar": ["budget2", "budget3"]},
+                      "budget2": {**NUMBER, "by": "marlow", "answer": 30, "ask": "98% of 1,500 minutes?", "set": ["checked:budget2"]},
+                      "budget3": {**NUMBER, "by": "marlow", "answer": 45, "ask": "97% of 1,500 minutes?", "set": []},
                       "tool": CHOICE, "read": CHOICES, "where": TEXT},
         "quests": [{"id": "checks", "title": "Checks", "giver": "Mr. Marlow", "text": "Pass the budget check.",
                     "given": "talk:marlow", "needs": ["checked:budget"]}],
@@ -221,8 +232,9 @@ class ScriptStateTest(unittest.TestCase):
     def test_a_beat_that_asks_opens_the_card_and_the_card_holds_no_answer(self):
         self.assertTrue(self.ask_marlow())
         card, = self.s.cards("L1")
-        self.assertEqual((card["id"], card["by"], card["type"], card["unit"], card["tries_left"], card["position"], card["of"]),
-                         ("budget", "marlow", "number", "minutes", 2, 1, 1))
+        self.assertEqual((card["id"], card["by"], card["type"], card["unit"], card["tries_used"], card["position"], card["of"]),
+                         ("budget", "marlow", "number", "minutes", 0, 1, 1))
+        self.assertEqual((card["can_explain"], card["can_similar"]), (False, False))
         self.assertEqual((card["hints"], card["hints_more"], card["result"]), ([], True, None))
         text = json.dumps(card)
         for secret in ('"answer"', "tolerance", "2% of 600", '"correct"', "checked:budget", "Well done"):
@@ -259,51 +271,112 @@ class ScriptStateTest(unittest.TestCase):
         self.assertEqual(ops["quests"]["data"][0]["icon"], "✓")
         self.assertEqual(ops["logbook"]["data"][0]["label"], "You worked out the budget.")
         self.assertEqual(marked.event["question"], "budget")
-        self.assertEqual((marked.event["tries_used"], marked.event["hints_used"], marked.event["correct"]), (1, 0, True))
+        self.assertEqual((marked.event["tries_used"], marked.event["hints_used"], marked.event["correct"]), (0, 0, True))
 
     def test_the_key_appears_only_once_the_question_is_resolved(self):
         self.s.open_questions("L1", ["budget"])
         self.assertIsNone(self.s.cards("L1")[0]["result"])
         wrong = self.s.answer("L1", "budget", "99")
-        self.assertEqual((wrong.reply["correct"], wrong.reply["tries_left"], wrong.reply["result"]), (False, 1, None))
+        self.assertEqual((wrong.reply["correct"], wrong.reply["tries_used"], wrong.reply["can_explain"], wrong.reply["result"]), (False, 1, False, None))
         self.assertNotIn("12", json.dumps(wrong.reply))
         self.assertNotIn("checked:budget", self.s.flags("L1"))
         right = self.s.answer("L1", "budget", "12")
-        self.assertEqual(right.reply["result"], {"correct": True, "working": "2% of 600 is 12.", "answer": 12, "why": None})
+        self.assertEqual(right.reply["result"], {"correct": True, "explained": False, "working": "2% of 600 is 12.", "answer": 12, "why": None})
         self.assertEqual(self.s.cards("L1")[0]["result"]["working"], "2% of 600 is 12.")
 
-    def test_running_out_of_tries_resolves_without_a_pass_shows_the_key_and_sets_nothing(self):
+    def test_tries_are_unlimited_and_explain_is_offered_only_after_the_configured_wrong_tries(self):
+        self.s.open_questions("L1", ["budget"])            # "tries": 2
+        first = self.s.answer("L1", "budget", "1")
+        self.assertEqual((first.reply["tries_used"], first.reply["can_explain"], self.s.cards("L1")[0]["can_explain"]), (1, False, False))
+        with self.assertRaises(self.s.lessonquestions.Refused) as caught:
+            self.s.explain("L1", "budget")
+        self.assertEqual(caught.exception.status, 409)
+        second = self.s.answer("L1", "budget", "2")
+        self.assertEqual((second.reply["tries_used"], second.reply["can_explain"], self.s.cards("L1")[0]["can_explain"]), (2, True, True))
+        for n in range(3, 8):
+            self.assertEqual(self.s.answer("L1", "budget", str(n)).reply["result"], None, "never locked, never resolved by running out")
+        self.assertEqual(self.s.cards("L1")[0]["tries_used"], 7)
+        self.assertTrue(self.s.answer("L1", "budget", "12").reply["correct"], "and a right answer still passes")
+        self.assertIn("checked:budget", self.s.flags("L1"))
+
+    def test_a_wrong_choice_says_why_and_costs_only_a_count(self):
         self.s.open_questions("L1", ["tool"])
         self.assertEqual(self.s.answer("L1", "tool", "cd").reply["why"], "cd changes folder; it does not list one.")
-        last = self.s.answer("L1", "tool", "rm")
-        self.assertEqual((last.reply["correct"], last.reply["tries_left"], last.then), (False, 0, []))
-        self.assertEqual(last.reply["result"], {"correct": False, "working": "ls lists a folder.", "answer": ["ls"], "why": None})
-        self.assertNotIn("checked:tool", self.s.flags("L1"))
-        with self.assertRaises(self.s.lessonquestions.Refused) as caught:
-            self.s.answer("L1", "tool", "ls")
-        self.assertEqual(caught.exception.status, 409)
 
-    def test_try_again_resets_the_tries_and_a_pass_then_counts(self):
+    def test_explain_resolves_without_a_pass_shows_the_key_sets_no_flag_and_is_recorded(self):
         self.s.open_questions("L1", ["tool"])
         self.s.answer("L1", "tool", "cd")
         self.s.answer("L1", "tool", "rm")
-        card = self.s.again("L1", "tool")
-        self.assertEqual((card["tries_left"], card["result"]), (2, None))
-        self.assertTrue(self.s.answer("L1", "tool", "ls").reply["correct"])
-        self.assertIn("checked:tool", self.s.flags("L1"))
+        done = self.s.explain("L1", "tool")
+        self.assertEqual(done.card["result"], {"correct": False, "explained": True, "working": "ls lists a folder.", "answer": ["ls"], "why": None})
+        self.assertEqual((done.working, done.place), ("ls lists a folder.", ""))
+        self.assertEqual(done.event, {**done.event, "question": "tool", "answer": None, "correct": False, "explained": True, "tries_used": 2, "hints_used": 0})
+        self.assertNotIn("checked:tool", self.s.flags("L1"))
+        for call in (lambda: self.s.answer("L1", "tool", "ls"), lambda: self.s.hint("L1", "tool"), lambda: self.s.explain("L1", "tool")):
+            with self.assertRaises(self.s.lessonquestions.Refused) as caught:
+                call()
+            self.assertEqual(caught.exception.status, 409)
+
+    def test_similar_puts_the_next_unused_one_in_the_same_place_and_position(self):
+        self.s.open_questions("L1", ["budget", "where"])
+        for _ in range(2):
+            self.s.answer("L1", "budget", "1")
+        self.assertFalse(self.s.cards("L1")[0]["can_similar"], "not until it is explained")
         with self.assertRaises(self.s.lessonquestions.Refused):
-            self.s.again("L1", "tool")
+            self.s.similar("L1", "budget")
+        self.assertTrue(self.s.explain("L1", "budget").card["can_similar"])
+        card = self.s.similar("L1", "budget")
+        self.assertEqual((card["id"], card["by"], card["position"], card["of"], card["tries_used"], card["result"]), ("budget2", "marlow", 1, 2, 0, None))
+        self.assertEqual([c["id"] for c in self.s.cards("L1")], ["budget2"])
+        for _ in range(2):
+            self.s.answer("L1", "budget2", "1")
+        self.s.explain("L1", "budget2")
+        self.assertEqual(self.s.similar("L1", "budget2")["id"], "budget3", "the next one not passed or explained yet")
+        for _ in range(2):
+            self.s.answer("L1", "budget3", "1")
+        self.assertFalse(self.s.explain("L1", "budget3").card["can_similar"], "none left")
+
+    def test_passing_a_similar_one_sets_its_flags_and_those_of_the_original(self):
+        self.s.open_questions("L1", ["budget", "where"])
+        for _ in range(2):
+            self.s.answer("L1", "budget", "1")
+        self.s.explain("L1", "budget")
+        self.s.similar("L1", "budget")
+        marked = self.s.answer("L1", "budget2", "30")
+        self.assertEqual((marked.reply["correct"], marked.reply["next"]), (True, "where"))
+        self.assertTrue({"checked:budget2", "checked:budget"} <= self.s.flags("L1"))
+        self.assertFalse(self.s.open_questions("L1", ["budget"]), "the original counts as passed")
+        self.assertEqual(self.s.cards("L1")[0]["position"], 2)
+
+    def test_skip_moves_a_set_on_without_flags_and_closes_the_last_card(self):
+        self.s.open_questions("L1", ["tool", "where"])
+        with self.assertRaises(self.s.lessonquestions.Refused) as caught:
+            self.s.skip("L1", "tool")
+        self.assertEqual(caught.exception.status, 409, "only an explained question can be moved on from")
+        self.s.answer("L1", "tool", "rm")
+        self.s.answer("L1", "tool", "cat")
+        self.s.explain("L1", "tool")
+        self.assertEqual(self.s.skip("L1", "tool"), "where")
+        self.assertEqual([(c["id"], c["position"], c["of"]) for c in self.s.cards("L1")], [("where", 2, 2)])
+        self.assertNotIn("checked:tool", self.s.flags("L1"))
+        self.s.answer("L1", "where", "ls")
+        self.s.answer("L1", "where", "cd")
+        self.s.answer("L1", "where", "rm")        # a text question's default is three wrong tries
+        self.s.explain("L1", "where")
+        self.assertEqual(self.s.skip("L1", "where"), None)
+        self.assertEqual(self.s.cards("L1"), [])
+        self.assertNotIn("checked:where", self.s.flags("L1"))
 
     def test_a_wrong_answer_in_a_form_the_question_cannot_take_costs_no_try(self):
         self.s.open_questions("L1", ["budget"])
         with self.assertRaises(self.s.lessonquestions.Refused):
             self.s.answer("L1", "budget", "lots")
-        self.assertEqual(self.s.cards("L1")[0]["tries_left"], 2)
+        self.assertEqual(self.s.cards("L1")[0]["tries_used"], 0)
 
     def test_hints_come_one_at_a_time_cost_nothing_and_stop_when_they_run_out(self):
         self.s.open_questions("L1", ["budget"])
         card = self.s.hint("L1", "budget")
-        self.assertEqual((card["hints"], card["hints_more"], card["tries_left"]), (NUMBER["hints"][:1], True, 2))
+        self.assertEqual((card["hints"], card["hints_more"], card["tries_used"]), (NUMBER["hints"][:1], True, 0))
         card = self.s.hint("L1", "budget")
         self.assertEqual((card["hints"], card["hints_more"]), (NUMBER["hints"], False))
         with self.assertRaises(self.s.lessonquestions.Refused) as caught:
@@ -317,21 +390,13 @@ class ScriptStateTest(unittest.TestCase):
         self.s.answer("L1", "tool", "cd")
         marked = self.s.answer("L1", "tool", "ls")
         self.assertEqual(marked.reply["next"], "where")
-        self.assertEqual([(c["id"], c["position"], c["of"], c["tries_left"]) for c in self.s.cards("L1")], [("where", 2, 3, 3)])
+        self.assertEqual([(c["id"], c["position"], c["of"], c["tries_used"]) for c in self.s.cards("L1")], [("where", 2, 3, 0)])
         with self.assertRaises(self.s.lessonquestions.Refused):
             self.s.answer("L1", "tool", "ls")
         self.s.answer("L1", "where", "PWD")
         self.assertEqual(self.s.answer("L1", "read", ["cat", "ls"]).reply["next"], None)
         self.assertEqual(self.s.cards("L1")[0]["result"]["answer"], ["ls", "cat"])
         self.assertTrue({"checked:tool", "checked:where", "checked:read"} <= self.s.flags("L1"))
-
-    def test_a_failed_question_holds_its_set_until_it_is_tried_again_or_closed(self):
-        self.s.open_questions("L1", ["tool", "where"])
-        self.s.answer("L1", "tool", "rm")
-        self.assertEqual(self.s.answer("L1", "tool", "cat").reply["next"], None)
-        self.assertEqual([c["id"] for c in self.s.cards("L1")], ["tool"])
-        self.s.close("L1", "tool")
-        self.assertEqual(self.s.cards("L1"), [])
 
     def test_a_place_has_one_card_a_finished_one_is_replaced_and_an_unfinished_one_is_waited_behind(self):
         self.s.open_questions("L1", ["where"])
@@ -359,13 +424,14 @@ class ScriptStateTest(unittest.TestCase):
         self.assertEqual([c["id"] for c in self.s.cards("L1")], ["tool"])
         self.assertFalse(self.s.open_questions("L1", ["tool"]), "already open")
 
-    def test_a_question_that_was_not_passed_and_put_away_can_be_asked_afresh(self):
+    def test_a_question_that_was_explained_and_put_away_can_be_asked_afresh(self):
         self.s.open_questions("L1", ["tool"])
         self.s.answer("L1", "tool", "rm")
         self.s.answer("L1", "tool", "cat")
+        self.s.explain("L1", "tool")
         self.s.close("L1", "tool")
         self.assertTrue(self.s.open_questions("L1", ["tool"]))
-        self.assertEqual(self.s.cards("L1")[0]["tries_left"], 2)
+        self.assertEqual((self.s.cards("L1")[0]["tries_used"], self.s.cards("L1")[0]["result"]), (0, None))
 
     def test_unopened_and_finished_questions_cannot_be_answered_or_helped(self):
         for call in (lambda: self.s.answer("L1", "tool", "ls"), lambda: self.s.hint("L1", "tool"), lambda: self.s.close("L1", "tool")):
@@ -414,7 +480,9 @@ class QuestionCardsHttpTest(unittest.TestCase):
              "things": [{"id": "marlow", "kind": "npc", "x": 4, "y": 2, "name": "Mr. Marlow", "note": "the tutor"}]}
     MARLOW = staticmethod(lambda text, **more: {"text": text, "speaker": "Mr. Marlow", "style": "dialogue", **more})
     SCRIPT = {
-        "questions": {"budget": {**NUMBER, "by": "marlow", "then": [{"text": "Now the tools.", "speaker": "Mr. Marlow", "style": "dialogue", "ask": ["tool", "where"]}]},
+        "questions": {"budget": {**NUMBER, "by": "marlow", "similar": ["budget2"],
+                                   "then": [{"text": "Now the tools.", "speaker": "Mr. Marlow", "style": "dialogue", "ask": ["tool", "where"]}]},
+                      "budget2": {**NUMBER, "by": "marlow", "answer": 30, "ask": "98% of 1,500 minutes?", "set": ["checked:budget2"], "working": "2% of 1,500 is 30."},
                       "tool": {**CHOICE, "by": "marlow"}, "where": {**TEXT, "by": "marlow"},
                       "story": {**TEXT, "accept": ["bash"], "set": ["checked:shell"]}},
         "quests": [{"id": "checks", "title": "Checks", "giver": "Mr. Marlow", "text": "Pass the budget check.",
@@ -478,7 +546,7 @@ class QuestionCardsHttpTest(unittest.TestCase):
         self.assertTrue(body["scripted"])
         st = self.state()
         card, = st["questions"]
-        self.assertEqual((card["id"], card["by"], card["type"], card["tries_left"]), ("budget", "marlow", "number", 2))
+        self.assertEqual((card["id"], card["by"], card["type"], card["tries_used"]), ("budget", "marlow", "number", 0))
         text = json.dumps(st["questions"])
         for secret in ("2% of 600", '"answer"', "checked:budget"):
             self.assertNotIn(secret, text)
@@ -489,7 +557,7 @@ class QuestionCardsHttpTest(unittest.TestCase):
         self.talk(to="marlow")
         status, body = self.answer("budget", "99")
         self.assertEqual(status, 200, body)
-        self.assertEqual((body["correct"], body["tries_left"], body["result"], body["next"]), (False, 1, None, None))
+        self.assertEqual((body["correct"], body["tries_used"], body["can_explain"], body["result"], body["next"]), (False, 1, False, None, None))
         self.assertNotIn("12", json.dumps(body))
         status, body = self.answer("budget", "12 minutes")
         self.assertEqual((body["correct"], body["result"]["answer"], body["result"]["working"], body["next"]), (True, 12, "2% of 600 is 12.", None), "next is the next of its set; the then beats ask a set of their own")
@@ -499,7 +567,7 @@ class QuestionCardsHttpTest(unittest.TestCase):
                          ["Try this.", "Not yet.", "Correct.", "Now the tools."])
         answers = [e for e in st["events"] if e["kind"] == "answer"]
         self.assertEqual([(e["data"]["question"], e["data"]["answer"], e["data"]["correct"], e["data"]["tries_used"]) for e in answers],
-                         [("budget", "99", False, 1), ("budget", "12 minutes", True, 2)])
+                         [("budget", "99", False, 1), ("budget", "12 minutes", True, 1)])
         self.assertEqual(set(answers[0]["data"]), {"question", "answer", "correct", "tries_used", "hints_used", "seconds"})
         quests = next(p for p in st["panels"] if p["id"] == "logbook")
         self.assertEqual(quests["data"][0]["label"], "You worked out the budget.")
@@ -523,21 +591,51 @@ class QuestionCardsHttpTest(unittest.TestCase):
         self.assertEqual(body["why"], "cd changes folder; it does not list one.")
         self.assertEqual(self.state()["threads"]["marlow"][-1]["text"], "Not yet. cd changes folder; it does not list one.")
 
-    def test_no_tries_left_resolves_it_unpassed_and_try_again_reopens_it(self):
+    def test_explain_after_enough_wrong_tries_resolves_it_unpassed_and_leaves_the_working_in_the_thread(self):
         self.talk(to="marlow")
         self.answer("budget", "1")
-        _, body = self.answer("budget", "2")
-        self.assertEqual((body["correct"], body["tries_left"], body["result"]["correct"], body["result"]["answer"]), (False, 0, False, 12))
-        self.assertNotIn("logbook", [p["id"] for p in self.state()["panels"]], "no flag, no logbook line")
+        self.assertEqual(self.call("POST", "/api/lessons/explain", {"id": "budget"})[0], 409, "not yet")
+        self.assertTrue(self.answer("budget", "2")[1]["can_explain"])
+        status, card = self.call("POST", "/api/lessons/explain", {"id": "budget"})
+        self.assertEqual(status, 200, card)
+        self.assertEqual((card["result"]["correct"], card["result"]["explained"], card["result"]["answer"], card["can_similar"]), (False, True, 12, True))
+        st = self.state()
+        self.assertNotIn("logbook", [p["id"] for p in st["panels"]], "no flag, no logbook line")
+        self.assertEqual(st["threads"]["marlow"][-1]["text"], "2% of 600 is 12.")
+        self.assertEqual(st["threads"]["marlow"][-1]["from"], "them")
+        last = [e for e in st["events"] if e["kind"] == "answer"][-1]["data"]
+        self.assertEqual((last["question"], last["explained"], last["correct"], last["tries_used"]), ("budget", True, False, 2))
         self.assertEqual(self.answer("budget", "12")[0], 409)
-        status, card = self.call("POST", "/api/lessons/answer", {"id": "budget", "again": True})
-        self.assertEqual((status, card["tries_left"], card["result"]), (200, 2, None))
-        self.assertTrue(self.answer("budget", "12")[1]["correct"])
+        self.assertEqual(self.cards()[0]["result"]["explained"], True)
+
+    def test_a_similar_one_takes_the_place_and_passing_it_counts_for_the_original(self):
+        self.talk(to="marlow")
+        self.answer("budget", "1")
+        self.answer("budget", "2")
+        self.call("POST", "/api/lessons/explain", {"id": "budget"})
+        status, card = self.call("POST", "/api/lessons/similar", {"id": "budget"})
+        self.assertEqual((status, card["id"], card["by"], card["result"]), (200, "budget2", "marlow", None))
+        self.assertEqual([c["id"] for c in self.cards()], ["budget2"])
+        self.assertEqual(self.call("POST", "/api/lessons/similar", {"id": "budget2"})[0], 409, "not explained")
+        self.assertTrue(self.answer("budget2", "30")[1]["correct"])
+        logbook = next(p for p in self.state()["panels"] if p["id"] == "logbook")
+        self.assertEqual(logbook["data"][0]["label"], "You worked out the budget.", "the original's flag was set")
+
+    def test_move_on_closes_the_card_and_opens_the_next_of_the_set_without_flags(self):
+        self.talk(to="marlow")
+        self.answer("budget", "12")
+        self.answer("tool", "cd")
+        self.answer("tool", "rm")
+        self.call("POST", "/api/lessons/explain", {"id": "tool"})
+        status, body = self.call("POST", "/api/lessons/skip", {"id": "tool"})
+        self.assertEqual((status, body), (200, {"ok": True, "next": "where"}))
+        self.assertEqual([(c["id"], c["position"], c["of"]) for c in self.cards()], [("where", 2, 2)])
+        self.assertEqual(self.call("POST", "/api/lessons/skip", {"id": "where"})[0], 409, "only an explained question")
 
     def test_hints_are_revealed_one_at_a_time_and_returned_with_the_card(self):
         self.talk(to="marlow")
         status, card = self.call("POST", "/api/lessons/hint", {"id": "budget"})
-        self.assertEqual((status, card["hints"], card["hints_more"], card["tries_left"]), (200, NUMBER["hints"][:1], True, 2))
+        self.assertEqual((status, card["hints"], card["hints_more"], card["tries_used"]), (200, NUMBER["hints"][:1], True, 0))
         _, card = self.call("POST", "/api/lessons/hint", {"id": "budget"})
         self.assertEqual((card["hints"], card["hints_more"]), (NUMBER["hints"], False))
         self.assertEqual(self.call("POST", "/api/lessons/hint", {"id": "budget"})[0], 409)
@@ -561,10 +659,11 @@ class QuestionCardsHttpTest(unittest.TestCase):
         self.assertEqual(self.answer("nothing", "x")[0], 404)
         self.assertEqual(self.answer("tool", "ls")[0], 404, "waiting, not open")
         self.assertEqual(self.answer("budget", "lots")[0], 400)
-        self.assertEqual(self.cards()[0]["tries_left"], 2, "and no try was used")
+        self.assertEqual(self.cards()[0]["tries_used"], 0, "and no try was counted")
         self.assertEqual(self.call("POST", "/api/lessons/answer", {"id": "budget"})[0], 400)
         self.assertEqual(self.call("POST", "/api/lessons/answer", {"answer": "12"})[0], 400)
-        self.assertEqual(self.call("POST", "/api/lessons/answer", {"id": "budget", "again": True})[0], 409)
+        self.assertEqual(self.call("POST", "/api/lessons/answer", {"id": "budget", "again": True})[0], 400, "there is no again")
+        self.assertEqual(self.call("POST", "/api/lessons/similar", {"id": "budget"})[0], 409)
         self.assertEqual(self.call("POST", "/api/lessons/hint", {"id": "nothing"})[0], 404)
 
     def test_only_the_players_browser_answers_not_the_assistants_bearer(self):
@@ -572,7 +671,10 @@ class QuestionCardsHttpTest(unittest.TestCase):
         bearer = {"Authorization": "Bearer x"}
         self.assertEqual(self.call("POST", "/api/lessons/answer", {"id": "budget", "answer": "12"}, bearer)[0], 403)
         self.assertEqual(self.call("POST", "/api/lessons/hint", {"id": "budget"}, bearer)[0], 403)
-        self.assertEqual(self.cards()[0]["tries_left"], 2)
+        self.assertEqual(self.call("POST", "/api/lessons/explain", {"id": "budget"}, bearer)[0], 403)
+        self.assertEqual(self.call("POST", "/api/lessons/similar", {"id": "budget"}, bearer)[0], 403)
+        self.assertEqual(self.call("POST", "/api/lessons/skip", {"id": "budget"}, bearer)[0], 403)
+        self.assertEqual(self.cards()[0]["tries_used"], 0)
 
     def test_the_card_survives_a_page_reload_and_the_hints_with_it(self):
         self.talk(to="marlow")
