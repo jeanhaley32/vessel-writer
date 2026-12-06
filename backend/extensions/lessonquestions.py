@@ -1,0 +1,328 @@
+"""Lesson questions: what a question is, how an answer is read and marked, and what the page may be told about one.
+
+A question is data in the lesson script (the "questions" object, id to question), asked by a beat ("ask": "id" or
+["id", ...]) and marked here, so the right answer never leaves the server until the question is resolved. The shapes are in
+docs/lessons-questions.md. This module holds no state; the session's open questions live with the script's own state
+(lessonscript), which calls in here.
+
+    {"by": "kessler", "type": "number", "ask": "...", "answer": 7.2, "tolerance": 0.05, "unit": "minutes",
+     "working": "...", "hints": ["...", "..."], "tries": 3, "set": ["flag"], "then": [beats]}
+"""
+from __future__ import annotations
+
+import logging
+import math
+import random
+import re
+from typing import NamedTuple
+
+log = logging.getLogger("vessel-writer.lessonquestions")
+
+TYPES = ("choice", "choices", "number", "text")
+ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,59}")
+PERSON = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
+ASK_CAP = WORKING_CAP = 4000
+OPTION_CAP = HINT_CAP = 400
+ANSWER_CAP = 300
+OPTIONS_MAX, HINTS_MAX, TRIES_MAX, THEN_MAX, ACCEPT_MAX, FLAGS_MAX = 8, 8, 10, 8, 20, 12
+DEFAULT_TRIES = 3
+EPSILON = 1e-9
+
+
+class Invalid(ValueError):
+    """A question that cannot be asked, with what is wrong with it."""
+
+
+class Refused(Exception):
+    """A request the question cannot take as it is now: `status` is the HTTP status it deserves."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+class Verdict(NamedTuple):
+    correct: bool
+    why: str        # for a choice: what the script says about each wrong option picked
+
+
+# --- validation ---
+
+def _line(raw: dict, field: str, cap: int, required: bool = False) -> str:
+    value = raw.get(field)
+    if value in (None, "") and not required:
+        return ""
+    if not isinstance(value, str) or not value.strip() or len(value) > cap:
+        raise Invalid(f"{field} must be a text of 1-{cap} characters")
+    return value.strip()
+
+
+def _lines(raw: dict, field: str, cap: int, most: int) -> list[str]:
+    value = raw.get(field)
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > most or not all(isinstance(x, str) and x.strip() and len(x) <= cap for x in value):
+        raise Invalid(f"{field} must be a list of at most {most} texts of 1-{cap} characters")
+    return [x.strip() for x in value]
+
+
+def _tries(raw: dict) -> int:
+    value = raw.get("tries", DEFAULT_TRIES)
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= TRIES_MAX:
+        raise Invalid(f"tries must be a whole number from 1 to {TRIES_MAX}")
+    return value
+
+
+def _flags(raw: dict) -> list[str]:
+    value = raw.get("set")
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > FLAGS_MAX or not all(isinstance(f, str) and 0 < len(f) <= 80 for f in value):
+        raise Invalid(f"set must be a list of at most {FLAGS_MAX} flag names")
+    return value
+
+
+def _beats(raw: dict) -> list[dict]:
+    value = raw.get("then")
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > THEN_MAX or not all(isinstance(b, dict) for b in value):
+        raise Invalid(f"then must be a list of at most {THEN_MAX} beats")
+    return value
+
+
+def _person(raw: dict) -> str:
+    value = raw.get("by")
+    if value is None or value == "":
+        return ""
+    if not isinstance(value, str) or not PERSON.fullmatch(value):
+        raise Invalid("by must be a person's id")
+    return value
+
+
+def _options(raw: dict, kind: str) -> dict:
+    options = raw.get("options")
+    if not isinstance(options, list) or not 2 <= len(options) <= OPTIONS_MAX:
+        raise Invalid(f"options must be a list of 2-{OPTIONS_MAX} options")
+    out = []
+    for i, o in enumerate(options):
+        if not isinstance(o, dict):
+            raise Invalid(f"options[{i}] must be an object like {{\"text\": ..., \"correct\": true}}")
+        if o.get("correct") not in (None, True, False):
+            raise Invalid(f"options[{i}].correct must be true or false")
+        out.append({"text": _line(o, "text", OPTION_CAP, required=True), "correct": o.get("correct") is True,
+                    "why": _line(o, "why", OPTION_CAP)})
+    if len({o["text"] for o in out}) != len(out):
+        raise Invalid("each option needs its own text")
+    right = sum(o["correct"] for o in out)
+    if kind == "choice" and right != 1:
+        raise Invalid("a choice question has exactly one correct option")
+    if kind == "choices" and not right:
+        raise Invalid("a choices question has at least one correct option")
+    return {"options": out}
+
+
+def _number(raw: dict) -> dict:
+    answer, tolerance = raw.get("answer"), raw.get("tolerance", 0)
+    for name, value in (("answer", answer), ("tolerance", tolerance)):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise Invalid(f"{name} must be a number")
+    if tolerance < 0:
+        raise Invalid("tolerance must not be negative")
+    return {"answer": answer, "tolerance": tolerance, "unit": _line(raw, "unit", 20)}
+
+
+def _text(raw: dict) -> dict:
+    accept = _lines(raw, "accept", ANSWER_CAP, ACCEPT_MAX)
+    if not accept:
+        raise Invalid("accept must list at least one accepted answer")
+    return {"accept": accept}
+
+
+_BY_TYPE = {"choice": lambda r: _options(r, "choice"), "choices": lambda r: _options(r, "choices"), "number": _number, "text": _text}
+
+
+def validate(qid, raw) -> dict:
+    """The question as the rest of the code reads it, with its defaults filled in. Raises Invalid with what is wrong."""
+    if not isinstance(qid, str) or not ID.fullmatch(qid):
+        raise Invalid("its id must be 1-60 letters, digits, . : _ or -")
+    if not isinstance(raw, dict):
+        raise Invalid("it must be an object")
+    if raw.get("type") not in TYPES:
+        raise Invalid(f"type must be one of {', '.join(TYPES)}")
+    return {"type": raw["type"], "by": _person(raw), "ask": _line(raw, "ask", ASK_CAP, required=True),
+            "working": _line(raw, "working", WORKING_CAP), "hints": _lines(raw, "hints", HINT_CAP, HINTS_MAX),
+            "tries": _tries(raw), "set": _flags(raw), "then": _beats(raw), **_BY_TYPE[raw["type"]](raw)}
+
+
+def clean(script: dict) -> dict[str, dict]:
+    """The script's questions that can be asked, by id. One that cannot is logged and left out; the lesson goes on without it."""
+    declared = script.get("questions")
+    if declared is None:
+        return {}
+    if not isinstance(declared, dict):
+        log.warning("lesson script: questions must be an object of id to question")
+        return {}
+    good = {}
+    for qid, raw in declared.items():
+        try:
+            good[qid] = validate(qid, raw)
+        except Invalid as exc:
+            log.warning("lesson script: question %r is not opened (%s)", qid, exc)
+    return good
+
+
+# --- what a beat asks ---
+
+def split(beat: dict, declared) -> tuple[dict, list[str]]:
+    """A beat without its question references, and the question ids it asks. A beat's "ask" is a list of question ids, or one
+    id the script declares; any other "ask" is a person who can be asked anything and stays. dress() has already moved
+    the references to "questions" when the same beat also carries that person."""
+    ids = [i for i in beat.get("questions") or [] if isinstance(i, str)]
+    ask = beat.get("ask")
+    refs = [i for i in ask if isinstance(i, str)] if isinstance(ask, list) else [ask] if isinstance(ask, str) and ask in (declared or {}) else None
+    plain = {k: v for k, v in beat.items() if k != "questions" and not (refs is not None and k == "ask")}
+    return plain, list(dict.fromkeys(ids + (refs or [])))
+
+
+# --- reading an answer ---
+
+_NUMBER = re.compile(r"(?:(?<![\w.,])([-−]))?(\d(?:[\d.,]*\d)?)")
+
+
+def _grouped(digits: str, mark: str) -> bool:
+    """Whether digits is a number in thousands groups split by mark: 1,440 and 12,345,678 but not 1,44 or 1234,567."""
+    return bool(re.fullmatch(rf"\d{{1,3}}(?:{re.escape(mark)}\d{{3}})+", digits))
+
+
+def _value(token: str) -> float | None:
+    """The number a token such as 7,2 or 1,440.5 stands for, or None when its separators do not add up. A comma is a decimal
+    mark only when it cannot be a thousands mark: 7,2 is 7.2 and 1,440 is 1440."""
+    dots, commas = token.count("."), token.count(",")
+    if dots and commas:
+        decimal = "." if token.rfind(".") > token.rfind(",") else ","
+        whole, _, frac = token.rpartition(decimal)
+        thousands = "," if decimal == "." else "."
+        if token.count(decimal) != 1 or not frac.isdigit() or not _grouped(whole, thousands):
+            return None
+        return float(whole.replace(thousands, "") + "." + frac)
+    mark = "." if dots else "," if commas else ""
+    if not mark:
+        return float(token)
+    if token.count(mark) > 1:
+        return float(token.replace(mark, "")) if _grouped(token, mark) else None
+    whole, frac = token.split(mark)
+    if mark == "," and len(frac) == 3 and len(whole) <= 3 and whole != "0":
+        return float(whole + frac)
+    return float(f"{whole}.{frac}")
+
+
+def parse_number(text) -> float | None:
+    """The first number in what the player wrote ("43.2 minutes", "7,2", "about 7.2 min"), or None when there is none or its
+    separators are unclear. An actual number passes through."""
+    if isinstance(text, bool):
+        return None
+    if isinstance(text, (int, float)):
+        return float(text) if math.isfinite(text) else None
+    found = _NUMBER.search(text) if isinstance(text, str) else None
+    if found is None:
+        return None
+    value = _value(found.group(2))
+    return None if value is None else -value if found.group(1) else value
+
+
+def norm_text(text: str) -> str:
+    """Trimmed, spaces collapsed, lowercased: how a typed answer is compared with the accepted ones."""
+    return " ".join(str(text).split()).lower()
+
+
+def _shown(given) -> str:
+    return "; ".join(map(str, given)) if isinstance(given, list) else str(given).strip()
+
+
+def said(given) -> str:
+    """The answer as one line, for the conversation thread."""
+    return _shown(given)[:ANSWER_CAP * 2]
+
+
+def _typed(given):
+    if isinstance(given, bool) or not isinstance(given, (str, int, float)):
+        raise Refused(400, "answer with a word or a number")
+    if isinstance(given, str) and len(given) > ANSWER_CAP:
+        raise Refused(400, f"an answer is at most {ANSWER_CAP} characters")
+    return given
+
+
+def _picked(q: dict, given) -> list[dict]:
+    names = [given] if isinstance(given, str) else given
+    if not isinstance(names, list) or not all(isinstance(n, str) for n in names) or len(names) > OPTIONS_MAX:
+        raise Refused(400, "answer with the text of the option you pick")
+    by_text = {o["text"]: o for o in q["options"]}
+    chosen = list(dict.fromkeys(n.strip() for n in names))
+    if not chosen or (q["type"] == "choice" and len(chosen) != 1):
+        raise Refused(400, "pick one option" if q["type"] == "choice" else "pick at least one option")
+    if any(n not in by_text for n in chosen):
+        raise Refused(400, "that is not one of the options")
+    return [by_text[n] for n in chosen]
+
+
+def judge(q: dict, given) -> Verdict:
+    """Whether the answer is right. Raises Refused (400) for an answer that is not in a form this question takes, which
+    costs no try."""
+    kind = q["type"]
+    if kind == "number":
+        value = parse_number(_typed(given))
+        if value is None:
+            raise Refused(400, "I could not find a number in that")
+        slack = q["tolerance"] + EPSILON * max(1.0, abs(q["answer"]))
+        return Verdict(abs(value - q["answer"]) <= slack, "")
+    if kind == "text":
+        return Verdict(norm_text(_typed(given)) in {norm_text(a) for a in q["accept"]}, "")
+    picked = _picked(q, given)
+    wrong = [o for o in picked if not o["correct"]]
+    right = {o["text"] for o in q["options"] if o["correct"]}
+    return Verdict(not wrong and {o["text"] for o in picked} == right, " ".join(o["why"] for o in wrong if o["why"]))
+
+
+# --- what the page is told ---
+
+def shuffled(session: str, qid: str, texts: list[str]) -> list[str]:
+    """The options in an order that is the same for this session and question every time and differs between sessions."""
+    rng = random.Random(f"{session}\0{qid}")
+    out = list(texts)
+    rng.shuffle(out)
+    return out
+
+
+def right_answer(q: dict):
+    if q["type"] == "number":
+        return q["answer"]
+    if q["type"] == "text":
+        return q["accept"][0]
+    return [o["text"] for o in q["options"] if o["correct"]]
+
+
+def result(q: dict, rec: dict) -> dict | None:
+    """What a resolved question shows, key included; None while it is unanswered."""
+    if rec.get("result") is None:
+        return None
+    return {"correct": rec["result"]["correct"], "working": q["working"], "answer": right_answer(q), "why": rec.get("why") or None}
+
+
+def card(session: str, qid: str, q: dict, rec: dict, place: str, position: int, of: int) -> dict:
+    """A question as the page gets it. Nothing here gives the answer away until the question is resolved."""
+    return {"id": qid, "by": place or None, "type": q["type"], "ask": q["ask"],
+            "options": shuffled(session, qid, [o["text"] for o in q["options"]]) if "options" in q else [],
+            "unit": q.get("unit", ""), "tries_left": max(0, q["tries"] - rec["tries"]),
+            "hints": q["hints"][:rec["hints"]], "hints_more": rec["hints"] < len(q["hints"]),
+            "position": position, "of": of, "result": result(q, rec)}
+
+
+def guard_terms(q: dict) -> list[str]:
+    """Strings no fast reply may contain while the question is unanswered: the number as written, each accepted text, each
+    correct option."""
+    if q["type"] == "number":
+        return list(dict.fromkeys([str(q["answer"]), format(q["answer"], "g")]))
+    if q["type"] == "text":
+        return list(q["accept"])
+    return [o["text"] for o in q["options"] if o["correct"]]

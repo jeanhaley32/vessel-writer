@@ -32,6 +32,9 @@ actions themselves ("talk:dean", "frontier:south", "entered:carfax", "read:signp
 step's `set`. State is per session and survives a restart. A quest shows once its `given` flag is
 set and is done when all its `needs` flags are; `log` gives the logbook line for a flag,
 written the first time that flag is set.
+
+A beat may also carry "ask": a question id, or a list of them (a set, asked in order). Playing it opens the question for the
+player; see lessonquestions and docs/lessons-questions.md. The session's open questions live in the same state file.
 """
 from __future__ import annotations
 
@@ -43,15 +46,17 @@ import os
 import re
 import tempfile
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 try:
-    from . import lessonmatch, lessonstubs
+    from . import lessonmatch, lessonquestions, lessonstubs
 except ImportError:                                   # loaded as a lone file, as the tests do
     import importlib.util as _ilu
-    for _name in ("lessonstubs", "lessonmatch"):
+    for _name in ("lessonstubs", "lessonmatch", "lessonquestions"):
         _spec = _ilu.spec_from_file_location(_name, Path(__file__).with_name(f"{_name}.py"))
         globals()[_name] = _ilu.module_from_spec(_spec)
         _spec.loader.exec_module(globals()[_name])
@@ -95,6 +100,7 @@ def _load() -> dict:
             log.warning("lesson script unreadable, keeping the last good copy (%s)", exc)
         else:
             _script["_dir"] = str(SCRIPT.parent)                                               # where the seed scripts live
+            _script["_questions"] = lessonquestions.clean(_script)                              # the ones that can be asked; a bad one is logged here
             lessonmatch.forget()                                                                # a pattern that was slow may be fixed now
             threading.Thread(target=lessonstubs.sync, args=(_script,), daemon=True).start()     # the Laptop's stub commands and seeds follow the script
     return _script
@@ -412,8 +418,11 @@ def _dress(beats: list[dict], base: str, ask: str | None, flags: set) -> list[di
     only the choices whose needs are met and whose unless are not; the last beat carries "ask" (who can be asked
     anything) when the talk act says "ask": true."""
     out = []
+    declared = _load().get("questions")
     for b in beats:
-        b = dict(b)
+        b, asked = lessonquestions.split(b, declared)       # a question a beat asks must not be taken for the person "ask" names
+        if asked:
+            b["questions"] = asked
         if isinstance(b.get("choices"), list):
             b["choices"] = [{"id": f"{base}/{c['id']}", "label": str(c.get("label") or c["id"])[:80]}
                             for c in b["choices"] if isinstance(c, dict) and c.get("id") and _open_to(c, flags)
@@ -572,3 +581,214 @@ def typed_take(session: str, rules: list[tuple[dict, str]], found: dict) -> list
             _write_state(state)
             return list(rule.get("beats") or [])
     return None
+
+
+# --- questions: a beat opens one, the page answers it, lessonquestions marks it ---
+#
+# A session's questions are state["<session>"]["questions"]: "slots" maps a place (a person's id, or "" for the story) to the
+# entries asked there, the first being the one the player sees, and "asked" holds what each opened question has used.
+# An entry is {"set": [ids], "pos": n}: a set asked in order, and where it has got to.
+
+class _Found(NamedTuple):
+    state: dict
+    mine: dict
+    book: dict
+    place: str
+    entry: dict
+    q: dict
+    rec: dict
+
+
+class Marked(NamedTuple):
+    reply: dict         # what the page is told
+    event: dict         # what the session's record keeps
+    said: str           # the answer as the player gave it, in a line
+    why: str            # what the script says about a wrong option picked
+    then: list          # beats to play after a pass
+    place: str          # where the question was asked: a person's id, or "" for the story
+
+
+def _book(mine: dict) -> dict:
+    return mine.setdefault("questions", {"slots": {}, "asked": {}})
+
+
+def _current(entry: dict) -> str:
+    return entry["set"][entry["pos"]]
+
+
+def _start(book: dict, qid: str) -> None:
+    book["asked"][qid] = {"opened": time.time(), "tries": 0, "hints": 0, "result": None}
+
+
+def _finished(book: dict, entry: dict) -> bool:
+    rec = book["asked"].get(_current(entry))
+    return bool(rec and rec["result"] is not None)
+
+
+def _passed(book: dict, qid: str) -> bool:
+    result = (book["asked"].get(qid) or {}).get("result")
+    return bool(result and result["correct"])
+
+
+def _queued(book: dict) -> set[str]:
+    return {i for slot in book["slots"].values() for entry in slot for i in entry["set"][entry["pos"]:]}
+
+
+def _close_head(book: dict, slot: list) -> None:
+    """Take the card the player has finished with off the place, and show the one waiting behind it."""
+    slot.pop(0)
+    if slot:
+        _start(book, _current(slot[0]))
+
+
+def _askable(script: dict, book: dict, flags: set, qid: str) -> bool:
+    q = (script.get("_questions") or {}).get(qid)
+    if q is None:
+        log.warning("lesson script: a beat asks question %r, which is missing or not valid", qid)
+        return False
+    if _passed(book, qid) or qid in _queued(book):
+        return False
+    if out_of_order(script, q["set"], flags):       # passing it would set a quest step's flag before its turn
+        log.warning("lesson script: question %r is not opened, its flags are out of order", qid)
+        return False
+    return True
+
+
+def open_questions(session: str, ids: list[str]) -> bool:
+    """Open the question a beat asks, or the first of a set (the rest follow as each is passed). One for a place that has a
+    finished card replaces it, and one for a place with a card still to answer waits behind it. A question that is bad, passed
+    or already open is left alone. True if the cards the player sees changed."""
+    with _lock:
+        script = _load()
+        state = _read_state()
+        mine = state.setdefault(session, {"flags": [], "used": {}})
+        book = _book(mine)
+        flags = set(mine["flags"]) | lessonstubs.flags()
+        asked = [i for i in dict.fromkeys(ids) if _askable(script, book, flags, i)]
+        if not asked:
+            return False
+        slot = book["slots"].setdefault(script["_questions"][asked[0]]["by"], [])
+        if slot and _finished(book, slot[0]):
+            _close_head(book, slot)
+        slot.append({"set": asked, "pos": 0})
+        if len(slot) == 1:
+            _start(book, asked[0])
+        _write_state(state)
+        return True
+
+
+def _card(session: str, f: _Found) -> dict:
+    return lessonquestions.card(session, _current(f.entry), f.q, f.rec, f.place, f.entry["pos"] + 1, len(f.entry["set"]))
+
+
+def cards(session: str) -> list[dict]:
+    """The cards the player has open now, the story's first: what the page shows. Never holds an answer before it is resolved."""
+    with _lock:
+        valid = _load().get("_questions") or {}
+        book = (_read_state().get(session) or {}).get("questions") or {}
+    out = []
+    for place in sorted(book.get("slots") or {}):
+        slot = book["slots"][place]
+        qid = _current(slot[0]) if slot else None
+        if qid in valid and qid in book["asked"]:
+            f = _Found({}, {}, book, place, slot[0], valid[qid], book["asked"][qid])
+            out.append(_card(session, f))
+    return out
+
+
+def open_guard(session: str) -> list[str]:
+    """What no fast reply may say now: the answers of the session's questions that are open and not yet resolved."""
+    with _lock:
+        valid = _load().get("_questions") or {}
+        book = (_read_state().get(session) or {}).get("questions") or {}
+    terms = []
+    for slot in (book.get("slots") or {}).values():
+        for entry in slot:
+            qid = _current(entry)
+            rec = book["asked"].get(qid)
+            if qid in valid and (rec is None or rec["result"] is None):
+                terms += lessonquestions.guard_terms(valid[qid])
+    return terms
+
+
+def _find(session: str, qid: str) -> _Found:
+    """The question the player has open as `qid`, with the state it lives in (the caller holds the lock and writes it back)."""
+    script = _load()
+    state = _read_state()
+    mine = state.setdefault(session, {"flags": [], "used": {}})
+    book = _book(mine)
+    q = (script.get("_questions") or {}).get(qid)
+    for place, slot in book["slots"].items():
+        if q and slot and _current(slot[0]) == qid and qid in book["asked"]:
+            return _Found(state, mine, book, place, slot[0], q, book["asked"][qid])
+    raise lessonquestions.Refused(404, "that question is not open")
+
+
+def _next_in_set(script: dict, book: dict, entry: dict) -> str | None:
+    """Move a set on to its next question that can still be asked, and start it; None at the end."""
+    valid = script.get("_questions") or {}
+    for pos in range(entry["pos"] + 1, len(entry["set"])):
+        qid = entry["set"][pos]
+        if qid in valid and not _passed(book, qid):
+            entry["pos"] = pos
+            _start(book, qid)
+            return qid
+    return None
+
+
+def answer(session: str, qid: str, given) -> Marked:
+    """Mark an answer to an open question. A right one is recorded, sets the question's flags like any other flag and opens
+    the next question of its set; a wrong one uses a try, and the last try resolves the question as not passed. Raises
+    lessonquestions.Refused when the question is not open, is finished, or the answer is not in a form it takes."""
+    with _lock:
+        f = _find(session, qid)
+        if f.rec["result"] is not None:
+            raise lessonquestions.Refused(409, "that question is finished; try it again or close it")
+        verdict = lessonquestions.judge(f.q, given)
+        f.rec["tries"] += 1
+        event = {"question": qid, "answer": given, "correct": verdict.correct, "tries_used": f.rec["tries"],
+                 "hints_used": f.rec["hints"], "seconds": round(time.time() - f.rec["opened"], 1)}
+        f.rec["why"] = verdict.why
+        resolved = verdict.correct or f.rec["tries"] >= f.q["tries"]
+        if resolved:
+            f.rec["result"] = {"correct": verdict.correct, "tries": f.rec["tries"]}
+        following = None
+        if verdict.correct:
+            _record(f.mine, set(f.mine["flags"]) | set(f.q["set"]), session)
+            following = _next_in_set(_load(), f.book, f.entry)
+        _write_state(f.state)
+    reply = {"correct": verdict.correct, "tries_left": max(0, f.q["tries"] - f.rec["tries"]), "why": verdict.why,
+             "result": lessonquestions.result(f.q, f.rec), "next": following}
+    return Marked(reply, event, lessonquestions.said(given), verdict.why, f.q["then"] if verdict.correct else [], f.place)
+
+
+def hint(session: str, qid: str) -> dict:
+    """Reveal the next hint of an unresolved question, at no cost, and return its card."""
+    with _lock:
+        f = _find(session, qid)
+        if f.rec["result"] is not None or f.rec["hints"] >= len(f.q["hints"]):
+            raise lessonquestions.Refused(409, "there is no hint to give for that")
+        f.rec["hints"] += 1
+        _write_state(f.state)
+        return _card(session, f)
+
+
+def again(session: str, qid: str) -> dict:
+    """Give a question the player did not pass a fresh set of tries, and return its card."""
+    with _lock:
+        f = _find(session, qid)
+        if f.rec["result"] is None or f.rec["result"]["correct"]:
+            raise lessonquestions.Refused(409, "only a question that was not passed can be tried again")
+        f.rec.update(tries=0, result=None, why="", opened=time.time())
+        _write_state(f.state)
+        return _card(session, f)
+
+
+def close(session: str, qid: str) -> None:
+    """Put away a finished card, so the one waiting behind it (if any) shows."""
+    with _lock:
+        f = _find(session, qid)
+        if f.rec["result"] is None:
+            raise lessonquestions.Refused(409, "answer that question first")
+        _close_head(f.book, f.book["slots"][f.place])
+        _write_state(f.state)

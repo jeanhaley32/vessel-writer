@@ -45,7 +45,7 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 import school
 import siteconfig
 
-from . import lessonatlas, lessonbooks, lessonfast, lessonmatch, lessonnotes, lessonpeer, lessonproctor, lessonrequests, lessonscript, lessonshell, lessonstore, lessontalk, lessonworld, listening, quests_backend, registry
+from . import lessonatlas, lessonbooks, lessonfast, lessonmatch, lessonnotes, lessonpeer, lessonproctor, lessonquestions, lessonrequests, lessonscript, lessonshell, lessonstore, lessontalk, lessonworld, listening, quests_backend, registry
 from .lessontext import ident as _ident, text as _text
 
 log = logging.getLogger("vessel-writer.lessons")
@@ -391,12 +391,20 @@ async def _typed(session: str, text: str, to: str | None = None, loose: bool = F
     return lessonscript.typed_take(session, rules, found)
 
 
+def _narratable(beat: dict) -> bool:
+    return any(beat.get(k) for k in ("text", "panels", "atlas", "reader"))
+
+
 async def _play_script(s: Session, beats: list[dict], to: str | None = None) -> bool:
-    """Narrate scripted beats in order, into a person's conversation window when `to` names them. False if one was
-    refused, so the assistant can step in."""
+    """Narrate scripted beats in order, into a person's conversation window when `to` names them, and open the question a
+    beat asks once it has been said. False if one was refused, so the assistant can step in."""
     try:
         for beat in beats:
-            await narrate({**beat, "to": to} if to else beat)
+            beat, asked = lessonquestions.split(beat, lessonscript.script().get("questions"))
+            if not asked or _narratable(beat):
+                await narrate({**beat, "to": to} if to else beat)
+            if asked and lessonscript.open_questions(s.id, asked):
+                _announce_questions(s)
     except HTTPException as exc:
         log.warning("lesson script: a beat was refused (%s)", exc.detail)
         return False
@@ -510,6 +518,18 @@ def _refresh_quests(s: Session) -> None:
                 _apply_panels(s, extra)
             except HTTPException as exc:
                 log.warning("%s refused (%s)", what, exc.detail)
+
+
+_questions_sig: dict[str, str] = {}
+
+
+def _announce_questions(s: Session) -> None:
+    """Tell the page when the cards it shows change, as an event so a reconnect replays it. The same cards again are not news."""
+    cards = lessonscript.cards(s.id)
+    sig = json.dumps(cards, sort_keys=True)
+    if _questions_sig.get(s.id, "[]") != sig:
+        _questions_sig[s.id] = sig
+        _emit(s, "questions", "assistant", "", {"questions": cards})
 
 
 # --- panels ---
@@ -965,6 +985,7 @@ async def state(events: int = STATE_EVENTS):
     return {"session": _meta_out(s), "look": "plain" if s is None else s.look,
             "atlas": lessonatlas.out(lessonatlas.empty() if s is None else s.atlas),
             "threads": {} if s is None else s.threads,
+            "questions": [] if s is None else lessonscript.cards(s.id),
             "panels": [] if s is None else sorted(s.panels.values(), key=lambda p: (p.get("order", 0), p["id"])),
             "events": [] if s is None else [_slim(e) for e in list(s.ring)[-events:]] if events else [],
             "seq": 0 if s is None else s.last_broadcast,
@@ -1568,18 +1589,91 @@ async def talk(body: dict, request: Request):
 _fast_tasks: set = set()        # kept so a running reply is not collected before it lands
 
 
+def _guard_for(s: Session) -> list | None:
+    """What a fast reply may not contain: the script's own guard, and the answers of the questions open and unresolved now."""
+    guard = lessonscript.raw().get("guard")
+    open_answers = lessonscript.open_guard(s.id)
+    return guard if not open_answers else (guard if isinstance(guard, list) else []) + open_answers
+
+
 async def _fast_reply(s: Session, who: str, name: str, brief: str, history: list[dict], text: str, hand_over) -> None:
     """Ask the small model for this person's reply and play it into their window; anything short of a good reply goes to
     the assistant as it always did. The request that started this has already returned."""
     try:
         notes = lessonfast.world_notes(_world(), lessonscript.raw().get("quests"))
         material = lessonfast.written(lessontalk.person_view(lessonscript.raw(), who, name))
-        said = await lessonfast.reply(CHARACTER, name, brief, notes, history, text, lessonscript.raw().get("guard"), material)
+        said = await lessonfast.reply(CHARACTER, name, brief, notes, history, text, _guard_for(s), material)
         if said and await _play_script(s, [{"text": said, "style": "dialogue", "speaker": name}], to=who):
             return
     except Exception:
         log.exception("fast reply for %s", who)
     hand_over()
+
+
+# --- question cards: opened by a beat, answered here (see lessonquestions and docs/lessons-questions.md) ---
+
+def _refused(exc: lessonquestions.Refused) -> HTTPException:
+    return HTTPException(exc.status, str(exc))
+
+
+async def _answered_in_thread(s: Session, marked: lessonscript.Marked) -> None:
+    """What a question put in a person's window leaves in their thread: the player's answer, and their verdict on it."""
+    who = marked.place
+    name = lessontalk.name(lessontalk.thing(_world(), who), who)
+    _said_to(s, who, name, f"You answered: {marked.said}")
+    verdict = "Correct." if marked.reply["correct"] else " ".join(["Not yet.", marked.why]).strip()
+    await _play_script(s, [{"text": verdict, "speaker": name, "style": "dialogue"}], to=who)
+
+
+async def _mark(s: Session, qid: str, given) -> dict:
+    marked = lessonscript.answer(s.id, qid, given)
+    _emit(s, "answer", ACTOR, marked.said, marked.event)
+    if marked.place:
+        await _answered_in_thread(s, marked)
+    _refresh_quests(s)
+    _announce_questions(s)
+    if marked.then:
+        await _play_script(s, marked.then, to=marked.place or None)
+    return marked.reply
+
+
+@router.post("/api/lessons/answer")
+async def answer(body: dict, request: Request):
+    """The player's answer to a question card: {"id", "answer"} marks it (an answer is a text, a number, or the list of option
+    texts picked), {"id", "again": true} gives a question he did not pass a fresh set of tries, {"id", "close": true} puts a
+    finished card away. The answer key reaches the page only in the result of a resolved question."""
+    _owner_only(request, "answering a question")
+    await _ensure_restored()
+    s = _live()
+    qid = _text(body.get("id"), "id", 80, required=True)
+    try:
+        if body.get("again"):
+            card = lessonscript.again(s.id, qid)
+        elif body.get("close"):
+            lessonscript.close(s.id, qid)
+            card = None
+        elif "answer" in body:
+            return await _mark(s, qid, body["answer"])
+        else:
+            raise HTTPException(400, "send an answer, or again, or close")
+    except lessonquestions.Refused as exc:
+        raise _refused(exc)
+    _announce_questions(s)
+    return card or {"ok": True}
+
+
+@router.post("/api/lessons/hint")
+async def hint(body: dict, request: Request):
+    """Reveal the next hint of an open question, at no cost, and return its card."""
+    _owner_only(request, "taking a hint")
+    await _ensure_restored()
+    s = _live()
+    try:
+        card = lessonscript.hint(s.id, _text(body.get("id"), "id", 80, required=True))
+    except lessonquestions.Refused as exc:
+        raise _refused(exc)
+    _announce_questions(s)
+    return card
 
 
 # --- authoring: what people say and what things read, written by the author (the assistant or the owner), never a student ---
