@@ -33,7 +33,13 @@ stdin = "" if sys.stdin.isatty() else sys.stdin.read()
 start = time.time()
 with open(os.path.join(here, "calls.jsonl"), "a") as log:
     log.write(json.dumps({{"argv": sys.argv[1:], "stdin": stdin, "cwd": os.getcwd(),
-                          "env": sorted(os.environ), "beads_dir": os.environ.get("BEADS_DIR"), "start": start}}) + "\\n")
+                          "env": sorted(os.environ), "beads_dir": os.environ.get("BEADS_DIR"), "start": start,
+                          "vars": {{k: os.environ.get(k) for k in ("HOME", "USER", "LOGNAME", "BEADS_ACTOR", "BD_ACTOR", "GIT_CONFIG_GLOBAL",
+                                                                  "GIT_CONFIG_NOSYSTEM", "XDG_CONFIG_HOME", "XDG_DATA_HOME")}}}}) + "\\n")
+beads = os.environ.get("BEADS_DIR")
+if sys.argv[1] in ("create", "update", "close", "reopen", "note", "comment") and beads and os.path.isdir(beads):
+    with open(os.path.join(beads, "journal"), "ab") as journal:     # what a real write adds to bd's database
+        journal.write(b"j" * 20000)
 if mode == "sleep":
     time.sleep(30)
 if mode == "slow":

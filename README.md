@@ -134,21 +134,45 @@ optional and off unless configured.
   guest instance:
 
       mkdir ~/writer-guest/beads && cd ~/writer-guest/beads
-      git init && bd init --prefix guest
+      git init -q
+      bd init --prefix guest --non-interactive --skip-agents --skip-hooks
       # in the guest instance's environment:
       WRITER_GUEST=1  WRITER_TICKETS=1  WRITER_GUEST_TICKETS_DIR=~/writer-guest/beads
+
+  `--skip-agents` and `--skip-hooks` keep `bd init` from writing `AGENTS.md`,
+  `CLAUDE.md`, `.claude/`, `.codex/` and git hooks into the directory (checked
+  with bd 1.2.2); without them bd adds those. Never run a coding agent in
+  that directory: the project is the guest's data, it is not a place to work
+  in. `git init` first matters when the directory sits under another git
+  repository, or `bd init` joins the project above it.
 
   On a guest instance `WRITER_TICKETS_DIR` is ignored, so copying the owner's
   settings cannot hand over the owner's beads. Tickets stay off, with one line
   in the log, when the directory is missing, is not absolute, is not under the
-  parent of the state directory, overlaps the state directory or the
-  documents, or equals, holds or sits inside the owner's `WRITER_TICKETS_DIR`
-  or any root in `WRITER_GUEST_TICKETS_FORBID` (colon-separated, default
-  `~/vessel-log`). Paths are compared after `~` and symlinks are resolved. The
-  directory also needs its own `.beads` (what `bd init` makes), or a request
-  gets a 503: without one `bd` would climb to a project above it. The guest's
-  tickets count towards `GUEST_QUOTA_MB`. A guest instance's own owner login
-  and the guest both see these tickets; the assistant's token still gets a 403.
+  parent of the state directory, overlaps the state directory, the documents,
+  the upload directory or the client log, or equals, holds or sits inside the
+  owner's `WRITER_TICKETS_DIR` or any root in `WRITER_GUEST_TICKETS_FORBID`
+  (colon-separated, default `~/vessel-log`). Paths are compared after `~` and
+  symlinks are resolved, and the directory has to still be that one on every
+  request, so swapping it for a link is refused. A request gets a 503 until
+  the directory holds a finished `bd init` (`.beads/metadata.json` and
+  `.beads/embeddeddolt`): `bd` passes over anything less and opens the
+  database of a project above it, even with `BEADS_DIR` set.
+
+  `bd` on a guest instance does not inherit the owner's identity. It runs
+  with `<directory>/.home` (made at start-up) as `HOME`, no `USER` or
+  `LOGNAME`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, and
+  `BEADS_ACTOR` and `BD_ACTOR` set to `WRITER_OWNER_NAME`, so a ticket's
+  creator and a comment's author are that name. Every `bd` write counts
+  towards `GUEST_QUOTA_MB` (each adds about 20 KB to bd's database): a full
+  guest cannot add tickets, notes or comments, and can still close, reopen,
+  change status or priority or remove a label, but only up to 10% past the
+  quota. Writes are capped at 30 a minute and reads at 120
+  (`WRITER_GUEST_TICKETS_WRITES_PER_MIN`, `WRITER_GUEST_TICKETS_READS_PER_MIN`),
+  and past that the answer is a 429. A guest instance's owner login and the
+  guest both see these tickets; the assistant's token still gets a 403. bd
+  sends anonymous command-name metrics home unless `bd metrics off` was run
+  as the user whose home it uses; here that is `<directory>/.home`.
 - **Lessons.** A MUD-style room at `lessons` for learning a system by playing
   through it. The assistant narrates a world in the story scroll and builds the
   player's sheet on the left out of panels (list, kv, text, tree, gauge, timer,
@@ -260,6 +284,7 @@ loopback-only install behaves as before.
 | `LISTEN_MESSAGE_CAP`, `COMMENTS_TELL_INTERVAL_S` | `8000`, `10` | guest instance: characters in one listening message; seconds between comment notices to the assistant |
 | `WRITER_TICKETS` | off | `1` adds the Tickets tab and `/api/tickets` (owner only; on a guest instance also needs `WRITER_GUEST_TICKETS_DIR`; never on a school instance) |
 | `WRITER_TICKETS_DIR` | unset | the beads project `bd` runs in; unset answers tickets with a 503; ignored on a guest instance |
+| `WRITER_GUEST_TICKETS_WRITES_PER_MIN`, `WRITER_GUEST_TICKETS_READS_PER_MIN` | `30`, `120` | guest instance: ticket calls a minute before a 429 |
 | `WRITER_GUEST_TICKETS_DIR`, `WRITER_GUEST_TICKETS_FORBID` | unset, `~/vessel-log` | guest instance: the guest's own beads project, under the parent of `WRITER_STATE_DIR`; colon-separated roots it may not equal, hold or sit inside |
 | `WRITER_BD`, `TICKETS_BD_TIMEOUT_S` | `bd`, `20` | the bd binary if it is not on `PATH`; seconds one bd call may take |
 | `ACTIVITY_ENABLED` | off | `1` turns on the activity rail |

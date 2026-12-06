@@ -52,7 +52,7 @@ def _overlap(a: str, b: str) -> bool:
 DEFAULT_FORBIDDEN = "~/vessel-log"
 
 
-def guest_tickets_dir(environ, state_dir, writer_root) -> tuple[str, str]:
+def guest_tickets_dir(environ, state_dir, writer_root, clientlog=None) -> tuple[str, str]:
     """The beads project a guest instance may use, as (real path, ""), or ("", why not). Both empty is a guest
     instance that never asked for tickets. Every comparison is on resolved paths, symlinks followed, so a link
     cannot dress the owner's beads up as the guest's.
@@ -60,8 +60,9 @@ def guest_tickets_dir(environ, state_dir, writer_root) -> tuple[str, str]:
     Refused: a directory that is missing or not absolute; one that equals, holds or sits inside WRITER_TICKETS_DIR
     (the owner's own setting, which a guest instance never uses) or any root in WRITER_GUEST_TICKETS_FORBID
     (colon-separated, default ~/vessel-log); one that is not inside the parent of the state directory, which
-    is this instance's own area; and one that overlaps the state directory or the documents, which the guest
-    writes to."""
+    is this instance's own area; one that overlaps the state directory, the documents or the upload directory
+    (WRITER_UPLOAD_DIR, default <state>/uploads), which the guest writes to; and one that holds or is the client
+    log (WRITER_CLIENTLOG, default ./data/client.log), which the browser writes to."""
     if environ.get("WRITER_TICKETS") != "1" or environ.get("SCHOOL_MODE") == "1":
         return "", ""
     raw = os.path.expanduser(environ.get("WRITER_GUEST_TICKETS_DIR", "").strip())
@@ -81,8 +82,12 @@ def guest_tickets_dir(environ, state_dir, writer_root) -> tuple[str, str]:
     area = os.path.dirname(state)
     if path == area or not _inside(path, area):
         return "", f"{path} is not inside this instance's own directory {area}"
-    if _overlap(path, state) or _overlap(path, documents):
-        return "", f"{path} overlaps the guest's own state or documents"
+    uploads = _real(environ.get("WRITER_UPLOAD_DIR", "").strip() or os.path.join(state, "uploads"))
+    if _overlap(path, state) or _overlap(path, documents) or _overlap(path, uploads):
+        return "", f"{path} overlaps the guest's own state, documents or uploads"
+    log_file = _real(str(clientlog)) if clientlog else _real(environ.get("WRITER_CLIENTLOG", "").strip() or str(DATA / "client.log"))
+    if _inside(log_file, path):
+        return "", f"{path} is, or holds, the client log {log_file}"
     return path, ""
 
 
@@ -94,7 +99,7 @@ def guest_tickets_dir(environ, state_dir, writer_root) -> tuple[str, str]:
 #     WRITER_TICKETS_DIR is ignored there. The guest and the owner's browser are served, and only their project.
 # Any refused combination leaves tickets off, with one line in the log. WRITER_BD names the bd binary if it is not on PATH.
 if GUEST:
-    TICKETS_DIR, _why = guest_tickets_dir(os.environ, STATE_DIR, WRITER_ROOT)
+    TICKETS_DIR, _why = guest_tickets_dir(os.environ, STATE_DIR, WRITER_ROOT, CLIENTLOG)
     TICKETS = bool(TICKETS_DIR)
     if _why:
         log.warning("tickets stay off on this guest instance: %s", _why)

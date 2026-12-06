@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import urllib.parse
 from pathlib import Path
@@ -45,6 +46,7 @@ def beads_project(path: Path) -> Path:
     """What `bd init` leaves, as far as the writer can tell, without running bd."""
     (path / ".beads").mkdir(parents=True, exist_ok=True)
     (path / ".beads" / "metadata.json").write_text("{}")
+    (path / ".beads" / "embeddeddolt").mkdir(exist_ok=True)
     return path
 
 
@@ -182,10 +184,37 @@ class GuestRuleTest(unittest.TestCase):
         sibling.mkdir()
         self.refused(self.a.environ(WRITER_GUEST_TICKETS_DIR=str(sibling)), "not inside")     # a name that only starts the same
 
+    def test_it_may_not_be_where_uploads_or_the_client_log_go(self):
+        uploads = self.a.area / "pictures"
+        uploads.mkdir()
+        self.refused(self.a.environ(WRITER_GUEST_TICKETS_DIR=str(uploads), WRITER_UPLOAD_DIR=str(uploads)), "uploads")
+        self.refused(self.a.environ(WRITER_GUEST_TICKETS_DIR=str(uploads), WRITER_UPLOAD_DIR=str(uploads / "in")), "uploads")
+        self.refused(self.a.environ(WRITER_GUEST_TICKETS_DIR=str(self.a.beads), WRITER_UPLOAD_DIR=str(self.a.beads / "in")), "uploads")
+        link = self.a.area / "up-link"
+        link.symlink_to(self.a.beads)
+        self.refused(self.a.environ(WRITER_UPLOAD_DIR=str(link)), "uploads")
+        # not touching it is fine, even with the setting there
+        self.assertEqual(self.a.resolve(self.a.environ(WRITER_UPLOAD_DIR=str(uploads))), (str(self.a.beads), ""))
+        inside = self.a.beads / "client.log"
+        for log_file in (inside, self.a.beads / "deeper" / "client.log"):
+            self.refused(self.a.environ(WRITER_CLIENTLOG=str(log_file)), "client log")
+        elsewhere = self.a.area / "client.log"                            # beside the project, not in it
+        self.assertEqual(self.a.resolve(self.a.environ(WRITER_CLIENTLOG=str(elsewhere))), (str(self.a.beads), ""))
+        log_link = self.a.area / "log-link"
+        log_link.symlink_to(self.a.beads)
+        self.refused(self.a.environ(WRITER_CLIENTLOG=str(log_link / "c.log")), "client log")
+
+    def test_the_default_client_log_is_checked_too(self):
+        # not set: the log is data/client.log in the repository, which a data directory inside the project would hold
+        with mock.patch.object(siteconfig, "DATA", self.a.beads / "data"):
+            self.refused(self.a.environ(), "client log")
+        with mock.patch.object(siteconfig, "DATA", self.a.area / "data"):
+            self.assertEqual(self.a.resolve(self.a.environ()), (str(self.a.beads), ""))
+
     def test_it_may_not_be_where_the_guest_writes(self):
         for inside in (self.a.state, self.a.root, self.a.state / "beads", self.a.root / "beads"):
             inside.mkdir(exist_ok=True)
-            self.refused(self.a.environ(WRITER_GUEST_TICKETS_DIR=str(inside)), "overlaps the guest's own state or documents")
+            self.refused(self.a.environ(WRITER_GUEST_TICKETS_DIR=str(inside)), "overlaps the guest's own state, documents or uploads")
 
 
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
@@ -336,8 +365,12 @@ class GuestTicketsTest(GuestLockdownBase):
         cls.bin = tempfile.mkdtemp()
         beads_project(cls.a.beads)
         beads_project(cls.a.owner)
+        cls.real_home = cls.a.top / "realhome"
+        cls.real_home.mkdir()
         # a copy of the owner's unit settings: the owner's directory and variables that point bd at it
         cls.extra_env = {**SAFE_ENV, "WRITER_BD": fake_bd(cls.bin), "WRITER_TICKETS": "1",
+                         "HOME": str(cls.real_home), "USER": "realuser", "LOGNAME": "realuser", "WRITER_OWNER_NAME": "Holly",
+                         "WRITER_GUEST_TICKETS_WRITES_PER_MIN": "1000", "WRITER_GUEST_TICKETS_READS_PER_MIN": "1000",
                          "WRITER_GUEST_TICKETS_DIR": str(cls.a.beads), "WRITER_TICKETS_DIR": str(cls.a.owner),
                          "WRITER_STATE_DIR": str(cls.a.state), "WRITER_ROOT": str(cls.a.root),
                          "BEADS_DIR": str(cls.a.owner / ".beads"), "BEADS_DB": str(cls.a.owner / "x.db"),
@@ -445,14 +478,47 @@ class GuestTicketsTest(GuestLockdownBase):
         self.assertEqual(status, 403)
         self.assertEqual(calls(self.bin), [])
 
-    def test_a_full_guest_can_close_but_not_add(self):
-        import guest
-        with mock.patch.object(guest, "admit", return_value=guest._refuse("full", 507)) as admit:
-            self.assertEqual(guest.check_write("POST", "/api/tickets", {"content-type": "application/json", "content-length": "5"}).status_code, 507)
-            self.assertEqual(guest.check_write("PATCH", "/api/tickets/tk-abc", {"content-type": "application/json", "content-length": "5"}).status_code, 507)
-            self.assertIsNone(guest.check_write("POST", "/api/tickets/tk-abc/close", {"content-type": "application/json", "content-length": "5"}))
-            self.assertIsNone(guest.check_write("POST", "/api/tickets/tk-abc/reopen", {"content-type": "application/json", "content-length": "5"}))
-            self.assertEqual(admit.call_count, 2)
+    def test_bd_gets_a_home_and_an_identity_of_the_guests_own(self):
+        self.guest("GET", "/api/tickets")
+        self.guest("POST", "/api/tickets", {"title": "t"})
+        home = self.a.beads / ".home"
+        self.assertTrue(home.is_dir(), "made at start-up")
+        self.assertEqual(home.stat().st_mode & 0o777, 0o700)
+        for c in calls(self.bin):
+            v = c["vars"]
+            self.assertEqual(v["HOME"], str(home))
+            self.assertEqual((v["XDG_CONFIG_HOME"], v["XDG_DATA_HOME"]), (str(home / ".config"), str(home / ".local" / "share")))
+            self.assertEqual((v["BEADS_ACTOR"], v["BD_ACTOR"]), ("Holly", "Holly"))
+            self.assertEqual((v["GIT_CONFIG_GLOBAL"], v["GIT_CONFIG_NOSYSTEM"]), ("/dev/null", "1"))
+            self.assertEqual((v["USER"], v["LOGNAME"]), (None, None), "the machine's user name is not the guest's")
+            self.assertNotIn(str(self.real_home), json.dumps(c))
+        self.assertEqual(list(self.real_home.iterdir()), [], "nothing is written under the real home")
+
+    def test_replacing_the_guest_directory_with_a_link_is_caught(self):
+        swapped = self.a.area / "beads-moved"
+        self.a.beads.rename(swapped)
+        try:
+            self.a.beads.symlink_to(self.a.owner)               # the owner's project, set up as the guest's
+            for method, path in (("GET", "/api/tickets"), ("POST", "/api/tickets")):
+                status, body, _ = self.guest(method, path, {"title": "t"} if method == "POST" else None)
+                self.assertEqual(status, 503, body)
+            self.assertEqual(calls(self.bin), [])
+        finally:
+            self.a.beads.unlink()
+            swapped.rename(self.a.beads)
+        self.assertEqual(self.guest("GET", "/api/tickets")[0], 200)
+
+    def test_a_home_that_is_a_link_is_refused(self):
+        home = self.a.beads / ".home"
+        moved = self.a.beads / ".home-moved"
+        home.rename(moved)
+        try:
+            home.symlink_to(self.a.owner)
+            self.assertEqual(self.guest("GET", "/api/tickets")[0], 503)
+            self.assertEqual(calls(self.bin), [])
+        finally:
+            home.unlink()
+            moved.rename(home)
 
     def test_the_guests_beads_count_towards_its_quota(self):
         import guest
@@ -460,6 +526,121 @@ class GuestTicketsTest(GuestLockdownBase):
             self.assertIn(self.a.beads.resolve(), guest.storage_dirs())
         with mock.patch.object(siteconfig, "GUEST_TICKETS", False):
             self.assertNotIn(self.a.beads.resolve(), guest.storage_dirs())
+
+
+@unittest.skipIf(siteconfig is None, "needs the app's dependencies (run with .venv/bin/python)")
+class GuestTicketsRateTest(GuestLockdownBase):
+    """A script cannot keep a core busy: writes and reads each have a cap a minute."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.a = Area()
+        cls.bin = tempfile.mkdtemp()
+        beads_project(cls.a.beads)
+        cls.extra_env = {**SAFE_ENV, "WRITER_BD": fake_bd(cls.bin), "WRITER_TICKETS": "1", "WRITER_GUEST_TICKETS_DIR": str(cls.a.beads),
+                         "WRITER_STATE_DIR": str(cls.a.state), "WRITER_ROOT": str(cls.a.root),
+                         "WRITER_GUEST_TICKETS_WRITES_PER_MIN": "3", "WRITER_GUEST_TICKETS_READS_PER_MIN": "6"}
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(cls.bin, ignore_errors=True)
+        cls.a.cleanup()
+
+    def test_writes_then_reads_stop_at_their_caps_with_a_429_and_bd_is_not_run(self):
+        for _ in range(3):
+            self.assertEqual(self.guest("POST", "/api/tickets/tk-abc/close", {})[0], 200)
+        before = len(calls(self.bin))
+        status, body, headers = self.guest("POST", "/api/tickets/tk-abc/reopen", {})
+        self.assertEqual(status, 429, body)
+        self.assertGreaterEqual(int(headers["Retry-After"]), 1)
+        self.assertEqual(self.guest("PATCH", "/api/tickets/tk-abc", {"priority": 1})[0], 429)
+        self.assertEqual(self.guest("POST", "/api/tickets", {"title": "t"})[0], 429)
+        self.assertEqual(len(calls(self.bin)), before, "a refused call does not reach bd")
+        # reads have their own, looser, count; the writes' use of bd's show above do not count against it
+        statuses = [self.guest("GET", "/api/tickets")[0] for _ in range(8)]
+        self.assertEqual(statuses, [200] * 6 + [429] * 2)
+
+    def test_the_assistants_token_does_not_spend_the_guests_allowance(self):
+        # refused by the role check before the counter
+        for _ in range(10):
+            self.assertEqual(self.assistant("POST", "/api/tickets/tk-abc/close", {})[0], 403)
+
+
+@unittest.skipIf(siteconfig is None, "needs the app's dependencies (run with .venv/bin/python)")
+class GuestTicketsFullTest(GuestLockdownBase):
+    """Every bd write grows the database on disk, so every one is charged to the quota. A full guest may still
+    tidy up, but only a little past the quota (the same 10% leeway as the rest of the instance)."""
+    quota_mb = "8"
+    FILLER = int(8.4 * 1024 * 1024)          # past the quota, inside the leeway: room for about 20 writes
+
+    @classmethod
+    def setUpClass(cls):
+        cls.a = Area()
+        cls.bin = tempfile.mkdtemp()
+        beads_project(cls.a.beads)
+        (cls.a.beads / ".beads" / "filler").write_bytes(b"f" * cls.FILLER)
+        cls.extra_env = {**SAFE_ENV, "WRITER_BD": fake_bd(cls.bin), "WRITER_TICKETS": "1", "WRITER_GUEST_TICKETS_DIR": str(cls.a.beads),
+                         "WRITER_STATE_DIR": str(cls.a.state), "WRITER_ROOT": str(cls.a.root),
+                         "WRITER_GUEST_TICKETS_WRITES_PER_MIN": "1000", "WRITER_GUEST_TICKETS_READS_PER_MIN": "1000"}
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(cls.bin, ignore_errors=True)
+        cls.a.cleanup()
+
+    def beads_bytes(self):
+        return sum(f.stat().st_size for f in (self.a.beads / ".beads").iterdir() if f.is_file())
+
+    def test_a_full_guest_cannot_add_but_can_tidy_until_the_leeway_and_then_cannot_at_all(self):
+        # over the quota, inside the leeway: nothing that adds text, everything that only tidies
+        for method, path, body in (("POST", "/api/tickets", {"title": "t"}), ("POST", "/api/tickets/tk-abc/note", {"text": "n"}),
+                                   ("POST", "/api/tickets/tk-abc/comment", {"text": "c"}),
+                                   ("PATCH", "/api/tickets/tk-abc", {"title": "new"}), ("PATCH", "/api/tickets/tk-abc", {"add_labels": ["x"]})):
+            status, text, _ = self.guest(method, path, body)
+            self.assertEqual(status, 507, (method, path, text))
+        self.assertEqual(calls(self.bin), [])
+        for method, path, body in (("PATCH", "/api/tickets/tk-abc", {"status": "blocked"}), ("PATCH", "/api/tickets/tk-abc", {"priority": 0}),
+                                   ("PATCH", "/api/tickets/tk-abc", {"remove_labels": ["x"]}),
+                                   ("POST", "/api/tickets/tk-abc/close", {}), ("POST", "/api/tickets/tk-abc/reopen", {})):
+            self.assertEqual(self.guest(method, path, body)[0], 200, (method, path))
+        self.assertEqual(self.guest("GET", "/api/tickets")[0], 200, "reading is free")
+
+        # a loop of close and reopen: it runs into the leeway and stops there, however long it goes on
+        results = [self.guest("POST", f"/api/tickets/tk-abc/{'close' if i % 2 == 0 else 'reopen'}", {})[0] for i in range(60)]
+        self.assertIn(200, results)
+        self.assertIn(507, results)
+        self.assertEqual(set(results) - {200, 507}, set())
+        limit = 8 * 1024 * 1024 * 1.1 + 3 * 20000
+        self.assertLess(self.beads_bytes(), limit, "the disk stopped growing at the leeway")
+        time.sleep(2.5)           # the measuring catches up with the disk; the guest still cannot go past the leeway
+        results = [self.guest("POST", f"/api/tickets/tk-abc/{'close' if i % 2 == 0 else 'reopen'}", {})[0] for i in range(30)]
+        self.assertEqual(set(results) - {200, 507}, set())
+        self.assertLess(self.beads_bytes(), limit)
+        self.assertEqual(self.guest("POST", "/api/tickets", {"title": "t"})[0], 507)
+        self.assertEqual(self.guest("GET", "/api/tickets")[0], 200)
+
+
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+class OwnerInstanceNotLimitedTest(unittest.TestCase):
+    def test_the_owner_instance_has_no_cap_and_no_quota_even_with_the_variables_set(self):
+        a = Area()
+        bin_ = tempfile.mkdtemp()
+        self.addCleanup(a.cleanup)
+        self.addCleanup(shutil.rmtree, bin_, True)
+        server = Server(env_extra={**SAFE_ENV, "WRITER_BD": fake_bd(bin_), "WRITER_TICKETS": "1", "WRITER_TICKETS_DIR": str(a.owner),
+                                   "WRITER_GUEST_TICKETS_WRITES_PER_MIN": "1", "WRITER_GUEST_TICKETS_READS_PER_MIN": "1"})
+        self.addCleanup(server.stop)
+        for _ in range(5):
+            self.assertEqual(server.request("POST", "/api/tickets/tk-abc/close", {})[0], 200)
+            self.assertEqual(server.request("GET", "/api/tickets")[0], 200)
+        vars_ = calls(bin_)[0]["vars"]
+        self.assertIsNone(vars_["BEADS_ACTOR"])
+        self.assertNotEqual(vars_["HOME"], str(a.owner / ".home"))
+        self.assertFalse((a.owner / ".home").exists())
 
 
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
@@ -485,6 +666,12 @@ class GuestProjectNotSetUpTest(unittest.TestCase):
 
     def test_an_empty_dot_beads_is_not_enough(self):
         (self.a.beads / ".beads").mkdir()
+        self.assertEqual(self.serve().request("GET", "/api/tickets")[0], 503)
+        self.assertEqual(calls(self.bin), [])
+
+    def test_a_dot_beads_with_only_metadata_is_not_enough(self):
+        (self.a.beads / ".beads").mkdir()
+        (self.a.beads / ".beads" / "metadata.json").write_text("{}")
         self.assertEqual(self.serve().request("GET", "/api/tickets")[0], 503)
         self.assertEqual(calls(self.bin), [])
 
@@ -520,25 +707,44 @@ class OwnerInstanceUnchangedTest(unittest.TestCase):
         self.assertFalse(set(made[0]["env"]) & {"BEADS_DIR", "BEADS_DB", "BD_DB"})
 
 
+REAL_GIT_CONFIG = "[user]\n\tname = Real Person\n\temail = real.person@example.test\n"
+
+
+def init_project(path: Path, prefix: str, home: Path):
+    """A real beads project, made the way the README says: non-interactive, no agent files, no hooks."""
+    env = {**os.environ, "BD_NON_INTERACTIVE": "1", "HOME": str(home), "GIT_CONFIG_GLOBAL": "/dev/null"}
+    subprocess.run(["git", "init", "-q", str(path)], check=True, env=env)          # without it bd init joins a project above
+    done = subprocess.run([real_bd(), "init", "--prefix", prefix, "--non-interactive", "--skip-agents", "--skip-hooks", "--quiet"],
+                          cwd=path, env=env, capture_output=True, text=True, timeout=120)
+    if done.returncode != 0:
+        raise unittest.SkipTest("bd init failed here: " + done.stderr.strip()[:200])
+
+
+def bd_in(where: Path, home: Path, *args, **env):
+    out = subprocess.run([real_bd(), *args, "--json"], cwd=where, capture_output=True, text=True, timeout=60,
+                         env={**os.environ, "HOME": str(home), "BD_NON_INTERACTIVE": "1", "GIT_CONFIG_GLOBAL": "/dev/null", **env})
+    return out
+
+
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
 @unittest.skipIf(real_bd() is None or shutil.which("git") is None, "needs bd and git on PATH")
 class RealGuestBeadsTest(unittest.TestCase):
-    """The real bd: a guest's tickets land in the guest's project, not in the project that sits above it
-    (which bd would otherwise find first by climbing) and not in the owner's."""
+    """The real bd. A guest's tickets land in the guest's project and nowhere else, and the real user's git
+    identity and home are not touched."""
 
     @classmethod
     def setUpClass(cls):
         cls.a = Area()
-        env = {**os.environ, "BD_NON_INTERACTIVE": "1", "HOME": str(cls.a.top / "home")}
-        (cls.a.top / "home").mkdir()
+        cls.scratch_home = cls.a.top / "scratch-home"
+        cls.scratch_home.mkdir()
+        # the machine's user: a home with a git identity in it, and a user name, as the owner's unit would carry
+        cls.real_home = cls.a.top / "real-home"
+        cls.real_home.mkdir()
+        (cls.real_home / ".gitconfig").write_text(REAL_GIT_CONFIG)
         for path, prefix in ((cls.a.owner, "own"), (cls.a.area, "up"), (cls.a.beads, "gst")):
-            subprocess.run(["git", "init", "-q", str(path)], check=True, env=env)
-            init = subprocess.run([real_bd(), "init", "--prefix", prefix, "--non-interactive", "--quiet"], cwd=path, env=env,
-                                  capture_output=True, text=True, timeout=120)
-            if init.returncode != 0:
-                cls.a.cleanup()
-                raise unittest.SkipTest("bd init failed here: " + init.stderr.strip()[:200])
-        cls.server = Server(env_extra={**SAFE_ENV, **cls.a.environ(WRITER_TICKETS_DIR=str(cls.a.owner), HOME=str(cls.a.top / "home"))})
+            init_project(path, prefix, cls.scratch_home)
+        cls.server = Server(env_extra={**SAFE_ENV, **cls.a.environ(WRITER_TICKETS_DIR=str(cls.a.owner), HOME=str(cls.real_home),
+                                                                  USER="realuser", LOGNAME="realuser", WRITER_OWNER_NAME="Holly")})
 
     @classmethod
     def tearDownClass(cls):
@@ -546,8 +752,7 @@ class RealGuestBeadsTest(unittest.TestCase):
         cls.a.cleanup()
 
     def cli(self, where, *args):
-        out = subprocess.run([real_bd(), *args, "--json"], cwd=where, capture_output=True, text=True, timeout=60,
-                             env={**os.environ, "HOME": str(self.a.top / "home"), "BD_NON_INTERACTIVE": "1"})
+        out = bd_in(where, self.scratch_home, *args)
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
@@ -562,6 +767,76 @@ class RealGuestBeadsTest(unittest.TestCase):
         self.assertEqual(self.cli(self.a.area, "list", "--all"), [])
         listed = json.loads(self.server.request("GET", "/api/tickets")[1])["tickets"]
         self.assertEqual([t["id"] for t in listed], [made["id"]])
+
+    def test_the_machines_identity_does_not_reach_the_guests_tickets_and_its_home_is_untouched(self):
+        status, raw, _ = self.server.request("POST", "/api/tickets", {"title": "who am i", "description": "d"})
+        self.assertEqual(status, 200, raw)
+        tid = json.loads(raw)["id"]
+        self.assertEqual(self.server.request("POST", f"/api/tickets/{tid}/comment", {"text": "hello"})[0], 200)
+        self.assertEqual(self.server.request("POST", f"/api/tickets/{tid}/note", {"text": "n"})[0], 200)
+        shown = self.cli(self.a.beads, "show", tid, "--include-comments")[0]
+        made_by = json.dumps(shown)
+        for secret in ("Real Person", "real.person@example.test", "realuser", "jeanh"):
+            self.assertNotIn(secret, made_by)
+        self.assertEqual(shown["created_by"], "Holly")
+        self.assertEqual([c["author"] for c in shown["comments"]], ["Holly"])
+        # whatever else is in the record (an owner field) carries nothing of the real user
+        self.assertEqual(sorted(p.name for p in self.real_home.iterdir()), [".gitconfig"], "nothing was written under the real home")
+        self.assertEqual((self.real_home / ".gitconfig").read_text(), REAL_GIT_CONFIG)
+        self.assertTrue((self.a.beads / ".home").is_dir())
+
+    def test_control_without_the_isolation_bd_does_pick_the_git_identity_up(self):
+        """So the test above is not passing for want of anything to leak."""
+        home, project = self.a.top / "control-home", self.a.top / "control"
+        home.mkdir()
+        project.mkdir()
+        (home / ".gitconfig").write_text(REAL_GIT_CONFIG)
+        env = {**os.environ, "BD_NON_INTERACTIVE": "1", "HOME": str(home)}
+        env.pop("GIT_CONFIG_GLOBAL", None)
+        env.pop("BEADS_ACTOR", None)
+        subprocess.run(["git", "init", "-q", str(project)], check=True, env=env)
+        done = subprocess.run([real_bd(), "init", "--prefix", "ctl", "--non-interactive", "--skip-agents", "--skip-hooks", "--quiet"],
+                              cwd=project, env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        made = subprocess.run([real_bd(), "create", "--title=control", "--json"], cwd=project, env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(made.returncode, 0, made.stderr)
+        self.assertIn("Real Person", made.stdout)
+
+
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+@unittest.skipIf(real_bd() is None or shutil.which("git") is None, "needs bd and git on PATH")
+class RealBdWalkUpTest(unittest.TestCase):
+    """Why the writer insists on a finished project. With the real bd: a .beads that is not finished is passed over,
+    and a project above it is used, whatever BEADS_DIR says. So the writer refuses it (503) instead."""
+
+    def setUp(self):
+        self.a = Area()
+        self.addCleanup(self.a.cleanup)
+        self.home = self.a.top / "scratch-home"
+        self.home.mkdir()
+        init_project(self.a.area, "up", self.home)               # a project above the guest's directory, with a ticket in it
+        made = bd_in(self.a.area, self.home, "create", "--title=above")
+        self.assertEqual(made.returncode, 0, made.stderr)
+        self.above = json.loads(made.stdout)["id"]
+        (self.a.beads / ".beads").mkdir(mode=0o700)
+        (self.a.beads / ".beads" / "metadata.json").write_text('{"database":"dolt","backend":"dolt","dolt_mode":"embedded","dolt_database":"half"}')
+
+    def test_bd_opens_the_project_above_an_unfinished_one_even_when_pinned(self):
+        out = bd_in(self.a.beads, self.home, "list", "--all", BEADS_DIR=str(self.a.beads / ".beads"))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual([t["id"] for t in json.loads(out.stdout)], [self.above], "this is the leak the check prevents")
+
+    def test_the_writer_refuses_it_and_the_tickets_above_are_not_shown(self):
+        server = Server(env_extra={**SAFE_ENV, **self.a.environ(HOME=str(self.home))})
+        self.addCleanup(server.stop)
+        status, body, _ = server.request("GET", "/api/tickets")
+        self.assertEqual(status, 503, body)
+        self.assertNotIn(self.above, body)
+        self.assertEqual(server.request("POST", "/api/tickets", {"title": "x"})[0], 503)
+        # and once it is finished, the guest's list is its own, and empty
+        shutil.rmtree(self.a.beads / ".beads")
+        init_project(self.a.beads, "gst", self.home)
+        self.assertEqual(json.loads(server.request("GET", "/api/tickets")[1])["tickets"], [])
 
 
 if __name__ == "__main__":

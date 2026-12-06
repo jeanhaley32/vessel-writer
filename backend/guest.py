@@ -84,12 +84,6 @@ def _ticket_route(method: str, path: str) -> bool:
     return method == "PATCH" and len(parts) == 1
 
 
-def _adds_ticket_text(path: str) -> bool:
-    """A ticket write that stores more (a new ticket, an edit, a note, a comment); closing and reopening do not
-    count, so a full guest can still close tickets."""
-    return (path == TICKETS or path.startswith(TICKETS + "/")) and not path.endswith(("/close", "/reopen"))
-
-
 def allowed(method: str, path: str) -> bool:
     if siteconfig.GUEST_TICKETS and (path == TICKETS or path.startswith(TICKETS + "/")):
         return _ticket_route(method, path)
@@ -211,7 +205,7 @@ def check_write(method: str, path: str, headers: dict) -> JSONResponse | None:
     # A body that is not JSON skips the browser's preflight, so only the image upload may send one.
     if length and path != UPLOAD_ROUTE and not headers.get("content-type", "").lower().startswith("application/json"):
         return _refuse("not from this page", 403)
-    if (path in GROWS and path not in CHECKED_BY_ROUTE) or (method != "GET" and _adds_ticket_text(path)):
+    if path in GROWS and path not in CHECKED_BY_ROUTE:       # the tickets routes charge their own writes: they know which only tidy
         return admit(length)
     return None
 

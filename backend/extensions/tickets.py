@@ -21,8 +21,12 @@ How bd is called. Always an argument list, never a shell string, from the beads 
 small environment (the writer's token and the rest of its settings are not handed to a child). bd looks
 for its project in BEADS_DIR, BEADS_DB, BD_DB, --db, --directory and --global before it looks at where it
 runs, and in every directory above that; so none of those variables is passed on, no argument is ever one
-of those flags, and on a guest instance BEADS_DIR is set to the project's own .beads, which has to be there
-(an empty directory would let bd climb to a project above it).
+of those flags. On a guest instance bd also gets a home of its own (<project>/.home) and none of the owner's
+identity, BEADS_DIR pinned to the project's own .beads, and the project must hold what `bd init` makes
+(.beads/metadata.json and .beads/embeddeddolt): bd passes over a .beads with less and opens the database of any
+project above it, and the pin does not stop that. The project is also the very directory resolved at start-up,
+so swapping it for a link is caught. Every bd write on a guest instance is charged to the quota (each grows
+the journal by about 20 KB) and the calls are rate-limited.
 Free text goes in on stdin or as --flag=value, so a title or note that starts with a dash cannot
 be read as an option. Ids, labels, statuses and priorities are checked against strict patterns
 first. bd's embedded database allows one process at a time, so calls are taken one at a time, and
@@ -41,10 +45,12 @@ import signal
 import subprocess
 import threading
 import time
+from collections import deque
 from contextlib import contextmanager
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+import guest
 import siteconfig
 
 from . import registry
@@ -68,6 +74,13 @@ PRIORITIES = range(0, 5)
 TITLE_MAX, TEXT_MAX, REASON_MAX, LABELS_MAX = 200, 20000, 500, 20
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")      # tabs and newlines are text; the rest is not
 BEADS_SUBDIR = ".beads"
+GUEST_HOME = ".home"              # a guest instance's bd gets this as HOME, inside its own project directory
+# Guest instance only: bd calls a minute through the routes, so a script cannot keep a core busy or grow the journal.
+WRITES_PER_MIN = int(os.environ.get("WRITER_GUEST_TICKETS_WRITES_PER_MIN", "30"))
+READS_PER_MIN = int(os.environ.get("WRITER_GUEST_TICKETS_READS_PER_MIN", "120"))
+# What one bd write adds to the embedded database's journal, measured at 17-20 KB; the quota is charged this much
+# (and the body) for every write, so a loop of small ones cannot outrun the measuring of the disk.
+WRITE_COST_BYTES = 24 * 1024
 # Not here, on purpose: BEADS_DIR, BEADS_DB and BD_DB name the project bd opens, BEADS_DOLT_* and BD_SOCKET the server it
 # talks to. Only names on this list reach the child.
 KEPT_ENV = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME")
@@ -88,7 +101,49 @@ def require_owner(request: Request):
         raise HTTPException(403, "tickets are for the owner only")
 
 
-router = APIRouter(prefix="/api/tickets", dependencies=[Depends(require_owner)])
+class _Window:
+    """Calls in the last minute, to refuse the one past `limit`. Cheap and exact enough for one guest."""
+
+    def __init__(self):
+        self.times, self.lock = deque(), threading.Lock()
+
+    def take(self, limit: int) -> float:
+        """0 if this call is allowed (and counted), else the seconds until one would be."""
+        now = time.monotonic()
+        with self.lock:
+            while self.times and now - self.times[0] >= 60:
+                self.times.popleft()
+            if len(self.times) >= limit:
+                return 60 - (now - self.times[0])
+            self.times.append(now)
+            return 0
+
+
+_reads, _writes = _Window(), _Window()
+
+
+def rate_limit(request: Request):
+    """On a guest instance only: past the cap the answer is a 429 and bd is not run."""
+    if not siteconfig.GUEST_TICKETS:
+        return
+    read = request.method in ("GET", "HEAD")
+    wait = (_reads if read else _writes).take(READS_PER_MIN if read else WRITES_PER_MIN)
+    if wait:
+        raise HTTPException(429, "too many ticket requests; try again in a moment", headers={"Retry-After": str(int(wait) + 1)})
+
+
+def _admit(adds: bool, body=None):
+    """On a guest instance every bd write is charged to the quota, because each one grows the database on disk.
+    A write that only tidies (close, reopen, a status or priority change, removing a label) is let through
+    a little past the quota, as everywhere else on this instance, so a full guest can still clear up."""
+    if not siteconfig.GUEST:
+        return
+    refusal = guest.admit(WRITE_COST_BYTES + len(json.dumps(body or {})), shrinking=not adds)
+    if refusal is not None:
+        raise HTTPException(refusal.status_code, json.loads(refusal.body)["detail"])
+
+
+router = APIRouter(prefix="/api/tickets", dependencies=[Depends(require_owner), Depends(rate_limit)])
 
 
 # --- running bd ---
@@ -103,8 +158,27 @@ def _env(project: str) -> dict:
     env = {k: os.environ[k] for k in KEPT_ENV if k in os.environ}
     env.update(NO_COLOR="1", BD_NON_INTERACTIVE="1")
     if siteconfig.GUEST_TICKETS:
-        env["BEADS_DIR"] = os.path.join(project, BEADS_SUBDIR)
+        # Nothing of the owner's: not their home (git and dolt identity, bd's config), not their user name. The
+        # actor is the instance's own owner name, and git is told to read no configuration at all.
+        home = _guest_home(project)
+        for name in ("USER", "LOGNAME"):
+            env.pop(name, None)
+        env.update(HOME=home, XDG_CONFIG_HOME=os.path.join(home, ".config"), XDG_DATA_HOME=os.path.join(home, ".local", "share"),
+                   BEADS_DIR=os.path.join(project, BEADS_SUBDIR), BEADS_ACTOR=siteconfig.OWNER_NAME, BD_ACTOR=siteconfig.OWNER_NAME,
+                   GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
     return env
+
+
+def _guest_home(project: str) -> str:
+    """The guest project's own HOME, made if it is not there. It must be a real directory, not a link."""
+    home = os.path.join(project, GUEST_HOME)
+    if os.path.islink(home) or os.path.realpath(home) != home:
+        raise BdError(503, "the guest's bd home is not a plain directory")
+    try:
+        os.makedirs(home, mode=0o700, exist_ok=True)
+    except OSError as e:
+        raise BdError(503, f"the guest's bd home could not be made: {e.strerror}") from e
+    return home
 
 
 def _binary() -> str:
@@ -125,12 +199,19 @@ def _project() -> str:
     return path
 
 
+def _initialised(beads: str) -> bool:
+    """What `bd init` leaves. A .beads with less (only metadata.json, say) is passed over by bd, which then opens the
+    database of a project above it."""
+    return os.path.isfile(os.path.join(beads, "metadata.json")) and os.path.isdir(os.path.join(beads, "embeddeddolt"))
+
+
 def _own_beads(path: str):
-    """A guest's project must hold a .beads of its own that stays inside it. bd runs the project it finds, so
-    without one it would climb to whatever project lies above this directory."""
+    """A guest's project must hold a .beads of its own that stays inside it. `path` is the directory as it
+    was resolved at start-up (siteconfig), and it has to still be that directory: replacing it with a link
+    would otherwise turn it into someone else's. Without a .beads bd would climb to whatever project lies
+    above."""
     beads = os.path.join(path, BEADS_SUBDIR)
-    inside = os.path.realpath(beads) == os.path.join(os.path.realpath(path), BEADS_SUBDIR)
-    if not inside or not os.path.isfile(os.path.join(beads, "metadata.json")):
+    if os.path.realpath(path) != path or os.path.realpath(beads) != beads or not _initialised(beads):
         raise BdError(503, "the guest's beads project is not set up (run bd init in its directory)")
 
 
@@ -400,6 +481,7 @@ def create_ticket(body: dict):
         args.append("--stdin")
 
     def go():
+        _admit(True, body)
         with exclusive():
             made = _json(run(args, stdin=description))
             made = made[0] if isinstance(made, list) and made else made
@@ -435,8 +517,10 @@ def edit_ticket(ticket_id: str, body: dict):
     args += [f"--add-label={label}" for label in added] + [f"--remove-label={label}" for label in removed]
     if len(args) == 3:
         _fail("nothing to change")
+    adds = bool(title or added)
 
     def go():
+        _admit(adds, body)
         with exclusive():
             if status is not None and _show(ticket_id)["status"] == "closed":
                 raise BdError(409, "this ticket is closed; reopen it first")
@@ -456,6 +540,7 @@ def close_ticket(ticket_id: str, body: dict | None = None):
     args = ["close", ticket_id, "--json"] + ([f"--reason={reason}"] if reason else []) + (["--force"] if body.get("force") else [])
 
     def go():
+        _admit(False, body)
         with exclusive():
             run(args)
             return _show(ticket_id)
@@ -469,6 +554,7 @@ def reopen_ticket(ticket_id: str, body: dict | None = None):
     args = ["reopen", ticket_id, "--json"] + ([f"--reason={reason}"] if reason else [])
 
     def go():
+        _admit(False, body)
         with exclusive():
             run(args)
             return _show(ticket_id)
@@ -480,6 +566,7 @@ def _add_text(ticket_id: str, body, verb: str):
     text = _text(_body(body), "text", TEXT_MAX, required=True)
 
     def go():
+        _admit(True, body)
         with exclusive():
             run([verb, ticket_id, "--stdin", "--json"], stdin=text)
             return _show(ticket_id)
@@ -498,4 +585,9 @@ def add_comment(ticket_id: str, body: dict):
 
 
 if siteconfig.TICKETS:
+    if siteconfig.GUEST_TICKETS:
+        try:
+            _guest_home(os.path.expanduser(siteconfig.TICKETS_DIR))
+        except BdError as e:
+            log.warning("guest tickets: %s", e.message)
     registry.route(router)
