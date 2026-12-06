@@ -14,6 +14,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from test_auth import Server, auth
 
@@ -211,8 +212,10 @@ class ScriptStateTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
-        os.environ["LESSON_SCRIPT"] = str(Path(self.dir.name) / "script.json")
-        os.environ["LESSON_SCRIPT_STATE"] = str(Path(self.dir.name) / "state.json")
+        env = patch.dict(os.environ, {"LESSON_SCRIPT": str(Path(self.dir.name) / "script.json"),
+                                      "LESSON_SCRIPT_STATE": str(Path(self.dir.name) / "state.json")})
+        env.start()
+        self.addCleanup(env.stop)       # a later test's server must not inherit paths that are gone
         self.write(self.SCRIPT)
 
     def write(self, script):
