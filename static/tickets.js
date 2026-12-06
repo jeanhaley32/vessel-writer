@@ -1,4 +1,4 @@
-// Tickets: the owner's beads tracker as a tab beside the writing.
+// Tickets: a beads tracker as a tab beside the writing: the owner's, or on a guest instance the guest's own.
 //
 // A second view in the same page, not a second page. Switching to it hides the
 // editor column (display:none, never removed), so the open document, its live
@@ -9,7 +9,7 @@
 // this page read the same store. Ticket text reaches the DOM only through
 // textContent, never as markup. Nothing here runs unless the server says the
 // instance has tickets on (vesselConfig.tickets), and the server refuses
-// anyone but the owner whatever the page does.
+// anyone but the owner (and, on a guest instance, the guest) whatever the page does.
 (() => {
   const CONFIG = window.vesselConfig || {};
   if (!CONFIG.tickets) return;

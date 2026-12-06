@@ -1,19 +1,28 @@
-"""Tickets: the owner's beads tracker, as a tab beside the writing.
+"""Tickets: a beads tracker, as a tab beside the writing.
 
 The `bd` command line is the only store. Every read and every edit here is a bd call, so the page
 and the terminal always agree and there is no second database to drift from the first.
 
-Beads hold private work: job search, money, the lab. So this is the owner's alone, and it is
-kept shut in three layers that do not depend on each other:
-  - siteconfig.TICKETS is off unless WRITER_TICKETS=1, and is forced off on a guest or school
-    instance. Off, no route is registered at all, so every path here is a plain 404.
-  - the guest gate lists /api/tickets as closed, ahead of every router.
-  - every route here refuses anyone whose role is not "owner" with a 403: the assistant's
-    bearer token, the peer instance, a guest and a student included. Hiding the tab is not the
+Beads hold private work: job search, money, the lab. So the owner's are the owner's alone, and a guest
+instance can have tickets only from a beads project of its own, never the owner's. Three layers that do
+not depend on each other:
+  - siteconfig.TICKETS is off unless WRITER_TICKETS=1, and is forced off on a school instance. Off, no route
+    is registered at all, so every path here is a plain 404. A guest instance (WRITER_GUEST=1) is on only
+    with WRITER_GUEST_TICKETS_DIR too, a directory under its own data area that is not, holds or sits inside
+    the owner's beads (WRITER_TICKETS_DIR, ignored there, and WRITER_GUEST_TICKETS_FORBID); any other
+    combination is refused at start-up with a line in the log and tickets stay off.
+  - the guest gate lists /api/tickets as closed, ahead of every router, and opens it only on a guest instance
+    that has its own project.
+  - every route here refuses with a 403 anyone but the owner, and on a guest instance the guest as well: the
+    assistant's bearer token, the peer instance and a student never get in. Hiding the tab is not the
     protection; this is.
 
 How bd is called. Always an argument list, never a shell string, from the beads directory, with a
-small environment (the writer's token and the rest of its settings are not handed to a child).
+small environment (the writer's token and the rest of its settings are not handed to a child). bd looks
+for its project in BEADS_DIR, BEADS_DB, BD_DB, --db, --directory and --global before it looks at where it
+runs, and in every directory above that; so none of those variables is passed on, no argument is ever one
+of those flags, and on a guest instance BEADS_DIR is set to the project's own .beads, which has to be there
+(an empty directory would let bd climb to a project above it).
 Free text goes in on stdin or as --flag=value, so a title or note that starts with a dash cannot
 be read as an option. Ids, labels, statuses and priorities are checked against strict patterns
 first. bd's embedded database allows one process at a time, so calls are taken one at a time, and
@@ -58,6 +67,9 @@ TYPES = ("task", "bug", "feature", "epic", "chore", "decision")
 PRIORITIES = range(0, 5)
 TITLE_MAX, TEXT_MAX, REASON_MAX, LABELS_MAX = 200, 20000, 500, 20
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")      # tabs and newlines are text; the rest is not
+BEADS_SUBDIR = ".beads"
+# Not here, on purpose: BEADS_DIR, BEADS_DB and BD_DB name the project bd opens, BEADS_DOLT_* and BD_SOCKET the server it
+# talks to. Only names on this list reach the child.
 KEPT_ENV = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME")
 
 
@@ -69,8 +81,10 @@ class BdError(Exception):
 
 def require_owner(request: Request):
     """The one gate. Anything that is not the signed-in owner (or the owner of a tokenless instance,
-    which only the tailnet reaches) is refused, whatever else it is allowed to do on this app."""
-    if getattr(request.state, "role", None) != "owner":
+    which only the tailnet reaches) is refused, whatever else it is allowed to do on this app. On a guest
+    instance, whose tickets are the guest's own, the guest passes too, and nobody else new."""
+    role = getattr(request.state, "role", None)
+    if role != "owner" and not (role == "guest" and siteconfig.GUEST_TICKETS):
         raise HTTPException(403, "tickets are for the owner only")
 
 
@@ -85,9 +99,11 @@ _count = threading.Lock()         # guards _waiting
 _held = threading.local()
 
 
-def _env() -> dict:
+def _env(project: str) -> dict:
     env = {k: os.environ[k] for k in KEPT_ENV if k in os.environ}
     env.update(NO_COLOR="1", BD_NON_INTERACTIVE="1")
+    if siteconfig.GUEST_TICKETS:
+        env["BEADS_DIR"] = os.path.join(project, BEADS_SUBDIR)
     return env
 
 
@@ -104,7 +120,18 @@ def _project() -> str:
     path = os.path.expanduser(siteconfig.TICKETS_DIR)
     if not os.path.isdir(path):
         raise BdError(503, "the beads directory is not there")
+    if siteconfig.GUEST_TICKETS:
+        _own_beads(path)
     return path
+
+
+def _own_beads(path: str):
+    """A guest's project must hold a .beads of its own that stays inside it. bd runs the project it finds, so
+    without one it would climb to whatever project lies above this directory."""
+    beads = os.path.join(path, BEADS_SUBDIR)
+    inside = os.path.realpath(beads) == os.path.join(os.path.realpath(path), BEADS_SUBDIR)
+    if not inside or not os.path.isfile(os.path.join(beads, "metadata.json")):
+        raise BdError(503, "the guest's beads project is not set up (run bd init in its directory)")
 
 
 @contextmanager
@@ -147,7 +174,8 @@ def run(args: list[str], stdin: str | None = None) -> bytes:
         raise RuntimeError("bd must be called inside exclusive()")
     command = [_binary(), *args]
     try:
-        proc = subprocess.Popen(command, cwd=_project(), env=_env(), stdin=subprocess.PIPE,
+        project = _project()
+        proc = subprocess.Popen(command, cwd=project, env=_env(project), stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     except OSError as e:
         raise BdError(503, f"bd could not be started: {e.strerror}") from e

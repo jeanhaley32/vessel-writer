@@ -1,8 +1,8 @@
-"""Tickets (/api/tickets): the owner's beads tracker, against a real server process.
+"""Tickets (/api/tickets): the beads tracker, against a real server process.
 
 Three kinds of check. The gate: off by default and then no route exists, owner only
-when on. How bd is called: a stand-in `bd` records every argument list and can be told
-to be slow, huge or broken. And the real thing: a throwaway beads project and the real
+when on (a guest instance's own tickets are in test_guest_tickets.py). How bd is called:
+a stand-in `bd` records every argument list and can be told to be slow, huge or broken. And the real thing: a throwaway beads project and the real
 `bd`, so the page's edits are checked against what the CLI itself reads back.
 
     .venv/bin/python -m unittest discover -s tests -p 'test_tickets.py'
@@ -33,7 +33,7 @@ stdin = "" if sys.stdin.isatty() else sys.stdin.read()
 start = time.time()
 with open(os.path.join(here, "calls.jsonl"), "a") as log:
     log.write(json.dumps({{"argv": sys.argv[1:], "stdin": stdin, "cwd": os.getcwd(),
-                          "env": sorted(os.environ), "start": start}}) + "\\n")
+                          "env": sorted(os.environ), "beads_dir": os.environ.get("BEADS_DIR"), "start": start}}) + "\\n")
 if mode == "sleep":
     time.sleep(30)
 if mode == "slow":
@@ -156,7 +156,7 @@ class GateTest(unittest.TestCase):
         self.assertIs(config["tickets"], True)
         self.assertEqual(server.request("GET", "/api/tickets")[0], 200)
 
-    def test_a_guest_instance_never_has_tickets_whatever_the_flag_says(self):
+    def test_a_guest_instance_has_no_tickets_without_a_directory_of_its_own(self):
         server = self.server(WRITER_GUEST="1")
         for method, path in self.ROUTES:
             self.assertEqual(server.request(method, path, {} if method != "GET" else None)[0], 404, (method, path))

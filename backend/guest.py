@@ -20,8 +20,10 @@ import siteconfig
 
 # The admin's own surfaces: the lessons (Play), the activity feed and the terminal behind it, the tickets. Closed for
 # every role on a guest instance, ahead of every router, so a route added later under these is closed
-# by default.
+# by default. The tickets open only when this instance has a beads project of the guest's own
+# (siteconfig.GUEST_TICKETS); until then they stay shut like the rest.
 CLOSED = ("/lessons", "/api/lessons", "/api/activity", "/api/tickets", "/term")
+TICKETS = "/api/tickets"
 
 # What the guest's page uses, and nothing else. The board is read-only for the guest: drawing on it is
 # the assistant's. Not here on purpose: login and login-link (a way to mint the owner's session),
@@ -61,7 +63,36 @@ _usage_lock = threading.Lock()
 _usage = (0.0, 0)            # (monotonic time measured, bytes)
 
 
+def closed(path: str) -> bool:
+    return any(path == p or path.startswith(p + "/") for p in CLOSED if not (p == TICKETS and siteconfig.GUEST_TICKETS))
+
+
+def _ticket_route(method: str, path: str) -> bool:
+    """The routes the tickets tab calls, and no others: the list, one ticket, and the five writes on them."""
+    if path == TICKETS:
+        parts = []
+    elif path.startswith(TICKETS + "/"):
+        parts = path[len(TICKETS) + 1:].split("/")
+    else:
+        return False
+    if "" in parts or len(parts) > 2:
+        return False
+    if method in ("GET", "HEAD"):
+        return len(parts) <= 1
+    if method == "POST":
+        return len(parts) == 0 or (len(parts) == 2 and parts[1] in ("close", "reopen", "note", "comment"))
+    return method == "PATCH" and len(parts) == 1
+
+
+def _adds_ticket_text(path: str) -> bool:
+    """A ticket write that stores more (a new ticket, an edit, a note, a comment); closing and reopening do not
+    count, so a full guest can still close tickets."""
+    return (path == TICKETS or path.startswith(TICKETS + "/")) and not path.endswith(("/close", "/reopen"))
+
+
 def allowed(method: str, path: str) -> bool:
+    if siteconfig.GUEST_TICKETS and (path == TICKETS or path.startswith(TICKETS + "/")):
+        return _ticket_route(method, path)
     if method in ("GET", "HEAD"):
         return (path in GET or (path.startswith(UPLOAD_PREFIX) and "/" not in path[len(UPLOAD_PREFIX):])
                 or (path.startswith(STATIC_PREFIX) and ".." not in path))
@@ -104,7 +135,8 @@ def _tree_size(root: Path) -> int:
 def storage_dirs() -> list[Path]:
     """Where the guest's things live: documents, state, uploads. One nested in another is counted once."""
     from extensions import uploads
-    found = [p.resolve() for p in (siteconfig.WRITER_ROOT, siteconfig.STATE_DIR, uploads.UPLOAD_DIR)]
+    found = [Path(p).resolve() for p in (siteconfig.WRITER_ROOT, siteconfig.STATE_DIR, uploads.UPLOAD_DIR,
+                                         *([siteconfig.TICKETS_DIR] if siteconfig.GUEST_TICKETS else []))]
     return [p for p in dict.fromkeys(found) if not any(q != p and q in p.parents for q in found)]
 
 
@@ -179,7 +211,7 @@ def check_write(method: str, path: str, headers: dict) -> JSONResponse | None:
     # A body that is not JSON skips the browser's preflight, so only the image upload may send one.
     if length and path != UPLOAD_ROUTE and not headers.get("content-type", "").lower().startswith("application/json"):
         return _refuse("not from this page", 403)
-    if path in GROWS and path not in CHECKED_BY_ROUTE:
+    if (path in GROWS and path not in CHECKED_BY_ROUTE) or (method != "GET" and _adds_ticket_text(path)):
         return admit(length)
     return None
 
@@ -193,7 +225,7 @@ class GuestGate:
             return await self.app(scope, receive, send)
         path = scope["path"]
         role = scope.get("state", {}).get("role")
-        if any(path == p or path.startswith(p + "/") for p in CLOSED):
+        if closed(path):
             if scope["type"] == "websocket":
                 return await send({"type": "websocket.close", "code": 1008})
             if path == "/api/activity/stream":      # 204 makes the page's EventSource stop instead of retrying forever

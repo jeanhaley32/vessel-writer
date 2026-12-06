@@ -111,17 +111,44 @@ optional and off unless configured.
   block it) and reopen, add a note or a comment. The tab is a view, not a
   page: switching to it hides the editor column without unloading it, so the
   open document, the activity rail and the chat stay as they were.
-  Off unless `WRITER_TICKETS=1`, and forced off on a guest or school
-  instance. Off, there are no `/api/tickets` routes at all. On, every route
-  answers only the owner's signed-in browser (an instance with no token is
-  owner-only by being tailnet-only); the assistant's bearer token, the peer
-  instance, a guest and a student get a 403, because beads can hold private
-  work and money items and hiding the tab would not protect them. `bd` is run
+  Off unless `WRITER_TICKETS=1`, and never on a school instance. Off, there
+  are no `/api/tickets` routes at all. On, every route answers only the
+  owner's signed-in browser (an instance with no token is owner-only by being
+  tailnet-only); the assistant's bearer token, the peer instance, a student
+  and, on an owner instance, a guest get a 403, because beads can hold private
+  work and money items and hiding the tab would not protect them. A guest
+  instance can have tickets of its own, from a beads project of its own (next
+  paragraph). `bd` is run
   from `WRITER_TICKETS_DIR` as an argument list with a small environment, one
   call at a time (a pile-up past 8 waiting gets a 503), with a time limit
   (`TICKETS_BD_TIMEOUT_S`, 20) and a 16 MB output limit; ids, labels, statuses
   and priorities are checked against strict patterns, and free text travels on
-  stdin or as `--flag=value`, so it can never be read as an option.
+  stdin or as `--flag=value`, so it can never be read as an option. None of
+  the variables that point `bd` at a project (`BEADS_DIR`, `BEADS_DB`,
+  `BD_DB`) is passed on.
+
+  **Giving a guest their own tickets.** The guest's tickets are a separate
+  beads project that the owner's never shares a directory with. Create the
+  directory under the guest instance's own data area (the parent of its
+  `WRITER_STATE_DIR`), then `bd init` in it, and set three variables on the
+  guest instance:
+
+      mkdir ~/writer-guest/beads && cd ~/writer-guest/beads
+      git init && bd init --prefix guest
+      # in the guest instance's environment:
+      WRITER_GUEST=1  WRITER_TICKETS=1  WRITER_GUEST_TICKETS_DIR=~/writer-guest/beads
+
+  On a guest instance `WRITER_TICKETS_DIR` is ignored, so copying the owner's
+  settings cannot hand over the owner's beads. Tickets stay off, with one line
+  in the log, when the directory is missing, is not absolute, is not under the
+  parent of the state directory, overlaps the state directory or the
+  documents, or equals, holds or sits inside the owner's `WRITER_TICKETS_DIR`
+  or any root in `WRITER_GUEST_TICKETS_FORBID` (colon-separated, default
+  `~/vessel-log`). Paths are compared after `~` and symlinks are resolved. The
+  directory also needs its own `.beads` (what `bd init` makes), or a request
+  gets a 503: without one `bd` would climb to a project above it. The guest's
+  tickets count towards `GUEST_QUOTA_MB`. A guest instance's own owner login
+  and the guest both see these tickets; the assistant's token still gets a 403.
 - **Lessons.** A MUD-style room at `lessons` for learning a system by playing
   through it. The assistant narrates a world in the story scroll and builds the
   player's sheet on the left out of panels (list, kv, text, tree, gauge, timer,
@@ -231,8 +258,9 @@ loopback-only install behaves as before.
 | `WRITER_GUEST` | unset | `1` makes this a guest instance: the guest's Access login reaches only the routes in `backend/guest.py`, comments are always the owner's, and uploads report no file path |
 | `GUEST_QUOTA_MB` | `500` | guest instance: most the documents, state and uploads may hold before writes get a 507 |
 | `LISTEN_MESSAGE_CAP`, `COMMENTS_TELL_INTERVAL_S` | `8000`, `10` | guest instance: characters in one listening message; seconds between comment notices to the assistant |
-| `WRITER_TICKETS` | off | `1` adds the Tickets tab and `/api/tickets` (owner only; never on a guest or school instance) |
-| `WRITER_TICKETS_DIR` | unset | the beads project `bd` runs in; unset answers tickets with a 503 |
+| `WRITER_TICKETS` | off | `1` adds the Tickets tab and `/api/tickets` (owner only; on a guest instance also needs `WRITER_GUEST_TICKETS_DIR`; never on a school instance) |
+| `WRITER_TICKETS_DIR` | unset | the beads project `bd` runs in; unset answers tickets with a 503; ignored on a guest instance |
+| `WRITER_GUEST_TICKETS_DIR`, `WRITER_GUEST_TICKETS_FORBID` | unset, `~/vessel-log` | guest instance: the guest's own beads project, under the parent of `WRITER_STATE_DIR`; colon-separated roots it may not equal, hold or sit inside |
 | `WRITER_BD`, `TICKETS_BD_TIMEOUT_S` | `bd`, `20` | the bd binary if it is not on `PATH`; seconds one bd call may take |
 | `ACTIVITY_ENABLED` | off | `1` turns on the activity rail |
 | `ACTIVITY_PROJECT_DIR` | derived from `~/agent-relay` | the Claude Code project whose transcript the rail reads |
