@@ -72,6 +72,11 @@ class FastReplyTest(unittest.TestCase):
         self.assertIsNone(mod.acceptable("[to: terminal] hello"))
         self.assertIsNone(mod.acceptable("As an AI I cannot"))
         self.assertEqual(mod.acceptable('*He points.* "West."'), 'He points. "West."')
+        self.assertEqual(mod.acceptable('"Write int *p = &n; then *p is 42."'), '"Write int *p = &n; then *p is 42."')
+        self.assertEqual(mod.acceptable('"The line 30 2 * * * runs it nightly."'), '"The line 30 2 * * * runs it nightly."')
+        self.assertIsNone(mod.acceptable('"That is 43.2 minutes."', ["43.2", "forty-three"]))
+        self.assertIsNone(mod.acceptable('"About Forty-Three of them."', ["43.2", "forty-three"]))
+        self.assertEqual(mod.acceptable('"About seven minutes."', ["43.2", "", None]), '"About seven minutes."')
         self.assertEqual(mod.acceptable(' "West — along the High." '), '"West ,  along the High."')
 
     def test_world_notes_name_places_people_and_tasks(self):

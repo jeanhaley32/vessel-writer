@@ -1565,7 +1565,7 @@ async def _fast_reply(s: Session, who: str, name: str, brief: str, history: list
     the assistant as it always did. The request that started this has already returned."""
     try:
         notes = lessonfast.world_notes(_world(), lessonscript.raw().get("quests"))
-        said = await lessonfast.reply(CHARACTER, name, brief, notes, history, text)
+        said = await lessonfast.reply(CHARACTER, name, brief, notes, history, text, lessonscript.raw().get("guard"))
         if said and await _play_script(s, [{"text": said, "style": "dialogue", "speaker": name}], to=who):
             return
     except Exception:
