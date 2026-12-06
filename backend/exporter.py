@@ -11,6 +11,7 @@ import datetime
 import os
 import re
 import tempfile
+import threading
 import time
 import zipfile
 from urllib.parse import quote
@@ -136,7 +137,43 @@ def everything_name() -> str:
     return f"writer-export-{datetime.date.today().isoformat()}"
 
 
-def build_zip(vfs: VFS, folder: str = ""):
+class Busy(Exception):
+    """Another zip is being built or sent; one at a time keeps a large export from being held several times over."""
+
+
+_one = threading.BoundedSemaphore(1)
+
+
+class Held:
+    """A finished zip and the turn it holds. close() gives both back, once, however the download ends: the stream's own
+    end, the response's background task after a client goes away, or an error."""
+
+    def __init__(self, file):
+        self.file, self._open, self._lock = file, True, threading.Lock()
+
+    def close(self) -> None:
+        with self._lock:
+            if not self._open:
+                return
+            self._open = False
+        try:
+            self.file.close()
+        finally:
+            _one.release()
+
+
+def build_zip(vfs: VFS, folder: str = "", spool_dir=None) -> Held:
+    """build_zip_file under the one-at-a-time rule; Busy when another export holds the turn."""
+    if not _one.acquire(blocking=False):
+        raise Busy("another download is being prepared; try again in a moment")
+    try:
+        return Held(build_zip_file(vfs, folder, spool_dir))
+    except BaseException:
+        _one.release()
+        raise
+
+
+def build_zip_file(vfs: VFS, folder: str = "", spool_dir=None):
     """A zip of every live document below `folder`, or of all of them when it is empty, as an open temporary
     file at its start. The top folder inside is the folder's own name. Raises NotFound or TooLarge."""
     folder = norm(folder)
@@ -147,7 +184,8 @@ def build_zip(vfs: VFS, folder: str = ""):
     _check_size(documents)
     top = entry_name(folder.rsplit("/", 1)[-1]) if folder else entry_name(everything_name())
     strip = len(folder) + 1 if folder else 0
-    out = tempfile.SpooledTemporaryFile(max_size=SPOOL_BYTES)
+    # spool_dir is on disk: the default temporary folder may be memory (tmpfs), and a large zip must not sit in RAM
+    out = tempfile.SpooledTemporaryFile(max_size=SPOOL_BYTES, dir=spool_dir)
     try:
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
             names, total = _Names(), 0
@@ -172,10 +210,11 @@ def build_zip(vfs: VFS, folder: str = ""):
     return out
 
 
-def stream(out):
-    """The file's bytes in chunks, closing it at the end."""
+def stream(held: Held):
+    """The zip's bytes in chunks, closing it at the end. A client that goes away may leave this generator suspended, so
+    the response also closes `held` in its background task; closing twice is harmless."""
     try:
-        while chunk := out.read(CHUNK):
+        while chunk := held.file.read(CHUNK):
             yield chunk
     finally:
-        out.close()
+        held.close()

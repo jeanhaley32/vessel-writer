@@ -48,7 +48,7 @@ optional and off unless configured.
   export of more than 5,000 documents or 500 MB of text is refused with a 413
   that says to export a smaller folder. It only reads: it is open wherever
   `GET /api/doc` is (the owner, the assistant's token, a guest in their own
-  writer, a student in theirs), and costs a guest no storage.
+  writer, a student in theirs), and is not counted against a guest's storage.
 - **Images.** Paste or drop a screenshot into a document or the chat. Images are
   stored once, named by the hash of their bytes. Only PNG, JPEG, GIF and WebP are
   accepted; SVG is refused because it can carry script.

@@ -23,6 +23,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.background import BackgroundTask
 from starlette.routing import Match
 from pydantic import BaseModel, Field
 from pycrdt import Doc, Text
@@ -186,7 +187,8 @@ def export(path: str | None = None, folder: str | None = None, all: bool = False
 
 
 def _download_headers(name: str, **extra: str) -> dict:
-    return {"Content-Disposition": exporter.disposition(name), "X-Content-Type-Options": "nosniff", **extra}
+    return {"Content-Disposition": exporter.disposition(name), "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store, private", **extra}
 
 
 def _export_document(path: str) -> Response:
@@ -199,14 +201,16 @@ def _export_document(path: str) -> Response:
 
 def _export_zip(folder: str) -> StreamingResponse:
     try:
-        out = exporter.build_zip(vfs, folder)
+        held = exporter.build_zip(vfs, folder, spool_dir=siteconfig.STATE_DIR)
     except exporter.NotFound:
         raise HTTPException(404, "not found")
     except exporter.TooLarge as e:
         raise HTTPException(413, str(e))
-    size = out.seek(0, os.SEEK_END)
-    out.seek(0)
-    return StreamingResponse(exporter.stream(out), media_type="application/zip",
+    except exporter.Busy as e:
+        raise HTTPException(429, str(e))
+    size = held.file.seek(0, os.SEEK_END)
+    held.file.seek(0)
+    return StreamingResponse(exporter.stream(held), media_type="application/zip", background=BackgroundTask(held.close),
                              headers=_download_headers(exporter.zip_name(folder), **{"Content-Length": str(size)}))
 
 

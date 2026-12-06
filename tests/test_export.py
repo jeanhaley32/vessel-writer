@@ -69,8 +69,10 @@ class ExporterTest(unittest.TestCase):
 
     def zip(self, folder=""):
         out = exporter.build_zip(self.vfs, folder)
-        self.addCleanup(out.close)
-        return zipfile.ZipFile(out)
+        try:
+            return zipfile.ZipFile(io.BytesIO(out.file.read()))
+        finally:
+            out.close()                     # one export at a time: give the turn back before the next
 
     def save(self, *paths):
         for path in paths:
@@ -184,11 +186,38 @@ class ExporterTest(unittest.TestCase):
     def test_a_big_export_spills_to_disk_and_the_file_is_closed_after_streaming(self):
         self.vfs.save("a.md", "x" * 5000)
         with mock.patch.object(exporter, "SPOOL_BYTES", 100):
-            out = exporter.build_zip(self.vfs)
-        self.assertTrue(out._rolled)
+            out = exporter.build_zip(self.vfs, spool_dir=self.tmp)
+        self.assertTrue(out.file._rolled)
         body = b"".join(exporter.stream(out))
-        self.assertTrue(out.closed)
+        self.assertTrue(out.file.closed)
         self.assertEqual(len(zipfile.ZipFile(io.BytesIO(body)).namelist()), 1)
+
+    def test_one_export_at_a_time_and_a_closed_one_gives_the_turn_back(self):
+        self.vfs.save("a.md", "x")
+        first = exporter.build_zip(self.vfs)
+        with self.assertRaises(exporter.Busy):
+            exporter.build_zip(self.vfs)
+        first.close()
+        first.close()                       # closing twice gives the turn back once
+        second = exporter.build_zip(self.vfs)
+        with self.assertRaises(exporter.Busy):
+            exporter.build_zip(self.vfs)
+        second.close()
+
+    def test_a_download_that_is_abandoned_is_closed_by_the_response(self):
+        self.vfs.save("a.md", "x" * 5000)
+        held = exporter.build_zip(self.vfs)
+        gen = exporter.stream(held)
+        next(gen)                            # the client took a chunk and went away; the generator is left suspended
+        self.assertFalse(held.file.closed)
+        held.close()                         # what the response's background task does
+        self.assertTrue(held.file.closed)
+        exporter.build_zip(self.vfs).close() # and the turn is free again
+
+    def test_a_failed_build_gives_the_turn_back(self):
+        with self.assertRaises(exporter.NotFound):
+            exporter.build_zip(self.vfs, "no-such-folder")
+        exporter.build_zip(self.vfs).close()
 
     def test_the_document_file_name_is_its_last_segment_with_md_added(self):
         for path, expected in (("notes/idea.md", "idea.md"), ("a/plain", "plain.md"), ("x.txt", "x.txt"),
