@@ -152,6 +152,9 @@ Persona: For every character in this world: <voice> For this character: voice: .
 A person with no persona of their own is still given the world's voice. Set `"voice"` by editing the script file;
 `lesson_person` does not change it.
 
+A question a person asks and marks (a number, a choice, a word) is a card in their window; see
+[lessons-questions.md](lessons-questions.md).
+
 ## A fast answer first
 
 With `LESSON_FAST_REPLY=1` on an instance, a line said in a person's window that nothing scripted answers goes first to a

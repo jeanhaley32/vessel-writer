@@ -345,6 +345,7 @@ class ScriptStateTest(unittest.TestCase):
         marked = self.s.answer("L1", "budget2", "30")
         self.assertEqual((marked.reply["correct"], marked.reply["next"]), (True, "where"))
         self.assertTrue({"checked:budget2", "checked:budget"} <= self.s.flags("L1"))
+        self.assertEqual(marked.then, [{"text": "Well done.", "speaker": "Mr. Marlow"}], "the original's then beats play on its pass")
         self.assertFalse(self.s.open_questions("L1", ["budget"]), "the original counts as passed")
         self.assertEqual(self.s.cards("L1")[0]["position"], 2)
 
@@ -620,6 +621,7 @@ class QuestionCardsHttpTest(unittest.TestCase):
         self.assertTrue(self.answer("budget2", "30")[1]["correct"])
         logbook = next(p for p in self.state()["panels"] if p["id"] == "logbook")
         self.assertEqual(logbook["data"][0]["label"], "You worked out the budget.", "the original's flag was set")
+        self.assertEqual([c["id"] for c in self.cards()], ["tool"], "and what the original opens next is opened")
 
     def test_move_on_closes_the_card_and_opens_the_next_of_the_set_without_flags(self):
         self.talk(to="marlow")

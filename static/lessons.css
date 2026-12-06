@@ -235,6 +235,69 @@ body.phone #talk .float-grip { display: none; }
 body.phone #talk .float-head { cursor: default; }
 body.phone #talk-input { font-size: 16px; min-height: 2.6rem; }
 
+/* --- question cards: under the story, or at the foot of a person's window above the chat line ---
+   A card is a header and four regions that never share an element: .q-ask (the question text only), .q-answer (the control,
+   Submit, Hint), .q-hints and .q-result. The question scrolls inside its own region when it is long or wide, and when the
+   card is taller than the room it is the question that gives way; the other regions keep their layout. */
+.q-host { max-height: var(--q-room, 45dvh); flex: none; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.q-host[hidden] { display: none; }
+#talk-desk { --q-room: 62%; }
+#story-question { --q-room: 45dvh; border-top: 1px solid var(--hair); background: var(--side); }
+.q-card { display: flex; flex-direction: column; min-height: 0; box-sizing: border-box; width: calc(100% - 1.2rem); max-width: 46rem; margin: .4rem auto .5rem; overflow: hidden;
+  border: 1px solid var(--accent); border-radius: 8px; background: var(--panel); color: var(--ink); font: .85rem/1.45 var(--ui-font); }
+.q-head { flex: none; display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; padding: .5rem .7rem .2rem; }
+.q-head h3 { margin: 0; font: 600 .72rem var(--ui-font); letter-spacing: .06em; text-transform: uppercase; color: var(--accent); }
+.q-pos { font: .72rem var(--ui-font); color: var(--ink-soft); white-space: nowrap; }
+
+.q-ask { flex: 0 1 auto; min-height: 3.2rem; overflow: auto; padding: .1rem .7rem .6rem; overflow-wrap: anywhere; }
+.q-ask pre { max-width: 100%; overflow-x: auto; }
+.q-ask table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
+.q-ask th, .q-ask td { border: 1px solid var(--hair); padding: .2rem .5rem; }
+.q-ask .tex-display { max-width: 100%; }
+
+.q-answer, .q-hints, .q-result { flex: none; padding: .55rem .7rem; border-top: 1px solid var(--hair); background: var(--side); }
+.q-hints { max-height: 7rem; overflow-y: auto; color: var(--ink-soft); }
+.q-hints ol { margin: 0; padding-left: 1.2rem; }
+.q-result { border-left: 3px solid var(--accent); }
+.q-result.ok { border-left-color: var(--ok); }
+.q-result.ok .q-verdict { color: var(--ok); }
+.q-working { max-height: 30dvh; overflow: auto; margin-top: .3rem; overflow-wrap: anywhere; }
+.q-key { margin: .35rem 0 0; font-weight: 600; }
+.q-key:empty { display: none; }
+
+/* the text of a question, a hint and a working look alike, whichever region they sit in */
+.q-ask p, .q-working p, .q-hints p, .q-note p { margin: 0 0 .4rem; }
+.q-ask p:last-child, .q-working p:last-child, .q-hints p:last-child, .q-note p:last-child { margin-bottom: 0; }
+.q-ask code, .q-working code, .q-hints code, .q-opt code, .q-note code { font: .88em var(--mono); background: var(--sel); padding: 0 .2rem; border-radius: 3px; }
+.q-ask pre, .q-working pre { font: .8rem/1.4 var(--mono); background: var(--side); border: 1px solid var(--hair); padding: .4rem .6rem; border-radius: 5px; overflow-x: auto; margin: .3rem 0; }
+.q-working pre { background: var(--panel); }
+
+.q-set { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: .3rem; }
+.q-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
+.q-opt { display: flex; gap: .5rem; align-items: flex-start; padding: .35rem .5rem; border: 1px solid var(--hair); border-radius: 6px; cursor: pointer; background: var(--panel); }
+.q-opt:hover, .q-opt:focus-within { border-color: var(--accent); }
+.q-opt input { margin: .25rem 0 0; flex: none; accent-color: var(--accent); }
+.q-opt p { display: inline; margin: 0; }
+.q-field { display: flex; align-items: center; gap: .45rem; }
+.q-field input { flex: 1; min-width: 0; box-sizing: border-box; font: .85rem var(--ui-font); padding: .4rem .55rem; border-radius: 5px;
+  border: 1px solid var(--hair); background: var(--paper); color: var(--ink); }
+.q-field input:focus-visible, .q-opt input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.q-unit { color: var(--ink-soft); }
+.q-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .5rem; }
+.q-go { font: 600 .8rem var(--ui-font); padding: .35rem .8rem; border-radius: 6px; border: 1px solid var(--hair); background: transparent; color: var(--ink); cursor: pointer; }
+.q-go:hover, .q-go:focus-visible { border-color: var(--accent); color: var(--accent); }
+.q-go.primary { background: var(--accent); border-color: var(--accent); color: var(--paper); }
+.q-go.primary:hover, .q-go.primary:focus-visible { color: var(--paper); filter: brightness(1.1); }
+.q-go:disabled { opacity: .5; cursor: default; }
+.q-note { margin: 0 0 .5rem; padding: .3rem .5rem; border-left: 3px solid var(--warn); background: var(--panel); }
+.q-note p { display: inline; margin: 0; }
+.q-note.error { border-left-color: var(--bad); color: var(--bad); }
+#talk-people button.asking::before { content: "? "; color: var(--accent); font-weight: 700; }
+@media (pointer: coarse) { .q-go { min-height: 44px; } .q-opt { min-height: 44px; align-items: center; } .q-field input { min-height: 44px; } }
+body.phone .q-field input { font-size: 16px; }
+body.phone #story-question { --q-room: 40dvh; }
+body.phone #talk-desk { --q-room: 70%; }
+
 .term { width: 40rem; height: 24rem; left: 22rem; top: 6rem; background: #0e0f11; }
 .term .float-head { background: #17191c; color: #b9bcc2; border-color: #26292e; }
 .term-state { font: .7rem var(--mono); color: #8a8f98; }

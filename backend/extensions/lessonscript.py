@@ -779,24 +779,27 @@ def answer(session: str, qid: str, given) -> Marked:
         f.rec["why"] = verdict.why
         event = {"question": qid, "answer": given, "correct": verdict.correct, "tries_used": f.rec["tries"],
                  "hints_used": f.rec["hints"], "seconds": round(time.time() - f.rec["opened"], 1)}
-        following = None
+        following, origin = None, {}
         if verdict.correct:
             f.rec["result"] = {"correct": True, "explained": False}
-            _record(f.mine, set(f.mine["flags"]) | set(f.q["set"]) | _pass_origin(_load(), f), session)
+            origin = _pass_origin(_load(), f)
+            _record(f.mine, set(f.mine["flags"]) | set(f.q["set"]) | set(origin.get("set") or []), session)
             following = _next_in_set(_load(), f.book, f.entry)
         _write_state(f.state)
     reply = {"correct": verdict.correct, "tries_used": f.rec["tries"], "can_explain": lessonquestions.can_explain(f.q, f.rec),
              "why": verdict.why, "result": lessonquestions.result(f.q, f.rec), "next": following}
-    return Marked(reply, event, lessonquestions.said(given), verdict.why, f.q["then"] if verdict.correct else [], f.place)
+    then = (origin.get("then") or []) + f.q["then"] if verdict.correct else []
+    return Marked(reply, event, lessonquestions.said(given), verdict.why, then, f.place)
 
 
-def _pass_origin(script: dict, f: _Found) -> set:
-    """Passing a similar question counts as passing the one it stands in for: that one is marked passed, and its flags returned."""
+def _pass_origin(script: dict, f: _Found) -> dict:
+    """Passing a similar question counts as passing the one it stands in for: that one is marked passed, and returned, so its
+    flags are set and its "then" beats play. {} when this question stands in for none."""
     origin = f.entry.get("origin")
     if not origin:
-        return set()
+        return {}
     f.book["asked"].setdefault(origin, {"opened": time.time(), "tries": 0, "hints": 0})["result"] = {"correct": True, "explained": False}
-    return set(((script.get("_questions") or {}).get(origin) or {}).get("set") or [])
+    return (script.get("_questions") or {}).get(origin) or {}
 
 
 def hint(session: str, qid: str) -> dict:

@@ -164,6 +164,7 @@ async function load() {
   setLook(s.look);
   state.atlas = s.atlas || { places: [], here: null, goal: null };
   setThreads(s.threads);
+  setQuestions(s.questions);
   state.sheet = s.sheet;
   state.panels = new Map(s.panels.map((p) => [p.id, p]));
   state.unseen.clear();
@@ -288,6 +289,9 @@ function onEvent(e, live) {
       return;
     case "atlas":
       if (live) { state.atlas = e.data; atlasChanged(); }
+      return;
+    case "questions":
+      if (live) setQuestions(e.data.questions);       // the snapshot carries the current cards
       return;
     case "talk":
       if (live) addTalkLine(e.data.to, { seq: e.seq, from: "you", text: e.body });
@@ -1425,10 +1429,11 @@ document.addEventListener("keydown", (ev) => {
 const measureStage = () => {
   const root = document.documentElement.style;
   root.setProperty("--bar-h", `${$("bar").offsetHeight}px`);
-  root.setProperty("--act-h", `${$("act").offsetHeight}px`);
+  root.setProperty("--act-h", `${$("act").offsetHeight + ($("story-question").hidden ? 0 : $("story-question").offsetHeight)}px`);     // the story's question card sits over the line
 };
 new ResizeObserver(measureStage).observe($("bar"));
 new ResizeObserver(measureStage).observe($("act"));
+new ResizeObserver(measureStage).observe($("story-question"));
 new MutationObserver(() => toStage({ lesson: "stage", on: true, pad: document.body.classList.contains("phone"), paper: getComputedStyle(document.documentElement).getPropertyValue("--paper").trim(), style: store.get("lessons_style", "pixel16") })).observe(document.body, { attributes: true, attributeFilter: ["class"] });
 new MutationObserver(() => toStage({ lesson: "stage", on: true, pad: document.body.classList.contains("phone"), paper: getComputedStyle(document.documentElement).getPropertyValue("--paper").trim(), style: store.get("lessons_style", "pixel16") })).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
 
@@ -1679,7 +1684,7 @@ function renderTalk() {
   if (talk.waiting === id) talkNotice(`${name} is thinking\u2026`);
   log.scrollTop = log.scrollHeight;
   renderTalkChoices(id, lines);
-  renderTalkPeople();
+  renderQuestions();
 }
 
 // Their topics show under the thread: the choices on their last line if it has some, else their own standing topics.
@@ -1713,6 +1718,7 @@ function renderTalkPeople() {
     b.type = "button";
     b.textContent = talkName(id);
     b.classList.toggle("unread", talk.unread.has(id));
+    b.classList.toggle("asking", waitingOn(id));
     b.title = `Talk to ${talkName(id)}`;
     b.addEventListener("click", () => showTalk(id, true));
     return b;
@@ -1741,6 +1747,242 @@ multiline($("talk-input"), $("talk-form"));
 $("talk-input").addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); closeTalk(); } });
 $("talk").querySelector(".float-close").addEventListener("click", closeTalk);
 makeFloating($("talk"), "talk");
+
+// --- question cards: a question a person or the story asks, marked by the server (see backend/extensions/lessonquestions.py) ---
+// One card per place: a person's window, or under the story. The server sends the open cards (GET state, and an event when
+// they change) and never the answer key until a question is resolved. `held` keeps a card that was just passed while the set
+// goes on, so its result stays up until the player presses Next; `notes` holds the last "Not yet" line; `drafts` keeps what
+// was typed or ticked across redraws.
+
+const asking = { cards: new Map(), held: new Map(), notes: new Map(), drafts: new Map(), busy: false };
+const placeOf = (card) => card.by || "";
+const waitingOn = (place) => { const c = asking.cards.get(place); return !!c && !c.result; };
+
+function setQuestions(list) {
+  asking.cards = new Map((list || []).map((c) => [placeOf(c), c]));
+  renderQuestions();
+}
+
+async function refreshQuestions() {
+  try { setQuestions((await api("api/lessons/state?events=0")).questions); } catch { /* the next event brings them */ }
+}
+
+function renderQuestions(focus) {
+  paintQuestion($("story-question"), "", focus);
+  paintQuestion($("talk-desk"), talk.who, focus);
+  $("talk-wait").hidden = !talk.who || !waitingOn(talk.who);
+  renderTalkPeople();
+}
+
+function paintQuestion(host, place, focus) {
+  const card = place == null ? null : asking.held.get(place) || asking.cards.get(place);
+  const sig = card ? JSON.stringify([card, asking.notes.get(card.id), asking.busy, (asking.cards.get(place) || {}).id]) : "";
+  if (host.dataset.sig === sig && !focus) return;
+  host.dataset.sig = sig;
+  mountQuestion(host, card, place, focus);
+}
+
+// The card as a component: draws `card` (or nothing) into any container, which it does not otherwise touch. Where the
+// container sits (a person's window, under the story, a desk beside a conversation) is the page's business, not the card's.
+function mountQuestion(host, card, place, focus) {
+  host.classList.add("q-host");
+  host.hidden = !card;
+  host.replaceChildren(...(card ? [questionNode(card, place)] : []));
+  const target = card && focus && host.querySelector(`[data-focus="${focus}"]`);
+  if (target) { target.focus(); if (target.select) target.select(); }
+}
+
+function qButton(label, onClick, { primary = false, focus = "", type = "button" } = {}) {
+  const b = document.createElement("button");
+  b.type = type;
+  b.className = primary ? "q-go primary" : "q-go";
+  b.textContent = label;
+  if (focus) b.dataset.focus = focus;
+  b.disabled = asking.busy;
+  if (onClick) b.addEventListener("click", onClick);
+  return b;
+}
+
+function answerLine(card) {
+  const a = card.result.answer;
+  return Array.isArray(a) ? a.join("; ") : card.type === "number" && card.unit ? `${a} ${card.unit}` : String(a);
+}
+
+// A card is a header and four regions, each its own element and none rendered inside another: q-ask (the question text
+// only), q-answer (the control, Submit, Hint), q-hints, and q-result. Each can be styled on its own.
+function region(cls, ...children) {
+  const el = document.createElement("div");
+  el.className = cls;
+  el.append(...children);
+  return el;
+}
+
+function questionNode(card, place) {
+  const el = document.createElement("section");
+  const title = `q-title-${place || "story"}`;
+  el.className = "q-card";
+  el.setAttribute("role", "group");
+  el.setAttribute("aria-labelledby", title);
+  const who = place ? `${talkName(place)} asks` : "Question";
+  const head = document.createElement("header");
+  head.className = "q-head";
+  head.innerHTML = `<h3 id="${title}">${esc(who)}</h3>${card.of > 1 ? `<span class="q-pos">${card.position} of ${card.of}</span>` : ""}`;
+  const ask = region("q-ask");
+  ask.innerHTML = md(card.ask);
+  el.append(head, ask);
+  if (!card.result) el.append(answerRegion(card, place));
+  if (card.hints.length) el.append(hintsRegion(card));
+  if (card.result) el.append(resultRegion(card, place));
+  return el;
+}
+
+function noteNode(note) {
+  const p = document.createElement("div");
+  p.className = note.error ? "q-note error" : "q-note";
+  p.setAttribute("role", "status");
+  p.innerHTML = `<strong>${esc(note.text)}</strong>${note.why ? ` ${md(note.why)}` : ""}`;
+  return p;
+}
+
+function hintsRegion(card) {
+  const box = region("q-hints");
+  box.innerHTML = `<h4 class="q-sr">Hints</h4><ol>${card.hints.map((h) => `<li>${md(h)}</li>`).join("")}</ol>`;
+  return box;
+}
+
+function answerRegion(card, place) {
+  const form = document.createElement("form");
+  form.className = "q-form";
+  form.autocomplete = "off";
+  const actions = region("q-actions", qButton("Submit", null, { primary: true, type: "submit" }));
+  if (card.hints_more) actions.append(qButton("Hint", () => hintCard(card, place), { focus: "hint" }));
+  if (card.can_explain) actions.append(qButton("Explain this", () => explainCard(card, place)));
+  form.append(answerControl(card), actions);
+  form.addEventListener("submit", (ev) => { ev.preventDefault(); submitAnswer(card, place, form); });
+  const note = asking.notes.get(card.id);
+  const box = region("q-answer", ...(note ? [noteNode(note)] : []), form);      // the note sits above the form: it is what he looks for after Submit
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", "Your answer");
+  return box;
+}
+
+// The control for the question's type. Its value is read back by readAnswer(); a draft survives a redraw.
+function answerControl(card) {
+  const draft = asking.drafts.get(card.id);
+  const box = document.createElement("div");
+  if (card.type === "choice" || card.type === "choices") {
+    const many = card.type === "choices";
+    box.className = "q-options";
+    const set = document.createElement("fieldset");
+    set.className = "q-set";
+    set.innerHTML = `<legend class="q-sr">${many ? "Choose all that apply" : "Choose one"}</legend>`;
+    card.options.forEach((text, i) => {
+      const label = document.createElement("label");
+      label.className = "q-opt";
+      const input = document.createElement("input");
+      input.type = many ? "checkbox" : "radio";
+      input.name = `q-${card.id}`;
+      input.value = text;
+      input.checked = Array.isArray(draft) && draft.includes(text);
+      if (i === 0) input.dataset.focus = "primary";
+      label.append(input);
+      label.insertAdjacentHTML("beforeend", `<span>${md(text)}</span>`);
+      set.append(label);
+    });
+    box.append(set);
+    box.addEventListener("change", () => asking.drafts.set(card.id, readAnswer(box, card)));
+    return box;
+  }
+  box.className = "q-field";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.autocomplete = "off";
+  input.autocapitalize = "off";
+  input.spellcheck = false;
+  input.maxLength = 300;
+  input.value = typeof draft === "string" ? draft : "";
+  input.dataset.focus = "primary";
+  input.setAttribute("aria-label", card.type === "number" ? `Your answer${card.unit ? `, in ${card.unit}` : ""}` : "Your answer");
+  if (card.type === "number") input.inputMode = "decimal";
+  input.addEventListener("input", () => asking.drafts.set(card.id, input.value));
+  box.append(input);
+  if (card.type === "number" && card.unit) box.insertAdjacentHTML("beforeend", `<span class="q-unit" aria-hidden="true">${esc(card.unit)}</span>`);
+  return box;
+}
+
+function readAnswer(box, card) {
+  if (card.type === "choice") { const on = box.querySelector("input:checked"); return on ? [on.value] : []; }
+  if (card.type === "choices") return [...box.querySelectorAll("input:checked")].map((i) => i.value);
+  return box.querySelector("input").value.trim();
+}
+
+function resultRegion(card, place) {
+  const r = card.result;
+  const following = (asking.cards.get(place) || {}).id;
+  const working = region("q-working");
+  working.innerHTML = r.working ? md(r.working) : "";        // the same renderer as the question, so it can hold maths and code
+  const verdict = document.createElement("strong");
+  verdict.className = "q-verdict";
+  verdict.textContent = r.correct ? "Correct." : "Here is how it works.";
+  const key = document.createElement("p");
+  key.className = "q-key";
+  key.textContent = r.correct ? "" : `The answer: ${answerLine(card)}`;
+  const actions = region("q-actions");
+  if (r.correct) actions.append(qButton(card.held && following && following !== card.id ? "Next" : "Close", () => finishCard(card, place), { primary: true, focus: "primary" }));
+  else {
+    if (card.can_similar) actions.append(qButton("Try a similar one", () => similarCard(card, place), { primary: true, focus: "primary" }));
+    actions.append(qButton("Move on", () => moveOn(card, place), { primary: !card.can_similar, focus: card.can_similar ? "" : "primary" }));
+  }
+  const note = asking.notes.get(card.id);
+  const box = region(`q-result ${r.correct ? "ok" : "explained"}`, verdict, ...(r.working ? [working] : []), ...(r.correct ? [] : [key]), actions, ...(note && note.error ? [noteNode(note)] : []));
+  box.setAttribute("role", "status");
+  return box;
+}
+
+// One request at a time: the buttons wait while it runs, and a refusal shows under the card as a note.
+async function questionStep(card, place, request, focus) {
+  if (asking.busy) return;
+  asking.busy = true;
+  asking.notes.delete(card.id);
+  renderQuestions();
+  try { await request(); }
+  catch (err) { asking.notes.set(card.id, { text: err.message, error: true }); }
+  asking.busy = false;
+  renderQuestions(focus);
+}
+
+function submitAnswer(card, place, form) {
+  const given = readAnswer(form, card);
+  const empty = Array.isArray(given) ? !given.length : !given;
+  if (empty) { asking.notes.set(card.id, { text: card.type === "choice" || card.type === "choices" ? "Choose an answer first." : "Type an answer first.", error: true }); renderQuestions("primary"); return; }
+  const sent = card.type === "choice" ? given[0] : given;
+  return questionStep(card, place, async () => {
+    const r = await api("api/lessons/answer", { id: card.id, answer: sent });
+    if (r.correct) {
+      asking.drafts.delete(card.id);
+      asking.held.set(place, { ...card, result: r.result, tries_used: r.tries_used, can_explain: false, held: true });      // what follows may already be on its way; the result stays until he moves on
+    } else {
+      asking.cards.set(place, { ...card, tries_used: r.tries_used, can_explain: r.can_explain });
+      asking.notes.set(card.id, { text: "Not yet.", why: r.why });
+    }
+  }, "primary");
+}
+
+const hintCard = (card, place) => questionStep(card, place, async () => { asking.cards.set(place, await api("api/lessons/hint", { id: card.id })); }, "hint");
+const explainCard = (card, place) => questionStep(card, place, async () => { asking.cards.set(place, await api("api/lessons/explain", { id: card.id })); }, "primary");
+const similarCard = (card, place) => questionStep(card, place, async () => { asking.cards.set(place, await api("api/lessons/similar", { id: card.id })); }, "primary");
+
+function moveOn(card, place) {
+  return questionStep(card, place, async () => { await api("api/lessons/skip", { id: card.id }); asking.cards.delete(place); await refreshQuestions(); }, "primary");
+}
+
+// Next or Close on a passed card: put it away, and show what the server has opened in its place (nothing to close if it has).
+function finishCard(card, place) {
+  asking.held.delete(place);
+  const now = asking.cards.get(place);
+  if (now && now.id !== card.id) { renderQuestions("primary"); return; }
+  return questionStep(card, place, async () => { await api("api/lessons/answer", { id: card.id, close: true }); asking.cards.delete(place); await refreshQuestions(); }, "primary");
+}
 
 // --- terminals: an in-world item opens a real shell into a sandbox ---
 
