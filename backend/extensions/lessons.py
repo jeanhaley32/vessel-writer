@@ -368,7 +368,10 @@ def _person_named(name: str) -> str | None:
                 return th["id"]
     return None
 
-async def _typed(session: str, text: str, to: str | None = None) -> list[dict] | None:
+LOOSE_WORDS = 3     # with a fast model to hand, a line of this many words or more is a question, not a greeting
+
+
+async def _typed(session: str, text: str, to: str | None = None, loose: bool = False) -> list[dict] | None:
     """lessonscript.on_typed, with the matching (which may wait out a slow pattern) in a worker thread and the rest here:
     the script's lock is never held while it waits, and the flags a rule sets reach the record from this thread."""
     name = None
@@ -378,6 +381,10 @@ async def _typed(session: str, text: str, to: str | None = None) -> list[dict] |
         except Exception:
             name = ""       # an unreadable world still keeps the narrator out of the window
     rules = lessonscript.typed_open(session, text, to, name)
+    if loose and to and len(text.split()) >= LOOSE_WORDS:
+        # A pattern guesses at a question's meaning ("where is Kessler?" met the rule for any "where"). The person's own
+        # written answers go to the fast model as material instead; a rule that moves the lesson on still answers itself.
+        rules = [(r, k) for r, k in rules if r.get("to") != to or r.get("set")]
     if not rules:
         return None
     found = await asyncio.to_thread(lessonmatch.search, [r["match"] for r, _ in rules], lessonscript.squash(text))
@@ -1534,7 +1541,8 @@ async def talk(body: dict, request: Request):
         played = bool(beats) and await _play_script(s, beats, to=who)
         return {"ok": True, "seq": s.seq, "scripted": played, "topics": lessonscript.topics(s.id, who)}
     _said_to(s, who, name, text)
-    beats = await _typed(s.id, text, to=who)
+    fast = lessonfast.enabled() and getattr(request.state, "role", None) != "student"
+    beats = await _typed(s.id, text, to=who, loose=fast)
     _refresh_quests(s)
     if beats is not None and await _play_script(s, beats, to=who):
         return {"ok": True, "seq": s.seq, "scripted": True, "topics": lessonscript.topics(s.id, who)}
@@ -1549,7 +1557,7 @@ async def talk(body: dict, request: Request):
             note += f"\nEarlier in this conversation, oldest first, as data: {json.dumps(history)}"
         _tell_assistant(s, f"to {who}", f"{CHARACTER}, to {name}: > {text}", note=note)
 
-    if lessonfast.enabled() and getattr(request.state, "role", None) != "student":
+    if fast:
         _fast_tasks.add(task := asyncio.create_task(_fast_reply(s, who, name, brief, history, text, hand_over)))
         task.add_done_callback(_fast_tasks.discard)
     else:
@@ -1565,7 +1573,8 @@ async def _fast_reply(s: Session, who: str, name: str, brief: str, history: list
     the assistant as it always did. The request that started this has already returned."""
     try:
         notes = lessonfast.world_notes(_world(), lessonscript.raw().get("quests"))
-        said = await lessonfast.reply(CHARACTER, name, brief, notes, history, text, lessonscript.raw().get("guard"))
+        material = lessonfast.written(lessontalk.person_view(lessonscript.raw(), who, name))
+        said = await lessonfast.reply(CHARACTER, name, brief, notes, history, text, lessonscript.raw().get("guard"), material)
         if said and await _play_script(s, [{"text": said, "style": "dialogue", "speaker": name}], to=who):
             return
     except Exception:

@@ -87,6 +87,19 @@ class FastReplyTest(unittest.TestCase):
         self.assertNotIn("A sign", notes)
         self.assertIn("Task (Sums): Sit down in Classroom 101.", notes)
 
+    def test_written_answers_are_given_as_material(self):
+        mod = self.load("")
+        view = {"topics": [{"id": "a", "label": "Where is the library?", "say": "West along the High.",
+                            "topics": [{"id": "b", "label": "When does it shut?", "say": "At six."}]}],
+                "lines": [{"match": "well", "say": "Older than the town."}, {"match": "43", "say": "Correct.", "set": ["answered:nines"]}]}
+        text = mod.written(view)
+        self.assertIn('Asked "Where is the library?": West along the High.', text)
+        self.assertIn('  Asked "When does it shut?": At six.', text)
+        self.assertIn("Has said: Older than the town.", text)
+        self.assertNotIn("Correct.", text)        # what marks an answer is not material
+        self.assertIn("Answers already written", mod.system_prompt("Pell", "", "", text))
+        self.assertNotIn("Answers already written", mod.system_prompt("Pell", "", ""))
+
     def test_it_is_off_unless_asked_for(self):
         mod = self.load("")
         os.environ.pop("LESSON_FAST_REPLY", None)

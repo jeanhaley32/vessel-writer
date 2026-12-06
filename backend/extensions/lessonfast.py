@@ -79,8 +79,37 @@ def world_notes(world: dict, quests: list[dict] | None = None) -> str:
     return "\n".join(lines)[:MAX_NOTES]
 
 
-def system_prompt(name: str, brief: str, notes: str) -> str:
-    return f"{RULES}\n\nThe character is {name}.\n{brief or 'No persona is written for them: keep them plain and helpful.'}\n\nWorld notes:\n{notes or '(none)'}"
+MAX_WRITTEN = 8000
+
+
+def written(view: dict) -> str:
+    """What the author has already written for this person, as material: their greeting, the questions they can be asked
+    with the answers, and the answers to typed lines. The model uses the one that fits and writes its own otherwise."""
+    out = []
+
+    def topics(items, depth=0):
+        for t in items or []:
+            if isinstance(t, dict) and t.get("say"):
+                say = t["say"] if isinstance(t["say"], str) else " ".join(map(str, t["say"]))
+                out.append(f"{'  ' * depth}Asked \"{t.get('label') or ''}\": {say}")
+                topics(t.get("topics"), depth + 1)
+
+    topics(view.get("topics"))
+    for ln in view.get("lines") or []:
+        if isinstance(ln, dict) and ln.get("say") and not ln.get("set"):
+            say = ln["say"] if isinstance(ln["say"], str) else " ".join(map(str, ln["say"]))
+            if say not in "\n".join(out):
+                out.append(f"Has said: {say}")
+    return "\n".join(out)[:MAX_WRITTEN]
+
+
+def system_prompt(name: str, brief: str, notes: str, material: str = "") -> str:
+    prompt = f"{RULES}\n\nThe character is {name}.\n{brief or 'No persona is written for them: keep them plain and helpful.'}\n\nWorld notes:\n{notes or '(none)'}"
+    if material:
+        prompt += ("\n\nAnswers already written for this character. When one of them answers what the player asked, give that "
+                   "answer, changing only what is needed to fit the question as asked; do not add to its facts. When the "
+                   "player asks about one particular thing, answer about that thing only. When none fits, write your own:\n" + material)
+    return prompt
 
 
 def user_prompt(player: str, name: str, history: list[dict], text: str) -> str:
@@ -104,7 +133,8 @@ def acceptable(reply: str, guard: list | None = None) -> str | None:
     return reply
 
 
-async def reply(player: str, name: str, brief: str, notes: str, history: list[dict], text: str, guard: list | None = None) -> str | None:
+async def reply(player: str, name: str, brief: str, notes: str, history: list[dict], text: str, guard: list | None = None,
+                material: str = "") -> str | None:
     """The small model's reply as this person, or None when the assistant should answer instead. Never raises."""
     command = shutil.which(COMMAND) or COMMAND
     started = time.monotonic()
@@ -114,7 +144,7 @@ async def reply(player: str, name: str, brief: str, notes: str, history: list[di
         with tempfile.TemporaryDirectory(prefix="lessonfast-") as cwd:
             proc = await asyncio.create_subprocess_exec(
                 command, "-p", "--model", MODEL, "--tools", "", "--strict-mcp-config", "--no-session-persistence",
-                "--disable-slash-commands", "--system-prompt", system_prompt(name, brief, notes),
+                "--disable-slash-commands", "--system-prompt", system_prompt(name, brief, notes, material),
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, cwd=cwd)
             out, err = await asyncio.wait_for(proc.communicate(user_prompt(player, name, history, text).encode()), TIMEOUT_S)
         took = round(time.monotonic() - started, 1)
