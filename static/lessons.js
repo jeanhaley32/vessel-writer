@@ -70,7 +70,23 @@ function block(p) {
   if (p === "---") return `<hr class="break">`;
   if (p.startsWith("## ")) return `<h3 class="chapter">${inline(p.slice(3))}</h3>`;
   if (p.startsWith("&gt; ")) return `<blockquote>${inline(p.replace(/^&gt; ?/gm, "")).replace(/\n/g, "<br>")}</blockquote>`;
-  return `<p>${inline(p).replace(/\n/g, "<br>")}</p>`;
+  return table(p) ?? `<p>${inline(p).replace(/\n/g, "<br>")}</p>`;
+}
+
+// A pipe table: a header row, a separator row (|---|:--:|---:|) and body rows. It needs the separator to be one, so a line
+// that merely holds a pipe stays a paragraph. The text is escaped already; a cell is read as inline text, nothing more.
+const cellsOf = (line) => line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
+function table(p) {
+  const lines = p.split("\n");
+  if (lines.length < 2 || !lines[0].includes("|")) return null;
+  const head = cellsOf(lines[0]), rule = cellsOf(lines[1]);
+  if (head.length < 2 || rule.length !== head.length || !rule.every((c) => /^:?-+:?$/.test(c))) return null;
+  const align = rule.map((c) => (c.startsWith(":") ? (c.endsWith(":") ? "c" : "l") : c.endsWith(":") ? "r" : ""));
+  const cell = (tag, text, i) => `<${tag}${align[i] ? ` class="al-${align[i]}"` : ""}>${inline(text)}</${tag}>`;
+  const body = lines.slice(2), end = body.findIndex((l) => !l.includes("|"));
+  const rows = (end < 0 ? body : body.slice(0, end)).map((l) => { const c = cellsOf(l); return `<tr>${head.map((_, i) => cell("td", c[i] || "", i)).join("")}</tr>`; });
+  const rest = end < 0 ? "" : body.slice(end).join("\n");
+  return `<table><thead><tr>${head.map((h, i) => cell("th", h, i)).join("")}</tr></thead>${rows.length ? `<tbody>${rows.join("")}</tbody>` : ""}</table>${rest ? block(rest) : ""}`;
 }
 
 // Equations: $$...$$ is a display line, $...$ is inline (no space inside the dollars, so prices
@@ -119,7 +135,7 @@ async function api(path, body) {
   if (!res.ok) {
     let detail = res.statusText;
     try { detail = (await res.json()).detail || detail; } catch { /* not json */ }
-    throw new Error(detail);
+    throw Object.assign(new Error(detail), { status: res.status });
   }
   return res.json();
 }
@@ -1612,7 +1628,8 @@ function showTalk(id, focus) {
   keepOnScreen($("talk"));
   store.set("lessons_talk", id);
   renderTalk();
-  if (focus && !$("talk-input").disabled && !document.body.classList.contains("phone")) $("talk-input").focus();     // on a phone the keyboard waits for a tap
+  const typable = $("talk-input").getClientRects().length > 0;       // not while a narrow window shows the Question view: the input is not on screen
+  if (focus && typable && !$("talk-input").disabled && !document.body.classList.contains("phone")) $("talk-input").focus();     // on a phone the keyboard waits for a tap
 }
 
 async function openTalk(id) {
@@ -1772,9 +1789,11 @@ const deskTabs = [
   { id: "question", label: "Question", panel: $("desk-question"), exists: () => !!talk.who && (asking.held.has(talk.who) || asking.cards.has(talk.who)), marker: () => !!talk.who && waitingOn(talk.who) },
 ];
 
-// A strip of tab buttons with roving focus: arrows, Home and End move between them.
+// A strip of tab buttons with roving focus: arrows, Home and End move between them. `selected` may be none (a folded desk
+// selects nothing, since its panel is hidden); the first tab then takes the tab stop.
 function paintTabs(strip, items, selected, onSelect) {
   const focused = strip.contains(document.activeElement) ? document.activeElement.dataset.tab : null;
+  const stop = items.some((t) => t.id === selected) ? selected : items.length ? items[0].id : null;
   strip.replaceChildren(...items.map((t) => {
     const b = document.createElement("button");
     b.type = "button";
@@ -1783,7 +1802,7 @@ function paintTabs(strip, items, selected, onSelect) {
     b.setAttribute("role", "tab");
     b.setAttribute("aria-selected", String(t.id === selected));
     b.setAttribute("aria-controls", t.panelId);
-    b.tabIndex = t.id === selected ? 0 : -1;
+    b.tabIndex = t.id === stop ? 0 : -1;
     b.innerHTML = `<span class="desk-initial" aria-hidden="true">${esc(t.label.charAt(0))}</span><span class="desk-label">${esc(t.label)}</span>`
       + (t.marker ? '<span class="desk-dot" role="img" aria-label="waiting"></span>' : "");
     b.addEventListener("click", () => onSelect(t.id));
@@ -1821,37 +1840,59 @@ function selectView(id) {
   renderDesk();
 }
 
+// Where the tabs are drawn depends on the layout: the desk's own strip in two panes, the Talk | Ask | Question switch in one.
+// A panel is labelled by the tab that is on screen, and a tab is selected only while its panel is shown.
 function renderDesk() {
   const here = deskTabs.filter((t) => t.exists());
   if (here.length && !here.some((t) => t.id === desk.active)) desk.active = here[0].id;
-  const root = $("talk"), pane = $("talk-desk-pane");
+  const root = $("talk"), pane = $("talk-desk-pane"), convo = $("talk-convo");
   const rail = desk.folded && !desk.narrow;
+  const switcher = desk.narrow && here.length > 0;
+  const strip = switcher ? "talk-views" : "talk-tabs";
+  const view = switcher && !desk.talkView ? desk.active : "talk";
+  const shown = !rail && (!switcher || view !== "talk");
   const item = (t) => ({ id: t.id, label: t.label, panelId: t.panel.id, marker: t.marker() });
   root.classList.toggle("narrow", desk.narrow);
-  root.dataset.view = desk.narrow && here.length && !desk.talkView ? desk.active : "talk";
+  root.dataset.view = view;
   pane.hidden = !here.length;
   pane.classList.toggle("folded", rail);
-  for (const t of deskTabs) t.panel.hidden = !(here.includes(t) && t.id === desk.active);
-  paintTabs($("talk-tabs"), here.map(item), desk.active, selectDeskTab);
+  for (const t of deskTabs) {
+    t.panel.hidden = !(shown && here.includes(t) && t.id === desk.active);
+    t.panel.setAttribute("aria-labelledby", `${strip}-${t.id}`);
+  }
+  if (switcher) { convo.setAttribute("role", "tabpanel"); convo.setAttribute("aria-labelledby", "talk-views-talk"); }
+  else { convo.removeAttribute("role"); convo.removeAttribute("aria-labelledby"); }
+  paintTabs($("talk-tabs"), here.map(item), shown ? desk.active : null, selectDeskTab);
   const views = $("talk-views");
-  views.hidden = !(desk.narrow && here.length);
-  if (!views.hidden) paintTabs(views, [{ id: "talk", label: "Talk", panelId: "talk-convo", marker: false }, ...here.map(item)], root.dataset.view, selectView);
+  views.hidden = !switcher;
+  if (switcher) paintTabs(views, [{ id: "talk", label: "Talk", panelId: "talk-convo", marker: false }, ...here.map(item)], view, selectView);
+  else views.replaceChildren();
   const fold = $("talk-fold");
   fold.setAttribute("aria-expanded", String(!rail));
   fold.setAttribute("aria-label", rail ? "Unfold the desk" : "Fold the desk");
   fold.title = fold.getAttribute("aria-label");
-  fold.textContent = rail ? "\u2039" : "\u203a";
+  fold.textContent = rail ? "‹" : "›";
+  const onQuestion = shown && here.some((t) => t.id === "question") && desk.active === "question";
+  $("talk-wait").hidden = !talk.who || !waitingOn(talk.who) || onQuestion;      // the tab's dot says it while the Question tab is in view; the title says it when it is not
 }
 
-// A question newly open for the person showing brings the desk to the Question tab; a player in the middle of typing on a
-// narrow screen is not taken out of the line, and sees the marker instead.
-function noteNewQuestion() {
-  const card = talk.who && asking.cards.get(talk.who);
-  const fresh = card && !card.result && desk.seen.get(talk.who) !== card.id;
-  for (const [place, c] of asking.cards) desk.seen.set(place, c.id);
-  if (!fresh) return;
-  desk.active = "question";
-  if (document.activeElement !== $("talk-input")) desk.talkView = false;
+// A question newly open for a person: for the one showing, the desk goes to the Question tab (a player in the middle of a line
+// on a narrow screen is not taken out of it and sees the marker instead); for another, whose window is closed or on someone
+// else, that window is brought up on Question without the keys. Returns that person when there is one.
+function noteNewQuestions() {
+  const fresh = [];
+  for (const [place, c] of asking.cards) {
+    if (!c.result && desk.seen.get(place) !== c.id) fresh.push(place);
+    desk.seen.set(place, c.id);
+  }
+  for (const place of fresh) {
+    if (!place) continue;
+    if (place === talk.who && !$("talk").hidden) {
+      desk.active = "question";
+      if (document.activeElement !== $("talk-input")) desk.talkView = false;
+    } else if (asking.ready && !$("talk-input").value.trim()) return place;      // a line half typed would otherwise go to the wrong person
+  }
+  return null;
 }
 
 tabKeys($("talk-tabs"));
@@ -1871,27 +1912,30 @@ new ResizeObserver(() => {
 // One card per place: a person's window, or under the story. The server sends the open cards (GET state, and an event when
 // they change) and never the answer key until a question is resolved. `held` keeps a card that was just passed while the set
 // goes on, so its result stays up until the player presses Next; `notes` holds the last "Not yet" line; `drafts` keeps what
-// was typed or ticked across redraws.
+// was typed or ticked across redraws. `ready` is set once the first cards have arrived: those were open before the page was.
 
-const asking = { cards: new Map(), held: new Map(), notes: new Map(), drafts: new Map(), busy: false };
+const asking = { cards: new Map(), held: new Map(), notes: new Map(), drafts: new Map(), busy: false, ready: false };
 const placeOf = (card) => card.by || "";
 const waitingOn = (place) => { const c = asking.cards.get(place); return !!c && !c.result; };
 
 function setQuestions(list) {
   asking.cards = new Map((list || []).map((c) => [placeOf(c), c]));
+  for (const place of [...asking.held.keys()]) if (!asking.cards.has(place)) asking.held.delete(place);       // put away from somewhere else
   renderQuestions();
+  asking.ready = true;
 }
 
 async function refreshQuestions() {
   try { setQuestions((await api("api/lessons/state?events=0")).questions); } catch { /* the next event brings them */ }
 }
 
-function renderQuestions(focus) {
-  paintQuestion($("story-question"), "", focus);
-  paintQuestion($("talk-desk"), talk.who, focus);
-  $("talk-wait").hidden = !talk.who || !waitingOn(talk.who);
-  noteNewQuestion();
+// `place` is where the card that changed sits: only that host takes the keys, so a card elsewhere never pulls them away.
+function renderQuestions(focus, place) {
+  const asked = noteNewQuestions();
+  if (asked) { showTalk(asked, false); return; }          // draws everything again, with the window on its Question tab
   renderDesk();
+  paintQuestion($("story-question"), "", place === "" ? focus : undefined);
+  paintQuestion($("talk-desk"), talk.who, place === talk.who ? focus : undefined);
   renderTalkPeople();
 }
 
@@ -1905,12 +1949,30 @@ function paintQuestion(host, place, focus) {
 
 // The card as a component: draws `card` (or nothing) into any container, which it does not otherwise touch. Where the
 // container sits (a person's window, under the story, a desk beside a conversation) is the page's business, not the card's.
+// A redraw of the same card keeps the status lines whose text has not changed (so a screen reader does not read them again)
+// and lets a region that was not there before ease in.
 function mountQuestion(host, card, place, focus) {
   host.classList.add("q-host");
+  const before = host.querySelector(".q-card");
+  const node = card ? questionNode(card, place) : null;
+  if (node && before && before.dataset.card === card.id) carryOver(before, node);
   host.hidden = !card;
-  host.replaceChildren(...(card ? [questionNode(card, place)] : []));
+  host.replaceChildren(...(node ? [node] : []));
   const target = card && focus && host.querySelector(`[data-focus="${focus}"]`);
   if (target) { target.focus(); if (target.select) target.select(); }
+}
+
+function carryOver(before, node) {
+  for (const sel of [".q-note", ".q-result"]) {
+    const old = before.querySelector(sel), now = node.querySelector(sel);
+    if (old && now && old.dataset.key === now.dataset.key) { old.classList.remove("q-enter"); now.replaceWith(old); }
+    else if (now) now.classList.add("q-enter");
+  }
+  const hints = [before.querySelector(".q-hints"), node.querySelector(".q-hints")];
+  if (hints[1] && !hints[0]) hints[1].classList.add("q-enter");
+  else if (hints[1]) hints[1].querySelectorAll("li").forEach((li, i) => { if (i >= hints[0].querySelectorAll("li").length) li.classList.add("q-enter"); });
+  const next = [before.querySelector(".q-next"), node.querySelector(".q-next")];
+  if (next[1] && !next[0]) next[1].classList.add("q-enter");
 }
 
 function qButton(label, onClick, { primary = false, focus = "", type = "button" } = {}) {
@@ -1929,8 +1991,9 @@ function answerLine(card) {
   return Array.isArray(a) ? a.join("; ") : card.type === "number" && card.unit ? `${a} ${card.unit}` : String(a);
 }
 
-// A card is a header and four regions, each its own element and none rendered inside another: q-ask (the question text
-// only), q-answer (the control, Submit, Hint), q-hints, and q-result. Each can be styled on its own.
+// A card is a header and regions that never share an element: q-ask (the question text only), q-answer (the control, Submit,
+// Hint, and the note after a wrong try) while it is open, q-hints, and q-result with q-next (Next, or Try a similar one and
+// Move on) once it is resolved. Each can be styled on its own; what appears later comes below what is already there.
 function region(cls, ...children) {
   const el = document.createElement("div");
   el.className = cls;
@@ -1938,10 +2001,18 @@ function region(cls, ...children) {
   return el;
 }
 
+function label(text, cls = "q-label") {
+  const h = document.createElement("h4");
+  h.className = cls;
+  h.textContent = text;
+  return h;
+}
+
 function questionNode(card, place) {
   const el = document.createElement("section");
   const title = `q-title-${place || "story"}`;
   el.className = "q-card";
+  el.dataset.card = card.id;
   el.setAttribute("role", "group");
   el.setAttribute("aria-labelledby", title);
   const who = place ? `${talkName(place)} asks` : "Question";
@@ -1952,8 +2023,8 @@ function questionNode(card, place) {
   ask.innerHTML = md(card.ask);
   el.append(head, ask);
   if (!card.result) el.append(answerRegion(card, place));
-  if (card.hints.length) el.append(hintsRegion(card));
-  if (card.result) el.append(resultRegion(card, place));
+  if (card.hints.length && !card.result) el.append(hintsRegion(card));      // once it is resolved the working takes their place
+  if (card.result) el.append(...resultRegions(card, place));
   return el;
 }
 
@@ -1961,13 +2032,16 @@ function noteNode(note) {
   const p = document.createElement("div");
   p.className = note.error ? "q-note error" : "q-note";
   p.setAttribute("role", "status");
+  p.dataset.key = JSON.stringify([note.text, note.why || "", !!note.error]);
   p.innerHTML = `<strong>${esc(note.text)}</strong>${note.why ? ` ${md(note.why)}` : ""}`;
   return p;
 }
 
 function hintsRegion(card) {
-  const box = region("q-hints");
-  box.innerHTML = `<h4 class="q-sr">Hints</h4><ol>${card.hints.map((h) => `<li>${md(h)}</li>`).join("")}</ol>`;
+  const box = region("q-hints", label("Hints"));
+  const list = document.createElement("ol");
+  list.innerHTML = card.hints.map((h) => `<li>${md(h)}</li>`).join("");
+  box.append(list);
   return box;
 }
 
@@ -1981,7 +2055,7 @@ function answerRegion(card, place) {
   form.append(answerControl(card), actions);
   form.addEventListener("submit", (ev) => { ev.preventDefault(); submitAnswer(card, place, form); });
   const note = asking.notes.get(card.id);
-  const box = region("q-answer", ...(note ? [noteNode(note)] : []), form);      // the note sits above the form: it is what he looks for after Submit
+  const box = region("q-answer", form, ...(note ? [noteNode(note)] : []));      // the note comes under the buttons: nothing he is aiming at moves when it appears
   box.setAttribute("role", "group");
   box.setAttribute("aria-label", "Your answer");
   return box;
@@ -1998,23 +2072,23 @@ function answerControl(card) {
     set.className = "q-set";
     set.innerHTML = `<legend class="q-sr">${many ? "Choose all that apply" : "Choose one"}</legend>`;
     card.options.forEach((text, i) => {
-      const label = document.createElement("label");
-      label.className = "q-opt";
+      const row = document.createElement("label");
+      row.className = "q-opt";
       const input = document.createElement("input");
       input.type = many ? "checkbox" : "radio";
       input.name = `q-${card.id}`;
       input.value = text;
       input.checked = Array.isArray(draft) && draft.includes(text);
       if (i === 0) input.dataset.focus = "primary";
-      label.append(input);
-      label.insertAdjacentHTML("beforeend", `<span>${md(text)}</span>`);
-      set.append(label);
+      row.append(input);
+      row.insertAdjacentHTML("beforeend", `<span>${md(text)}</span>`);
+      set.append(row);
     });
     box.append(set);
     box.addEventListener("change", () => asking.drafts.set(card.id, readAnswer(box, card)));
     return box;
   }
-  box.className = "q-field";
+  box.className = card.type === "number" ? "q-field" : "q-field wide";
   const input = document.createElement("input");
   input.type = "text";
   input.autocomplete = "off";
@@ -2037,51 +2111,60 @@ function readAnswer(box, card) {
   return box.querySelector("input").value.trim();
 }
 
-function resultRegion(card, place) {
+// The result is text only, a status for a screen reader to read once; the buttons that follow it are a region of their own.
+function resultRegions(card, place) {
   const r = card.result;
   const following = (asking.cards.get(place) || {}).id;
-  const working = region("q-working");
-  working.innerHTML = r.working ? md(r.working) : "";        // the same renderer as the question, so it can hold maths and code
   const verdict = document.createElement("strong");
   verdict.className = "q-verdict";
   verdict.textContent = r.correct ? "Correct." : "Here is how it works.";
+  const working = region("q-working");
+  working.innerHTML = r.working ? md(r.working) : "";        // the same renderer as the question, so it can hold maths and code
   const key = document.createElement("p");
   key.className = "q-key";
   key.textContent = r.correct ? "" : `The answer: ${answerLine(card)}`;
-  const actions = region("q-actions");
+  const box = region(`q-result ${r.correct ? "ok" : "explained"}`, label("Result"), verdict, ...(r.working ? [working] : []), ...(r.correct ? [] : [key]));
+  box.setAttribute("role", "status");
+  box.dataset.key = JSON.stringify([r.correct, r.explained, r.working, answerLine(card)]);
+  const actions = region("q-actions q-next");
   if (r.correct) actions.append(qButton(card.held && following && following !== card.id ? "Next" : "Close", () => finishCard(card, place), { primary: true, focus: "primary" }));
   else {
     if (card.can_similar) actions.append(qButton("Try a similar one", () => similarCard(card, place), { primary: true, focus: "primary" }));
     actions.append(qButton("Move on", () => moveOn(card, place), { primary: !card.can_similar, focus: card.can_similar ? "" : "primary" }));
   }
   const note = asking.notes.get(card.id);
-  const box = region(`q-result ${r.correct ? "ok" : "explained"}`, verdict, ...(r.working ? [working] : []), ...(r.correct ? [] : [key]), actions, ...(note && note.error ? [noteNode(note)] : []));
-  box.setAttribute("role", "status");
-  return box;
+  return [box, actions, ...(note && note.error ? [noteNode(note)] : [])];
 }
 
-// One request at a time: the buttons wait while it runs, and a refusal shows under the card as a note.
+// One request at a time: the buttons wait while it runs, and a refusal shows under the card as a note. A card that is no
+// longer open (404: it was closed from somewhere else, or the lesson moved on) is not an error to show; the cards are fetched again.
 async function questionStep(card, place, request, focus) {
   if (asking.busy) return;
   asking.busy = true;
   asking.notes.delete(card.id);
-  renderQuestions();
+  renderQuestions(undefined, place);
+  let stale = false;
   try { await request(); }
-  catch (err) { asking.notes.set(card.id, { text: err.message, error: true }); }
+  catch (err) {
+    if (err.status === 404) stale = true;
+    else asking.notes.set(card.id, err.status === 429 ? { text: "One at a time, please." } : { text: err.message, error: true });       // what was typed stays in the box
+  }
+  if (stale) { asking.held.delete(place); await refreshQuestions(); }
   asking.busy = false;
-  renderQuestions(focus);
+  renderQuestions(focus, place);
 }
 
 function submitAnswer(card, place, form) {
   const given = readAnswer(form, card);
   const empty = Array.isArray(given) ? !given.length : !given;
-  if (empty) { asking.notes.set(card.id, { text: card.type === "choice" || card.type === "choices" ? "Choose an answer first." : "Type an answer first.", error: true }); renderQuestions("primary"); return; }
+  if (empty) { asking.notes.set(card.id, { text: card.type === "choice" || card.type === "choices" ? "Choose an answer first." : "Type an answer first.", error: true }); renderQuestions("primary", place); return; }
   const sent = card.type === "choice" ? given[0] : given;
   return questionStep(card, place, async () => {
     const r = await api("api/lessons/answer", { id: card.id, answer: sent });
     if (r.correct) {
       asking.drafts.delete(card.id);
       asking.held.set(place, { ...card, result: r.result, tries_used: r.tries_used, can_explain: false, held: true });      // what follows may already be on its way; the result stays until he moves on
+      await refreshQuestions();          // what it opened is known before Next or Close is drawn
     } else {
       asking.cards.set(place, { ...card, tries_used: r.tries_used, can_explain: r.can_explain });
       asking.notes.set(card.id, { text: "Not yet.", why: r.why });
@@ -2101,7 +2184,7 @@ function moveOn(card, place) {
 function finishCard(card, place) {
   asking.held.delete(place);
   const now = asking.cards.get(place);
-  if (now && now.id !== card.id) { renderQuestions("primary"); return; }
+  if (now && now.id !== card.id) { renderQuestions("primary", place); return; }
   return questionStep(card, place, async () => { await api("api/lessons/answer", { id: card.id, close: true }); asking.cards.delete(place); await refreshQuestions(); }, "primary");
 }
 

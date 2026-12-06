@@ -212,7 +212,7 @@ body.phone #commons .float-grip { display: none; }
 .desk-tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
 .desk-initial { display: none; }
 .desk-dot { width: .45rem; height: .45rem; flex: none; border-radius: 50%; background: var(--accent); }
-.desk-fold { flex: none; border: 0; background: none; color: var(--ink-soft); font-size: 1.1rem; line-height: 1; padding: 0 .6rem; cursor: pointer; }
+.desk-fold { flex: none; display: inline-flex; align-items: center; border: 0; background: none; color: var(--ink-soft); font-size: 1.1rem; line-height: 1; padding: 0 var(--s-3); cursor: pointer; }
 .desk-fold:hover, .desk-fold:focus-visible { color: var(--accent); }
 .desk-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .desk-panel { flex: 1; min-height: 0; overflow-y: auto; }
@@ -273,65 +273,100 @@ body.phone #talk .float-grip { display: none; }
 body.phone #talk .float-head { cursor: default; border-radius: 0; }
 body.phone #talk-input { font-size: 16px; min-height: 2.6rem; }
 
-/* --- question cards: under the story, or at the foot of a person's window above the chat line ---
-   A card is a header and four regions that never share an element: .q-ask (the question text only), .q-answer (the control,
-   Submit, Hint), .q-hints and .q-result. The question scrolls inside its own region when it is long or wide, and when the
-   card is taller than the room it is the question that gives way; the other regions keep their layout. */
+/* --- question cards: under the story, or on the desk of a person's window ---
+   A card is a header and regions that never share an element: .q-ask (the question text only), .q-answer (the control, Submit,
+   Hint, the note after a wrong try), .q-hints, and .q-result with .q-next once resolved. The card has no frame of its own: the
+   desk or the strip under the story is the frame, and the regions are told apart by a hairline. What appears later comes below
+   what is there, so nothing already on screen moves; the question scrolls inside its own region when it is long or wide and is
+   the region that gives way when the card is taller than its room. Spacing and type are the page's tokens (tokens.css). */
 .q-host { max-height: var(--q-room, 45dvh); flex: none; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .q-host[hidden] { display: none; }
-#talk-desk { --q-room: 100%; }
+#talk-desk { --q-room: 100%; flex: 1 1 auto; }
 #story-question { --q-room: 45dvh; border-top: 1px solid var(--hair); background: var(--side); }
-.q-card { display: flex; flex-direction: column; min-height: 0; box-sizing: border-box; width: calc(100% - 1.2rem); max-width: 46rem; margin: .4rem auto .5rem; overflow: hidden;
-  border: 1px solid var(--accent); border-radius: 8px; background: var(--panel); color: var(--ink); font: .85rem/1.45 var(--ui-font); }
-.q-head { flex: none; display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; padding: .5rem .7rem .2rem; }
-.q-head h3 { margin: 0; font: 600 .72rem var(--ui-font); letter-spacing: .06em; text-transform: uppercase; color: var(--accent); }
-.q-pos { font: .72rem var(--ui-font); color: var(--ink-soft); white-space: nowrap; }
+.q-card { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; box-sizing: border-box; width: 100%; max-width: 46rem; margin: 0 auto;
+  color: var(--ink); font: var(--fs-2)/1.5 var(--ui-font); }
+.q-head { flex: none; display: flex; justify-content: space-between; align-items: baseline; gap: var(--s-2); padding: var(--s-3) var(--s-3) var(--s-1); }
+.q-head h3 { margin: 0; font: 600 var(--fs-1) var(--ui-font); letter-spacing: .06em; text-transform: uppercase; color: var(--accent); }
+.q-pos { font: var(--fs-1) var(--ui-font); color: var(--ink-soft); white-space: nowrap; }
+.q-label { margin: 0 0 var(--s-2); font: 600 var(--fs-1) var(--ui-font); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-soft); }
+.q-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
 
-.q-ask { flex: 0 1 auto; min-height: 3.2rem; overflow: auto; padding: .1rem .7rem .6rem; overflow-wrap: anywhere; }
-.q-ask pre { max-width: 100%; overflow-x: auto; }
-.q-ask table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
-.q-ask th, .q-ask td { border: 1px solid var(--hair); padding: .2rem .5rem; }
-.q-ask .tex-display { max-width: 100%; }
-
-.q-answer, .q-hints, .q-result { flex: none; padding: .55rem .7rem; border-top: 1px solid var(--hair); background: var(--side); }
-.q-hints { max-height: 7rem; overflow-y: auto; color: var(--ink-soft); }
-.q-hints ol { margin: 0; padding-left: 1.2rem; }
-.q-result { border-left: 3px solid var(--accent); }
-.q-result.ok { border-left-color: var(--ok); }
+.q-ask { flex: 0 4 auto; min-height: 3.5rem; overflow: auto; padding: var(--s-1) var(--s-3) var(--s-3); font-size: var(--fs-3); overflow-wrap: anywhere; }
+.q-answer, .q-hints, .q-result { flex: none; padding: var(--s-3); border-top: 1px solid var(--hair); }
+.q-answer { flex: 0 1 auto; min-height: 7rem; display: flex; flex-direction: column; overflow: hidden; }
+.q-form { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.q-options { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 3px; margin: -3px;
+  /* a shadow at the edge where more is out of sight, which goes when the list is scrolled to that end */
+  background: linear-gradient(var(--side) 30%, transparent) top / 100% 1.5rem no-repeat local, linear-gradient(transparent, var(--side) 70%) bottom / 100% 1.5rem no-repeat local,
+    radial-gradient(farthest-side at 50% 0, color-mix(in srgb, var(--ink) 30%, transparent), transparent) top / 100% .7rem no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, color-mix(in srgb, var(--ink) 30%, transparent), transparent) bottom / 100% .7rem no-repeat scroll; }
+.q-form .q-actions { flex: none; }
+.q-hints { max-height: 8rem; overflow-y: auto; color: var(--ink-soft); }
+.q-hints ol { margin: 0; padding-left: 1.5rem; }
+.q-hints li { padding-left: var(--s-1); }
+.q-hints li + li { margin-top: var(--s-1); }
+.q-hints li::marker { color: var(--ink-soft); font-size: var(--fs-1); }
+.q-result { flex: 0 1 auto; min-height: 7rem; overflow: auto; padding-bottom: var(--s-2); }
+.q-verdict { display: block; font-size: var(--fs-3); color: var(--accent); }
 .q-result.ok .q-verdict { color: var(--ok); }
-.q-working { max-height: 30dvh; overflow: auto; margin-top: .3rem; overflow-wrap: anywhere; }
-.q-key { margin: .35rem 0 0; font-weight: 600; }
+.q-working { margin-top: var(--s-2); overflow-wrap: anywhere; }
+.q-key { margin: var(--s-2) 0 0; font-weight: 600; }
 .q-key:empty { display: none; }
+.q-next { flex: none; margin: 0; padding: 0 var(--s-3) var(--s-3); }
 
 /* the text of a question, a hint and a working look alike, whichever region they sit in */
-.q-ask p, .q-working p, .q-hints p, .q-note p { margin: 0 0 .4rem; }
+.q-ask p, .q-working p, .q-hints p, .q-note p { margin: 0 0 var(--s-2); }
 .q-ask p:last-child, .q-working p:last-child, .q-hints p:last-child, .q-note p:last-child { margin-bottom: 0; }
-.q-ask code, .q-working code, .q-hints code, .q-opt code, .q-note code { font: .88em var(--mono); background: var(--sel); padding: 0 .2rem; border-radius: 3px; }
-.q-ask pre, .q-working pre { font: .8rem/1.4 var(--mono); background: var(--side); border: 1px solid var(--hair); padding: .4rem .6rem; border-radius: 5px; overflow-x: auto; margin: .3rem 0; }
-.q-working pre { background: var(--panel); }
+.q-ask code, .q-working code, .q-hints code, .q-opt code, .q-note code { font: .88em var(--mono); background: var(--sel); padding: 0 var(--s-1); border-radius: 3px; }
+.q-ask pre, .q-working pre, .q-hints pre { font: var(--fs-1)/1.5 var(--mono); background: var(--panel); border: 1px solid var(--hair); padding: var(--s-2) var(--s-3); border-radius: var(--r); overflow-x: auto; margin: var(--s-2) 0; }
+.q-ask .tex-display, .q-working .tex-display { max-width: 100%; overflow-x: auto; }
+.q-ask table, .q-working table, .q-hints table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: var(--s-2) 0; font-size: var(--fs-2); overflow-wrap: normal; }
+.q-ask th, .q-ask td, .q-working th, .q-working td, .q-hints th, .q-hints td { border: 1px solid var(--hair); padding: var(--s-1) var(--s-2); text-align: left; vertical-align: top; }
+.q-ask th, .q-working th, .q-hints th { background: var(--side); font-weight: 600; }
+.q-ask .al-r, .q-working .al-r, .q-hints .al-r { text-align: right; }
+.q-ask .al-c, .q-working .al-c, .q-hints .al-c { text-align: center; }
 
-.q-set { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: .3rem; }
-.q-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
-.q-opt { display: flex; gap: .5rem; align-items: flex-start; padding: .35rem .5rem; border: 1px solid var(--hair); border-radius: 6px; cursor: pointer; background: var(--panel); }
-.q-opt:hover, .q-opt:focus-within { border-color: var(--accent); }
-.q-opt input { margin: .25rem 0 0; flex: none; accent-color: var(--accent); }
-.q-opt p { display: inline; margin: 0; }
-.q-field { display: flex; align-items: center; gap: .45rem; }
-.q-field input { flex: 1; min-width: 0; box-sizing: border-box; font: .85rem var(--ui-font); padding: .4rem .55rem; border-radius: 5px;
-  border: 1px solid var(--hair); background: var(--paper); color: var(--ink); }
-.q-field input:focus-visible, .q-opt input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.q-unit { color: var(--ink-soft); }
-.q-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .5rem; }
-.q-go { font: 600 .8rem var(--ui-font); padding: .35rem .8rem; border-radius: 6px; border: 1px solid var(--hair); background: transparent; color: var(--ink); cursor: pointer; }
-.q-go:hover, .q-go:focus-visible { border-color: var(--accent); color: var(--accent); }
+.q-set { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.q-opt { display: flex; align-items: center; gap: var(--s-3); box-sizing: border-box; width: 100%; min-height: 2.75rem; padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--hair); border-radius: var(--r); background: var(--panel); cursor: pointer; }
+.q-opt:hover { border-color: var(--accent); }
+.q-opt:has(input:checked) { border-color: var(--accent); background: var(--sel); }
+.q-opt:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.q-opt input { flex: none; width: 1.1rem; height: 1.1rem; margin: 0; accent-color: var(--accent); }
+.q-opt input:focus-visible { outline: none; }
+.q-opt span { min-width: 0; font-size: var(--fs-3); overflow-wrap: anywhere; }
+.q-opt p { margin: 0; }
+.q-field { display: flex; align-items: center; gap: var(--s-2); }
+.q-field input { flex: 0 1 10rem; min-width: 0; box-sizing: border-box; min-height: 2.5rem; font: var(--fs-3) var(--ui-font); padding: var(--s-2) var(--s-3); border-radius: var(--r);
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+.q-field.wide input { flex: 1 1 auto; }
+.q-field input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+.q-unit { color: var(--ink-soft); white-space: nowrap; }
+.q-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-top: var(--s-3); }
+.q-next.q-actions { margin-top: 0; }
+.q-go { min-height: 2.25rem; font: 600 var(--fs-2) var(--ui-font); padding: var(--s-2) var(--s-4); border-radius: var(--r); border: 1px solid var(--line); background: transparent; color: var(--ink); cursor: pointer; }
+.q-go:hover { border-color: var(--accent); color: var(--accent); }
+.q-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .q-go.primary { background: var(--accent); border-color: var(--accent); color: var(--paper); }
-.q-go.primary:hover, .q-go.primary:focus-visible { color: var(--paper); filter: brightness(1.1); }
+.q-go.primary:hover { color: var(--paper); filter: brightness(1.1); }
 .q-go:disabled { opacity: .5; cursor: default; }
-.q-note { margin: 0 0 .5rem; padding: .3rem .5rem; border-left: 3px solid var(--warn); background: var(--panel); }
+.q-go:disabled:hover { border-color: var(--line); color: var(--ink); }
+.q-go.primary:disabled:hover { border-color: var(--accent); color: var(--paper); filter: none; }
+.q-note { flex: none; margin: var(--s-3) 0 0; padding-left: var(--s-3); border-left: 2px solid var(--warn); }
+.q-note strong { color: var(--warn); }
 .q-note p { display: inline; margin: 0; }
-.q-note.error { border-left-color: var(--bad); color: var(--bad); }
+.q-note.error { border-left-color: var(--bad); }
+.q-note.error strong { color: var(--bad); }
+.q-next + .q-note { margin: 0 var(--s-3) var(--s-3); }
 #talk-people button.asking::before { content: "? "; color: var(--accent); font-weight: 700; }
-@media (pointer: coarse) { .q-go { min-height: 44px; } .q-opt { min-height: 44px; align-items: center; } .q-field input { min-height: 44px; } }
+
+/* what appears later eases in: opacity and a short slide, which move nothing else. Hints also grow in height. */
+@keyframes q-in { from { opacity: 0; transform: translateY(calc(var(--s-1) * -1)); } }
+@keyframes q-grow { from { opacity: 0; max-height: 0; padding-top: 0; padding-bottom: 0; } }
+.q-enter { animation: q-in .2s ease-out; }
+.q-hints.q-enter { animation: q-grow .25s ease-out; }
+@media (prefers-reduced-motion: reduce) { .q-enter, .q-hints.q-enter { animation: none; } }
+@media (pointer: coarse) { .q-go { min-height: 44px; } .q-opt { min-height: 44px; } .q-field input { min-height: 44px; } }
 body.phone .q-field input { font-size: 16px; }
 body.phone #story-question { --q-room: 40dvh; }
 
