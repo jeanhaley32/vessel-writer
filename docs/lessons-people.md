@@ -165,3 +165,15 @@ no tools. Its reply is played into the window within a few seconds. When it answ
 request to change something, a fact it was not given), fails or is slow, the line reaches the assistant as before.
 A student's lines never take this path. `LESSON_FAST_LOG` names a `.jsonl` of what it was asked and what it said, for
 the author to read and turn the good answers into scripted lines.
+
+`LESSON_FAST_BACKEND=routed` swaps the model that answers first for a local one, served by an OpenAI-compatible
+llama-server (`LESSON_FAST_URL`, default `http://192.168.250.5:8082`; `LESSON_FAST_LOCAL_MODEL`, default
+`qwen3.6-35b-a3b`; `LESSON_FAST_LOCAL_TIMEOUT_S`, default 12 per call). The default, `claude`, is what is described
+above. A routed line passes three stages (`backend/extensions/lessonroute.py`): rules that send plain hand-offs (an
+answer to an exercise, a request to be marked, a request to be given or changed something, a question about the game
+or the assistant, an instruction aimed at the character) to the assistant with no model call; a classifier call whose
+answer is forced into a JSON schema naming one route, where anything but chat goes to the assistant; and a voicing call
+for chat lines. What the local model writes meets the same checks and the same guard as before, and a reply that fails
+them goes to the assistant. When the server errors, is slow or answers something that is not the JSON asked for, that
+line is answered by the `claude` path instead, so a line is never lost. Each `LESSON_FAST_LOG` entry says which
+`backend` and `stage` (`rule`, `classifier`, `voice`, `claude` or `fallback`) it came from, and how long each took.

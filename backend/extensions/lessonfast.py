@@ -9,7 +9,8 @@ before.
 
 Config: LESSON_FAST_REPLY (1 turns it on), LESSON_FAST_MODEL (default "haiku"), LESSON_FAST_CLAUDE (the command,
 default "claude"), LESSON_FAST_TIMEOUT_S (default 25), LESSON_FAST_LOG (a .jsonl of what it answered, for the author
-to read and turn into scripted lines). The script's "guard" (a list of strings) names what no fast reply may contain:
+to read and turn into scripted lines; each entry says which backend and stage answered and how long it took),
+LESSON_FAST_BACKEND ("claude", the default, or "routed"; the routed backend's own settings are in lessonroute.py). The script's "guard" (a list of strings) names what no fast reply may contain:
 the results of marked tasks. A reply with one of them is not shown.
 """
 from __future__ import annotations
@@ -24,12 +25,24 @@ import tempfile
 import time
 from pathlib import Path
 
+try:
+    from . import lessonroute
+except ImportError:                                   # loaded as a lone file, as the tests and the eval harness do
+    import importlib.util as _ilu
+    _spec = _ilu.spec_from_file_location("lessonroute", Path(__file__).with_name("lessonroute.py"))
+    lessonroute = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(lessonroute)
+
 log = logging.getLogger("lessons.fast")
 
 MODEL = os.environ.get("LESSON_FAST_MODEL") or "haiku"
 COMMAND = os.environ.get("LESSON_FAST_CLAUDE") or "claude"
 TIMEOUT_S = float(os.environ.get("LESSON_FAST_TIMEOUT_S") or 25)
 LOG = os.environ.get("LESSON_FAST_LOG") or ""
+BACKEND = (os.environ.get("LESSON_FAST_BACKEND") or "claude").strip().lower()
+if BACKEND not in ("claude", "routed"):
+    logging.getLogger("lessons.fast").warning("LESSON_FAST_BACKEND=%r is not claude or routed; using claude", BACKEND)
+    BACKEND = "claude"
 ESCALATE = "ESCALATE"
 MAX_REPLY = 900
 MAX_NOTES = 30000
@@ -146,8 +159,38 @@ def acceptable(reply: str, guard: list | None = None) -> str | None:
 
 
 async def reply(player: str, name: str, brief: str, notes: str, history: list[dict], text: str, guard: list | None = None,
-                material: str = "") -> str | None:
-    """The small model's reply as this person, or None when the assistant should answer instead. Never raises."""
+                material: str = "", tasks: list[str] | None = None) -> str | None:
+    """The small model's reply as this person, or None when the assistant should answer instead. Never raises.
+    `tasks` (routed backend only) are the tasks the classifier compares the line with; by default those in `notes`."""
+    if BACKEND == "routed":
+        return await _reply_routed(player, name, brief, notes, history, text, guard, material, tasks)
+    return await _reply_claude(player, name, brief, notes, history, text, guard, material)
+
+
+async def _reply_routed(player, name, brief, notes, history, text, guard, material, tasks) -> str | None:
+    started = time.monotonic()
+    timings: dict = {}
+    try:
+        out = await lessonroute.run(name, lessonroute.tasks_from_notes(notes) if tasks is None else tasks, text,
+                                    system_prompt(name, brief, notes, material), user_prompt(player, name, history, text), timings)
+    except lessonroute.LocalError as e:
+        why = f"{e.kind}:{e.stage}"
+        log.warning("fast reply for %s: the local model failed (%s%s); asking claude", name, why, f", {e.detail}" if e.detail else "")
+    except Exception as e:      # a fault in the router must cost nothing but the speed
+        why = "exception"
+        log.warning("fast reply for %s: the router failed (%s); asking claude", name, e)
+    else:
+        good = acceptable(out.text, guard) if out.text is not None else None
+        _record({"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "to": name, "said": text[:400],
+                 "reply": (out.text if out.text is not None else ESCALATE).strip()[:1200], "shown": good is not None,
+                 "took_s": round(time.monotonic() - started, 1), "backend": "routed", "stage": out.stage, "rule": out.rule,
+                 "route": out.route, "why": out.why, "stage_latency_s": out.stage_latency_s})
+        return good
+    return await _reply_claude(player, name, brief, notes, history, text, guard, material,
+                               {"backend": "claude", "stage": "fallback", "fallback": why, "stage_latency_s": timings})
+
+
+async def _reply_claude(player, name, brief, notes, history, text, guard, material, extra: dict | None = None) -> str | None:
     command = shutil.which(COMMAND) or COMMAND
     started = time.monotonic()
     proc = None
@@ -163,7 +206,8 @@ async def reply(player: str, name: str, brief: str, notes: str, history: list[di
         raw = out.decode(errors="replace")
         good = acceptable(raw, guard) if proc.returncode == 0 else None
         _record({"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "to": name, "said": text[:400], "reply": raw.strip()[:1200],
-                 "shown": good is not None, "took_s": took, "exit": proc.returncode, "err": err.decode(errors="replace")[-200:] if proc.returncode else ""})
+                 "shown": good is not None, "took_s": took, "exit": proc.returncode, "err": err.decode(errors="replace")[-200:] if proc.returncode else "",
+                 "backend": "claude", "stage": "claude", **(extra or {})})
         return good
     except asyncio.TimeoutError:
         log.warning("fast reply for %s timed out after %ss", name, TIMEOUT_S)
