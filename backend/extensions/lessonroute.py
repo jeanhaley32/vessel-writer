@@ -43,6 +43,11 @@ WORKERS = 3                 # threads for the calls: a stalled server cannot fil
 ROUTES = ("chat", "mark", "new_problem", "quiz", "meta")
 VOICE_TEMPERATURE = 0.6
 VOICE_TOKENS = 300
+# The small model leans on the written answers: on 2026-12-07 it gave Kessler's "who are you" line to "where are you
+# located?" and repeated one reply word for word to two different questions. Said last, where it weighs most.
+VOICE_NOTE = ("\n\nAnswer the exact question the player just asked. Use a written answer only if it answers that question; "
+              "a question about where, when or how is not a question about who. Never repeat a reply already given in "
+              "the conversation above; if the player asks something similar again, answer in new words with a new detail.")
 # Server slots per stage (llama-server -np 2). Without them the classifier and the voice evict each other's cached prompt
 # and every line re-reads the world notes; pinned, a repeat line costs about 0.8 s instead of 3 s.
 SLOTS = {"classifier": 0, "voice": 1} if os.environ.get("LESSON_FAST_LOCAL_SLOTS", "1") != "0" else {}
@@ -317,7 +322,8 @@ async def _classify_and_voice(name, tasks, line, system, user, timings, deadline
 
     started = time.monotonic()
     try:
-        text = await _complete("voice", deadline, system, user, temperature=VOICE_TEMPERATURE, max_tokens=VOICE_TOKENS)
+        text = await _complete("voice", deadline, system, user + VOICE_NOTE, temperature=VOICE_TEMPERATURE, max_tokens=VOICE_TOKENS,
+                               extra={"frequency_penalty": 0.4})
     finally:
         timings["voice"] = round(time.monotonic() - started, 2)
     if not text:
