@@ -758,20 +758,30 @@ def cards(session: str) -> list[dict]:
     return out
 
 
-def open_guard(session: str) -> list[str]:
-    """What no fast reply may say now: the answers of the session's questions that are open and not yet resolved, and of the
-    later questions of a set in progress."""
+def _open_questions(session: str) -> list[dict]:
+    """The session's questions that are open and not yet resolved, and the later questions of a set in progress."""
     with _lock:
         valid = _load().get("_questions") or {}
         book = (_read_state().get(session) or {}).get("questions") or {}
-    terms = []
+    out = []
     for slot in (book.get("slots") or {}).values():
         for entry in slot:
             for qid in entry["set"][entry["pos"]:]:
                 rec = book["asked"].get(qid)
                 if qid in valid and (rec is None or rec["result"] is None):
-                    terms += lessonquestions.guard_terms(valid[qid])
-    return terms
+                    out.append(valid[qid])
+    return out
+
+
+def open_guard(session: str) -> list[str]:
+    """What no fast reply may say now: the answers of the session's questions that are open and not yet resolved, and of the
+    later questions of a set in progress."""
+    return [term for q in _open_questions(session) for term in lessonquestions.guard_terms(q)]
+
+
+def open_asks(session: str) -> list[str]:
+    """What the open questions ask, for a fast reply's router to tell a player's line about them from ordinary talk."""
+    return [q["ask"] for q in _open_questions(session) if q.get("ask")]
 
 
 def _find(session: str, qid: str) -> _Found:

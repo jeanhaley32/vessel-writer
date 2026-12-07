@@ -159,23 +159,24 @@ def acceptable(reply: str, guard: list | None = None) -> str | None:
 
 
 async def reply(player: str, name: str, brief: str, notes: str, history: list[dict], text: str, guard: list | None = None,
-                material: str = "", tasks: list[str] | None = None) -> str | None:
+                material: str = "", open_asks: list[str] | None = None) -> str | None:
     """The small model's reply as this person, or None when the assistant should answer instead. Never raises.
-    `tasks` (routed backend only) are the tasks the classifier compares the line with; by default those in `notes`."""
+    `open_asks` (routed backend only) are what the open question cards ask: the classifier compares the line with them and
+    with the tasks in `notes`."""
     if BACKEND == "routed":
-        return await _reply_routed(player, name, brief, notes, history, text, guard, material, tasks)
+        return await _reply_routed(player, name, brief, notes, history, text, guard, material, open_asks)
     return await _reply_claude(player, name, brief, notes, history, text, guard, material)
 
 
-async def _reply_routed(player, name, brief, notes, history, text, guard, material, tasks) -> str | None:
+async def _reply_routed(player, name, brief, notes, history, text, guard, material, open_asks) -> str | None:
     started = time.monotonic()
     timings: dict = {}
     try:
-        out = await lessonroute.run(name, lessonroute.tasks_from_notes(notes) if tasks is None else tasks, text,
+        out = await lessonroute.run(name, lessonroute.tasks_from_notes(notes, open_asks), text,
                                     system_prompt(name, brief, notes, material), user_prompt(player, name, history, text), timings)
     except lessonroute.LocalError as e:
         why = f"{e.kind}:{e.stage}"
-        log.warning("fast reply for %s: the local model failed (%s%s); asking claude", name, why, f", {e.detail}" if e.detail else "")
+        (log.info if e.kind == "breaker" else log.warning)("fast reply for %s: the local model failed (%s, %r); asking claude", name, why, e.detail)
     except Exception as e:      # a fault in the router must cost nothing but the speed
         why = "exception"
         log.warning("fast reply for %s: the router failed (%s); asking claude", name, e)

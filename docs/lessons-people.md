@@ -168,12 +168,15 @@ the author to read and turn the good answers into scripted lines.
 
 `LESSON_FAST_BACKEND=routed` swaps the model that answers first for a local one, served by an OpenAI-compatible
 llama-server (`LESSON_FAST_URL`, default `http://192.168.250.5:8082`; `LESSON_FAST_LOCAL_MODEL`, default
-`qwen3.6-35b-a3b`; `LESSON_FAST_LOCAL_TIMEOUT_S`, default 12 per call). The default, `claude`, is what is described
+`qwen3.6-35b-a3b`; `LESSON_FAST_LOCAL_TIMEOUT_S`, default 12 for the classifier and the voice together). The default, `claude`, is what is described
 above. A routed line passes three stages (`backend/extensions/lessonroute.py`): rules that send plain hand-offs (an
 answer to an exercise, a request to be marked, a request to be given or changed something, a question about the game
 or the assistant, an instruction aimed at the character) to the assistant with no model call; a classifier call whose
 answer is forced into a JSON schema naming one route, where anything but chat goes to the assistant; and a voicing call
 for chat lines. What the local model writes meets the same checks and the same guard as before, and a reply that fails
 them goes to the assistant. When the server errors, is slow or answers something that is not the JSON asked for, that
-line is answered by the `claude` path instead, so a line is never lost. Each `LESSON_FAST_LOG` entry says which
+line is answered by the `claude` path instead, so a line is never lost. After a connect failure or a timeout the
+router is skipped for a minute (its rules still apply) and lines go straight to `claude`. The classifier also sees what
+the open question cards ask. The link to the server is plain HTTP and unauthenticated: it is fine only on the direct
+cable to the server, and the URL must not be pointed at anything reachable from elsewhere. Each `LESSON_FAST_LOG` entry says which
 `backend` and `stage` (`rule`, `classifier`, `voice`, `claude` or `fallback`) it came from, and how long each took.

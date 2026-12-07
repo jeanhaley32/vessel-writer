@@ -29,6 +29,10 @@ def chat(content):
     return {"choices": [{"message": {"content": content}}]}
 
 
+def cut(content, finish):
+    return {"choices": [{"message": {"content": content}, "finish_reason": finish}]}
+
+
 def route(name, why="a few words"):
     return chat(json.dumps({"route": name, "reason": why}))
 
@@ -217,13 +221,104 @@ class RoutedTest(unittest.TestCase):
         self.assertIn("--tools  --strict-mcp-config", Path(f"{seen}.args").read_text())
         self.assertIn("The character is Kessler.", Path(f"{seen}.args").read_text())
 
-    def test_tasks_can_be_passed_in(self):
+    def test_an_open_question_reaches_the_classifier(self):
         server = self.serve(route("mark"))
         mod = self.load(server)
-        asyncio.run(mod.reply("Jean", "Kessler", "", NOTES, [], "How long does the big copy take?", None, "", ["Open question: How long?"]))
+        asyncio.run(mod.reply("Jean", "Kessler", "", NOTES, [], "How long does the big copy take?", None, "", ["How many minutes may it be down?"]))
         content = server.requests[0]["messages"][1]["content"]
-        self.assertIn("Open question: How long?", content)
-        self.assertNotIn("Sums:", content)
+        self.assertIn("- Open question: How many minutes may it be down?", content)
+        self.assertIn("- Sums: Work out how long", content, "the tasks are still listed")
+
+    def test_trouble_in_what_the_model_wrote_falls_back_to_claude(self):
+        cases = {
+            "truncated:classifier": [cut('{"route": "chat", "reason": "x"}', "length")],
+            "bad_output:classifier": [chat('<think>the player wants')],
+            "truncated:voice": [route("chat"), cut('"It is down the', "length")],
+            "bad_output:voice": [route("chat"), chat('<think>I should say "West.')],
+            "bad_output:voice ": [route("chat"), chat('"West." <THINK> hm')],
+        }
+        for expected, answers in cases.items():
+            with self.subTest(expected):
+                self.called.unlink(missing_ok=True)
+                mod = self.load(self.serve(*answers))
+                self.assertEqual(self.ask(mod), '"From claude."')
+                self.assertTrue(self.called.exists())
+                self.assertEqual(self.entry()["fallback"], expected.strip())
+        mod = self.load(self.serve(cut('{"route": "chat", "reason": "x"}', "stop"), cut('"West."', "stop")))
+        self.assertEqual(self.ask(mod), '"West."', "a reply that finished is used")
+
+    def test_the_calls_have_a_thread_pool_of_their_own(self):
+        mod = self.load(self.serve(route("chat"), chat('"West."')))
+
+        async def run():
+            shown = await mod.reply("Jean", "Kessler", "", NOTES, [], "Which way is the library?")
+            return shown, asyncio.get_running_loop()._default_executor
+
+        shown, default = asyncio.run(run())
+        self.assertEqual(shown, '"West."')
+        self.assertIsNone(default, "nothing was run on the loop's default executor")
+        self.assertEqual(mod.lessonroute._pool._max_workers, 3)
+
+    def test_both_calls_together_get_one_time_limit(self):
+        server = self.serve(0.4, 0.4)
+        mod = self.load(server, LESSON_FAST_LOCAL_TIMEOUT_S="0.6")
+        started = time.monotonic()
+        self.assertEqual(self.ask(mod), '"From claude."')
+        self.assertLess(time.monotonic() - started, 1.5)
+        self.assertEqual(self.entry()["fallback"], "timeout:voice", "each call alone was within the limit, together they were not")
+        self.assertEqual(len(server.requests), 2)
+
+    def test_after_a_timeout_the_router_is_skipped_for_a_minute_but_its_rules_still_apply(self):
+        server = self.serve(1.5)
+        mod = self.load(server, LESSON_FAST_LOCAL_TIMEOUT_S="0.3")
+        self.assertEqual(self.ask(mod), '"From claude."')
+        self.assertEqual(self.entry()["fallback"], "timeout:classifier")
+        self.called.unlink()
+        self.assertEqual(self.ask(mod), '"From claude."')
+        self.assertTrue(self.called.exists())
+        self.assertEqual(self.entry()["fallback"], "breaker:skipped")
+        self.assertEqual(len(server.requests), 1, "the server was not asked again")
+        self.assertIsNone(self.ask(mod, "Can you mark my answer?"), "a rule needs no server")
+        self.assertEqual(self.entry()["stage"], "rule")
+        mod.lessonroute._skip_until = time.monotonic() - 1       # a minute on
+        server.answers += [route("chat"), chat('"West."')]
+        self.assertEqual(self.ask(mod), '"West."')
+        self.assertEqual(len(server.requests), 3)
+
+    def test_after_a_connect_failure_the_router_is_skipped_too(self):
+        mod = self.load(None)
+        self.assertEqual(self.ask(mod), '"From claude."')
+        self.assertEqual(self.entry()["fallback"], "error:classifier")
+        self.assertEqual(self.ask(mod), '"From claude."')
+        self.assertEqual(self.entry()["fallback"], "breaker:skipped")
+
+    def test_a_server_that_answers_badly_does_not_trip_the_breaker(self):
+        server = self.serve((500, {}), route("chat"), chat('"West."'))
+        mod = self.load(server)
+        self.assertEqual(self.ask(mod), '"From claude."')
+        self.assertEqual(self.ask(mod), '"West."')
+
+    def test_the_raw_classifier_answer_is_logged_as_a_repr(self):
+        mod = self.load(self.serve(chat("not json\nat all")))
+        with self.assertLogs("lessons.fast", "WARNING") as logged:
+            self.ask(mod)
+        self.assertIn("'not json\\nat all'", logged.output[0])
+
+    def test_the_error_answer_is_closed(self):
+        import io
+        import urllib.error
+        mod = self.load(None)
+        err = urllib.error.HTTPError("http://x", 500, "boom", {}, io.BytesIO(b"{}"))
+        with mock.patch.object(mod.lessonroute._opener, "open", side_effect=err), mock.patch.object(err, "close", wraps=err.close) as closed:
+            self.assertEqual(self.ask(mod), '"From claude."')
+        closed.assert_called()
+
+    def test_what_claude_writes_on_a_fallback_meets_the_guard(self):
+        self.fake.write_text('#!/bin/sh\ncat >/dev/null; echo \'"It takes 43.2 minutes."\'\n')
+        mod = self.load(self.serve((500, {})))
+        self.assertIsNone(self.ask(mod, guard=["43.2"]))
+        entry = self.entry()
+        self.assertEqual((entry["stage"], entry["shown"]), ("fallback", False))
 
 
 class RouteRulesTest(unittest.TestCase):
@@ -263,6 +358,10 @@ class RouteRulesTest(unittest.TestCase):
         self.assertEqual(tasks, ["Sums: Work out how long the copy takes, using the sizes in the Ledger file.", "Names: Find the clerk's name."])
         self.assertEqual(self.route.tasks_from_notes("Area: Ground\n  Place: Hall"), [])
         self.assertEqual(self.route.tasks_from_notes(""), [])
+        self.assertEqual(self.route.tasks_from_notes(NOTES, ["How long?", "", None, "Which tool?"])[2:],
+                         ["Open question: How long?", "Open question: Which tool?"])
+        self.assertEqual(self.route.tasks_from_notes("", ["How long?"]), ["Open question: How long?"])
+        self.assertEqual(len(self.route.tasks_from_notes("", ["x" * 900])[0]), self.route.ASK_CHARS)
         long = self.route.tasks_from_notes("Task (T): " + "x" * 500)
         self.assertEqual(len(long[0]), len("T: ") + self.route.TASK_TEXT_CHARS)
 

@@ -712,6 +712,15 @@ class ScriptStateTest(unittest.TestCase):
         with self.assertLogs(level="WARNING"):
             self.assertFalse(self.s.open_questions("L1", ["tool"]))
 
+    def test_open_asks_are_what_the_open_questions_ask(self):
+        self.assertEqual(self.s.open_asks("L1"), [])
+        self.s.open_questions("L1", ["budget"])
+        self.s.open_questions("L1", ["tool"])
+        self.assertEqual(sorted(self.s.open_asks("L1")), sorted([NUMBER["ask"], CHOICE["ask"]]))
+        self.s.answer("L1", "budget", "12")
+        self.assertEqual(self.s.open_asks("L1"), [CHOICE["ask"]], "a resolved question is no longer open")
+        self.assertEqual(self.s.open_asks("L2"), [])
+
     def test_open_answers_are_what_the_fast_model_may_not_say(self):
         for qid in ("budget", "where", "tool"):
             self.s.open_questions("L1", [qid])      # the story's second waits behind its first

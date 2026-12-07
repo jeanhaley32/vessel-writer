@@ -1621,7 +1621,7 @@ async def _fast_reply(s: Session, who: str, name: str, brief: str, history: list
     try:
         notes = lessonfast.world_notes(_world(), lessonscript.raw().get("quests"))
         material = lessonfast.written(lessontalk.person_view(lessonscript.raw(), who, name))
-        said = await lessonfast.reply(CHARACTER, name, brief, notes, history, text, _guard_for(s), material)
+        said = await lessonfast.reply(CHARACTER, name, brief, notes, history, text, _guard_for(s), material, lessonscript.open_asks(s.id))
         if said and await _play_script(s, [{"text": said, "style": "dialogue", "speaker": name}], to=who):
             return
     except Exception:
