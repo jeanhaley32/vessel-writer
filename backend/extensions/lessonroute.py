@@ -43,6 +43,9 @@ WORKERS = 3                 # threads for the calls: a stalled server cannot fil
 ROUTES = ("chat", "mark", "new_problem", "quiz", "meta")
 VOICE_TEMPERATURE = 0.6
 VOICE_TOKENS = 300
+# Server slots per stage (llama-server -np 2). Without them the classifier and the voice evict each other's cached prompt
+# and every line re-reads the world notes; pinned, a repeat line costs about 0.8 s instead of 3 s.
+SLOTS = {"classifier": 0, "voice": 1} if os.environ.get("LESSON_FAST_LOCAL_SLOTS", "1") != "0" else {}
 CLASSIFIER_TOKENS = 60      # the schema allows a route and a short reason, which fits well inside this
 ASK_CHARS = 300
 TASK_TEXT_CHARS = 160       # of each task's text shown to the classifier; the titles plus this tell what a task is about
@@ -234,6 +237,8 @@ async def _complete(stage: str, deadline: float, system: str, user: str, *, temp
     body = {"model": MODEL, "temperature": temperature, "max_tokens": max_tokens, "stream": False,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             "chat_template_kwargs": {"enable_thinking": False}, **(extra or {})}
+    if SLOTS.get(stage) is not None:    # each stage keeps its own server slot, so its unchanged system prompt is reused from cache
+        body.update(id_slot=SLOTS[stage], cache_prompt=True)
     left = deadline - time.monotonic()
     if left <= 0:
         raise LocalError("timeout", stage, f"over {TIMEOUT_S:g}s", trips=True)
