@@ -1,0 +1,11 @@
+#!/bin/sh
+# Starts writer-mcp, rebuilding it first if any Go source under cmd/writer-mcp is newer than the binary.
+# A stale binary served a tool schema without lesson_narrate's "to" for five weeks (2026-11-03 build, field added
+# later), so window replies silently landed in the story. MCP clients point here, not at bin/writer-mcp.
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+bin="$root/bin/writer-mcp"
+if [ ! -x "$bin" ] || [ -n "$(find "$root/cmd/writer-mcp" "$root/go.mod" "$root/go.sum" -newer "$bin" -print -quit 2>/dev/null)" ]; then
+    (cd "$root" && go build -o "$bin.tmp" ./cmd/writer-mcp && mv "$bin.tmp" "$bin") >&2 || echo "writer-mcp-run: rebuild failed, starting the old binary" >&2
+fi
+exec "$bin" "$@"
