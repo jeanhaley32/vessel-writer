@@ -162,8 +162,10 @@
       h("div", { class: "tk-tools" }),
       h("div", { class: "tk-body" },
         h("div", { class: "tk-main" }),
+        h("div", { class: "tk-grip", role: "separator", "aria-orientation": "vertical", "aria-label": "Resize ticket pane", tabindex: "0" }),
         h("aside", { class: "tk-detail", "aria-label": "ticket" })));
     document.body.append(pane);
+    wireGrip();
     renderTools();
     renderDetail();
   }
@@ -287,6 +289,52 @@
       }
     } catch (e) { fail(e); refresh(); }
   }
+
+  // --- the divider between the list and the ticket ---
+
+  const DETAIL_MIN = 260, MAIN_MIN = 280;
+
+  function setDetailWidth(px) {
+    const body = $(".tk-body");
+    const max = body.clientWidth ? body.clientWidth - MAIN_MIN : Infinity;      // hidden pane: no width to fit yet
+    const w = Math.round(Math.max(DETAIL_MIN, Math.min(px, max)));
+    body.style.setProperty("--tk-detail-w", `minmax(${DETAIL_MIN}px, min(${w}px, calc(100% - ${MAIN_MIN}px)))`);
+    return w;
+  }
+
+  function wireGrip() {
+    const grip = $(".tk-grip"), body = $(".tk-body");
+    if (prefs.detailWidth) setDetailWidth(prefs.detailWidth);
+    const save = (w) => { prefs.detailWidth = w; savePrefs(); };
+    grip.addEventListener("pointerdown", (e) => {
+      grip.setPointerCapture(e.pointerId);
+      document.body.classList.add("col-resizing");
+      const right = body.getBoundingClientRect().right;
+      let w = $(".tk-detail").offsetWidth;
+      const move = (ev) => { w = setDetailWidth(right - ev.clientX); };
+      const up = () => {
+        grip.removeEventListener("pointermove", move);
+        document.body.classList.remove("col-resizing");
+        save(w);
+      };
+      grip.addEventListener("pointermove", move);
+      grip.addEventListener("pointerup", up, { once: true });
+      grip.addEventListener("pointercancel", up, { once: true });
+      e.preventDefault();
+    });
+    grip.addEventListener("keydown", (e) => {
+      const step = e.shiftKey ? 80 : 20;
+      const delta = { ArrowLeft: step, ArrowRight: -step }[e.key];
+      if (!delta) return;
+      save(setDetailWidth($(".tk-detail").offsetWidth + delta));
+      e.preventDefault();
+    });
+    grip.addEventListener("dblclick", () => {
+      body.style.removeProperty("--tk-detail-w");
+      delete prefs.detailWidth; savePrefs();
+    });
+  }
+
 
   // --- the detail pane ---
 
