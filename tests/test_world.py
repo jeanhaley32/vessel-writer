@@ -2,8 +2,10 @@
 
     .venv/bin/python -m unittest discover -s tests
 """
+import contextlib
 import copy
 import fcntl
+import io
 import json
 import sys
 import tempfile
@@ -17,6 +19,13 @@ sys.path.insert(0, str(REPO / "lesson-widgets"))
 sys.path.insert(0, str(REPO / "tests"))
 
 import world
+
+
+@contextlib.contextmanager
+def held(path):
+    with open(path.with_name(f".{path.name}.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 try:
     from test_auth import Server
@@ -75,7 +84,7 @@ class CompileTest(unittest.TestCase):
 
 
 class SaveTest(unittest.TestCase):
-    """world.py's save() writes the way the server does: under the same lock file, and by rename."""
+    """world.py writes the way the server does: under the lock lessonscript.file_lock takes, and by rename."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -83,10 +92,17 @@ class SaveTest(unittest.TestCase):
         self.path = Path(tmp.name) / "world.json"
         self.path.write_text(json.dumps(ONE_FLOOR))
 
+    def temp_files(self):
+        return [p.name for p in self.path.parent.iterdir() if p.name.endswith(".tmp")]
+
+    def run_cli(self, *args):
+        with mock.patch.object(sys, "argv", ["world.py", "--file", str(self.path), *args]), contextlib.redirect_stdout(io.StringIO()):
+            world.main()
+
     def test_a_save_replaces_the_file_and_leaves_no_temp_file(self):
         world.save(self.path, two_floors())
         self.assertEqual(json.loads(self.path.read_text()), two_floors())
-        self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), [".world.json.lock", "world.json"])
+        self.assertEqual(self.temp_files(), [])
 
     def test_a_failure_while_writing_leaves_the_old_file_whole(self):
         before = self.path.read_text()
@@ -94,20 +110,45 @@ class SaveTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 world.save(self.path, two_floors())
         self.assertEqual(self.path.read_text(), before)
-        self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), [".world.json.lock", "world.json"])
+        self.assertEqual(self.temp_files(), [])
 
     def test_a_save_waits_for_the_servers_lock(self):
-        with open(self.path.with_name(".world.json.lock"), "a") as held:
-            fcntl.flock(held, fcntl.LOCK_EX)
+        with held(self.path):
             writer = threading.Thread(target=world.save, args=(self.path, two_floors()))
             writer.start()
             writer.join(0.3)
             self.assertTrue(writer.is_alive(), "saved while another writer held the lock")
             self.assertEqual(json.loads(self.path.read_text()), ONE_FLOOR)
-            fcntl.flock(held, fcntl.LOCK_UN)
         writer.join(5)
         self.assertFalse(writer.is_alive())
         self.assertEqual(json.loads(self.path.read_text()), two_floors())
+
+    def test_a_command_reads_the_world_only_once_it_holds_the_lock_so_an_editor_save_is_not_lost(self):
+        command = threading.Thread(target=self.run_cli, args=("hud", "from the command line"))
+        with held(self.path):
+            command.start()
+            command.join(0.3)
+            self.assertTrue(command.is_alive(), "ran while the editor held the lock")
+            self.path.write_text(json.dumps({**ONE_FLOOR, "name": "edited in the editor"}))
+        command.join(5)
+        self.assertFalse(command.is_alive())
+        saved = json.loads(self.path.read_text())
+        self.assertEqual((saved["name"], saved["hud"]), ("edited in the editor", "from the command line"))
+
+    def test_a_command_that_stops_early_lets_go_of_the_lock(self):
+        gone = self.path.with_name("missing") / "world.json"
+        with mock.patch.object(sys, "argv", ["world.py", "--file", str(gone), "hud", "x"]):
+            with self.assertRaises(SystemExit):
+                world.main()
+        with open(gone.with_name(f".{gone.name}.lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_show_does_not_wait_for_the_lock(self):
+        shown = threading.Thread(target=self.run_cli, args=("show",))
+        with held(self.path):
+            shown.start()
+            shown.join(5)
+            self.assertFalse(shown.is_alive())
 
 
 @unittest.skipIf(Server is None, "needs the app's dependencies (run with .venv/bin/python)")

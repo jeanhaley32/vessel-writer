@@ -23,6 +23,7 @@ open ground with no walls). `legend CH NAME [--solid] [--opaque] [--cls t-water]
 including walls (so interior is two smaller each way); neighbouring rooms may share a wall by overlapping one tile.
 """
 import argparse
+import contextlib
 import fcntl
 import json
 import os
@@ -43,22 +44,35 @@ def load(path):
     return json.loads(path.read_text())
 
 
-def save(path, w):
-    """Write the world as the server does: under the lock file beside it (.<name>.lock, the one lessonscript.file_lock
-    takes), to a temp file in the same folder, then renamed over it, so a reader never sees half a file."""
+@contextlib.contextmanager
+def file_lock(path):
+    """Hold the lock the server takes around world.json (lessonscript.file_lock: .<name>.lock beside the file) for a
+    command's whole read, change and write, so it cannot overwrite a save made in between."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path.with_name(f".{path.name}.lock"), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w") as f:
-                f.write(json.dumps(w, indent=1, ensure_ascii=False) + "\n")
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, path)
-        except BaseException:
-            pathlib.Path(tmp).unlink(missing_ok=True)
-            raise
+        yield
+
+
+def write(path, w):
+    """Write the world to a temp file in the same folder, fsync it and rename it over `path`, so a reader never sees half a
+    file and a failed write leaves the old one whole. The caller holds file_lock(path)."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(w, indent=1, ensure_ascii=False) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        pathlib.Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def save(path, w):
+    """write() for a caller that does not already hold the lock."""
+    with file_lock(path):
+        write(path, w)
 
 
 def decorate(tpl, iw, ih):
@@ -337,11 +351,15 @@ def main():
     ps = sub.add_parser("push"); ps.add_argument("--panel", default="campus"); ps.add_argument("--title", default="Campus")
     ps.add_argument("--tab", default="Campus"); ps.add_argument("--reset", action="store_true"); ps.add_argument("--reinstall", action="store_true", help="send the widget html again (after editing explorer.html); the player's place is lost"); ps.add_argument("--order", type=int, default=0)
     a = ap.parse_args()
+    with contextlib.nullcontext() if a.cmd == "show" else file_lock(a.file):
+        run(a)
 
+
+def run(a):
     if a.cmd == "init":
         if a.file.exists():
             sys.exit(f"{a.file} exists; edit it with the other commands")
-        save(a.file, {"name": "Jean", "glyph": "@", "hud": "", "nonce": 1, "player": {"x": 1, "y": 1}, "rooms": [], "doors": [], "things": [], "paint": []})
+        write(a.file, {"name": "Jean", "glyph": "@", "hud": "", "nonce": 1, "player": {"x": 1, "y": 1}, "rooms": [], "doors": [], "things": [], "paint": []})
         print(f"wrote {a.file}")
         return
     w = load(a.file)
@@ -423,9 +441,9 @@ def main():
             op = {"op": "set", "id": a.panel, "tab": a.tab, "title": a.title, "widget": "html", "order": a.order,
                   "html": lw.build("explorer"), "data": data}
             print(call("/api/lessons/narrate", {"panels": [op]}))
-        save(a.file, w)
+        write(a.file, w)
         return
-    save(a.file, w)
+    write(a.file, w)
     print("ok")
 
 
