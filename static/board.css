@@ -161,3 +161,26 @@ body.mode-board.writer-full { grid-template-columns: auto minmax(0, 1fr); }
 .bc-facts dd { margin: 0; overflow-wrap: anywhere; }
 .blink.belement:focus-visible { outline: none; }
 .blink.belement:focus-visible .bl-path { stroke: var(--accent); stroke-width: 2.6; }
+
+/* an element with an open thread: hollow while the assistant has yet to answer, filled once it has */
+.bmark { cursor: pointer; }
+.bm-dot { fill: var(--paper); stroke: var(--accent); stroke-width: 2; }
+.bmark.answered .bm-dot { fill: var(--accent); }
+
+.bc-thread:not(:empty) { margin-top: .5rem; border-top: 1px solid var(--hair); padding-top: .4rem; }
+.bc-threadbox + .bc-threadbox { margin-top: .6rem; padding-top: .4rem; border-top: 1px dashed var(--hair); }
+.bc-threadhead { display: flex; align-items: center; justify-content: space-between; color: var(--ink-soft);
+  font-size: .68rem; letter-spacing: .06em; text-transform: uppercase; }
+.bc-resolve, .bc-send { background: none; border: 1px solid var(--hair); border-radius: 4px; color: var(--ink-soft);
+  font: .72rem/1.2 var(--ui-font); padding: .15rem .45rem; cursor: pointer; }
+.bc-resolve:hover, .bc-send:hover { color: var(--accent); border-color: var(--accent); }
+.bc-msg { margin-top: .3rem; }
+.bc-who { font-size: .68rem; color: var(--ink-soft); }
+.bc-from-rodin .bc-who { color: var(--accent); }
+.bc-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.bc-form { display: flex; flex-direction: column; align-items: flex-end; gap: .3rem; margin-top: .4rem; }
+.bc-form textarea { box-sizing: border-box; width: 100%; resize: vertical; background: var(--side); color: var(--ink);
+  border: 1px solid var(--hair); border-radius: 4px; padding: .3rem .4rem; font: .8rem/1.35 var(--ui-font); }
+.bc-form textarea:focus { outline: none; border-color: var(--accent); }
+.bc-error { align-self: stretch; color: var(--accent); font-size: .72rem; }
+.bc-error:empty { display: none; }

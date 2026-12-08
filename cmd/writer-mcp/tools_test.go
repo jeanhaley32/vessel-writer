@@ -301,3 +301,29 @@ func TestDocDeleteSoftDeletesALiveDocument(t *testing.T) {
 		t.Fatalf("the deleted path did not come back: %v", out)
 	}
 }
+
+func TestCommentPostOnABoardElementSendsTheAnchorAndNeedsNoQuote(t *testing.T) {
+	var got map[string]any
+	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"id":"abc"}`))
+	})
+	t.Cleanup(srv.Close)
+	_, out, err := postComment(context.Background(), c, commentArgs{Path: "a.md", Text: "why?", Board: "flow", Element: "db"})
+	if err != nil || out.ID != "abc" {
+		t.Fatalf("a comment on a board element was refused: %v", err)
+	}
+	if got["board"] != "flow" || got["element"] != "db" || got["quote"] != nil || got["line"] != nil {
+		t.Fatalf("anchor not sent as given: %v", got)
+	}
+}
+
+func TestCommentPostRefusesABoardWithoutAnElement(t *testing.T) {
+	c := toolsOnDeadWriter(t)
+	_, _, err := postComment(context.Background(), c, commentArgs{Path: "a.md", Text: "why?", Board: "flow", Line: 1})
+	if err == nil || !strings.Contains(err.Error(), "element") {
+		t.Fatalf("a board with no element should be refused locally, got: %v", err)
+	}
+}

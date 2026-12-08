@@ -332,6 +332,25 @@ def validate(existing: list[dict], ops) -> list[dict]:
     return out
 
 
+def find_element(path: str, name: str, element: str) -> dict | None:
+    """What a comment can be about: the node or zone with this id, or a link as "link:<seq>", the seq of
+    the op that drew it. None when the board has no such element. A node or zone wins a tie with a link."""
+    ops = _board(path, name)["ops"]
+    nodes = {o["id"]: o for o in ops if o["op"] == "node"}
+    zones = {o["id"]: o for o in ops if o["op"] == "zone"}
+    if element in nodes:
+        node = nodes[element]
+        return {"kind": "node", "id": element, "label": node["label"], "sub": node.get("sub")}
+    if element in zones:
+        zone = zones[element]
+        members = [*zone.get("ids", []), *(i for i, n in nodes.items() if n.get("zone") == element)]
+        return {"kind": "zone", "id": element, "label": zone["label"], "members": list(dict.fromkeys(members))}
+    for op in ops:
+        if op["op"] == "link" and f"link:{op['seq']}" == element:
+            return {"kind": "link", "id": element, "from": op["from"], "to": op["to"], "label": op.get("label")}
+    return None
+
+
 @router.get("/api/board")
 async def get_board(path: str, board: str | None = None):
     path, name = _clean_path(path), _clean_name(board)

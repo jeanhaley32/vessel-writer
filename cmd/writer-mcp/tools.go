@@ -15,11 +15,18 @@ type pathArgs struct {
 type noArgs struct{}
 
 type commentArgs struct {
-	Path  string `json:"path" jsonschema:"the document the comment is about"`
-	Text  string `json:"text" jsonschema:"the comment itself"`
-	Quote string `json:"quote,omitempty" jsonschema:"the exact text in the document this is about; the browser resolves it to a span. Prefer this over line."`
-	Line  int    `json:"line,omitempty" jsonschema:"1-indexed line to anchor to when there is no quote; the comment then marks the whole line"`
-	Kind  string `json:"kind,omitempty" jsonschema:"short label for the comment type, default note"`
+	Path    string `json:"path" jsonschema:"the document the comment is about"`
+	Text    string `json:"text" jsonschema:"the comment itself"`
+	Quote   string `json:"quote,omitempty" jsonschema:"the exact text in the document this is about; the browser resolves it to a span. Prefer this over line."`
+	Line    int    `json:"line,omitempty" jsonschema:"1-indexed line to anchor to when there is no quote; the comment then marks the whole line"`
+	Kind    string `json:"kind,omitempty" jsonschema:"short label for the comment type, default note"`
+	Board   string `json:"board,omitempty" jsonschema:"anchor to a board element instead: the board's name (omit for main), with element"`
+	Element string `json:"element,omitempty" jsonschema:"anchor to a board element instead: a node or zone id, or link:<seq> for a link (the seq of the op that drew it). Replaces quote and line"`
+}
+
+type commentListArgs struct {
+	Path  string `json:"path" jsonschema:"the document the comments are on"`
+	Board string `json:"board,omitempty" jsonschema:"list the comments on this board's elements instead of the document's own; each carries its anchor"`
 }
 
 type resolveArgs struct {
@@ -115,8 +122,11 @@ func postComment(ctx context.Context, c *Client, in commentArgs) (*mcp.CallToolR
 	if in.Text == "" {
 		return nil, postOut{}, fmt.Errorf("text is required")
 	}
-	if in.Quote == "" && in.Line == 0 {
-		return nil, postOut{}, fmt.Errorf("a comment needs a quote or a line to anchor to")
+	if in.Quote == "" && in.Line == 0 && in.Element == "" {
+		return nil, postOut{}, fmt.Errorf("a comment needs a quote or a line to anchor to, or a board and element")
+	}
+	if in.Board != "" && in.Element == "" {
+		return nil, postOut{}, fmt.Errorf("a comment on a board needs the element's id")
 	}
 	body := map[string]any{"path": path, "text": in.Text}
 	if in.Quote != "" {
@@ -127,6 +137,12 @@ func postComment(ctx context.Context, c *Client, in commentArgs) (*mcp.CallToolR
 	}
 	if in.Kind != "" {
 		body["kind"] = in.Kind
+	}
+	if in.Element != "" {
+		body["element"] = in.Element
+		if in.Board != "" {
+			body["board"] = in.Board
+		}
 	}
 	var out postOut
 	err = c.do(ctx, "POST", "/api/comments", body, &out)
@@ -292,15 +308,20 @@ func registerTools(s *mcp.Server, c *Client, snap *Snapshotter) []string {
 	})
 
 	mcp.AddTool(s, add(&mcp.Tool{
-		Name:        "comment_list",
-		Description: "List the comments currently anchored on a document.",
-	}), func(ctx context.Context, _ *mcp.CallToolRequest, in pathArgs) (*mcp.CallToolResult, commentsOut, error) {
+		Name: "comment_list",
+		Description: "List the comments currently anchored on a document. Comments on a board's " +
+			"elements are not in this list; pass board to list those.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in commentListArgs) (*mcp.CallToolResult, commentsOut, error) {
 		path, err := cleanPath(in.Path)
 		if err != nil {
 			return nil, commentsOut{}, err
 		}
+		params := map[string]string{"path": path}
+		if in.Board != "" {
+			params["board"] = in.Board
+		}
 		var out commentsOut
-		err = c.do(ctx, "GET", query("/api/comments", map[string]string{"path": path}), nil, &out)
+		err = c.do(ctx, "GET", query("/api/comments", params), nil, &out)
 		return nil, out, err
 	})
 
