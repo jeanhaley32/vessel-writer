@@ -6,6 +6,7 @@ import contextlib
 import copy
 import fcntl
 import io
+import importlib.util
 import json
 import sys
 import tempfile
@@ -20,12 +21,9 @@ sys.path.insert(0, str(REPO / "tests"))
 
 import world
 
-
-@contextlib.contextmanager
-def held(path):
-    with open(path.with_name(f".{path.name}.lock"), "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
+spec = importlib.util.spec_from_file_location("lessonscript", REPO / "backend/extensions/lessonscript.py")
+lessonscript = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lessonscript)
 
 try:
     from test_auth import Server
@@ -113,7 +111,7 @@ class SaveTest(unittest.TestCase):
         self.assertEqual(self.temp_files(), [])
 
     def test_a_save_waits_for_the_servers_lock(self):
-        with held(self.path):
+        with lessonscript.file_lock(self.path):
             writer = threading.Thread(target=world.save, args=(self.path, two_floors()))
             writer.start()
             writer.join(0.3)
@@ -125,7 +123,7 @@ class SaveTest(unittest.TestCase):
 
     def test_a_command_reads_the_world_only_once_it_holds_the_lock_so_an_editor_save_is_not_lost(self):
         command = threading.Thread(target=self.run_cli, args=("hud", "from the command line"))
-        with held(self.path):
+        with lessonscript.file_lock(self.path):
             command.start()
             command.join(0.3)
             self.assertTrue(command.is_alive(), "ran while the editor held the lock")
@@ -145,7 +143,7 @@ class SaveTest(unittest.TestCase):
 
     def test_show_does_not_wait_for_the_lock(self):
         shown = threading.Thread(target=self.run_cli, args=("show",))
-        with held(self.path):
+        with lessonscript.file_lock(self.path):
             shown.start()
             shown.join(5)
             self.assertFalse(shown.is_alive())
