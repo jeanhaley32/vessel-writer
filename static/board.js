@@ -16,6 +16,11 @@
 // A document can hold several named boards, shown as tabs; "main" is the one
 // every caller that names none means. All of the open document's boards are
 // held here, so a live op lands on its own board whichever tab is showing.
+//
+// An element (node, link or zone) can be selected, by click or by Enter on the
+// focused element. The selection is held by element id, so a redraw keeps it and
+// a draw that finds the element gone (undo, clear) drops it. A link has no id of
+// its own; it is "link:<seq>", the seq of the op that drew it.
 (() => {
   const SVGNS = "http://www.w3.org/2000/svg";
   const M = 14;                 // outer margin
@@ -32,6 +37,14 @@
   let path = null, ops = [], seen = 0, open = false, es = null, ro = null;
   // name -> { ops, exists, unseen }; exists is false for a tab made here and not yet drawn on
   let boards = new Map([[MAIN, { ops: [], exists: false }]]), active = MAIN, loading = 0;
+  let selected = null, card = null, current = null;   // selected: an element id; current: the model last drawn
+
+  function html(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
 
   function el(name, attrs, parent) {
     const n = document.createElementNS(SVGNS, name);
@@ -351,12 +364,118 @@
     return { x: note.x - w / 2, y: note.y - LINE + 4, w, h: note.lines.length * LINE };
   };
 
+  // --- selection ---
+  // What the id names, nodes and zones first (their ids share one namespace), then links. Only what was drawn.
+  function findElement(m, id) {
+    if (m.nodes.has(id)) return { kind: "node", item: m.nodes.get(id) };
+    const zone = m.zones.get(id);
+    if (zone && zone.box) return { kind: "zone", item: zone };
+    const link = m.links.find((l) => "link:" + l.seq === id);
+    return link && link.pts ? { kind: "link", item: link } : null;
+  }
+
+  function facts(m, { kind, item }) {
+    const label = (id) => (m.nodes.get(id) || {}).label || id;
+    const rows = [];
+    if (kind === "link") rows.push(["from", label(item.from)], ["to", label(item.to)]);
+    rows.push(["label", item.label], ["sub", item.sub], ["type", item.kind], ["step", item.step]);
+    if (kind === "node" && item.group) rows.push(["zone", (m.zones.get(item.group) || {}).label]);
+    if (kind === "zone") rows.push(["members", item.members.map(label).join(", ") || "none"]);
+    return rows.filter(([, v]) => v !== undefined && v !== null && v !== "");
+  }
+
+  function choose(id) {
+    if (id === selected) return;
+    selected = id;
+    mark();
+    syncCard();
+  }
+
+  function mark() {
+    if (!canvas) return;
+    for (const g of canvas.querySelectorAll("[data-element]")) {
+      const on = g.dataset.element === selected;
+      g.classList.toggle("selected", on);
+      if (g.hasAttribute("tabindex")) g.setAttribute("aria-pressed", String(on));
+    }
+  }
+
+  function closeCard(refocus) {
+    const was = selected;
+    selected = null;
+    mark();
+    syncCard();
+    if (refocus && was) {
+      const g = canvas.querySelector(`[data-element="${CSS.escape(was)}"][tabindex]`);
+      if (g) g.focus({ preventScroll: true });
+    }
+  }
+
+  function syncCard() {
+    const found = selected && current && findElement(current, selected);
+    if (!found) {
+      if (card) { card.remove(); card = null; }
+      selected = null;
+      return;
+    }
+    if (!card) {
+      card = html("aside", "board-card");
+      card.setAttribute("role", "dialog");
+      canvas.appendChild(card);
+    }
+    card.setAttribute("aria-label", `${found.kind} ${selected}`);
+    renderCard(found);
+    placeCard();
+  }
+
+  function renderCard(found) {
+    const head = html("div", "bc-head");
+    const close = html("button", "bc-close", "\u00d7");
+    close.type = "button";
+    close.title = "Close (Esc)";
+    close.setAttribute("aria-label", "Close");
+    close.onclick = () => closeCard(true);
+    head.append(html("span", "bc-kind", found.kind), html("code", "bc-id", selected), close);
+    const list = html("dl", "bc-facts");
+    for (const [k, v] of facts(current, found)) list.append(html("dt", "", k), html("dd", "", String(v)));
+    card.textContent = "";
+    card.append(head, list);
+  }
+
+  // Beside the element: of right, left, under and over it, the place that covers the least of the other boxes.
+  function placeCard() {
+    const g = canvas.querySelector(`[data-element="${CSS.escape(selected)}"]`);
+    if (!g || !card) return;
+    const b = g.getBBox(), room = canvas.clientWidth, w = card.offsetWidth, h = card.offsetHeight, gap = 10;
+    const clampX = (x) => Math.max(4, Math.min(x, room - w - 4));
+    const others = [...current.nodes.values()].filter((n) => n.id !== selected);
+    const covered = (c) => others.reduce((sum, n) =>
+      sum + Math.max(0, Math.min(c.x + w, n.x + n.w) - Math.max(c.x, n.x)) * Math.max(0, Math.min(c.y + h, n.y + n.h) - Math.max(c.y, n.y)), 0);
+    const spots = [{ x: b.x + b.width + gap, y: b.y }, { x: b.x - gap - w, y: b.y },
+                   { x: b.x, y: b.y + b.height + gap }, { x: b.x, y: b.y - gap - h }]
+      .map((c) => ({ x: clampX(c.x), y: Math.max(4, c.y) }))
+      .filter((c) => c.x + w <= b.x || c.x >= b.x + b.width || c.y + h <= b.y || c.y >= b.y + b.height);
+    const best = spots.reduce((a, c) => (covered(c) < covered(a) ? c : a), spots[0] || { x: clampX(b.x), y: b.y + b.height + gap });
+    card.style.left = Math.round(best.x) + "px";
+    card.style.top = Math.round(best.y) + "px";
+  }
+
   // --- draw ---
   function arrowHead(g, a, b, cls) {
     const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
     const ux = dx / len, uy = dy / len, s = 7;
     const p = (k, w) => `${b.x - ux * k - uy * w},${b.y - uy * k + ux * w}`;
     el("path", { d: `M${p(s, s * 0.55)} L${b.x},${b.y} L${p(s, -s * 0.55)} z`, class: cls }, g);
+  }
+
+  // An element the owner can reach with the keyboard: focusable, and Enter selects it.
+  function pick(g, id, name) {
+    g.classList.add("belement");
+    g.dataset.element = id;
+    g.setAttribute("tabindex", "0");
+    g.setAttribute("role", "button");
+    g.setAttribute("aria-label", name);
+    g.setAttribute("aria-pressed", "false");
   }
 
   function draw() {
@@ -366,6 +485,9 @@
     const lay = layout(m, W);
     route(m);
     placeTags(m, lay);
+    current = m;
+    const focused = document.activeElement && canvas.contains(document.activeElement)
+      ? (document.activeElement.closest("[data-element]") || {}).dataset : null;
     canvas.querySelectorAll("svg.board-svg").forEach((s) => s.remove());
     const svg = el("svg", { class: "board-svg", width: lay.W, height: lay.H, viewBox: `0 0 ${lay.W} ${lay.H}`, role: "img",
                             "aria-label": "board" });
@@ -377,6 +499,7 @@
     for (const z of m.zones.values()) {
       if (!z.box) continue;
       const g = el("g", { class: "bzone" + (z.kind ? " z-" + z.kind : "") + fresh(z), "data-id": z.id }, gz);
+      pick(g, z.id, "zone " + z.label);
       el("rect", { x: z.box.x, y: z.box.y, width: z.box.w, height: z.box.h, rx: 10, class: "bz-rect" }, g);
       const t = el("text", { x: z.box.x + 9, y: z.box.y + ZLABEL - 3, class: "bn-zlabel" }, g);
       t.textContent = z.label;
@@ -384,7 +507,10 @@
     for (const l of m.links) {
       if (!l.pts) continue;
       const g = el("g", { class: "blink" + (l.kind ? " k-" + l.kind : "") + fresh(l), "data-from": l.from, "data-to": l.to }, gl);
-      el("path", { d: "M" + l.pts.map((p) => `${p.x},${p.y}`).join(" L"), class: "bl-path" }, g);
+      pick(g, "link:" + l.seq, `link ${m.nodes.get(l.from).label} to ${m.nodes.get(l.to).label}`);
+      const d = "M" + l.pts.map((p) => `${p.x},${p.y}`).join(" L");
+      el("path", { d, class: "bl-hit" }, g);
+      el("path", { d, class: "bl-path" }, g);
       const a = l.pts[l.pts.length - 2], b = l.pts[l.pts.length - 1];
       if (l.kind === "failed") {
         const c = { x: b.x - (b.x - a.x) * 0, y: b.y };
@@ -395,7 +521,8 @@
     }
     for (const l of m.links) {
       if (!l.tag) continue;
-      const g = el("g", { class: "btag" + (l.kind ? " k-" + l.kind : "") + fresh(l), "data-link": l.from + ">" + l.to }, gt);
+      const g = el("g", { class: "btag" + (l.kind ? " k-" + l.kind : "") + fresh(l), "data-link": l.from + ">" + l.to,
+                          "data-element": "link:" + l.seq }, gt);
       el("rect", { x: l.tag.x - 2, y: l.tag.y, width: l.tag.w + 4, height: l.tag.h, rx: 3, class: "bt-bg" }, g);
       let x = l.tag.x;
       if (l.step) {
@@ -412,6 +539,7 @@
     for (const n of m.nodes.values()) {
       const g = el("g", { class: "bnode" + (n.kind ? " k-" + n.kind : "") + (m.marked.has(n.id) ? " marked" : "") + fresh(n),
                           "data-id": n.id }, gn);
+      pick(g, n.id, "node " + n.label);
       if (m.marked.has(n.id)) el("rect", { x: n.x - 5, y: n.y - 5, width: n.w + 10, height: n.h + 10, rx: 10, class: "bn-mark" }, g);
       el("rect", { x: n.x, y: n.y, width: n.w, height: n.h, rx: n.kind === "actor" ? Math.min(16, n.h / 2) : 5, class: "bn-box" }, g);
       let ty = n.y + PADY + LINE - 4;
@@ -430,6 +558,12 @@
         const t = el("text", { x: note.x, y, class: "bn-note", "text-anchor": "middle" }, gt);
         t.textContent = line; y += LINE;
       }
+    }
+    mark();
+    syncCard();
+    if (focused) {
+      const g = svg.querySelector(`[data-element="${CSS.escape(focused.element)}"][tabindex]`);
+      if (g) g.focus({ preventScroll: true });
     }
     seen = Math.max(seen, ...ops.map((o) => o.seq || 0), 0);
     window.__boardGeometry = { board: active, ...geometry(svg, m, lay) };
@@ -573,6 +707,7 @@
     }
     if (gen !== loading) return;
     boards = next;
+    selected = null;
     active = boards.has(want) ? want : RENDER_ONLY ? [...boards.keys()][0] : MAIN;
     ops = boards.get(active).ops;
     seen = Infinity;              // a board opening is not new chalk: nothing fades in
@@ -585,6 +720,7 @@
   function select(name) {
     if (!boards.has(name)) return;
     active = name;
+    selected = null;
     const b = boards.get(name);
     b.unseen = false;
     ops = b.ops;
@@ -720,6 +856,16 @@
     if (clr) clr.onclick = clearBoard;
     const del = pane.querySelector(".board-delete");
     if (del) del.onclick = deleteBoard;
+    canvas.addEventListener("click", (e) => {
+      const g = e.target.closest("[data-element]");
+      if (g) choose(g.dataset.element);
+      else if (!e.target.closest(".board-card")) closeCard(false);
+    });
+    pane.addEventListener("keydown", (e) => {
+      const g = e.target.closest && e.target.closest("[data-element][tabindex]");
+      if (g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); choose(g.dataset.element); }
+      else if (e.key === "Escape" && selected) { e.stopPropagation(); closeCard(true); }
+    });
     ro = new ResizeObserver(() => { if (open || RENDER_ONLY) draw(); });
     ro.observe(canvas);
     if (RENDER_ONLY) {
@@ -741,6 +887,6 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount);
   else mount();
 
-  window.vesselBoard = { setOpen, redraw: draw, path: () => path, board: () => active, select,
+  window.vesselBoard = { setOpen, redraw: draw, path: () => path, board: () => active, select, selected: () => selected,
                          boards: () => [...boards].map(([name, b]) => ({ name, count: b.ops.length, exists: b.exists })) };
 })();

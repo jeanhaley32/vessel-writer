@@ -134,3 +134,30 @@ body.mode-board.writer-full { grid-template-columns: auto minmax(0, 1fr); }
   content: ""; position: absolute; top: 2px; right: 2px; width: 5px; height: 5px; border-radius: 50%;
   background: var(--accent);
 }
+
+/* --- selecting an element, and its card --- */
+.belement { cursor: pointer; outline: none; }
+.belement:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+.bl-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; }
+.bnode.selected .bn-box { stroke: var(--accent); stroke-width: 2.6; }
+.bzone.selected .bz-rect { stroke: var(--accent); stroke-width: 2.2; stroke-dasharray: none; }
+.blink.selected { color: var(--accent); }
+.blink.selected .bl-path { stroke-width: 2.6; }
+.btag.selected .bt-bg { stroke: var(--accent); stroke-width: 1; }
+
+.board-card {
+  position: absolute; z-index: 5; box-sizing: border-box; width: 15rem; max-width: calc(100% - 8px);
+  background: var(--paper); border: 1px solid var(--accent); border-radius: 6px; padding: .5rem .65rem .6rem;
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--ink) 18%, transparent);
+  color: var(--ink); font: .8rem/1.35 var(--ui-font);
+}
+.bc-head { display: flex; align-items: center; gap: .45rem; min-width: 0; }
+.bc-kind { font-size: .68rem; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); flex: none; }
+.bc-id { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-soft); font-size: .75rem; }
+.bc-close { background: none; border: none; color: var(--ink-soft); font: 1.1rem/1 var(--ui-font); cursor: pointer; padding: 0 .15rem; flex: none; }
+.bc-close:hover { color: var(--accent); }
+.bc-facts { display: grid; grid-template-columns: auto 1fr; gap: .15rem .6rem; margin: .4rem 0 0; }
+.bc-facts dt { color: var(--ink-soft); }
+.bc-facts dd { margin: 0; overflow-wrap: anywhere; }
+.blink.belement:focus-visible { outline: none; }
+.blink.belement:focus-visible .bl-path { stroke: var(--accent); stroke-width: 2.6; }
