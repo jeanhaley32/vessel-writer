@@ -3,6 +3,7 @@
     .venv/bin/python -m unittest discover -s tests
 """
 import json
+import os
 import unittest
 
 from test_auth import Server, auth
@@ -10,12 +11,16 @@ from test_auth import Server, auth
 # No database and a dead inject URL: these tests must never reach a real relay.
 ENV = {"LESSONS_PG_DSN": "", "LISTEN_INJECT_URL": "http://127.0.0.1:9/inject"}
 BEARER = {"Authorization": "Bearer x"}
+SCRATCH = ("LESSON_SCRIPT", "LESSON_SCRIPT_STATE")      # the server falls back to the live world and state when these are unset
 
 
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
 class LessonsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        unset = [name for name in SCRATCH if not os.environ.get(name)]
+        if unset:
+            raise RuntimeError(f"set {', '.join(unset)} to scratch files: unset, the server would use the live lesson data")
         cls.server = Server(env_extra=ENV)
 
     @classmethod
