@@ -118,6 +118,38 @@ class ScriptTest(unittest.TestCase):
         self.s.on_action("a", {"entered": "yard"})
         self.assertEqual(self.s.on_typed("a", "six")[0]["text"], "after the talk")    # no longer in the hall
 
+    def test_a_rule_whose_gate_closed_while_its_line_was_matched_is_refused(self):
+        scoped = {"acts": {}, "typed": [
+            {"match": "^open$", "beats": [{"text": "opened"}], "set": ["door:open"]},
+            {"match": "^knock$", "beats": [{"text": "knocked"}], "unless": ["door:open"], "repeat": True}]}
+        Path(os.environ["LESSON_SCRIPT"]).write_text(json.dumps(scoped))
+        self.load()
+        first, second = self.s.typed_open("a", "open"), self.s.typed_open("a", "knock")
+        self.assertEqual(len(first), 2)                 # both lines are let through while the door is shut
+        found = {"^open$": True, "^knock$": True}
+        self.assertEqual(self.s.typed_take("a", first, found)[0]["text"], "opened")
+        self.assertIsNone(self.s.typed_take("a", second, {"^open$": False, "^knock$": True}))
+        self.assertEqual(self.s.flags("a"), {"door:open"})
+
+    def test_a_rule_whose_room_was_left_while_its_line_was_matched_is_refused(self):
+        scoped = {"acts": {}, "typed": [{"match": "^go$", "beats": [{"text": "hall rule"}], "room": "hall", "repeat": True}]}
+        Path(os.environ["LESSON_SCRIPT"]).write_text(json.dumps(scoped))
+        self.load()
+        self.s.on_action("a", {"room": "hall"})
+        rules = self.s.typed_open("a", "go")
+        self.s.on_action("a", {"room": "yard"})
+        self.assertIsNone(self.s.typed_take("a", rules, {"^go$": True}))
+
+    def test_a_rule_whose_flag_was_lost_while_its_line_was_matched_is_refused(self):
+        scoped = {"acts": {}, "typed": [{"match": "^go$", "beats": [{"text": "after"}], "when": ["talk:dean"], "repeat": True}]}
+        Path(os.environ["LESSON_SCRIPT"]).write_text(json.dumps(scoped))
+        self.load()
+        self.s.on_action("a", {"talk": "dean"})
+        rules = self.s.typed_open("a", "go")
+        self.assertEqual(len(rules), 1)
+        self.s._write_state({"a": {"flags": [], "used": {}}})               # the session was reset in between
+        self.assertIsNone(self.s.typed_take("a", rules, {"^go$": True}))
+
     def test_the_room_follows_a_flag_set_from_outside(self):
         scoped = {"acts": {}, "typed": [{"match": "^go$", "beats": [{"text": "yard rule"}], "room": "yard", "repeat": True}]}
         Path(os.environ["LESSON_SCRIPT"]).write_text(json.dumps(scoped))

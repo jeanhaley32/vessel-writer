@@ -534,6 +534,15 @@ def fits_window(rule: dict, ident: str, name: str | None) -> bool:
     return any(_name_words(sp) & mine for sp in speakers)
 
 
+def _gate_holds(rule: dict, mine: dict, have: set) -> bool:
+    """Whether a typed rule's "when", "unless", "room" and quest order let it answer now; `have` is the flags set."""
+    if not set(rule.get("when") or []) <= have or set(rule.get("unless") or []) & have:
+        return False
+    if out_of_order(_load(), rule.get("set"), have):    # a quest's later step typed early is not its turn yet
+        return False
+    return not rule.get("room") or mine.get("where") == rule["room"]
+
+
 def typed_open(session: str, text: str, to: str | None = None, to_name: str | None = None) -> list[tuple[dict, str]]:
     """The typed rules that could answer this line now, in the order they are tried, each with its use key. With `to_name`
     (the name of the person whose window the line was said in), rules without "to" are kept only if they fit that window."""
@@ -548,11 +557,7 @@ def typed_open(session: str, text: str, to: str | None = None, to_name: str | No
                 continue
             if to and to_name is not None and rule.get("to") is None and not fits_window(rule, to, to_name):
                 continue
-            if not set(rule.get("when") or []) <= have or set(rule.get("unless") or []) & have:
-                continue
-            if out_of_order(_load(), rule.get("set"), have):    # a quest's later step typed early is not its turn yet
-                continue
-            if rule.get("room") and mine.get("where") != rule["room"]:
+            if not _gate_holds(rule, mine, have):
                 continue
             scope = "".join(f"|{part}={rule[part]}" for part in ("room", "when", "unless", "to", "rev") if rule.get(part))
             key = f"typed:{rule['match']}{scope}"     # a scoped rule is used up on its own, apart from a rule with the same pattern
@@ -563,11 +568,13 @@ def typed_open(session: str, text: str, to: str | None = None, to_name: str | No
 
 
 def typed_take(session: str, rules: list[tuple[dict, str]], found: dict) -> list[dict] | None:
-    """The first of typed_open's rules whose pattern was found, used up and its flags set; None if none was."""
+    """The first of typed_open's rules whose pattern was found, used up and its flags set; None if none was. Each rule's
+    gate is checked again here, as another line may have changed the state while this one was being matched."""
     with _lock:
         state = _read_state()
         mine = state.setdefault(session, {"flags": [], "used": {}})
         mine.setdefault("used", {})
+        have = set(mine.get("flags") or []) | lessonstubs.flags()
         for rule, key in rules:
             if found.get(rule["match"]) is None:
                 log.warning("lesson script: bad typed rule %r", rule["match"])
@@ -575,6 +582,8 @@ def typed_take(session: str, rules: list[tuple[dict, str]], found: dict) -> list
                 continue
             if mine["used"].get(key) and not rule.get("repeat"):
                 continue                                 # another line used it up while this one was being matched
+            if not _gate_holds(rule, mine, have):
+                continue
             mine["used"][key] = mine["used"].get(key, 0) + 1
             if rule.get("set"):                          # a rule can open the next question, as a step's "set" does
                 _record(mine, set(mine["flags"]) | set(rule["set"]), session)
