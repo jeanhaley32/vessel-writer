@@ -5,15 +5,15 @@ that repeats. Python's re cannot be interrupted, and no check of a pattern's sha
 refusing the patterns authors really write, so the work is bounded instead: a line is matched on its first MATCH_CHARS
 characters, in a small helper process, and a pattern that gives no answer within PATTERN_BUDGET_S is taken as no match,
 the helper is restarted; a pattern that does so twice is skipped until the script changes. A line's patterns together get
-LINE_BUDGET_S. If the helper cannot start, matching happens here, as it did before, and starting it is tried again after a
-back-off. The caller should not hold up anything else while this waits: lessons.py runs it in a worker thread.
+LINE_BUDGET_S. If the helper cannot start, nothing matches until starting it is tried again after a back-off: matching in
+this process would have no time limit, and one awkward pattern could then hold up every caller. The caller should not hold
+up anything else while this waits: lessons.py runs it in a worker thread.
 """
 from __future__ import annotations
 
 import json
 import logging
 import os
-import re
 import select
 import subprocess
 import sys
@@ -79,8 +79,7 @@ def _helper() -> subprocess.Popen | None:
     except OSError as exc:              # e.g. EAGAIN when the unit is at its task limit: try again after a while
         _backoff = min(BACKOFF_S[1], _backoff * 2 or BACKOFF_S[0])
         _retry_at = time.monotonic() + _backoff
-        log.warning("lesson patterns: the helper did not start (%s); matching in the server, without a time limit, "
-                    "for %.0fs", exc, _backoff)
+        log.warning("lesson patterns: the helper did not start (%s); typed lines match nothing for %.0fs", exc, _backoff)
         return None
     _backoff = 0.0
     return _proc
@@ -103,20 +102,11 @@ def _kill() -> None:
     proc.wait()
 
 
-def _inline(patterns: list[str], text: str) -> dict[str, bool | None]:
-    out: dict[str, bool | None] = {}
-    for p in patterns:
-        try:
-            out[p] = re.search(p, text, re.IGNORECASE) is not None
-        except re.error:
-            out[p] = None
-    return out
-
-
 def search(patterns: list[str], text: str) -> dict[str, bool | None]:
-    """For each pattern: True if it is found in the first MATCH_CHARS characters of text, False if not or if it ran out of
-    time, None if it is not a valid pattern. A pattern that runs out of time does not hold up the ones after it; one that
-    does so STRIKES times is skipped until the script changes. A helper that died is started again and the work redone once."""
+    """For each pattern: True if it is found in the first MATCH_CHARS characters of text, False if not, if it ran out of
+    time or if the helper is down, None if it is not a valid pattern. A pattern that runs out of time does not hold up the
+    ones after it; one that does so STRIKES times is skipped until the script changes. A helper that died is started again
+    and the work redone once."""
     text = text[:MATCH_CHARS]
     want = list(dict.fromkeys(p for p in patterns if isinstance(p, str)))
     start = time.monotonic()
@@ -131,9 +121,8 @@ def search(patterns: list[str], text: str) -> dict[str, bool | None]:
         retried = False
         while todo and time.monotonic() - start < LINE_BUDGET_S:
             proc = _helper()
-            if proc is None:
-                out.update(_inline(todo, text))
-                return out
+            if proc is None:                # the helper is down and being waited on: no match, never an unbounded one here
+                break
             done, why = _run(proc, todo, text, start)
             for p, r in zip(todo, done):
                 out[p] = None if r == "e" else r == "1"

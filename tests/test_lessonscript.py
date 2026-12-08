@@ -437,21 +437,29 @@ class MatchHelperTest(unittest.TestCase):
         self.assertEqual(self.m.search(["help", "maths", "x"], "help maths"), {"help": True, "maths": True, "x": False})
         self.assertEqual(self.m._strikes, {}, "a dead helper is not a slow pattern")
 
-    def test_a_failed_start_falls_back_for_a_while_then_tries_again(self):
+    def test_a_failed_start_matches_nothing_for_a_while_then_tries_again(self):
         real = self.m.subprocess.Popen
         def refuse(*a, **k):
             raise BlockingIOError(11, "Resource temporarily unavailable")
         self.m.subprocess.Popen = refuse
         try:
-            self.assertEqual(self.m.search(["help"], "help me"), {"help": True}, "matched here meanwhile")
+            self.assertEqual(self.m.search(["help"], "help me"), {"help": False}, "not matched here without a time limit")
             self.assertIsNone(self.m._proc)
         finally:
             self.m.subprocess.Popen = real
-        self.assertEqual(self.m.search(["help"], "help me"), {"help": True})
+        self.assertEqual(self.m.search(["help"], "help me"), {"help": False})
         self.assertIsNone(self.m._proc, "not before the back-off is over")
         self.m._retry_at = 0.0
         self.assertEqual(self.m.search(["help"], "help me"), {"help": True})
         self.assertIsNotNone(self.m._proc, "started again after it")
+
+    def test_a_pathological_pattern_cannot_stall_a_caller_while_the_helper_is_down(self):
+        slow = r"\w{0,20}" * 6 + "!"
+        self.m._retry_at = time.monotonic() + 60
+        started = time.monotonic()
+        self.assertEqual(self.m.search([slow, "help"], "a" * 100 + " help"), {slow: False, "help": False})
+        self.assertLess(time.monotonic() - started, 0.1, "answered at once, without running the pattern here")
+        self.assertIsNone(self.m._proc)
 
     def test_one_timeout_is_a_strike_and_two_skip_the_pattern(self):
         slow = r"\w{0,20}" * 6 + "!"
