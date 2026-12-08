@@ -337,6 +337,10 @@ UNSCRIPTED = ("\nThis is not in the lesson script yet. After you answer, write i
               "docs/lessons-people.md has the shapes.")
 
 
+MATCHER_DOWN = ("\nThe script matcher is briefly unavailable; answer this line without adding it to the script: it may "
+                "well be written already.")
+
+
 def _world() -> dict:
     """The world file this lesson plays in, or {} when it has none or it cannot be read."""
     try:
@@ -373,9 +377,10 @@ def _person_named(name: str) -> str | None:
 LOOSE_WORDS = 3     # with a fast model to hand, a line of this many words or more is a question, not a greeting
 
 
-async def _typed(session: str, text: str, to: str | None = None, loose: bool = False) -> list[dict] | None:
+async def _typed(session: str, text: str, to: str | None = None, loose: bool = False) -> tuple[list[dict] | None, bool]:
     """lessonscript.on_typed, with the matching (which may wait out a slow pattern) in a worker thread and the rest here:
-    the script's lock is never held while it waits, and the flags a rule sets reach the record from this thread."""
+    the script's lock is never held while it waits, and the flags a rule sets reach the record from this thread. The
+    beats are None if nothing answered; the flag is True if that is because the matcher is down, not because nothing fits."""
     name = None
     if to:
         try:
@@ -388,9 +393,10 @@ async def _typed(session: str, text: str, to: str | None = None, loose: bool = F
         # written answers go to the fast model as material instead; a rule that moves the lesson on still answers itself.
         rules = [(r, k) for r, k in rules if r.get("to") != to or r.get("set")]
     if not rules:
-        return None
+        return None, False
     found = await asyncio.to_thread(lessonmatch.search, [r["match"] for r, _ in rules], lessonscript.squash(text))
-    return lessonscript.typed_take(session, rules, found)
+    beats = lessonscript.typed_take(session, rules, found)
+    return beats, beats is None and lessonmatch.helper_down()
 
 
 def _narratable(beat: dict) -> bool:
@@ -1459,11 +1465,11 @@ async def player_input(body: dict, request: Request):
         _emit(s, "input", ACTOR, text)
         if await _school_command(s, text):
             return {"ok": True, "seq": s.seq, "scripted": True}
-        beats = await _typed(s.id, text)
+        beats, matcher_down = await _typed(s.id, text)
         _refresh_quests(s)
         if beats is not None and await _play_script(s, beats):
             return {"ok": True, "seq": s.seq, "scripted": True}
-        note = UNSCRIPTED
+        note = MATCHER_DOWN if matcher_down else UNSCRIPTED
         if (m := re.match(r"(?i)\s*ask\s+([^:]{1,40}):\s*\S", text)) and (who := _person_named(m.group(1))) and (brief := lessonscript.persona(who)):
             note += f"\nThe player is asking {who} a question of their own. Answer as {who}, in their own voice, by narrate with speaker set. Persona: {brief}"
         _tell_assistant(s, "world", f"{CHARACTER}: > {text}{note}{_open_question_note(s)}")
@@ -1510,11 +1516,16 @@ async def widget_action(body: dict, request: Request):
     return {"ok": True, "seq": s.seq}
 
 
-TALK_NOTE = ("\nThis is a one-to-one conversation in {name}'s window. Answer only as {name}, in their own voice: narrate "
-             "with \"to\": \"{who}\" and \"speaker\": \"{name}\" (style dialogue), so it goes into their window and not the story. "
-             "This is not in the lesson script yet; after you answer, add it as one of their lines with lesson_person "
+TALK_ANSWER = ("\nThis is a one-to-one conversation in {name}'s window. Answer only as {name}, in their own voice: narrate "
+               "with \"to\": \"{who}\" and \"speaker\": \"{name}\" (style dialogue), so it goes into their window and not the story. ")
+TALK_NOTE = (TALK_ANSWER + "This is not in the lesson script yet; after you answer, add it as one of their lines with lesson_person "
              "(POST /api/lessons/person, {{\"id\": \"{who}\", \"lines\": [{{\"match\": ..., \"say\": ...}}]}}) so it plays back "
              "without you next time.")
+
+
+def talk_note(name: str, who: str, matcher_down: bool) -> str:
+    """What the assistant is told about a line typed in someone's window that no rule answered."""
+    return (TALK_ANSWER + MATCHER_DOWN.lstrip("\n") if matcher_down else TALK_NOTE).format(name=name, who=who)
 
 
 OPEN_QUESTION_NOTE = "\nA question is open on their desk; do not state its answer: explain the method on other numbers."
@@ -1581,7 +1592,7 @@ async def talk(body: dict, request: Request):
         return {"ok": True, "seq": s.seq, "scripted": played, "topics": lessonscript.topics(s.id, who)}
     _said_to(s, who, name, text)
     fast = lessonfast.enabled() and getattr(request.state, "role", None) != "student"
-    beats = await _typed(s.id, text, to=who, loose=fast)
+    beats, matcher_down = await _typed(s.id, text, to=who, loose=fast)
     _refresh_quests(s)
     if beats is not None and await _play_script(s, beats, to=who):
         return {"ok": True, "seq": s.seq, "scripted": True, "topics": lessonscript.topics(s.id, who)}
@@ -1589,7 +1600,7 @@ async def talk(body: dict, request: Request):
     history = lessontalk.recent(s.threads, who, CHARACTER, name)
 
     def hand_over() -> None:
-        note = TALK_NOTE.format(name=name, who=who)
+        note = talk_note(name, who, matcher_down)
         if brief:
             note += f"\nPersona: {brief}"
         if history:

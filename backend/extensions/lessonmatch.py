@@ -61,6 +61,12 @@ def forget() -> None:
     _generation += 1
 
 
+def helper_down() -> bool:
+    """Whether the helper could not be started and is being waited on: every line matches nothing until then, which is not
+    the same as no rule fitting it."""
+    return time.monotonic() < _retry_at
+
+
 def skipped() -> set[str]:
     return {p for p, n in _strikes.items() if n >= STRIKES}
 
