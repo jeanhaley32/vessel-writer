@@ -23,10 +23,12 @@ open ground with no walls). `legend CH NAME [--solid] [--opaque] [--cls t-water]
 including walls (so interior is two smaller each way); neighbouring rooms may share a wall by overlapping one tile.
 """
 import argparse
+import fcntl
 import json
 import os
 import pathlib
 import sys
+import tempfile
 import time
 import urllib.request
 
@@ -42,8 +44,21 @@ def load(path):
 
 
 def save(path, w):
+    """Write the world as the server does: under the lock file beside it (.<name>.lock, the one lessonscript.file_lock
+    takes), to a temp file in the same folder, then renamed over it, so a reader never sees half a file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(w, indent=1, ensure_ascii=False) + "\n")
+    with open(path.with_name(f".{path.name}.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(json.dumps(w, indent=1, ensure_ascii=False) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            pathlib.Path(tmp).unlink(missing_ok=True)
+            raise
 
 
 def decorate(tpl, iw, ih):

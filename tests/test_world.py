@@ -3,11 +3,14 @@
     .venv/bin/python -m unittest discover -s tests
 """
 import copy
+import fcntl
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "lesson-widgets"))
@@ -69,6 +72,42 @@ class CompileTest(unittest.TestCase):
         w["floors"][0]["rooms"][0]["tpl"] = "castle"
         self.assertTrue(world.validate(w))
         self.assertEqual(world.validate({"player": {"x": "a", "y": 1}}), ["the player start needs whole-number x and y"])
+
+
+class SaveTest(unittest.TestCase):
+    """world.py's save() writes the way the server does: under the same lock file, and by rename."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "world.json"
+        self.path.write_text(json.dumps(ONE_FLOOR))
+
+    def test_a_save_replaces_the_file_and_leaves_no_temp_file(self):
+        world.save(self.path, two_floors())
+        self.assertEqual(json.loads(self.path.read_text()), two_floors())
+        self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), [".world.json.lock", "world.json"])
+
+    def test_a_failure_while_writing_leaves_the_old_file_whole(self):
+        before = self.path.read_text()
+        with mock.patch.object(world.os, "fsync", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                world.save(self.path, two_floors())
+        self.assertEqual(self.path.read_text(), before)
+        self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), [".world.json.lock", "world.json"])
+
+    def test_a_save_waits_for_the_servers_lock(self):
+        with open(self.path.with_name(".world.json.lock"), "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            writer = threading.Thread(target=world.save, args=(self.path, two_floors()))
+            writer.start()
+            writer.join(0.3)
+            self.assertTrue(writer.is_alive(), "saved while another writer held the lock")
+            self.assertEqual(json.loads(self.path.read_text()), ONE_FLOOR)
+            fcntl.flock(held, fcntl.LOCK_UN)
+        writer.join(5)
+        self.assertFalse(writer.is_alive())
+        self.assertEqual(json.loads(self.path.read_text()), two_floors())
 
 
 @unittest.skipIf(Server is None, "needs the app's dependencies (run with .venv/bin/python)")
