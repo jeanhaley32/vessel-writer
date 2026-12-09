@@ -106,8 +106,9 @@ class LessonsTest(unittest.TestCase):
 
     def test_a_patch_to_an_html_widget_does_not_resend_its_html(self):
         self.start(panels=[{"id": "w", "widget": "html", "html": "<b>x</b>", "data": 1}])
-        self.call("POST", "/api/lessons/panels", {"ops": [{"op": "patch", "id": "w", "data": 2}]})
-        ev = self.state()["events"][-1]
+        seq = self.call("POST", "/api/lessons/panels", {"ops": [{"op": "patch", "id": "w", "data": 2}]})[1]["seq"]
+        # the state snapshot slims panel events to op and id, so read the event as stored and streamed
+        ev = self.call("GET", f"/api/lessons/history?before={seq + 1}")[1]["events"][-1]
         self.assertEqual(ev["data"]["op"], "patch")
         self.assertNotIn("html", ev["data"]["panel"])
         self.assertEqual(ev["data"]["panel"]["data"], 2)
