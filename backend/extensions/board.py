@@ -107,6 +107,10 @@ def migrate(raw) -> tuple[dict[str, dict[str, dict]], bool]:
     return out, moved
 
 
+def _new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
 def _persist():
     statefile.save(_STATE, {"version": _VERSION, "by_path": _boards})
 
@@ -118,8 +122,14 @@ def _load() -> dict[str, dict[str, dict]]:
         # the old file is kept once, so going back to one-board code is a copy
         if not (statefile.STATE_DIR / f"{_STATE}-v1.json").exists():
             statefile.save(f"{_STATE}-v1", raw)
-        statefile.save(_STATE, {"version": _VERSION, "by_path": by_path})
         log.info("boards: %d documents' boards are now named boards, each as %r", len(by_path), MAIN)
+    stamped = False
+    for named in by_path.values():
+        for board in named.values():
+            if isinstance(board, dict) and "id" not in board:
+                board["id"], stamped = _new_id(), True
+    if moved or stamped:
+        statefile.save(_STATE, {"version": _VERSION, "by_path": by_path})
     return by_path
 
 
@@ -159,7 +169,8 @@ def _names(path: str) -> list[str]:
 
 
 def _board(path: str, name: str) -> dict:
-    return _boards.get(path, {}).get(name) or {"ops": [], "next_seq": 1}
+    # id: told apart from another board of the same name made later (delete, then draw again), whose seqs start over
+    return _boards.get(path, {}).get(name) or {"ops": [], "next_seq": 1, "id": _new_id()}
 
 
 def _exists(path: str, name: str) -> bool:
@@ -334,20 +345,25 @@ def validate(existing: list[dict], ops) -> list[dict]:
 
 def find_element(path: str, name: str, element: str) -> dict | None:
     """What a comment can be about: the node or zone with this id, or a link as "link:<seq>", the seq of
-    the op that drew it. None when the board has no such element. A node or zone wins a tie with a link."""
-    ops = _board(path, name)["ops"]
+    the op that drew it. None when the board has no such element. A node or zone wins a tie with a link.
+    Carries the seq of the op that drew it and the board's id: an id can be drawn again after an undo, a
+    seq after the board is deleted and made anew, and a comment is about the element it was made on."""
+    board = _board(path, name)
+    ops, here = board["ops"], {"instance": board["id"]}
     nodes = {o["id"]: o for o in ops if o["op"] == "node"}
     zones = {o["id"]: o for o in ops if o["op"] == "zone"}
     if element in nodes:
         node = nodes[element]
-        return {"kind": "node", "id": element, "label": node["label"], "sub": node.get("sub")}
+        return {**here, "kind": "node", "id": element, "seq": node["seq"], "label": node["label"], "sub": node.get("sub")}
     if element in zones:
         zone = zones[element]
         members = [*zone.get("ids", []), *(i for i, n in nodes.items() if n.get("zone") == element)]
-        return {"kind": "zone", "id": element, "label": zone["label"], "members": list(dict.fromkeys(members))}
+        return {**here, "kind": "zone", "id": element, "seq": zone["seq"], "label": zone["label"],
+                "members": list(dict.fromkeys(members))}
     for op in ops:
         if op["op"] == "link" and f"link:{op['seq']}" == element:
-            return {"kind": "link", "id": element, "from": op["from"], "to": op["to"], "label": op.get("label")}
+            return {**here, "kind": "link", "id": element, "seq": op["seq"], "from": op["from"], "to": op["to"],
+                    "label": op.get("label")}
     return None
 
 
@@ -450,6 +466,7 @@ async def delete(body: dict, request: Request):
     if not _boards[path]:
         del _boards[path]
     _persist()
+    registry.fire("on_board_deleted", path=path, board=name)
     _publish({"type": "deleted", "path": path, "board": name})
     return {"ok": True, "path": path, "board": name, "removed": removed}
 

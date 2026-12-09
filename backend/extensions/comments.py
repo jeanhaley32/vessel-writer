@@ -1,12 +1,18 @@
 """Inline comments — Rodin's commentary on a document, anchored to spans.
 
 A comment can instead be anchored to an element of one of the document's boards
-(anchor: {board, element, kind}, see board.find_element). It is the same
-comment, thread, resolve and delivery to the assistant; only the anchor
-differs. The document's own views never see it: the list, the counts, a bulk
-resolve and the stream's "comment" events leave board comments out, so none
-shows as a span that is not there. The board asks for them with board=<name>
-and hears of a new one as "board_comment".
+(anchor: {board, element, kind, seq, instance}, see board.find_element). It is
+the same comment, thread, resolve and delivery to the assistant; only the anchor
+differs. The seq and the board's instance id pin it to the op that drew the
+element: if the element is drawn again after an undo, or the board is deleted
+and made anew, the comment is not about the new one and reads as gone.
+
+The document's own views never see it: the list, the counts and a bulk resolve
+leave board comments out, and the stream names every event about one with a
+"board_" prefix (board_comment, board_reply, board_resolve), so the editor's
+marks and notes panel and the reading view, which act on "comment", "reply" and
+"resolve", have nothing to do. The board asks for them with board=<name>. They
+have their own cap, and are archived with their board or their document.
 
 Why this endpoint exists at all. relayd already carries annotations, but on its
 loopback-only webhook mux at 127.0.0.1:9210, which a browser cannot reach, and
@@ -47,6 +53,7 @@ from . import board as boards, registry, statefile
 log = logging.getLogger("vessel-writer.comments")
 
 PER_DOC_CAP = int(os.environ.get("COMMENTS_PER_DOC_CAP", "60"))
+BOARD_PER_DOC_CAP = int(os.environ.get("COMMENTS_BOARD_PER_DOC_CAP", "60"))   # open comments on a document's boards
 MIN_INTERVAL_S = float(os.environ.get("COMMENTS_MIN_INTERVAL_S", "0"))
 TEXT_CAP = 2000
 REPLY_CAP = 50
@@ -103,6 +110,19 @@ def _doc_comments(path: str) -> list[dict]:
     return [c for c in _open(path) if "anchor" not in c]
 
 
+def _board_comments(path: str) -> list[dict]:
+    return [c for c in _open(path) if "anchor" in c]
+
+
+def _cap_reached(path: str, on_board: bool) -> bool:
+    return len(_board_comments(path)) >= BOARD_PER_DOC_CAP if on_board else len(_doc_comments(path)) >= PER_DOC_CAP
+
+
+def _archive(comment: dict):
+    comment["archived"] = True
+    comment["archived_at"] = time.time()
+
+
 def _find(path: str, comment_id):
     if not comment_id:
         return None
@@ -141,8 +161,9 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def _comment_event(comment: dict) -> str:
-    return "board_comment" if "anchor" in comment else "comment"
+def _event(kind: str, comment: dict) -> str:
+    """The stream's name for an event about this comment: a board comment's carries a prefix."""
+    return f"board_{kind}" if "anchor" in comment else kind
 
 
 def _is_guest(request: Request) -> bool:
@@ -160,7 +181,19 @@ def _board_anchor(path: str, body: dict) -> dict | None:
     found = boards.find_element(boards._clean_path(path), name, element)
     if found is None:
         raise HTTPException(status_code=404, detail=f"{path} has no element {element!r} on its board {name!r}")
-    return {"board": name, "element": element, "kind": found["kind"]}
+    return {"board": name, "element": element, "kind": found["kind"], "seq": found["seq"], "instance": found["instance"]}
+
+
+def _live_element(comment: dict) -> dict | None:
+    """The element a board comment is about as the board has it now, or None when it is gone: no element has
+    its id, or the one that does was drawn by another op, or on another board of the same name."""
+    anchor = comment["anchor"]
+    found = boards.find_element(boards._clean_path(comment["path"]), anchor["board"], anchor["element"])
+    return found if found and (found["seq"], found["instance"]) == (anchor.get("seq"), anchor.get("instance")) else None
+
+
+def _as_listed(comment: dict) -> dict:
+    return {**comment, "gone": _live_element(comment) is None} if "anchor" in comment else comment
 
 
 @router.post("/api/comments")
@@ -182,10 +215,10 @@ async def post_comment(body: dict, request: Request):
     if author == "rodin" and MIN_INTERVAL_S and now - _last_post.get(path, 0.0) < MIN_INTERVAL_S:
         raise HTTPException(status_code=429, detail="commenting too fast for this document")
 
-    if len(_open(path)) >= PER_DOC_CAP:
-        raise HTTPException(status_code=429, detail="too many open comments on this document")
-
     anchor = _board_anchor(path, body)
+    if _cap_reached(path, bool(anchor)):
+        raise HTTPException(status_code=429, detail="too many open comments on this document" + ("'s boards" if anchor else ""))
+
     line = None if anchor else body.get("line")
     try:
         line = int(line) if line is not None else None
@@ -214,7 +247,7 @@ async def post_comment(body: dict, request: Request):
     if author == "rodin":
         _last_post[path] = now
     _persist()
-    _publish({"type": _comment_event(comment), "comment": comment})
+    _publish({"type": _event("comment", comment), "comment": _as_listed(comment)})
     if author == "jean":
         asyncio.get_running_loop().run_in_executor(None, _tell_rodin, _comment_message(path, comment))
     return {"ok": True, "id": comment["id"]}
@@ -243,12 +276,11 @@ async def resolve(body: dict):
     comment_id = body.get("id")
     targets = _doc_comments(path) if comment_id is None else [c for c in _open(path) if c["id"] == comment_id]
     for comment in targets:
-        comment["archived"] = True
-        comment["archived_at"] = time.time()
+        _archive(comment)
     if comment_id is None:
         _meta.pop(path, None)
     _persist()
-    _publish({"type": "resolve", "path": path, "id": comment_id})
+    _publish({"type": _event("resolve", targets[0] if comment_id is not None and targets else {}), "path": path, "id": comment_id})
     return {"ok": True, "removed": len(targets)}
 
 
@@ -275,12 +307,12 @@ async def restore(body: dict):
     comment = _find(path, body.get("id"))
     if comment is None:
         raise HTTPException(status_code=404, detail="no such comment")
-    if comment.get("archived") and len(_open(path)) >= PER_DOC_CAP:
+    if comment.get("archived") and _cap_reached(path, "anchor" in comment):
         raise HTTPException(status_code=429, detail="too many open comments on this document")
     comment.pop("archived", None)
     comment.pop("archived_at", None)
     _persist()
-    _publish({"type": _comment_event(comment), "comment": comment, "restored": True})
+    _publish({"type": _event("comment", comment), "comment": _as_listed(comment), "restored": True})
     return {"ok": True}
 
 
@@ -335,8 +367,7 @@ def _subject(comment: dict) -> list[str]:
     anchor = comment.get("anchor")
     if not anchor:
         return ["", "The text the comment is on:", _words(comment["quote"][:300], 1200)] if comment.get("quote") else []
-    found = boards.find_element(boards._clean_path(comment["path"]), anchor["board"], anchor["element"])
-    return ["", f'The comment is on the board element {_shown(anchor["element"])}, {_describe(found)}.']
+    return ["", f'The comment is on the board element {_shown(anchor["element"])}, {_describe(_live_element(comment))}.']
 
 
 def _describe(found: dict | None) -> str:
@@ -469,7 +500,7 @@ async def reply(body: dict, request: Request):
     entry = {"id": uuid.uuid4().hex[:12], "author": author, "text": text, "at": time.time()}
     thread.append(entry)
     _persist()
-    _publish({"type": "reply", "path": path, "id": comment["id"], "reply": entry})
+    _publish({"type": _event("reply", comment), "path": path, "id": comment["id"], "reply": entry})
     if author == "jean":
         asyncio.get_running_loop().run_in_executor(None, _tell_rodin, _thread_message(path, comment, entry))
     return {"ok": True, "id": entry["id"]}
@@ -483,7 +514,7 @@ async def list_comments(path: str, archived: int = 0, board: str | None = None):
     if board is None:
         return {"comments": [c for c in pool if "anchor" not in c], "meta": {} if archived else _meta.get(path, {})}
     name = boards._clean_name(board)
-    return {"comments": [c for c in pool if c.get("anchor", {}).get("board") == name], "meta": {}}
+    return {"comments": [_as_listed(c) for c in pool if c.get("anchor", {}).get("board") == name], "meta": {}}
 
 
 @router.get("/api/comments/counts")
@@ -522,4 +553,25 @@ async def stream(request: Request):
                                       "X-Accel-Buffering": "no"})
 
 
+def _archive_board_comments(path: str, name: str | None = None):
+    """A board's comments go with it: after its deletion, or its document's purge, nothing is left for them to be about."""
+    gone = [c for c in _board_comments(path) if name is None or c["anchor"]["board"] == name]
+    for comment in gone:
+        _archive(comment)
+    if gone:
+        _persist()
+    for comment in gone:
+        _publish({"type": "board_resolve", "path": path, "id": comment["id"]})
+
+
+def _on_board_deleted(path=None, board=None, **_):
+    _archive_board_comments(path, board)
+
+
+def _on_purge(vfs=None, path=None, **_):
+    _archive_board_comments(path)
+
+
+registry.on("on_board_deleted", _on_board_deleted)
+registry.on("on_purge", _on_purge)
 registry.route(router)

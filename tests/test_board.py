@@ -326,6 +326,21 @@ class BoardMigrationTest(unittest.TestCase):
         finally:
             server.stop()
 
+    def test_boards_from_before_they_had_an_id_are_given_one_that_is_kept(self):
+        server = Server(state={"boards": OLD_SHAPE})
+        try:
+            saved = json.loads((Path(server.tmp) / "state" / "boards.json").read_text())["by_path"]
+        finally:
+            server.stop()
+        ids = [named["main"]["id"] for named in saved.values()]
+        self.assertEqual((len(ids), len(set(ids))), (len(OLD_SHAPE["by_path"]), len(ids)))
+        again = Server(state={"boards": {"version": 2, "by_path": saved}})
+        try:
+            kept = json.loads((Path(again.tmp) / "state" / "boards.json").read_text())["by_path"]
+        finally:
+            again.stop()
+        self.assertEqual(kept, saved)
+
     def test_a_migrated_file_is_not_migrated_again(self):
         server = Server(state={"boards": OLD_SHAPE})
         try:

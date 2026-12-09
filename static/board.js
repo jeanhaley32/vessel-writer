@@ -454,7 +454,11 @@
 
   // --- asking: the element's threads in its card ---
   const who = (author) => (author === "jean" ? "You" : (window.vesselConfig || {}).assistant || "Assistant");
-  const threadsOf = (id) => asked.filter((c) => c.anchor.element === id);
+  // The open threads on an element: only those made on the very element drawn now, not an earlier one with its id.
+  function threadsOf(id) {
+    const found = current && findElement(current, id);
+    return found ? asked.filter((c) => !c.gone && c.anchor.element === id && c.anchor.seq === found.item.seq) : [];
+  }
   const post = async (url, body) => {
     const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!res.ok) throw new Error(((await res.json().catch(() => ({}))).detail) || url + " " + res.status);
@@ -472,7 +476,6 @@
     input.dataset.draft = key;
     input.setAttribute("aria-label", placeholder);
     input.addEventListener("input", () => drafts.set(draft, input.value));
-    const note = html("div", "bc-error");
     const button = html("button", "bc-send", label);
     button.type = "button";
     const submit = async () => {
@@ -522,11 +525,11 @@
     if (!card) return;
     const box = card.querySelector(".bc-thread");
     const typing = box.contains(document.activeElement) ? document.activeElement.dataset.draft : null;
-    const element = selected, board = active;
+    const element = selected, board = active, seq = findElement(current, selected).item.seq;
     const open = threadsOf(element);
     box.replaceChildren(...open.map(threadEl), ...(open.length ? [] : [composer("ask", "Ask about this\u2026", "Ask", async (text) => {
       const res = await post("api/comments", { path, board, element, text, kind: "note", author: "jean" });
-      if (board === active) upsertAsked({ id: res.id, path, author: "jean", text, anchor: { board, element }, replies: [], at: Date.now() / 1000 });
+      if (board === active) upsertAsked({ id: res.id, path, author: "jean", text, anchor: { board, element, seq }, replies: [], at: Date.now() / 1000 });
     })]));
     const again = typing && box.querySelector(`textarea[data-draft="${CSS.escape(typing)}"]`);
     if (again) again.focus({ preventScroll: true });
@@ -573,8 +576,8 @@
       asked = asked.filter((a) => a.id !== c.id);
       upsertAsked(c);
     } else if (e.path !== path) return;
-    else if (e.type === "reply") addReply(e.id, e.reply);
-    else if (e.type === "resolve" && e.id) dropAsked(e.id);
+    else if (e.type === "board_reply") addReply(e.id, e.reply);
+    else if (e.type === "board_resolve") dropAsked(e.id);
   }
 
   // Beside the element: of right, left, under and over it, the place that covers the least of the other boxes.
