@@ -433,6 +433,7 @@ def _comment_message(path: str, comment: dict) -> str:
 _tell_lock = threading.Lock()
 _tell_last = float("-inf")           # monotonic time of the last delivery
 _held: list[str] = []
+_loop: asyncio.AbstractEventLoop | None = None   # the server's, set at startup
 _tell_timer: threading.Timer | None = None
 
 
@@ -567,14 +568,36 @@ def _archive_board_comments(path: str, name: str | None = None):
         _publish({"type": "board_resolve", "path": path, "id": comment["id"]})
 
 
+def _on_loop(fn, *args):
+    """Run fn on the event loop and wait for it. The state and the stream's queues belong to the loop, and
+    on_purge is fired from a worker thread (the reap endpoint is a plain def)."""
+    try:
+        here = asyncio.get_running_loop()
+    except RuntimeError:
+        here = None
+    if _loop is None or here is _loop:
+        return fn(*args)
+    return asyncio.run_coroutine_threadsafe(_call(fn, *args), _loop).result(timeout=10)
+
+
+async def _call(fn, *args):
+    return fn(*args)
+
+
 def _on_board_deleted(path=None, board=None, **_):
-    _archive_board_comments(path, board)
+    _on_loop(_archive_board_comments, path, board)
 
 
 def _on_purge(vfs=None, path=None, **_):
-    _archive_board_comments(path)
+    _on_loop(_archive_board_comments, path)
+
+
+def _remember_loop():
+    global _loop
+    _loop = asyncio.get_running_loop()
 
 
 registry.on("on_board_deleted", _on_board_deleted)
 registry.on("on_purge", _on_purge)
+router.add_event_handler("startup", _remember_loop)
 registry.route(router)
