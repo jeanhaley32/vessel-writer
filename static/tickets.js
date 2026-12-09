@@ -483,6 +483,8 @@
     on = !!on;
     if (!pane) return;
     if (on === !pane.hidden) return;
+    // full screen hides the top bar that leads back, so Tickets never opens under it
+    if (on && document.body.classList.contains("writer-full")) document.getElementById("full-btn")?.click();
     pane.hidden = !on;
     document.body.classList.toggle("view-tickets", on);
     const btn = document.getElementById("tickets-btn");

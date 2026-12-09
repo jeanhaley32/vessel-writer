@@ -541,6 +541,8 @@ document.addEventListener("click", (e) => {
 const WRITER_FULL_KEY = "vw_writer_full";
 const fullBtn = $("#full-btn");
 function setWriterFull(on) {
+  // full screen is the editor's; from Tickets it would hide the only way back, so it goes to the writing first
+  if (on) window.vesselTickets?.setView(false);
   document.body.classList.toggle("writer-full", on);
   localStorage.setItem(WRITER_FULL_KEY, JSON.stringify(on));
   fullBtn.setAttribute("aria-pressed", String(on));
