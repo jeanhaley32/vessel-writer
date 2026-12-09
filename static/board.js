@@ -476,6 +476,7 @@
     input.dataset.draft = key;
     input.setAttribute("aria-label", placeholder);
     input.addEventListener("input", () => drafts.set(draft, input.value));
+    const note = html("div", "bc-error");
     const button = html("button", "bc-send", label);
     button.type = "button";
     const submit = async () => {
@@ -502,13 +503,14 @@
     const box = html("div", "bc-threadbox");
     const head = html("div", "bc-threadhead", "Thread");
     const resolve = html("button", "bc-resolve", "Resolve");
+    const note = html("div", "bc-error");
     resolve.type = "button";
     resolve.title = "Resolve this thread. It leaves the board and can be restored.";
     resolve.onclick = async () => {
-      try { await post("api/comments/resolve", { path, id: comment.id }); dropAsked(comment.id); } catch (_) { /* still open */ }
+      try { await post("api/comments/resolve", { path, id: comment.id }); dropAsked(comment.id); } catch (e) { note.textContent = "Could not resolve: " + e.message; }
     };
     head.append(resolve);
-    box.append(head);
+    box.append(head, note);
     for (const m of [comment, ...(comment.replies || [])]) {
       const msg = html("div", "bc-msg bc-from-" + (m.author === "jean" ? "jean" : "rodin"));
       msg.append(html("div", "bc-who", who(m.author)), html("div", "bc-text", m.text));
@@ -1025,7 +1027,9 @@
     });
     // on the document, because pressing a button in the card and having it redrawn leaves focus on the body
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && selected && (pane.contains(e.target) || e.target === document.body)) closeCard(true);
+      if (e.key !== "Escape" || !open || !card || !(pane.contains(e.target) || e.target === document.body)) return;
+      e.stopPropagation();
+      closeCard(true);
     });
     ro = new ResizeObserver(() => { if (open || RENDER_ONLY) draw(); });
     ro.observe(canvas);
@@ -1048,6 +1052,6 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount);
   else mount();
 
-  window.vesselBoard = { setOpen, redraw: draw, path: () => path, board: () => active, select, selected: () => selected,
+  window.vesselBoard = { setOpen, redraw: draw, path: () => path, board: () => active, select, selectedElement: () => selected,
                          boards: () => [...boards].map(([name, b]) => ({ name, count: b.ops.length, exists: b.exists })) };
 })();

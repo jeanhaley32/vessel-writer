@@ -54,6 +54,7 @@ log = logging.getLogger("vessel-writer.comments")
 
 PER_DOC_CAP = int(os.environ.get("COMMENTS_PER_DOC_CAP", "60"))
 BOARD_PER_DOC_CAP = int(os.environ.get("COMMENTS_BOARD_PER_DOC_CAP", "60"))   # open comments on a document's boards
+MEMBERS_SHOWN = 12
 MIN_INTERVAL_S = float(os.environ.get("COMMENTS_MIN_INTERVAL_S", "0"))
 TEXT_CAP = 2000
 REPLY_CAP = 50
@@ -380,8 +381,10 @@ def _describe(found: dict | None) -> str:
         parts.append(f'labelled {_shown(found["label"])}')
     if found.get("sub"):
         parts.append(f'with the sub-label {_shown(found["sub"])}')
-    if found.get("members"):
-        parts.append("containing " + ", ".join(_shown(member) for member in found["members"]))
+    members = found.get("members", [])
+    if members:
+        more = f", +{len(members) - MEMBERS_SHOWN} more" if len(members) > MEMBERS_SHOWN else ""
+        parts.append("containing " + ", ".join(_shown(member) for member in members[:MEMBERS_SHOWN]) + more)
     return " ".join(parts)
 
 

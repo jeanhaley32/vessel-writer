@@ -327,3 +327,35 @@ func TestCommentPostRefusesABoardWithoutAnElement(t *testing.T) {
 		t.Fatalf("a board with no element should be refused locally, got: %v", err)
 	}
 }
+
+func TestCommentPostRefusesAnElementWithAQuoteOrALine(t *testing.T) {
+	c := toolsOnDeadWriter(t)
+	for _, in := range []commentArgs{
+		{Path: "a.md", Text: "why?", Element: "db", Quote: "some text"},
+		{Path: "a.md", Text: "why?", Element: "db", Line: 3},
+	} {
+		_, _, err := postComment(context.Background(), c, in)
+		if err == nil || !strings.Contains(err.Error(), "not both") {
+			t.Fatalf("an element with text to anchor to should be refused locally, got: %v", err)
+		}
+	}
+}
+
+func TestCommentListWithABoardAsksForThatBoardsComments(t *testing.T) {
+	var got string
+	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.RawQuery
+		_, _ = w.Write([]byte(`{"comments":[{"id":"abc","gone":false}],"meta":{}}`))
+	})
+	t.Cleanup(srv.Close)
+	_, out, err := listComments(context.Background(), c, commentListArgs{Path: "a.md", Board: "flow"})
+	if err != nil || len(out.Comments) != 1 {
+		t.Fatalf("listing a board's comments failed: %v", err)
+	}
+	if got != "board=flow&path=a.md" {
+		t.Fatalf("query = %q, want the path and the board", got)
+	}
+	if _, _, err := listComments(context.Background(), c, commentListArgs{Path: "a.md"}); err != nil || got != "path=a.md" {
+		t.Fatalf("without a board the query must not name one, got %q (%v)", got, err)
+	}
+}

@@ -26,7 +26,7 @@ type commentArgs struct {
 
 type commentListArgs struct {
 	Path  string `json:"path" jsonschema:"the document the comments are on"`
-	Board string `json:"board,omitempty" jsonschema:"list the comments on this board's elements instead of the document's own; each carries its anchor"`
+	Board string `json:"board,omitempty" jsonschema:"list the comments on this board's elements instead of the document's own; each carries its anchor, and gone: true when its element is no longer on the board"`
 }
 
 type resolveArgs struct {
@@ -128,6 +128,9 @@ func postComment(ctx context.Context, c *Client, in commentArgs) (*mcp.CallToolR
 	if in.Board != "" && in.Element == "" {
 		return nil, postOut{}, fmt.Errorf("a comment on a board needs the element's id")
 	}
+	if in.Element != "" && (in.Quote != "" || in.Line != 0) {
+		return nil, postOut{}, fmt.Errorf("a comment is anchored to a board element or to text, not both: drop quote and line, or drop element")
+	}
 	body := map[string]any{"path": path, "text": in.Text}
 	if in.Quote != "" {
 		body["quote"] = in.Quote
@@ -146,6 +149,21 @@ func postComment(ctx context.Context, c *Client, in commentArgs) (*mcp.CallToolR
 	}
 	var out postOut
 	err = c.do(ctx, "POST", "/api/comments", body, &out)
+	return nil, out, err
+}
+
+// listComments lists a document's own comments, or with a board the comments on that board's elements.
+func listComments(ctx context.Context, c *Client, in commentListArgs) (*mcp.CallToolResult, commentsOut, error) {
+	path, err := cleanPath(in.Path)
+	if err != nil {
+		return nil, commentsOut{}, err
+	}
+	params := map[string]string{"path": path}
+	if in.Board != "" {
+		params["board"] = in.Board
+	}
+	var out commentsOut
+	err = c.do(ctx, "GET", query("/api/comments", params), nil, &out)
 	return nil, out, err
 }
 
@@ -312,17 +330,7 @@ func registerTools(s *mcp.Server, c *Client, snap *Snapshotter) []string {
 		Description: "List the comments currently anchored on a document. Comments on a board's " +
 			"elements are not in this list; pass board to list those.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in commentListArgs) (*mcp.CallToolResult, commentsOut, error) {
-		path, err := cleanPath(in.Path)
-		if err != nil {
-			return nil, commentsOut{}, err
-		}
-		params := map[string]string{"path": path}
-		if in.Board != "" {
-			params["board"] = in.Board
-		}
-		var out commentsOut
-		err = c.do(ctx, "GET", query("/api/comments", params), nil, &out)
-		return nil, out, err
+		return listComments(ctx, c, in)
 	})
 
 	mcp.AddTool(s, add(&mcp.Tool{
