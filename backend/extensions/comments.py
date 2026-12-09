@@ -135,14 +135,14 @@ def _text(value) -> str:
 
 
 def _clean_path(value) -> str:
-    path = _text(value).strip().lstrip("/")
+    path = _text(value).strip()
     if not path:
         raise HTTPException(status_code=400, detail="path is required")
     if len(path) > PATH_CAP:
         raise HTTPException(status_code=400, detail=f"path is longer than {PATH_CAP} characters")
     if any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in path):
         raise HTTPException(status_code=400, detail="path has a control or line-break character")
-    return path
+    return boards._clean_path(path)       # the board's normalizer too, so one document is one key for both
 
 
 def _document_path(path: str) -> str:
@@ -179,7 +179,7 @@ def _board_anchor(path: str, body: dict) -> dict | None:
     if not element:
         raise HTTPException(status_code=400, detail="a comment on a board needs the element's id")
     name = boards._clean_name(body.get("board"))
-    found = boards.find_element(boards._clean_path(path), name, element)
+    found = boards.find_element(path, name, element)
     if found is None:
         raise HTTPException(status_code=404, detail=f"{path} has no element {element!r} on its board {name!r}")
     return {"board": name, "element": element, "kind": found["kind"], "seq": found["seq"], "instance": found["instance"]}
@@ -189,7 +189,7 @@ def _live_element(comment: dict) -> dict | None:
     """The element a board comment is about as the board has it now, or None when it is gone: no element has
     its id, or the one that does was drawn by another op, or on another board of the same name."""
     anchor = comment["anchor"]
-    found = boards.find_element(boards._clean_path(comment["path"]), anchor["board"], anchor["element"])
+    found = boards.find_element(comment["path"], anchor["board"], anchor["element"])
     return found if found and (found["seq"], found["instance"]) == (anchor.get("seq"), anchor.get("instance")) else None
 
 

@@ -207,6 +207,15 @@ class BoardCommentTest(unittest.TestCase):
         self.assertEqual([c["id"] for c in self.on_board("deleted.md", "flow", archived=1)], [gone])
         self.assertEqual([c["id"] for c in self.on_board("deleted.md", "keep")], [kept])
 
+    def test_a_path_spelled_oddly_is_stored_under_the_documents_own_key_so_its_boards_deletion_finds_it(self):
+        self.draw("dir/odd.md", board="flow")
+        asked = self.ask("./dir//odd.md", "db", board="flow")[1]["id"]
+        self.assertEqual([c["id"] for c in self.on_board("dir/odd.md", "flow")], [asked])
+        self.assertEqual([c["path"] for c in self.on_board("dir//odd.md", "flow")], ["dir/odd.md"])
+        self.assertEqual(self.board_delete("dir/odd.md", "flow")[0], 200)
+        self.assertEqual(self.on_board("dir/odd.md", "flow"), [])
+        self.assertEqual([c["id"] for c in self.on_board("dir/odd.md", "flow", archived=1)], [asked])
+
     def test_purging_the_document_archives_the_comments_on_its_boards(self):
         self.draw("purged.md")
         asked = self.ask("purged.md", "db")[1]["id"]
