@@ -505,7 +505,7 @@
     const resolve = html("button", "bc-resolve", "Resolve");
     const note = html("div", "bc-error");
     resolve.type = "button";
-    resolve.title = "Resolve this thread. It leaves the board and can be restored.";
+    resolve.title = "Resolve this thread and take it off the board.";
     resolve.onclick = async () => {
       try { await post("api/comments/resolve", { path, id: comment.id }); dropAsked(comment.id); } catch (e) { note.textContent = "Could not resolve: " + e.message; }
     };
@@ -527,7 +527,9 @@
     if (!card) return;
     const box = card.querySelector(".bc-thread");
     const typing = box.contains(document.activeElement) ? document.activeElement.dataset.draft : null;
-    const element = selected, board = active, seq = findElement(current, selected).item.seq;
+    const found = selected && current && findElement(current, selected);
+    if (!found) { syncCard(); return; }
+    const element = selected, board = active, seq = found.item.seq;
     const open = threadsOf(element);
     box.replaceChildren(...open.map(threadEl), ...(open.length ? [] : [composer("ask", "Ask about this\u2026", "Ask", async (text) => {
       const res = await post("api/comments", { path, board, element, text, kind: "note", author: "jean" });
@@ -974,6 +976,7 @@
     es.onopen = () => { if (path) switchTo(path); };
     cs = new EventSource("api/comments/stream");
     cs.onmessage = onAsked;
+    cs.onopen = () => { if (path) loadAsked(); };
   }
   function disconnect() {
     if (es) { es.close(); es = null; }
@@ -1025,12 +1028,14 @@
       const g = e.target.closest && e.target.closest("[data-element][tabindex]");
       if (g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); choose(g.dataset.element, true); }
     });
-    // on the document, because pressing a button in the card and having it redrawn leaves focus on the body
-    document.addEventListener("keydown", (e) => {
+    // on the window, ahead of the page's own Escape handlers (version preview, focus mode), so closing the card is all it does;
+    // not on the pane, because pressing a button in the card and having it redrawn leaves focus on the body
+    window.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || !open || !card || !(pane.contains(e.target) || e.target === document.body)) return;
-      e.stopPropagation();
+      e.preventDefault();
+      e.stopImmediatePropagation();
       closeCard(true);
-    });
+    }, true);
     ro = new ResizeObserver(() => { if (open || RENDER_ONLY) draw(); });
     ro.observe(canvas);
     if (RENDER_ONLY) {
