@@ -186,6 +186,37 @@ func TestDocEditSendsTheEditsToTheEditEndpoint(t *testing.T) {
 	}
 }
 
+func TestDocEditPassesDetachCommentsThroughAndSurfacesTheRefusal(t *testing.T) {
+	var gotBody map[string]any
+	refuse := true
+	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
+		gotBody = nil
+		json.NewDecoder(r.Body).Decode(&gotBody)
+		if refuse && gotBody["detach_comments"] != true {
+			w.WriteHeader(http.StatusConflict)
+			w.Write([]byte(`{"detail":"nothing applied: the edit would remove text that open comments are anchored to: ab12 (\"First\")","comments":[{"id":"ab12","quote":"First"}]}`))
+			return
+		}
+		w.Write([]byte(`{"path":"a.md","hash":"h","changed":true,"applied":1,"detached_comments":[{"id":"ab12","quote":"First"}]}`))
+	})
+	defer srv.Close()
+	ops := []editOp{{Op: "replace", Anchor: "First", Text: "1st"}}
+	_, _, err := editDoc(context.Background(), c, editArgs{Path: "a.md", Ops: ops})
+	if err == nil || !strings.Contains(err.Error(), "409") || !strings.Contains(err.Error(), "ab12") {
+		t.Fatalf("the refusal must reach the model naming the comment, got: %v", err)
+	}
+	if _, sent := gotBody["detach_comments"]; sent {
+		t.Fatalf("detach_comments should be omitted when unset: %v", gotBody)
+	}
+	_, out, err := editDoc(context.Background(), c, editArgs{Path: "a.md", Ops: ops, DetachComments: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.DetachedComments) != 1 || out.DetachedComments[0].ID != "ab12" {
+		t.Fatalf("detached comments did not reach the model: %+v", out)
+	}
+}
+
 func TestDocCreateRefusesAPathThatAlreadyHoldsADocument(t *testing.T) {
 	var methods []string
 	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {

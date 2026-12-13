@@ -107,6 +107,44 @@ def _open(path: str) -> list[dict]:
     return [c for c in _by_path.get(path, []) if not c.get("archived")]
 
 
+def quote_span(text: str, comment: dict) -> tuple[int, int] | None:
+    """Where the comment's quote sits in `text`, found as the editor finds it: from the comment's line when
+    it has one, else from the top; the whitespace-collapsed match when the exact one misses (a quote taken
+    from the reading view has its soft-wrapped newlines collapsed). None when the quote is not there."""
+    quote = comment.get("quote")
+    if not quote:
+        return None
+    line = comment.get("line")
+    start = 0
+    if line:
+        start = sum(len(row) for row in text.splitlines(keepends=True)[:max(line - 1, 0)])
+    at = text.find(quote, start)
+    if at < 0:
+        at = text.find(quote)
+    if at >= 0:
+        return at, at + len(quote)
+    needle = " ".join(quote.split())
+    collapsed, offsets, spaced = [], [], False
+    for i, ch in enumerate(text):
+        if ch.isspace():
+            if not spaced:
+                collapsed.append(" ")
+                offsets.append(i)
+            spaced = True
+        else:
+            collapsed.append(ch)
+            offsets.append(i)
+            spaced = False
+    at = "".join(collapsed).find(needle) if needle else -1
+    return None if at < 0 else (offsets[at], offsets[at + len(needle) - 1] + 1)
+
+
+def open_quoted(path: str) -> list[dict]:
+    """The open comments on the document's text that are anchored by a quote. A resolved comment is archived,
+    so it is not here."""
+    return [c for c in _doc_comments(path) if c.get("quote")]
+
+
 def _doc_comments(path: str) -> list[dict]:
     return [c for c in _open(path) if "anchor" not in c]
 

@@ -44,6 +44,8 @@ type editOp struct {
 type editArgs struct {
 	Path string   `json:"path" jsonschema:"the document to edit"`
 	Ops  []editOp `json:"ops" jsonschema:"up to 100 edits, each applied independently to the text the earlier ones left; a miss is reported and skipped"`
+
+	DetachComments bool `json:"detach_comments,omitempty" jsonschema:"go ahead although an edit removes text an open comment is anchored to; without it such a call is refused and nothing is applied"`
 }
 
 // editResult is the writer's verdict on one edit: applied, no_match,
@@ -57,12 +59,19 @@ type editResult struct {
 	Message string `json:"message,omitempty"`
 }
 
+// detachedComment is an open comment whose quoted text an edit removed.
+type detachedComment struct {
+	ID    string `json:"id"`
+	Quote string `json:"quote"`
+}
+
 type editOut struct {
-	Path    string       `json:"path"`
-	Hash    string       `json:"hash"`
-	Changed bool         `json:"changed"`
-	Applied int          `json:"applied"`
-	Results []editResult `json:"results"`
+	Path             string            `json:"path"`
+	Hash             string            `json:"hash"`
+	Changed          bool              `json:"changed"`
+	Applied          int               `json:"applied"`
+	Results          []editResult      `json:"results"`
+	DetachedComments []detachedComment `json:"detached_comments,omitempty"`
 }
 
 type createArgs struct {
@@ -172,7 +181,10 @@ func listComments(ctx context.Context, c *Client, in commentListArgs) (*mcp.Call
 // nothing the owner typed elsewhere is overwritten. Each edit succeeds or
 // fails on its own and the writer reports which, so a problem with one edit
 // (a missing anchor, an unknown op) is not refused here: the model gets the
-// per-edit results back and retries only the misses.
+// per-edit results back and retries only the misses. An edit that would remove
+// text an open comment is anchored to is refused by the writer with a 409
+// naming the comments; that body reaches the model as the error, and
+// detach_comments is how it opts in.
 func editDoc(ctx context.Context, c *Client, in editArgs) (*mcp.CallToolResult, editOut, error) {
 	path, err := cleanPath(in.Path)
 	if err != nil {
@@ -182,7 +194,11 @@ func editDoc(ctx context.Context, c *Client, in editArgs) (*mcp.CallToolResult, 
 		return nil, editOut{}, fmt.Errorf("at least one edit is required")
 	}
 	var out editOut
-	err = c.do(ctx, "POST", "/api/doc/edit", map[string]any{"path": path, "ops": in.Ops}, &out)
+	body := map[string]any{"path": path, "ops": in.Ops}
+	if in.DetachComments {
+		body["detach_comments"] = true
+	}
+	err = c.do(ctx, "POST", "/api/doc/edit", body, &out)
 	return nil, out, err
 }
 
@@ -276,7 +292,9 @@ func registerTools(s *mcp.Server, c *Client, snap *Snapshotter) []string {
 			"missing or ambiguous is skipped, not fatal: the result lists each edit as applied, " +
 			"no_match, multiple_matches (retry with a longer anchor or replace_all) or too_many_matches " +
 			"(the call would change over 1000 spans in total: narrow the anchor, or send that edit in another call). Retry only those. " +
-			"If nothing applied the call fails and the document is untouched. Edits land live in any " +
+			"If nothing applied the call fails and the document is untouched. An edit that would remove text " +
+			"an open comment is anchored to is refused whole (409, naming the comments) and nothing is applied: " +
+			"edit around the quoted text, or set detach_comments to go ahead, and the result lists the detached comments. Edits land live in any " +
 			"open editor as Rodin's. It cannot replace a whole document. Use it when the owner has " +
 			"asked for text in the doc; for remarks about the writing, use comment_post.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in editArgs) (*mcp.CallToolResult, editOut, error) {

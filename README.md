@@ -79,7 +79,11 @@ optional and off unless configured.
   empty or replace it). If none applied the answer is 400 with the same
   `results` and the document is untouched; over 100 edits is a 413. A replace
   of a span with itself is reported applied but writes nothing, so it is not
-  credited to the assistant.
+  credited to the assistant. An edit that removes text an open (unresolved)
+  comment is anchored to is refused whole with a 409 naming the comments
+  (`comments`: `id` and a short `quote`), and nothing is applied; send
+  `"detach_comments": true` to go ahead, and the response lists them as
+  `detached_comments`. Insertions and resolved comments never block.
 - **Who wrote what.** Text the assistant wrote is tinted in the editor, and
   active listening never reports the assistant's own edits back to it.
   Attribution comes from Yjs: every edit that is not a tab's is made by the

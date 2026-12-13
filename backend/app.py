@@ -317,6 +317,7 @@ class EditOp(BaseModel):
 class EditBody(BaseModel):
     path: str
     ops: list[EditOp]
+    detach_comments: bool = False    # go ahead although an edit removes text an open comment is anchored to
 
 
 def _occurrences(content: str, anchor: str, limit: int, overlapping: bool) -> list[int]:
@@ -340,6 +341,26 @@ def _splice_group(content: str, group: list[tuple[int, int, str]]) -> str:
         prev = at + delete
     out.append(content[prev:])
     return "".join(out)
+
+
+def _clip_quote(quote: str, limit: int = 60) -> str:
+    quote = " ".join(quote.split())
+    return quote if len(quote) <= limit else quote[:limit - 1] + "…"
+
+
+def _comments_with_removed_anchor(path: str, content: str, groups: list[list[tuple[int, int, str]]]) -> list[dict]:
+    """The open comments whose quoted text overlaps text that `groups` remove from `content`. Each group is
+    positioned in the text the previous ones left, so they are replayed in order. An insertion removes
+    nothing and never counts."""
+    candidates = comments.open_quoted(path)
+    hit: dict[str, dict] = {}
+    for group in groups:
+        for comment in candidates:
+            span = comments.quote_span(content, comment)
+            if span and any(delete and at < span[1] and span[0] < at + delete for at, delete, _ in group):
+                hit.setdefault(comment["id"], comment)
+        content = _splice_group(content, group)
+    return list(hit.values())
 
 
 def _apply_ops(content: str, ops: list[EditOp]):
@@ -415,15 +436,15 @@ async def edit_doc(body: EditBody):
     while True:
         session = _ysessions.get(path)
         if session is None:
-            return _edit(path, None, body.ops)
+            return _edit(path, None, body.ops, body.detach_comments)
         # A whole-document merge writes as the session's client from a snapshot,
         # so an edit by that client in the meantime would reuse its clocks.
         async with session["lock"]:
             if _ysessions.get(path) is session:
-                return _edit(path, session, body.ops)
+                return _edit(path, session, body.ops, body.detach_comments)
 
 
-def _edit(path: str, session: dict | None, ops: list[EditOp]):
+def _edit(path: str, session: dict | None, ops: list[EditOp], detach_comments: bool = False):
     doc = vfs.read(path)
     if doc is None or path in {t["path"] for t in vfs.tombstones()}:
         raise HTTPException(404, "not found")
@@ -434,6 +455,13 @@ def _edit(path: str, session: dict | None, ops: list[EditOp]):
     if not applied:
         return JSONResponse({"detail": "no edit applied; the document is unchanged",
                              "applied": 0, "results": results}, status_code=400)
+    detached = [{"id": c["id"], "quote": _clip_quote(c["quote"])}
+                for c in _comments_with_removed_anchor(path, current, groups)]
+    if detached and not detach_comments:
+        names = "; ".join(f'{c["id"]} ("{c["quote"]}")' for c in detached)
+        return JSONResponse({"detail": f"nothing applied: the edit would remove text that open comments are anchored to: {names}. "
+                                       "Resolve them, edit around the quoted text, or send detach_comments: true to detach them.",
+                             "comments": detached}, status_code=409)
     if session is not None:
         _apply_splices(session, groups)
     res = _store(path, updated)
@@ -454,7 +482,10 @@ def _edit(path: str, session: dict | None, ops: list[EditOp]):
     # baseline of "what the owner has written" applies the same edits to it,
     # so the assistant's own words are never reported back to it as his.
     registry.fire("on_assistant_edit", path=path, rebase=rebase)
-    return {**res, "applied": len(applied), "results": results}
+    out = {**res, "applied": len(applied), "results": results}
+    if detached:
+        out["detached_comments"] = detached
+    return out
 
 
 @app.post("/api/reconcile")
