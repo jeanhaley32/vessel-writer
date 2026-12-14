@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 const [pwDir, chromiumPath] = process.argv.slice(2);
 const { chromium } = createRequire(pwDir + "/")("playwright-core");
 const REPO = dirname(dirname(fileURLToPath(import.meta.url)));
-const UVICORN = process.env.UVICORN || "/home/jeanh/vessel-writer/.venv/bin/uvicorn";
+const UVICORN = process.env.UVICORN || join(REPO, ".venv/bin/uvicorn");
 
 const failures = [];
 const expect = (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) failures.push({ what, got, want }); };

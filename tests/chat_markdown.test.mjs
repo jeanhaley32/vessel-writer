@@ -22,7 +22,7 @@ const [pwDir, chromiumPath] = process.argv.slice(2);
 const { chromium } = createRequire(pwDir + "/")("playwright-core");
 const REPO = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const STATIC = path.join(REPO, "static");
-const UVICORN = process.env.UVICORN || "/home/jeanh/vessel-writer/.venv/bin/uvicorn";
+const UVICORN = process.env.UVICORN || path.join(REPO, ".venv/bin/uvicorn");
 const SHOT_DIR = process.env.SHOT_DIR || "";
 if (SHOT_DIR) fs.mkdirSync(SHOT_DIR, { recursive: true });
 
