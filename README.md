@@ -98,7 +98,14 @@ optional and off unless configured.
   sanitizer as the reading view (`static/markdown.js`) in a stricter mode; your
   own messages stay plain text. A reply that ends with a question and a numbered
   list of 2 to 8 answers shows them as buttons, and a tap sends `<n>. <answer>`.
-  `tests/chat_markdown.test.mjs` covers both, XSS corpus included.
+  `tests/chat_markdown.test.mjs` covers both, XSS corpus included. A ```` ```mermaid ````
+  block in a reply is drawn as a diagram (`static/diagrams.js`): mermaid runs in a
+  sandboxed frame that can fetch nothing and reach nothing of the writer's, what it
+  draws is held to an allowlist and shown in a shadow root, and a tap opens it full
+  screen with zoom and pan. Under each one, Copy source and Insert into document (at
+  the editor's cursor). A source mermaid cannot draw stays a code block with one
+  line saying why. `tests/chat_mermaid.test.mjs` covers every diagram type, an XSS
+  corpus inside diagrams, the viewer, Copy and Insert.
 - **Active listening.** A switch the owner controls. In *solitude*, the default,
   nothing you write leaves the process. In *listening*, the assistant is sent a
   diff of each settled paragraph through a relay webhook, and replies in chat

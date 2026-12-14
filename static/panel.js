@@ -227,10 +227,167 @@
       a.textContent = label;
       img.replaceWith(a);
     }
+    if (addDiagrams(box)) parent.classList.add("chat-wide");   // a drawing gets the bubble's full width
     addChoices(box, text);
     parent.append(box);
     parent.dataset.text = text;   // the source, for anything that matches messages by text (Wren's transcript copy)
     return true;
+  }
+
+  // --- diagrams ---
+  // A ```mermaid block in a reply is drawn by diagrams.js, which cleans what mermaid makes and shows it
+  // in a shadow root. Drawing is lazy and one at a time: a diagram is drawn when it comes near the
+  // visible part of the transcript, so a long history does not hold the pane up, and a reply that was
+  // pinned to the bottom stays there when a drawing lands and changes its height. Under each one,
+  // Copy source, and Insert into document when the page has an editor to insert into. A source mermaid
+  // cannot draw shows as a code block with one line saying why. Without mermaid on the page the block
+  // stays the code block it was.
+  const diagramSource = new WeakMap();   // figure → its mermaid source
+  const diagramDrawn = new WeakMap();    // figure → what diagrams.js drew, for the viewer
+  const diagramQueue = [];
+  let diagramWatch = null, diagramBusy = false, diagramThemed = false;
+  const diagramsOn = () => !!(window.vesselDiagrams && window.vesselDiagrams.available());
+
+  function addDiagrams(box) {
+    if (!diagramsOn()) return 0;
+    const codes = box.querySelectorAll("pre > code.language-mermaid");
+    for (const code of codes) code.parentElement.replaceWith(diagramFigure(code.textContent.replace(/\n$/, "")));
+    return codes.length;
+  }
+
+  function diagramFigure(source) {
+    const fig = el("div", { class: "chat-diagram", "data-state": "pending" });
+    diagramSource.set(fig, source);
+    const view = el("div", { class: "chat-diagram-view" });
+    const open = () => { const drawn = diagramDrawn.get(fig); if (drawn) window.vesselDiagrams.openViewer(drawn, view); };
+    view.addEventListener("click", open);
+    view.addEventListener("keydown", (e) => {
+      if ((e.key === "Enter" || e.key === " ") && diagramDrawn.has(fig)) { e.preventDefault(); open(); }
+    });
+    const actions = el("div", { class: "chat-diagram-actions" });
+    const copy = el("button", { type: "button", class: "chat-diagram-copy" });
+    copy.textContent = "Copy source";
+    copy.onclick = async () => flash(copy, (await copyText(source)) ? "Copied" : "Copy failed");
+    actions.append(copy);
+    const writer = window.vesselWriter;
+    if (writer && typeof writer.insertBlock === "function" && typeof writer.canInsert === "function") {
+      const insert = el("button", { type: "button", class: "chat-diagram-insert" });
+      insert.textContent = "Insert into document";
+      insert.onclick = () => {
+        const done = window.vesselWriter.insertBlock("```mermaid\n" + source + "\n```");
+        flash(insert, done ? "Inserted" : "No document open");
+        settleInsert();
+      };
+      actions.append(insert);
+    }
+    fig.append(view, actions);
+    return fig;
+  }
+
+  // a button says what happened for a moment, then goes back to its label
+  function flash(button, said) {
+    if (!button.dataset.label) button.dataset.label = button.textContent;
+    button.textContent = said;
+    clearTimeout(button._flash);
+    button._flash = setTimeout(() => { button.textContent = button.dataset.label; }, 1600);
+  }
+
+  // The clipboard API needs a secure context, and the writer is often reached over plain http on the
+  // tailnet, so without it the text is copied the old way, from a selected scratch box.
+  async function copyText(text) {
+    try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; } } catch { /* fall back */ }
+    const box = el("textarea", { readonly: "", "aria-hidden": "true", style: "position:fixed;top:0;left:-9999px;opacity:0" });
+    box.value = text;
+    document.body.append(box);
+    const was = document.activeElement;
+    box.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { ok = false; }
+    box.remove();
+    if (was && was.focus) was.focus({ preventScroll: true });
+    return ok;
+  }
+
+  // Insert works only with a document open in the editor; the buttons say so, and follow the editor.
+  let insertHooked = false;
+  function settleInsert() {
+    const writer = window.vesselWriter;
+    if (!writer || typeof writer.canInsert !== "function") return;
+    if (!insertHooked && typeof writer.onDocOpened === "function") { insertHooked = true; writer.onDocOpened(settleInsert); }
+    const can = writer.canInsert();
+    const path = can && writer.currentPath ? writer.currentPath() || "" : "";
+    for (const b of body().querySelectorAll(".chat-diagram-insert")) {
+      b.disabled = !can;
+      b.title = can ? `Insert at the cursor in ${path.split("/").pop()}` : "Open a document to insert this diagram";
+    }
+  }
+
+  // Figures in a message just added to the transcript start waiting to come into view.
+  function watchDiagrams(m) {
+    const figs = m.querySelectorAll(".chat-diagram");
+    if (!figs.length) return;
+    if (!diagramThemed) {
+      diagramThemed = true;
+      // a new theme redraws what is drawn, again as each comes into view
+      window.vesselDiagrams.onTheme(() => { for (const f of body().querySelectorAll(".chat-diagram[data-state='done']")) watchDiagram(f); });
+    }
+    figs.forEach(watchDiagram);
+    settleInsert();
+  }
+  function watchDiagram(fig) {
+    if (!("IntersectionObserver" in window)) { queueDiagram(fig); return; }
+    if (!diagramWatch) {
+      diagramWatch = new IntersectionObserver((entries) => {
+        for (const e of entries) if (e.isIntersecting) { diagramWatch.unobserve(e.target); queueDiagram(e.target); }
+      }, { root: body(), rootMargin: "600px 0px" });
+    }
+    diagramWatch.observe(fig);
+  }
+  function queueDiagram(fig) {
+    if (!diagramQueue.includes(fig)) diagramQueue.push(fig);
+    drawDiagrams();
+  }
+  async function drawDiagrams() {
+    if (diagramBusy) return;
+    diagramBusy = true;
+    try {
+      while (diagramQueue.length) {
+        const fig = diagramQueue.shift();
+        const D = window.vesselDiagrams;
+        if (!fig.isConnected || (fig.dataset.state === "done" && fig.dataset.theme === D.theme())) continue;
+        const drawn = await D.render(diagramSource.get(fig));
+        const pinned = atBottom();   // judged as the drawing lands, not when it was asked for
+        if (drawn.error) failDiagram(fig, drawn.error);
+        else {
+          const view = fig.querySelector(".chat-diagram-view");
+          D.mount(view, drawn);
+          diagramDrawn.set(fig, drawn);
+          fig.dataset.state = "done";
+          fig.dataset.theme = drawn.theme;
+          fig.dataset.type = drawn.type;
+          view.setAttribute("role", "button");
+          view.setAttribute("tabindex", "0");
+          view.setAttribute("aria-label", "Diagram. Open it full screen");
+          view.title = "Open full screen";
+          if (drawn.theme !== D.theme()) watchDiagram(fig);   // the theme changed while it was being drawn
+        }
+        if (pinned) body().scrollTop = body().scrollHeight;
+        await new Promise((ok) => setTimeout(ok));   // let input and paint in between drawings
+      }
+    } finally { diagramBusy = false; }
+  }
+  const atBottom = () => { const b = body(); return b.scrollHeight - b.scrollTop - b.clientHeight < 24; };
+
+  // the source as the code block it would have been, and one line saying why it is not a drawing
+  function failDiagram(fig, error) {
+    const source = diagramSource.get(fig);
+    const pre = el("pre", {}), code = el("code", { class: "language-mermaid" });
+    code.textContent = source;
+    pre.append(code);
+    const why = el("p", { class: "chat-diagram-error" });
+    why.textContent = "Diagram not drawn: " + error;
+    fig.dataset.state = "failed";
+    fig.replaceChildren(pre, why);
   }
 
   // --- multiple-choice answers ---
@@ -301,6 +458,7 @@
     if (role === "user" || !appendMarkdown(m, text)) appendBody(m, text);
     if (role === "user") answerChoices(text);
     body().append(m);
+    watchDiagrams(m);
     settleChoices();
     body().scrollTop = body().scrollHeight;
     if (!restoring) {

@@ -1342,12 +1342,8 @@ function renderMermaid() {
     holder.textContent = code.textContent;
     (code.closest("pre") || code).replaceWith(holder);
   });
-  const dt = document.documentElement.getAttribute("data-theme");
-  const theme = (dt === "dark" || dt === "night" || dt === "rose") ? "dark"
-    : (dt === "sepia") ? "neutral"
-    : (dt ? "default" : (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "default"));
   try {
-    mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme });
+    window.vesselDiagrams.configure();   // strict, and the theme nearest the writer's; shared with the chat (diagrams.js)
     mermaid.run({ nodes: preview.querySelectorAll(".mermaid"), suppressErrors: true });
   } catch (e) { console.error("mermaid:", e); }
 }
@@ -1459,6 +1455,21 @@ setInterval(pollChanges, 3000);
   }
 })();
 
+// A block of markdown (a diagram from the chat) put in at the cursor of the open document, on lines of
+// its own, the way a pasted picture is (images.js). It goes through the editor, so it is one undo step
+// and reaches peers and the store like typing. False when there is nowhere to put it: no document open,
+// or an earlier version on show.
+function canInsert() { return !!(view && current && !previewing); }
+function insertBlock(text) {
+  if (!canInsert()) return false;
+  const { from, to } = view.state.selection.main;
+  const lead = from > view.state.doc.lineAt(from).from ? "\n" : "";
+  const insert = lead + text.replace(/\n*$/, "\n");   // what followed the cursor starts the next line
+  view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true });
+  schedulePreviewRefresh();   // the reading view, when it is the one showing
+  return true;
+}
+
 // --- the seam other UI modules reach the writer through ---
 // app.js is a module and exposed nothing, so every new panel had to be wired
 // into this file to open a document. Modules now register themselves and call
@@ -1468,6 +1479,8 @@ window.vesselWriter = {
   createFile,
   currentPath: () => current,
   getContent,
+  canInsert,
+  insertBlock,
   setMode,
   onDocOpened(fn) { docOpenedHandlers.push(fn); },
   // the tree's own operations, for a document list that draws its own row menu (static/wren/m3-doclist.js)
