@@ -114,7 +114,9 @@
     window.addEventListener("keydown", (e) => {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.code === "KeyJ") { e.preventDefault(); e.stopImmediatePropagation(); toggle(); }
     }, true);
-    panel.addEventListener("click", (e) => { if (!e.target.closest("button")) e.stopPropagation(); }, true);   // no collapsing bar
+    // No collapsing bar: panel.js collapses its writer-mode bar on a click on the header, and a docked panel has none.
+    // Only the header's own clicks are stopped; anything clickable in the transcript (a diagram) gets its click.
+    panel.addEventListener("click", (e) => { if (e.target.closest(".chat-head") && !e.target.closest("button")) e.stopPropagation(); }, true);
     expand.onclick = () => window.vesselShell?.go[inChatView() ? "documents" : "chat"]();
     pill.onclick = () => setOpen(true, true);
     min.onclick = close.onclick = () => { setOpen(false); if (inChatView()) window.vesselShell?.go.documents(); };   // the phone's Chat view has Close, not Minimize

@@ -5,7 +5,9 @@
 // clicked, and from history), the theme follows the page, drawing is lazy and keeps the transcript pinned to the
 // bottom, the full-screen viewer by mouse, keyboard and touch, and Copy source with and without the clipboard
 // API. Part two starts the app from this checkout (throwaway root and state, the fake relay as WRITER_RELAY_CHAT)
-// and checks Insert into document on the real index.html and wren.html, and that the reading view still draws.
+// and checks Insert into document on the real index.html and wren.html, and that the reading view still draws. Last,
+// the live arrangement: Wren behind a /writer/ prefix proxy with the relay on the same origin, where a click or a tap
+// on a diagram must open the viewer (Wren's chat module used to swallow both). ONLY=live runs just that part.
 //
 //   node tests/chat_mermaid.test.mjs <playwright-core dir> <chromium>
 // Set SHOT_DIR to also write screenshots there. Exits non-zero when any expectation fails.
@@ -523,7 +525,7 @@ async function screenshots() {
 }
 
 // --- part two: the real pages ---
-async function startApp(ui) {
+async function startApp(ui, relayChat = `${BASE}/relaychat`) {
   const port = await freePort();
   const tmp = fs.mkdtempSync(path.join(tmpdir(), "vw-chatmmd-"));
   const root = path.join(tmp, "root"), state = path.join(tmp, "state");
@@ -531,7 +533,7 @@ async function startApp(ui) {
   const env = {
     PATH: process.env.PATH, HOME: tmp, WRITER_ROOT: root, WRITER_STATE_DIR: state, WRITER_PORT: String(port),
     WRITER_HOST: "127.0.0.1", LISTEN_INJECT_URL: "http://127.0.0.1:9/", INGEST_QDRANT_URL: "http://127.0.0.1:9",
-    WRITER_RELAY_CHAT: `${BASE}/relaychat`, WRITER_ASSISTANT_NAME: "Rodin",
+    WRITER_RELAY_CHAT: relayChat, WRITER_ASSISTANT_NAME: "Rodin",
   };
   if (ui === "wren") env.WRITER_UI = "wren";
   const child = spawn(UVICORN, ["app:app", "--app-dir", path.join(REPO, "backend"), "--host", "127.0.0.1", "--port", String(port), "--timeout-graceful-shutdown", "1"],
@@ -604,7 +606,104 @@ async function realPage(ui) {
   }
 }
 
+// --- the live arrangement: Wren behind nginx ---
+// The writer is reached at /writer/ through nginx, which strips the prefix (proxy_pass .../), and the relay is the
+// same origin's /relaychat (WRITER_RELAY_CHAT=/relaychat). This proxy does the same, so the page, its relative URLs
+// and the drawing frame run exactly as they do there. It passes responses through untouched: nginx adds no headers.
+async function startProxy(appBase) {
+  const port = await freePort();
+  const app = new URL(appBase);
+  const proxy = http.createServer((req, res) => {
+    let target;
+    if (req.url.startsWith("/writer/")) target = { port: app.port, path: req.url.slice("/writer".length) };
+    else if (req.url.startsWith("/relaychat/")) target = { port: PORT, path: req.url };
+    else return res.writeHead(404).end();
+    const up = http.request({ host: "127.0.0.1", port: target.port, path: target.path, method: req.method, headers: req.headers }, (r) => {
+      res.writeHead(r.statusCode, r.headers);
+      r.pipe(res);
+    });
+    up.on("error", () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+    req.pipe(up);
+  });
+  await new Promise((ok) => proxy.listen(port, "127.0.0.1", ok));
+  return { base: `http://127.0.0.1:${port}/writer/`, stop: () => proxy.close() };
+}
+
+// Tapping a drawn diagram in Wren's chat opens the viewer, by mouse, touch and keyboard. Wren's chat module stopped
+// every click inside the panel that was not on a <button> (to keep panel.js's header from collapsing the bar), and
+// the diagram is not a <button>, so a click or a tap on it never arrived: only Enter opened it.
+async function liveWrenViewer() {
+  const app = await startApp("wren", "/relaychat");
+  const proxy = await startProxy(app.base);
+  try {
+    const open = (p) => p.evaluate(() => !!document.querySelector(".diagram-viewer"));
+    const waitOpen = (p) => p.waitForFunction(() => !!document.querySelector(".diagram-viewer"), null, { timeout: 3000 }).then(() => true, () => false);
+    const close = async (p) => { await p.evaluate(() => document.querySelector(".diagram-viewer-close")?.click()); };
+
+    // desktop: mouse and keyboard
+    const p = await session(proxy.base, { width: 1300, height: 900, init: clearHistory });
+    await live(p);
+    expect("live wren: the page loaded under /writer/ with its relay on the same origin", await p.evaluate(() => [location.pathname, window.vesselConfig.relay]), ["/writer/", "/relaychat"]);
+    const m = await replyDrawn(p, "The flow:\n\n" + fence(TYPES["flowchart-v2"]));
+    expect("live wren: drawn", await m.evaluate((m) => m.querySelector(".chat-diagram").dataset.state), "done");
+    await m.locator(".chat-diagram-view").click();
+    expect("live wren: a click on the diagram opens the viewer", await waitOpen(p), true);
+    if (SHOT_DIR) await p.screenshot({ path: path.join(SHOT_DIR, "live-wren-viewer.png") });
+    await p.keyboard.press("+");
+    await p.keyboard.press("Escape");
+    expect("live wren: Esc closes it", await open(p), false);
+    await m.locator(".chat-diagram-view").focus();
+    await p.keyboard.press("Enter");
+    expect("live wren: Enter opens it", await waitOpen(p), true);
+    await close(p);
+    // what the guard was for: a click on the chat's header still does not collapse it
+    const layout = () => p.evaluate(() => [document.body.className, document.querySelector("#chat-panel").hidden, Math.round(document.querySelector(".chat-body").getBoundingClientRect().height)]);
+    const before = await layout();
+    await p.evaluate(() => document.querySelector(".chat-head .chat-title").click());
+    await sleep(200);
+    expect("live wren: a click on the chat header still changes nothing", await layout(), before);
+    await m.locator(".chat-diagram-view").click();
+    expect("live wren: and the diagram still opens after it", await waitOpen(p), true);
+    await close(p);
+    const audited = await audit(p);
+    expect("live wren: nothing ran", audited.hits, []);
+    expect("live wren: no page errors", p.errors.filter((e) => !/Failed to load resource/.test(e)), []);
+    await p.context().close();
+
+    // phone: the chat is a sheet; a tap opens the viewer and a pinch zooms it
+    const q = await session(proxy.base, { width: 390, height: 800, init: clearHistory, ctxOptions: { hasTouch: true, isMobile: true, deviceScaleFactor: 2 } });
+    await q.waitForSelector(".chat-dot.live", { state: "attached", timeout: 5000 });   // the phone keeps the pane in a sheet
+    await q.evaluate(() => window.vesselPhone.setSheet("chat"));   // drawing waits until the chat is on screen
+    await sleep(300);
+    const qm = await replyDrawn(q, "The flow:\n\n" + fence(TYPES["flowchart-v2"]));
+    await qm.locator(".chat-diagram-view").scrollIntoViewIfNeeded();
+    await qm.locator(".chat-diagram-view").tap();
+    expect("live wren phone: a tap on the diagram opens the viewer", await waitOpen(q), true);
+    if (await open(q)) {
+      const level = () => q.evaluate(() => parseInt(document.querySelector(".diagram-viewer-level").textContent, 10));
+      const fit = await level();
+      const cdp = await q.context().newCDPSession(q);
+      const touch = (type, points) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+      await touch("touchStart", [[160, 400], [230, 400]]);
+      for (let i = 1; i <= 6; i++) await touch("touchMove", [[160 - i * 15, 400], [230 + i * 15, 400]]);
+      await sleep(200);
+      await touch("touchEnd", []);
+      truthy("live wren phone: a pinch zooms", (await level()) > fit * 1.5);
+      if (SHOT_DIR) await q.screenshot({ path: path.join(SHOT_DIR, "live-wren-phone-viewer.png") });
+      await q.locator(".diagram-viewer-close").tap();
+      await q.waitForFunction(() => !document.querySelector(".diagram-viewer"), null, { timeout: 3000 }).catch(() => {});
+      expect("live wren phone: Close closes it", await open(q), false);
+    }
+    expect("live wren phone: no page errors", q.errors.filter((e) => !/Failed to load resource/.test(e)), []);
+    await q.context().close();
+  } finally {
+    proxy.stop();
+    app.stop();
+  }
+}
+
 try {
+  if (process.env.ONLY === "live") { await liveWrenViewer(); throw null; }
   await paneChecks();
   await lazyChecks();
   await viewerChecks();
@@ -613,8 +712,9 @@ try {
   await screenshots();
   await realPage("plain");
   await realPage("wren");
+  await liveWrenViewer();
 } catch (e) {
-  failures.push({ what: "test run", got: String(e && e.stack || e), want: "no exception" });
+  if (e !== null) failures.push({ what: "test run", got: String(e && e.stack || e), want: "no exception" });
 } finally {
   await browser.close();
   server.close();
