@@ -827,22 +827,9 @@ document.addEventListener("keydown", (e) => {
 
 // --- reading view: rendered markdown ↔ plain-text editing ---
 // The reading view renders markdown that other writers (Rodin, scripts) can
-// author, into the writer's own origin, so it is cleaned before it is shown:
-// no active elements, no event handlers, and links and images may only point at
-// http(s), mailto, or this site.
-const UNSAFE_ELEMENTS = "script,style,iframe,object,embed,link,meta,base,form,svg,math";
-const SAFE_URL = /^(https?:|mailto:|#|\/|\.{0,2}\/|api\/|static\/|[^:]*$)/i;
-function sanitize(html) {
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  doc.querySelectorAll(UNSAFE_ELEMENTS).forEach((n) => n.remove());
-  doc.querySelectorAll("*").forEach((n) => {
-    for (const a of [...n.attributes]) {
-      const isUrl = /^(href|src|xlink:href|action|formaction|srcset)$/i.test(a.name);
-      if (/^on/i.test(a.name) || (isUrl && !SAFE_URL.test(a.value.trim()))) n.removeAttribute(a.name);
-    }
-  });
-  return doc.body.innerHTML;
-}
+// author, into the writer's own origin, so it is cleaned before it is shown.
+// The cleaner is markdown.js's, shared with the chat pane.
+const sanitize = (html) => window.vesselMarkdown.sanitize(html);
 // Each top-level table gets a wrapper, a control row above it and a scroller around it. The row has
 // three settings: how long text sits in a cell (Wrap, or Clip to one line with an ellipsis that opens
 // the whole cell), whether the table may break out of the text column, and Reset for column widths a

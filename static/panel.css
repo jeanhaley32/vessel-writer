@@ -324,3 +324,59 @@ body.mode-writer #chat-panel .chat-head.alert .chat-dot.offline { background: va
    the banner returns with the transcript when the bar is opened. */
 body.mode-writer #chat-panel .chat-banner { display: none; }
 body.mode-writer.chat-bar-open #chat-panel .chat-banner:not([hidden]) { display: flex; }
+
+/* --- the assistant's replies as markdown ---------------------------------
+   Compact, so a reply still reads as a chat turn: small gaps between blocks,
+   headings only a step above the text, and anything wider than the bubble
+   (code, tables) scrolls sideways inside it instead of widening the pane.
+   Only the pane's own colours, so every theme follows. */
+.msg .chat-md { white-space: normal; }
+.chat-md > :first-child { margin-top: 0; }
+.chat-md > :last-child { margin-bottom: 0; }
+.chat-md p, .chat-md ul, .chat-md ol, .chat-md pre, .chat-md blockquote, .chat-md table { margin: .4em 0; }
+.chat-md h1, .chat-md h2, .chat-md h3, .chat-md h4, .chat-md h5, .chat-md h6 {
+  margin: .7em 0 .25em; font-weight: 650; line-height: 1.3; }
+.chat-md h1 { font-size: 1.18em; }
+.chat-md h2 { font-size: 1.1em; }
+.chat-md h3 { font-size: 1.03em; }
+.chat-md h4, .chat-md h5, .chat-md h6 { font-size: 1em; color: var(--chat-soft); }
+.chat-md ul, .chat-md ol { padding-left: 1.4em; }
+.chat-md li + li { margin-top: .15em; }
+.chat-md li > p { margin: .2em 0; }
+.chat-md li > input[type="checkbox"] { margin: 0 .35em 0 0; vertical-align: -.1em; }
+.chat-md a { color: var(--chat-accent); text-decoration: underline; text-underline-offset: 2px; }
+.chat-md code { font-family: ui-monospace, Menlo, monospace; font-size: .88em;
+  background: color-mix(in srgb, var(--chat-ink) 8%, transparent); padding: .08em .3em; border-radius: 4px; }
+.chat-md pre { white-space: pre; overflow-x: auto; max-width: 100%; padding: .5em .65em; border-radius: 6px;
+  background: color-mix(in srgb, var(--chat-ink) 7%, var(--chat-paper)); border: 1px solid var(--chat-hair); }
+.chat-md pre code { background: none; padding: 0; font-size: .86em; }
+.chat-md blockquote { margin-left: 0; padding-left: .65em; border-left: 3px solid var(--chat-accent); color: var(--chat-soft); }
+.chat-md .chat-img + br { display: none; }   /* the picture is a block already */
+.chat-md hr { border: 0; border-top: 1px solid var(--chat-hair); margin: .7em 0; }
+/* words in a cell stay whole (.msg breaks anywhere), so a table too wide for the bubble scrolls instead of crushing */
+.chat-md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: .92em;
+  word-break: normal; overflow-wrap: normal; }
+.chat-md th, .chat-md td { border: 1px solid var(--chat-hair); padding: .25em .5em; text-align: left; vertical-align: top; }
+.chat-md th[align="center"], .chat-md td[align="center"] { text-align: center; }
+.chat-md th[align="right"], .chat-md td[align="right"] { text-align: right; }
+.chat-md th { background: color-mix(in srgb, var(--chat-ink) 5%, transparent); font-weight: 600; }
+
+/* --- multiple-choice answers ----------------------------------------------
+   The question's numbered list, drawn as buttons: full width and at least
+   44px tall, so each is easy to hit with a thumb. Once one is picked, or once a
+   newer reply arrives, the set stays as a read-only record with the pick
+   marked. */
+.chat-choices { display: flex; flex-direction: column; gap: .35rem; margin: .5em 0 .1em; }
+.chat-choice { display: flex; align-items: center; gap: .5em; width: 100%; min-height: 44px; box-sizing: border-box;
+  padding: .5em .75em; text-align: left; font: inherit; line-height: 1.35; white-space: normal;
+  color: var(--chat-ink); background: var(--chat-paper); border: 1px solid var(--chat-accent); border-radius: 8px;
+  cursor: pointer; touch-action: manipulation; }
+.chat-choice-n { color: var(--chat-accent); font-weight: 600; font-variant-numeric: tabular-nums; flex: none; }
+.chat-choice-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.chat-choice:not(:disabled):hover { background: var(--chat-me); }
+.chat-choice:focus-visible { outline: 2px solid var(--chat-accent); outline-offset: 2px; }
+.chat-choice:disabled { cursor: default; border-color: var(--chat-hair); background: transparent; color: var(--chat-ink); }
+.chat-choice:disabled .chat-choice-n { color: var(--chat-soft); }
+.chat-choice.picked { border-color: var(--chat-accent); background: var(--chat-me); }
+.chat-choice.picked .chat-choice-n { color: var(--chat-accent); }
+.chat-choice.picked::after { content: "\2713"; margin-left: auto; padding-left: .5em; color: var(--chat-accent); font-weight: 700; }

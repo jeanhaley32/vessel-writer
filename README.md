@@ -94,7 +94,11 @@ optional and off unless configured.
 - **Chat pane.** A dockable, resizable chat with the assistant, alongside or under
   the document. It talks to a relay at `/relaychat/` (SSE + POST). The relay is a
   separate service and not part of this repository; without one, the pane stays
-  offline.
+  offline. The assistant's replies render as markdown, cleaned by the same
+  sanitizer as the reading view (`static/markdown.js`) in a stricter mode; your
+  own messages stay plain text. A reply that ends with a question and a numbered
+  list of 2 to 8 answers shows them as buttons, and a tap sends `<n>. <answer>`.
+  `tests/chat_markdown.test.mjs` covers both, XSS corpus included.
 - **Active listening.** A switch the owner controls. In *solitude*, the default,
   nothing you write leaves the process. In *listening*, the assistant is sent a
   diff of each settled paragraph through a relay webhook, and replies in chat

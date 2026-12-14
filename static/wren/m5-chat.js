@@ -16,7 +16,11 @@
 
   // --- transcript copy: every message shown is also kept in LOG_KEY, and a reload puts back the ones panel.js lost ---
   const roleOf = (n) => (n.classList.contains("user") ? "user" : "rodin");
-  const textOf = (n) => { const c = n.cloneNode(true); c.querySelector(".quote")?.remove(); return c.textContent.trim(); };
+  // a reply drawn from markdown carries its source (data-text): its rendered text differs from what was logged before
+  const textOf = (n) => {
+    if (n.dataset.text !== undefined) return n.dataset.text.trim();
+    const c = n.cloneNode(true); c.querySelector(".quote")?.remove(); return c.textContent.trim();
+  };
   const same = (n, e) => roleOf(n) === e.role && textOf(n).slice(0, 40) === e.text.slice(0, 40);
   const readLog = () => { try { return JSON.parse(localStorage.getItem(LOG_KEY)) || []; } catch { return []; } };
   const writeLog = (log) => { try { localStorage.setItem(LOG_KEY, JSON.stringify(log.slice(-LOG_CAP))); } catch { /* storage full or private mode: the page session still shows everything */ } };

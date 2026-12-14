@@ -1,5 +1,7 @@
 // vessel chat pane — a movable, minimizable dock that talks to the relay over
-// the tailnet (/relaychat SSE + POST). Portable: no dependencies, no build.
+// the tailnet (/relaychat SSE + POST). Portable: no dependencies, no build. The
+// assistant's replies render as markdown when markdown.js and marked are on the
+// page, and as plain text when they are not.
 // Exposes window.vesselChat = { toggle, send(text, quote), open, minimize }.
 (() => {
   const CONFIG = window.vesselConfig || { owner: "You", assistant: "Assistant", relay: "" };
@@ -200,13 +202,106 @@
     flush();
   }
 
+  // The assistant's replies render as markdown through markdown.js, which cleans them strictly and
+  // hands back nodes, so this path stays free of innerHTML too. Your own messages stay plain text.
+  // Without marked on the page a reply is plain text as well (false: the caller falls back).
+  const UPLOAD_SRC = /^api\/upload\/[0-9a-f]{20}\.(?:png|jpg|gif|webp)$/;
+  function appendMarkdown(parent, text) {
+    const md = window.vesselMarkdown;
+    const frag = md && md.available() && md.render(text);
+    if (!frag) return false;
+    const box = el("div", { class: "chat-md" });
+    box.append(frag);
+    // Only this writer's uploads show as pictures, as before. Any other image becomes a link to it,
+    // so a reply cannot make the browser fetch from somewhere else just by being shown.
+    for (const img of box.querySelectorAll("img")) {
+      const src = img.getAttribute("src") || "";
+      if (UPLOAD_SRC.test(src)) {
+        img.classList.add("chat-img");
+        img.addEventListener("load", () => { body().scrollTop = body().scrollHeight; });
+        continue;
+      }
+      const label = img.getAttribute("alt") || "image";
+      if (!src || img.closest("a")) { img.replaceWith(label); continue; }
+      const a = el("a", { href: src, target: "_blank", rel: "noopener noreferrer" });
+      a.textContent = label;
+      img.replaceWith(a);
+    }
+    addChoices(box, text);
+    parent.append(box);
+    parent.dataset.text = text;   // the source, for anything that matches messages by text (Wren's transcript copy)
+    return true;
+  }
+
+  // --- multiple-choice answers ---
+  // A reply that ends with a question and a numbered list of answers (markdown.js's choicesIn) gets
+  // its list drawn as buttons instead: the same numbers, the same order, one tap each, and no second
+  // copy of every option in a narrow pane. A tap sends "<n>. <item>" through send(), so the assistant
+  // gets the number and what it meant, and that user message is what marks the pick, whether it came
+  // from a tap, from typing the same line, or from history on a reload. Only the latest reply's
+  // buttons work, and only until one is picked; typing a free answer works as always.
+  function addChoices(box, text) {
+    const found = window.vesselMarkdown.choicesIn(text);
+    const list = box.lastElementChild;
+    if (!found || !list || list.tagName !== "OL" || list.children.length !== found.count) return;
+    const group = el("div", { class: "chat-choices", role: "group", "aria-label": "Answers" });
+    [...list.children].forEach((li, i) => {
+      const n = found.start + i;
+      const button = el("button", { type: "button", class: "chat-choice", "aria-pressed": "false" });
+      button.dataset.answer = `${n}. ${li.textContent.replace(/\s+/g, " ").trim()}`;
+      const num = el("span", { class: "chat-choice-n" });
+      num.textContent = n + ".";
+      const label = el("span", { class: "chat-choice-label" });
+      label.append(...inlineOf(li));
+      button.append(num, label);
+      button.disabled = true;   // settleChoices decides which set is live
+      button.onclick = () => send(button.dataset.answer);
+      group.append(button);
+    });
+    list.replaceWith(group);
+  }
+  // An item's text and inline formatting, fit to sit inside a button: no links or controls in it.
+  function inlineOf(li) {
+    const span = el("span", {});
+    for (const n of [...li.cloneNode(true).childNodes]) span.append(...(n.nodeName === "P" ? [...n.childNodes] : [n]));
+    span.querySelectorAll("a").forEach((a) => a.replaceWith(...a.childNodes));
+    span.querySelectorAll("img, input").forEach((n) => n.remove());
+    span.querySelectorAll("br").forEach((n) => n.replaceWith(" "));
+    return [...span.childNodes];
+  }
+  const latestChoices = () => {
+    const replies = body().querySelectorAll(".msg.rodin");
+    const last = replies[replies.length - 1];
+    return last ? last.querySelector(".chat-choices") : null;
+  };
+  // a message of yours whose first line is one of the live answers picks it
+  function answerChoices(text) {
+    const group = latestChoices();
+    if (!group || group.classList.contains("answered")) return;
+    const line = text.split("\n")[0].trim();
+    const picked = [...group.querySelectorAll(".chat-choice")].find((b) => b.dataset.answer === line);
+    if (!picked) return;
+    group.classList.add("answered");
+    picked.classList.add("picked");
+    picked.setAttribute("aria-pressed", "true");
+  }
+  function settleChoices() {
+    const live = latestChoices();
+    for (const group of body().querySelectorAll(".chat-choices")) {
+      const on = group === live && !group.classList.contains("answered");
+      for (const b of group.querySelectorAll(".chat-choice")) b.disabled = !on;
+    }
+  }
+
   function appendMsg(role, text, quote, restoring, at) {
     const when = restoring ? at : Date.now();   // history kept before times were stored has none, and shows none
     const m = el("div", { class: "msg " + (role === "user" ? "user" : "rodin") });
     if (when) m.dataset.t = when;
     if (quote) { const q = el("span", { class: "quote" }); q.textContent = quote; m.append(q); }
-    appendBody(m, text);
+    if (role === "user" || !appendMarkdown(m, text)) appendBody(m, text);
+    if (role === "user") answerChoices(text);
     body().append(m);
+    settleChoices();
     body().scrollTop = body().scrollHeight;
     if (!restoring) {
       const h = load(LS.hist, []);
