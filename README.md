@@ -53,7 +53,7 @@ optional and off unless configured.
   drawn as a figure in the theme's colours: a flowchart, sequence diagram, timeline or callout
   from a few lines of house helpers, or hand-drawn with CeTZ or fletcher
   (`docs/typst-figures.md` is the page for whoever writes them). It is compiled on the
-  server, under bubblewrap with no network, a read-only root and a time and memory limit, by a
+  server, in a sandbox (bubblewrap on Linux, sandbox-exec on macOS) with no network, a read-only root and a time and memory limit, by a
   pinned Typst whose only packages are three, and the SVG is cleaned before it is cached or shown
   (`POST /api/typst/render`, `backend/extensions/typst_figures.py`). Install the pinned compiler
   and packages once with `python3 tools/typst_seed.py`; without them a figure shows an error

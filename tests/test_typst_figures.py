@@ -3,21 +3,26 @@ helpers end to end, and the endpoint against a real server.
 
     .venv/bin/python -m unittest tests.test_typst_figures
 
-The compile tests need the pinned typst and its packages (python3 tools/typst_seed.py) and bubblewrap,
-and skip without them.
+The compile tests need the pinned typst and its packages (python3 tools/typst_seed.py) and the platform's
+sandbox (bubblewrap on Linux, sandbox-exec on macOS), and skip without them. The tests of how the sandbox
+command line, the macOS profile and the seeder's choice of binary are built need none of that: they mock
+the platform and run anywhere.
 """
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "backend"))
 sys.path.insert(0, str(REPO / "tests"))
+sys.path.insert(0, str(REPO / "tools"))
 
 _state = tempfile.mkdtemp()
 os.environ.setdefault("WRITER_STATE_DIR", _state)
@@ -27,10 +32,17 @@ except ImportError:          # no fastapi on this interpreter
     tf = None
 
 from test_auth import TOKEN, Server  # noqa: E402
+import typst_seed  # noqa: E402
 
 NEEDS_APP = unittest.skipIf(tf is None, "needs the app's dependencies (run with .venv/bin/python)")
 NEEDS_TYPST = unittest.skipIf(tf is None or tf.available() is not None,
-                              "needs the pinned typst and bubblewrap (python3 tools/typst_seed.py)")
+                              "needs the pinned typst and the sandbox (python3 tools/typst_seed.py; bwrap or sandbox-exec)")
+
+
+def running(needle: str) -> list[str]:
+    """The command lines of processes whose command line holds needle (ps, so Linux and macOS alike)."""
+    out = subprocess.run(["ps", "-axww", "-o", "command="], capture_output=True, text=True).stdout
+    return [line for line in out.splitlines() if needle in line]
 
 
 def doc_examples():
@@ -220,9 +232,7 @@ class RunnerTest(unittest.TestCase):
         with self.assertRaises(tf.FigureError):
             tf._run(["sh", "-c", f"sleep 31 & exec -a {mark} sleep 32"], 0.5, 1000)
         time.sleep(0.3)
-        alive = [p for p in Path("/proc").glob("[0-9]*/cmdline")
-                 if p.exists() and mark.encode() in p.read_bytes()]
-        self.assertEqual(alive, [])
+        self.assertEqual(running(mark), [])
 
     def test_too_much_output_is_cut_off(self):
         with self.assertRaises(tf.FigureError) as ctx:
@@ -235,6 +245,319 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual((code, out, err), (3, b"hi\n", b"bad\n"))
 
 
+def sbpl_forms(profile: str) -> list[tuple[str, str, str]]:
+    """The profile's top-level rules as (action, operation, the rest), in order: enough to ask what it
+    allows without a macOS to load it on."""
+    forms, depth, start = [], 0, 0
+    for i, ch in enumerate(profile):
+        if ch == "(":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                inner = " ".join(profile[start + 1:i].split())
+                action, _, rest = inner.partition(" ")
+                op, _, args = rest.partition(" ")
+                forms.append((action, op, args))
+    assert depth == 0, "unbalanced parentheses in the profile"
+    return forms
+
+
+@NEEDS_APP
+class DarwinProfileTest(unittest.TestCase):
+    forms = None
+
+    def setUp(self):
+        self.forms = sbpl_forms(tf.SANDBOX_PROFILE)
+
+    def allowed(self, op):
+        return [args for action, o, args in self.forms if action == "allow" and o.rstrip("*") == op.rstrip("*")]
+
+    def test_it_starts_from_nothing(self):
+        self.assertEqual(self.forms[0][:2], ("version", "1"))
+        self.assertEqual(self.forms[1][:2], ("deny", "default"))
+
+    def test_the_network_is_denied_and_nothing_after_that_can_reopen_it(self):
+        self.assertEqual(self.allowed("network"), [])
+        last = max(i for i, (a, o, _) in enumerate(self.forms) if o.startswith("network"))
+        self.assertEqual(self.forms[last][:2], ("deny", "network*"))
+        self.assertEqual(last, len(self.forms) - 1)
+
+    def test_nothing_is_writable_but_dev_null(self):
+        writes = self.allowed("file-write")
+        self.assertEqual(writes, ['(literal "/dev/null")'])
+        for action, op, args in self.forms:
+            self.assertFalse(op.startswith("file-write") and action == "allow" and args != '(literal "/dev/null")')
+        denied = [i for i, (a, o, _) in enumerate(self.forms) if a == "deny" and o == "file-write*"]
+        opened = [i for i, (a, o, _) in enumerate(self.forms) if a == "allow" and o == "file-write*"]
+        self.assertTrue(denied and opened and denied[0] < opened[0])
+
+    def test_only_the_typst_binary_may_be_run_and_nothing_forks(self):
+        self.assertEqual(self.allowed("process-exec"), ['(literal (param "BIN"))'])
+        self.assertEqual(self.allowed("process-fork"), [])
+
+    def test_what_may_be_read_is_the_three_inputs_and_the_system(self):
+        reads = " ".join(self.allowed("file-read"))
+        for need in ('(literal (param "BIN"))', '(subpath (param "PKGS"))', '(subpath (param "WORK"))',
+                     '(subpath "/usr/lib")', '(subpath "/System/Library")'):
+            self.assertIn(need, reads)
+        for broad in ('(subpath "/")', '(subpath "/Users")', '(subpath "/private")', '(subpath "/etc")', '(subpath "/tmp")',
+                      '(subpath "/var")', '(subpath "/Library")'):
+            self.assertNotIn(broad, reads)
+
+    def test_paths_are_parameters_not_text(self):
+        self.assertNotIn(str(tf.BINARY), tf.SANDBOX_PROFILE)
+        self.assertNotIn(str(tf.PACKAGES), tf.SANDBOX_PROFILE)
+
+    def test_the_stuff_that_is_not_a_rule_is_not_in_it(self):
+        for banned in ("(allow default", "(allow network", "(allow file-write* (subpath", "(allow process-fork", "(import"):
+            self.assertNotIn(banned, tf.SANDBOX_PROFILE)
+
+
+@NEEDS_APP
+class BackendTest(unittest.TestCase):
+    """The sandbox command line for each OS, built with the platform mocked."""
+    def setUp(self):
+        self.inputs = {k: "#123456" for k in tf.COLOUR_KEYS}
+        self.work = tempfile.TemporaryDirectory()
+        for name, value in (("BWRAP", "/usr/bin/bwrap"), ("PRLIMIT", "/usr/bin/prlimit"), ("SANDBOX_EXEC", "/usr/bin/sandbox-exec"),
+                            ("PS", "/bin/ps"), ("BINARY", Path("/opt/typst/0.15.1/typst")), ("PACKAGES", Path("/opt/typst/packages"))):
+            p = mock.patch.object(tf, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def tearDown(self):
+        self.work.cleanup()
+
+    def on(self, system):
+        p = mock.patch.object(tf, "_system", lambda: system)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_linux_is_bubblewrap_under_prlimit_exactly_as_before(self):
+        self.on("Linux")
+        self.assertEqual(tf.sandbox_kind(), "bwrap")
+        argv = tf._argv(self.work.name, self.inputs)
+        self.assertEqual(argv[:3], ["/usr/bin/prlimit", f"--as={tf.MEMORY}", "--core=0"])
+        self.assertEqual(argv[3:5], ["/usr/bin/bwrap", "--unshare-all"])
+        for flag in ("--die-with-parent", "--clearenv", "--new-session"):
+            self.assertIn(flag, argv)
+        self.assertIn("/typst", argv)
+        i = argv.index("/typst", argv.index("--chdir"))
+        self.assertEqual(argv[i + 1:i + 4], ["compile", "--root", "/work"])
+        self.assertEqual(argv[-2:], ["main.typ", "-"])
+        self.assertEqual(argv.count("--ro-bind"), 3)
+        self.assertNotIn("--bind", argv)
+        self.assertEqual(tf._launch(self.work.name), {})
+
+    def test_linux_without_prlimit_still_has_bwrap(self):
+        self.on("Linux")
+        with mock.patch.object(tf, "PRLIMIT", ""):
+            self.assertEqual(tf._argv(self.work.name, self.inputs)[0], "/usr/bin/bwrap")
+
+    def test_macos_is_sandbox_exec_with_the_profile_and_real_paths(self):
+        self.on("Darwin")
+        self.assertEqual(tf.sandbox_kind(), "sandbox-exec")
+        argv = tf._argv(self.work.name, self.inputs)
+        work = os.path.realpath(self.work.name)
+        self.assertEqual(argv[0], "/usr/bin/sandbox-exec")
+        params = [argv[i + 1] for i, a in enumerate(argv) if a == "-D"]
+        self.assertEqual(params, ["BIN=/opt/typst/0.15.1/typst", "PKGS=/opt/typst/packages", f"WORK={work}"])
+        self.assertEqual(argv[argv.index("-p") + 1], tf.SANDBOX_PROFILE)
+        i = argv.index("/opt/typst/0.15.1/typst")
+        self.assertEqual(argv[i + 1:i + 4], ["compile", "--root", work])
+        self.assertEqual(argv[-2:], ["main.typ", "-"])
+        self.assertNotIn("/usr/bin/bwrap", argv)
+        self.assertNotIn("/usr/bin/prlimit", argv)
+
+    def test_macos_resolves_a_symlinked_temp_root(self):
+        self.on("Darwin")
+        with tempfile.TemporaryDirectory() as parent:
+            real = Path(parent, "private-var")
+            real.mkdir()
+            link = Path(parent, "var")
+            link.symlink_to(real)
+            argv = tf._argv(str(link), self.inputs)
+            cwd = tf._launch(str(link))["cwd"]
+            resolved = os.path.realpath(real)
+        self.assertIn(f"WORK={resolved}", argv)
+        self.assertEqual(cwd, resolved)
+        self.assertNotIn(str(link), " ".join(argv))
+
+    def test_macos_launch_clears_the_environment_and_holds_memory_by_polling(self):
+        self.on("Darwin")
+        launch = tf._launch(self.work.name)
+        self.assertEqual(launch["env"], {"RUST_BACKTRACE": "0"})
+        self.assertEqual(launch["memory"], tf.MEMORY)
+        self.assertTrue(callable(launch["preexec_fn"]))
+
+    def test_macos_child_limits_are_core_and_cpu_only(self):
+        import resource
+        calls = []
+        with mock.patch.object(tf.resource, "setrlimit", lambda which, lim: calls.append((which, lim))):
+            tf._limits_darwin()
+        self.assertEqual([c[0] for c in calls], [resource.RLIMIT_CORE, resource.RLIMIT_CPU])
+        self.assertEqual(calls[0][1], (0, 0))
+        self.assertGreater(calls[1][1][0], tf.TIMEOUT)
+
+    def test_a_dangerous_path_stays_one_parameter(self):
+        self.on("Darwin")
+        evil = Path(self.work.name, 'x") (allow network*) ("')
+        evil.mkdir()
+        argv = tf._argv(str(evil), self.inputs)
+        self.assertEqual(len([a for a in argv if a.startswith("WORK=")]), 1)
+        self.assertNotIn("allow network", tf.SANDBOX_PROFILE)
+        self.assertEqual(argv[argv.index("-p") + 1], tf.SANDBOX_PROFILE)
+
+    def test_the_sandbox_it_needs_is_named_when_missing(self):
+        self.on("Darwin")
+        with mock.patch.object(tf, "SANDBOX_EXEC", ""):
+            self.assertIn("sandbox-exec", tf.available())
+        self.on("Linux")
+        with mock.patch.object(tf, "BWRAP", ""):
+            self.assertEqual(tf.available(), "typst figures need bubblewrap (bwrap) on the server")
+
+    def test_without_a_sandbox_a_compile_is_a_503_and_never_runs(self):
+        for system, name in (("Darwin", "SANDBOX_EXEC"), ("Linux", "BWRAP")):
+            self.on(system)
+            with mock.patch.object(tf, name, ""), mock.patch.object(tf, "_run") as run:
+                with self.assertRaises(tf.FigureError) as ctx:
+                    tf.compile_svg("#[x]", "light")
+            self.assertEqual(ctx.exception.status, 503)
+            run.assert_not_called()
+
+    def test_compile_hands_the_launch_options_to_the_runner(self):
+        self.on("Darwin")
+        with mock.patch.object(tf, "available", lambda: None), mock.patch.object(tf, "_run", return_value=(0, b"<svg xmlns='http://www.w3.org/2000/svg'/>", b"")) as run:
+            tf.compile_svg("#[x]", "light")
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[0], "/usr/bin/sandbox-exec")
+        self.assertEqual(run.call_args.kwargs["memory"], tf.MEMORY)
+        self.assertIn("cwd", run.call_args.kwargs)
+
+
+@NEEDS_APP
+class MemoryWatchTest(unittest.TestCase):
+    """The resident-size limit macOS uses, tried on any OS with a process that really grows."""
+    def test_a_process_over_the_limit_is_killed_plainly(self):
+        started = time.monotonic()
+        grow = "x = bytearray(400 * 1024 * 1024); x[::4096] = b'a' * len(x[::4096]); import time; time.sleep(30)"
+        with self.assertRaises(tf.FigureError) as ctx:
+            tf._run([sys.executable, "-c", grow], 20, 1000, memory=150 * 1024 * 1024)
+        self.assertEqual(ctx.exception.status, 422)
+        self.assertIn("memory", ctx.exception.message)
+        self.assertLess(time.monotonic() - started, 10)
+
+    def test_a_process_under_it_is_left_alone(self):
+        code, out, _ = tf._run([sys.executable, "-c", "print('ok')"], 10, 1000, memory=2 * 1024**3)
+        self.assertEqual((code, out), (0, b"ok\n"))
+
+    def test_the_resident_size_of_a_live_process_is_read(self):
+        self.assertGreater(tf._resident_bytes(os.getpid()), 1024 * 1024)
+        self.assertEqual(tf._resident_bytes(2 ** 22 + 12345), 0)
+
+
+class SeedTest(unittest.TestCase):
+    TRIPLES = {("Linux", "x86_64"): "x86_64-unknown-linux-musl", ("Linux", "aarch64"): "aarch64-unknown-linux-musl",
+               ("Darwin", "arm64"): "aarch64-apple-darwin", ("Darwin", "x86_64"): "x86_64-apple-darwin"}
+
+    def setUp(self):
+        self.lock = json.loads((REPO / "backend" / "extensions" / "typst" / "typst.lock").read_text())
+
+    def test_each_platform_gets_its_own_binary_from_the_lock(self):
+        for (system, machine), triple in self.TRIPLES.items():
+            self.assertEqual(typst_seed.target_triple(system, machine), triple)
+            asset = typst_seed.asset_for(self.lock, triple)
+            self.assertTrue(asset["url"].endswith(f"/v{self.lock['typst']['version']}/typst-{triple}.tar.xz"), triple)
+            self.assertRegex(asset["sha256"], r"^[0-9a-f]{64}$")
+            self.assertRegex(asset["binary_sha256"], r"^[0-9a-f]{64}$")
+
+    def test_the_machine_is_read_from_platform_by_default(self):
+        with mock.patch.object(typst_seed.platform, "system", lambda: "Darwin"), \
+             mock.patch.object(typst_seed.platform, "machine", lambda: "arm64"):
+            self.assertEqual(typst_seed.target_triple(), "aarch64-apple-darwin")
+        with mock.patch.object(typst_seed.platform, "system", lambda: "Linux"), \
+             mock.patch.object(typst_seed.platform, "machine", lambda: "x86_64"):
+            self.assertEqual(typst_seed.target_triple(), "x86_64-unknown-linux-musl")
+
+    def test_every_platform_has_a_distinct_archive_and_binary(self):
+        assets = self.lock["typst"]["assets"].values()
+        self.assertEqual(len({a["sha256"] for a in assets}), len(self.lock["typst"]["assets"]))
+        self.assertEqual(len({a["binary_sha256"] for a in assets}), len(self.lock["typst"]["assets"]))
+
+    def test_an_unsupported_platform_is_a_clear_error(self):
+        for system, machine in (("Windows", "AMD64"), ("Linux", "riscv64"), ("FreeBSD", "amd64")):
+            with self.assertRaises(SystemExit) as ctx:
+                typst_seed.target_triple(system, machine)
+            self.assertIn(f"{system} {machine.lower()}", str(ctx.exception))
+            self.assertIn("aarch64-apple-darwin", str(ctx.exception))
+
+    def test_a_triple_the_lock_lacks_names_what_it_has(self):
+        with self.assertRaises(SystemExit) as ctx:
+            typst_seed.asset_for(self.lock, "riscv64gc-unknown-linux-gnu")
+        self.assertIn("x86_64-apple-darwin", str(ctx.exception))
+
+    def test_quarantine_is_cleared_only_when_present_and_only_on_that_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            binary = Path(d, "typst")
+            binary.write_text("x")
+            binary.chmod(0o555)
+            calls = []
+
+            def fake(marked):
+                def run(cmd, **kw):
+                    calls.append(cmd)
+                    ok = cmd[1] == "-d" or marked
+                    return subprocess.CompletedProcess(cmd, 0 if ok else 1)
+                return run
+            with mock.patch.object(typst_seed.platform, "system", lambda: "Darwin"):
+                self.assertTrue(typst_seed.clear_quarantine(binary, run=fake(True)))
+                self.assertEqual(calls[-1], ["xattr", "-d", "com.apple.quarantine", str(binary)])
+                calls.clear()
+                self.assertFalse(typst_seed.clear_quarantine(binary, run=fake(False)))
+                self.assertEqual([c[1] for c in calls], ["-p"], "no -d when there is no mark")
+
+                def missing(cmd, **kw):
+                    raise FileNotFoundError("xattr")
+                self.assertFalse(typst_seed.clear_quarantine(binary, run=missing))
+            self.assertEqual(binary.stat().st_mode & 0o777, 0o555, "the binary stays read-only")
+            calls.clear()
+            with mock.patch.object(typst_seed.platform, "system", lambda: "Linux"):
+                self.assertFalse(typst_seed.clear_quarantine(binary, run=fake(True)))
+            self.assertEqual(calls, [], "Linux never runs xattr")
+
+
+STAND_IN = """#!/bin/sh
+# sandbox-exec's argument shape (-D k=v ... -p profile command...), minus the sandbox: runs the command
+while [ "$1" = "-D" ]; do shift 2; done
+[ "$1" = "-p" ] && shift 2
+exec "$@"
+"""
+
+
+@NEEDS_TYPST
+@unittest.skipIf(sys.platform == "darwin", "this is the macOS path without the macOS sandbox; a Mac runs the real one")
+class DarwinPathTest(CacheDir):
+    """The macOS launch (real paths, working directory, cleared environment, child limits, resident-size
+    watch) driving the real typst on this machine, with a stand-in for sandbox-exec. It proves the
+    arguments and the process setup; only a Mac proves the profile."""
+    def test_a_figure_draws_through_the_macos_command_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            fake = Path(d, "sandbox-exec")
+            fake.write_text(STAND_IN)
+            fake.chmod(0o755)
+            with mock.patch.object(tf, "_system", lambda: "Darwin"), mock.patch.object(tf, "SANDBOX_EXEC", str(fake)):
+                self.assertIsNone(tf.available())
+                svg, cached = tf.render('#flow((("a", "One"), ("b", "Two")))', "light")
+                self.assertTrue(svg.startswith("<svg "))
+                with self.assertRaises(tf.FigureError) as ctx:
+                    tf.render('#let a = 1\n#panic("boom")', "light")
+                self.assertIn("line 2:", ctx.exception.message)
+                self.assertIn("boom", ctx.exception.message)
+
+
 @NEEDS_TYPST
 class CompileTest(CacheDir):
     def test_a_looping_document_is_killed(self):
@@ -244,8 +567,7 @@ class CompileTest(CacheDir):
             tf.render("#let n = 0\n#for i in range(100000) { for j in range(100000) { n = n + i * j } }", "light")
         self.assertEqual(ctx.exception.status, 504)
         self.assertLess(time.monotonic() - started, 5)
-        stray = [p for p in Path("/proc").glob("[0-9]*/cmdline") if p.exists() and b"/typst\0compile" in p.read_bytes()]
-        self.assertEqual(stray, [])
+        self.assertEqual(running("typst compile --root"), [])
         self.assertEqual(list(tf.CACHE_DIR.glob("*.svg")), [], "a timeout is never cached")
 
     def test_a_document_that_wants_too_much_memory_fails_plainly(self):

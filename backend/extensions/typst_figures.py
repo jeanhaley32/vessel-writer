@@ -9,11 +9,18 @@ Typst is a programming language, so the source is treated as hostile. The checks
 the strongest is the last:
   1. Only packages named in typst.lock (fletcher, chronos, cetz) may be imported. A source that names
      anything else is refused before it compiles, with a message that says what is available.
-  2. The compile runs under bubblewrap with every namespace unshared (so no network), the typst binary,
-     the package cache and a root holding only main.typ and house.typ mounted read-only, nothing
-     writable, a wall-clock limit, and an address-space limit. A package the source builds the name of
-     at run time ("@preview/" + ...) meets the read-only cache, which holds only the pinned packages,
-     and has no network to fetch more.
+  2. The compile runs in an OS sandbox: bubblewrap on Linux, sandbox-exec on macOS (never unsandboxed;
+     a machine with neither refuses with a 503). Either way there is no network, the typst binary, the
+     package cache and a root holding only main.typ and house.typ are readable, nothing is writable,
+     and there is a wall-clock limit and a memory limit. A package the source builds the name of at
+     run time ("@preview/" + ...) meets the read-only cache, which holds only the pinned packages, and
+     has no network to fetch more.
+       Linux: bubblewrap unshares every namespace and mounts the three things read-only; prlimit caps
+       the address space.
+       macOS: sandbox-exec runs the SBPL profile below, which denies everything and then allows reading
+       those three things and what dyld needs. macOS cannot cap memory with a limit (RLIMIT_AS and
+       RLIMIT_DATA are not enforced there), so the server polls the compile's resident size and kills it
+       over the cap: a real limit, but a poll, so a spike between two looks can overshoot it.
   3. The SVG that comes back is rebuilt from an allowlist of drawing elements and attributes before it
      is cached or sent, and the page cleans it again before mounting it (diagrams.js).
 
@@ -21,15 +28,19 @@ house.typ (next to this file) is put in front of every source: the theme colours
 helpers. Results are cached on disk by sha256 of the source, the theme's colours, the Typst version,
 the package lock and house.typ, so a changed theme, template or pin never serves a stale drawing.
 
-Installing the renderer needs the network once: tools/typst_seed.py (pinned and hash-checked).
+Installing the renderer needs the network once: tools/typst_seed.py (pinned and hash-checked, the
+binary chosen for this machine's platform).
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import logging
+import math
 import os
+import platform
 import re
+import resource
 import selectors
 import shutil
 import signal
@@ -62,11 +73,15 @@ BINARY = Path(os.path.expanduser(os.environ.get("WRITER_TYPST_BIN") or str(HOME 
 PACKAGES = Path(os.path.expanduser(os.environ.get("WRITER_TYPST_PACKAGES") or str(HOME / "packages")))
 BWRAP = os.environ.get("WRITER_TYPST_BWRAP") or shutil.which("bwrap") or ""
 PRLIMIT = shutil.which("prlimit") or ""
+SANDBOX_EXEC = (os.environ.get("WRITER_TYPST_SANDBOX_EXEC") or shutil.which("sandbox-exec")
+                or ("/usr/bin/sandbox-exec" if os.access("/usr/bin/sandbox-exec", os.X_OK) else ""))
+PS = shutil.which("ps") or ""
 
 MAX_SOURCE = int(os.environ.get("WRITER_TYPST_MAX_SOURCE", 20 * 1024))        # bytes of source
 MAX_SVG = int(os.environ.get("WRITER_TYPST_MAX_SVG", 2 * 1024 * 1024))        # bytes of drawing
 TIMEOUT = float(os.environ.get("WRITER_TYPST_TIMEOUT", 5))                    # seconds, wall clock
-MEMORY = int(os.environ.get("WRITER_TYPST_MEMORY_MB", 1536)) * 1024 * 1024    # address space, bytes
+MEMORY = int(os.environ.get("WRITER_TYPST_MEMORY_MB", 1536)) * 1024 * 1024    # bytes: address space on Linux, resident set on macOS
+MEMORY_POLL = 0.1                                                               # seconds between looks at the resident size (macOS)
 PARALLEL = int(os.environ.get("WRITER_TYPST_PARALLEL", 2))                    # compiles at once
 CACHE_DIR = Path(os.environ.get("WRITER_TYPST_CACHE") or str(siteconfig.STATE_DIR / "typst-cache"))
 CACHE_CAP = int(os.environ.get("WRITER_TYPST_CACHE_MB", 64)) * 1024 * 1024
@@ -144,9 +159,23 @@ def check_source(source: str) -> None:
                                    f"Only these can be imported: {have}. The figure helpers in house.typ need no import.")
 
 
+def _system() -> str:
+    return platform.system()
+
+
+def sandbox_kind() -> str:
+    """"sandbox-exec" on macOS, "bwrap" everywhere else (where it is then required)."""
+    return "sandbox-exec" if _system() == "Darwin" else "bwrap"
+
+
 def available() -> str | None:
     """Why figures cannot be drawn, or None when they can."""
-    if not BWRAP:
+    if sandbox_kind() == "sandbox-exec":
+        if not SANDBOX_EXEC:
+            return "typst figures need sandbox-exec (it ships with macOS, in /usr/bin) on the server"
+        if not PS:
+            return "typst figures need ps on the server, to hold a compile to its memory limit"
+    elif not BWRAP:
         return "typst figures need bubblewrap (bwrap) on the server"
     if not BINARY.is_file():
         return "typst is not installed here (run tools/typst_seed.py)"
@@ -306,12 +335,16 @@ def sanitize_svg(text: str) -> str:
 
 
 # --- the sandboxed compile -----------------------------------------------------------------------
-def _argv(workdir: str, inputs: dict[str, str]) -> list[str]:
-    typst = ["/typst", "compile", "--root", "/work", "--ignore-system-fonts", "--package-cache-path", "/pkgs",
-             "--package-path", "/pkgs", "--diagnostic-format", "short", "--format", "svg", "--pages", "1"]
+def _typst_args(typst: str, root: str, packages: str, inputs: dict[str, str]) -> list[str]:
+    args = [typst, "compile", "--root", root, "--ignore-system-fonts", "--package-cache-path", packages,
+            "--package-path", packages, "--diagnostic-format", "short", "--format", "svg", "--pages", "1"]
     for key in COLOUR_KEYS:
-        typst += ["--input", f"{key}={inputs[key]}"]
-    typst += ["main.typ", "-"]
+        args += ["--input", f"{key}={inputs[key]}"]
+    return args + ["main.typ", "-"]
+
+
+def _argv_linux(workdir: str, inputs: dict[str, str]) -> list[str]:
+    typst = _typst_args("/typst", "/work", "/pkgs", inputs)
     sandbox = [BWRAP, "--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
                "--ro-bind", str(BINARY), "/typst", "--ro-bind", str(PACKAGES), "/pkgs", "--ro-bind", workdir, "/work",
                "--chdir", "/work", "--setenv", "RUST_BACKTRACE", "0"]
@@ -319,16 +352,105 @@ def _argv(workdir: str, inputs: dict[str, str]) -> list[str]:
     return limit + sandbox + typst
 
 
-def _run(argv: list[str], timeout: float, cap: int) -> tuple[int, bytes, bytes]:
+# The macOS sandbox profile (SBPL, for sandbox-exec). It starts from "deny everything" and allows only
+# what a typst compile needs, which is the same three things bubblewrap mounts plus what dyld wants:
+#   process-exec          the typst binary, which sandbox-exec execs once the profile is applied. No
+#                         process-fork: typst uses threads, so a compile that tries to fork is refused.
+#   file-read*            the binary; the package cache; the temp root (main.typ and house.typ only);
+#                         /usr/lib (dyld, libSystem, libiconv) and /System/Library (CoreFoundation,
+#                         CoreServices, Security, which the typst binary links), and the paths the dyld
+#                         shared cache can live at (/private/var/db/dyld, older systems; the Cryptex
+#                         under /System/Volumes/Preboot, Ventura and later); /dev/null, /dev/urandom.
+#   file-map-executable   the binary and those system directories: dyld maps code from them.
+#   file-read-metadata    stat of any path, no contents. Resolving the working directory and the
+#                         binary's own path walks parents that are not otherwise listed. It tells a
+#                         source that a path exists, never what is in it, and typst's own file access is
+#                         confined to --root before it reaches the OS.
+#   sysctl-read           thread count and page size, which Rust's std and dyld ask for.
+#   file-write*           nothing, but /dev/null. The SVG comes back on stdout, as on Linux.
+#   network*              nothing. No mach-lookup, no signals, no process-info either.
+# Paths arrive as -D parameters ((param "BIN")), never spliced into this text. Later rules win in SBPL,
+# so the denies that must hold come after the allows. If a Mac refuses to compile, the denials are in the
+# system log: log show --last 1m --predicate 'sender == "Sandbox"' (see docs/typst-figures.md).
+SANDBOX_PROFILE = """(version 1)
+(deny default)
+(allow process-exec (literal (param "BIN")))
+(allow file-read*
+  (literal (param "BIN"))
+  (subpath (param "PKGS"))
+  (subpath (param "WORK"))
+  (subpath "/usr/lib")
+  (subpath "/System/Library")
+  (subpath "/private/var/db/dyld")
+  (subpath "/System/Volumes/Preboot/Cryptexes")
+  (literal "/dev/null")
+  (literal "/dev/urandom"))
+(allow file-map-executable
+  (literal (param "BIN"))
+  (subpath "/usr/lib")
+  (subpath "/System/Library")
+  (subpath "/System/Volumes/Preboot/Cryptexes"))
+(allow file-read-metadata)
+(allow sysctl-read)
+(deny file-write*)
+(allow file-write* (literal "/dev/null"))
+(deny network*)
+"""
+
+
+def _real(path: str | Path) -> str:
+    """sandbox-exec matches real paths: /var/folders is /private/var/folders on a Mac."""
+    return os.path.realpath(str(path))
+
+
+def _argv_darwin(workdir: str, inputs: dict[str, str]) -> list[str]:
+    binary, packages, work = _real(BINARY), _real(PACKAGES), _real(workdir)
+    params = [arg for k, v in (("BIN", binary), ("PKGS", packages), ("WORK", work)) for arg in ("-D", f"{k}={v}")]
+    # main.typ is relative to the working directory (_launch sets it to the root), so Typst's messages read as on Linux
+    return [SANDBOX_EXEC, *params, "-p", SANDBOX_PROFILE, *_typst_args(binary, work, packages, inputs)]
+
+
+def _argv(workdir: str, inputs: dict[str, str]) -> list[str]:
+    return (_argv_darwin if sandbox_kind() == "sandbox-exec" else _argv_linux)(workdir, inputs)
+
+
+def _limits_darwin() -> None:
+    """In the child, before it execs (macOS). What the kernel does enforce: no core file, and a CPU-time
+    ceiling that ends a compile the server has forgotten (bubblewrap's --die-with-parent has no
+    counterpart here). RLIMIT_AS and RLIMIT_DATA are not set: macOS accepts them and does not enforce them."""
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    cpu = math.ceil(TIMEOUT) * (os.cpu_count() or 1) + 5
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
+
+
+def _launch(workdir: str) -> dict:
+    """The keyword arguments _run needs for this platform's sandbox, beyond the command itself."""
+    if sandbox_kind() == "sandbox-exec":
+        return {"cwd": _real(workdir), "env": {"RUST_BACKTRACE": "0"}, "preexec_fn": _limits_darwin, "memory": MEMORY}
+    return {}
+
+
+def _resident_bytes(pid: int) -> int:
+    """The process's resident size, 0 when it cannot be read (it has exited)."""
+    try:
+        out = subprocess.run([PS or "ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True, timeout=2).stdout
+        return int(out.split()[0]) * 1024
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return 0
+
+
+def _run(argv: list[str], timeout: float, cap: int, memory: int | None = None, **popen) -> tuple[int, bytes, bytes]:
     """The command's exit code, stdout and stderr. Killed, with its whole process group, when it runs past
-    the time or writes more than cap bytes to stdout."""
+    the time or writes more than cap bytes to stdout, or (when memory is given) when its resident size
+    passes that many bytes. The resident check is for platforms with no usable rlimit for it."""
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            start_new_session=True)
+                            start_new_session=True, **popen)
     sel = selectors.DefaultSelector()
     sel.register(proc.stdout, selectors.EVENT_READ, "out")
     sel.register(proc.stderr, selectors.EVENT_READ, "err")
     bufs = {"out": bytearray(), "err": bytearray()}
     deadline = time.monotonic() + timeout
+    looked = 0.0
 
     def kill():
         try:
@@ -343,7 +465,7 @@ def _run(argv: list[str], timeout: float, cap: int) -> tuple[int, bytes, bytes]:
             if left <= 0:
                 kill()
                 raise FigureError(504, f"the figure took longer than {timeout:g} seconds to compile and was stopped")
-            for key, _ in sel.select(left):
+            for key, _ in sel.select(min(left, MEMORY_POLL) if memory else left):
                 chunk = os.read(key.fd, 65536)
                 if not chunk:
                     sel.unregister(key.fileobj)
@@ -352,6 +474,11 @@ def _run(argv: list[str], timeout: float, cap: int) -> tuple[int, bytes, bytes]:
                 if (key.data == "out" and len(bufs["out"]) > cap) or len(bufs["err"]) > 256 * 1024:
                     kill()
                     raise FigureError(422, "the figure's drawing is too large")
+            if memory and time.monotonic() - looked >= MEMORY_POLL:
+                looked = time.monotonic()
+                if _resident_bytes(proc.pid) > memory:
+                    kill()
+                    raise FigureError(422, "the figure needed too much memory to compile")
         left = deadline - time.monotonic()
         try:
             proc.wait(timeout=max(left, 0.01))
@@ -404,7 +531,7 @@ def compile_svg(source: str, theme: str) -> str:
         with tempfile.TemporaryDirectory(prefix="typst-fig-") as work:
             Path(work, "main.typ").write_text(PREFIX + source)
             Path(work, "house.typ").write_text(HOUSE)
-            code, out, err = _run(_argv(work, inputs), TIMEOUT, MAX_SVG)
+            code, out, err = _run(_argv(work, inputs), TIMEOUT, MAX_SVG, **_launch(work))
     finally:
         _slots.release()
     if code != 0 or not out:

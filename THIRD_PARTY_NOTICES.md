@@ -44,7 +44,7 @@ used unmodified, as separate programs and packages the writer calls:
 | [CeTZ](https://typst.app/universe/package/cetz) | 0.5.3 and 0.4.2 (chronos's) | LGPL-3.0-or-later |
 | [oxifmt](https://typst.app/universe/package/oxifmt) | 1.0.0 | MIT OR Apache-2.0 |
 
-`bubblewrap` (LGPL-2.0-or-later) is the system's own, used as a command.
+`bubblewrap` (LGPL-2.0-or-later) on Linux and `sandbox-exec` on macOS are the system's own, used as commands.
 
 ## MIT License
 

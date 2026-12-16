@@ -162,3 +162,56 @@ It is the only step that uses the network; compiles run in a sandbox that has no
 old drawings are not reused. Settings are environment variables, all optional: `WRITER_TYPST_HOME`,
 `WRITER_TYPST_BIN`, `WRITER_TYPST_PACKAGES`, `WRITER_TYPST_TIMEOUT` (5), `WRITER_TYPST_MEMORY_MB` (1536),
 `WRITER_TYPST_MAX_SOURCE` (20480), `WRITER_TYPST_CACHE_MB` (64), `WRITER_TYPST_PARALLEL` (2).
+
+## Running it on another machine
+
+Seed once, with the network, as the user the server runs as:
+
+    python3 tools/typst_seed.py                # into WRITER_TYPST_HOME, default ~/.local/share/vessel-writer/typst
+    python3 tools/typst_seed.py --dest DIR     # or somewhere else (then set WRITER_TYPST_HOME=DIR for the server)
+
+The seeder picks the Typst binary for the machine from the lock: Linux or macOS, x86_64 or arm64
+(`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `aarch64-apple-darwin`, `x86_64-apple-darwin`).
+Anything else stops with a message naming what is supported. The download is refused unless its sha256
+matches the lock, and the unpacked binary is checked again. On macOS the seeder also removes
+`com.apple.quarantine` from the unpacked binary if the download left it there, and from nothing else. The
+packages are the same on every platform.
+
+Then start the server as usual. A figure that cannot be drawn says why, as a 503, and never runs unsandboxed.
+
+| | Linux | macOS |
+|---|---|---|
+| Sandbox | `bwrap` (bubblewrap), every namespace unshared | `sandbox-exec` running a profile that denies everything and allows only what a compile reads |
+| Needs | `bwrap`, `prlimit` (util-linux), and unprivileged user namespaces (`sysctl kernel.unprivileged_userns_clone`, or AppArmor allowing bwrap on newer Ubuntu) | `sandbox-exec` (ships in `/usr/bin`; Apple marks it deprecated but it is what the system's own tools still use) and `ps` |
+| Network | none | none (`deny network*`) |
+| Writes | none | none, except `/dev/null`; the drawing returns on stdout |
+| Memory limit | `prlimit --as`, enforced by the kernel: the compile fails to allocate | polled: the server reads the compile's resident size every 0.1 s and kills it over the limit |
+| If the server dies mid-compile | `--die-with-parent` ends it | a CPU-time ceiling in the child ends it (no counterpart to die-with-parent) |
+| Time limit | 5 s wall clock, whole process group killed | the same |
+
+The macOS memory limit is the weaker of the two, and deliberately said so. `RLIMIT_AS` and `RLIMIT_DATA`
+are accepted by macOS and not enforced, so they are not set; what the kernel does enforce there is no core
+file and the CPU ceiling. The poll catches a compile that grows, but a compile that allocates faster than
+a tenth of a second can pass the limit before the next look (the 5 s wall clock still ends it). It counts
+resident memory, where Linux counts address space, so the same `WRITER_TYPST_MEMORY_MB` means a little more
+room on macOS.
+
+Overrides for the sandbox tools, if they are not on `PATH`: `WRITER_TYPST_BWRAP`, `WRITER_TYPST_SANDBOX_EXEC`.
+
+On macOS the profile is `SANDBOX_PROFILE` in `backend/extensions/typst_figures.py`, with a comment for each
+rule. If a Mac refuses to compile (a 422 whose message is not a Typst error, or a crash with no output),
+read what the sandbox denied:
+
+    log show --last 2m --predicate 'sender == "Sandbox"'
+
+The server cannot start `sandbox-exec` from inside another sandbox (an app that is itself sandboxed gets
+"Operation not permitted"); run it from a normal terminal or a launchd agent.
+
+The compile tests (`.venv/bin/python -m unittest tests.test_typst_figures`) run against whatever
+sandbox the machine has, so a Mac exercises the real profile; the tests that build the command lines and
+the profile for both systems run anywhere.
+
+On an instance run with `WRITER_GUEST=1`, the guest role is held to an allowlist in `backend/guest.py`, and
+`/api/typst/render` is not on it: a guest's request for a figure gets a 404 before it reaches the renderer,
+while the owner's session and the assistant's token still draw figures there. To let guests have figures the
+route has to be added to that allowlist on purpose; installing Typst on the machine does not do it.

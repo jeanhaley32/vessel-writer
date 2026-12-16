@@ -1,10 +1,29 @@
 {
   "typst": {
     "version": "0.15.1",
-    "url": "https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz",
-    "sha256": "a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c",
-    "binary_sha256": "29273eaa04f6d00edd0c2bec578f565fc9c65be856bfbffc894567c68ed0b237",
-    "sha256_note": "the digest GitHub publishes for this release asset, checked against the download on 2026-12-16"
+    "assets": {
+      "x86_64-unknown-linux-musl": {
+        "url": "https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz",
+        "sha256": "a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c",
+        "binary_sha256": "29273eaa04f6d00edd0c2bec578f565fc9c65be856bfbffc894567c68ed0b237"
+      },
+      "aarch64-unknown-linux-musl": {
+        "url": "https://github.com/typst/typst/releases/download/v0.15.1/typst-aarch64-unknown-linux-musl.tar.xz",
+        "sha256": "5aa8d74a3d906e60ea12a66ac2f37f8eef1b14cbad7182a745e393a10c23dcee",
+        "binary_sha256": "3088dd985a891d804a98c69db24dfca77a35878e45d40e38c79cf36d72bcd4c1"
+      },
+      "aarch64-apple-darwin": {
+        "url": "https://github.com/typst/typst/releases/download/v0.15.1/typst-aarch64-apple-darwin.tar.xz",
+        "sha256": "48f62ed034aa3a7978309579ac6ca00045e2ef0da73114e8af27cfd8e74dc05a",
+        "binary_sha256": "7c4a136b377f3689400afe37b4f0fe3528d50faaa55cbb1106ac8a128f86ba1a"
+      },
+      "x86_64-apple-darwin": {
+        "url": "https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-apple-darwin.tar.xz",
+        "sha256": "7f9fdd9584866245de9a79e0add8f9236fae6f40a8a45e2c4771ccc14db4e0fa",
+        "binary_sha256": "a6fb5786e71f6f95d8323b326353770734c1e4624e7c108783ea578723916b46"
+      }
+    },
+    "sha256_note": "each sha256 is the digest GitHub publishes for the release asset (api.github.com releases/tags/v0.15.1, assets[].digest), checked against the download on 2026-12-16; binary_sha256 is the unpacked typst, hashed here after extracting the archive"
   },
   "packages": [
     {"name": "fletcher", "version": "0.6.0", "sha256": "c6e2718bc14ad6d759f560ec75c99ea76466ac24cf213f6fdfabb56b96c8fe48", "license": "MIT", "user": true},
