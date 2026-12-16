@@ -25,10 +25,11 @@ import siteconfig
 CLOSED = ("/lessons", "/api/lessons", "/api/activity", "/api/tickets", "/term")
 TICKETS = "/api/tickets"
 
-# What the guest's page uses, and nothing else. The board is read-only for the guest: drawing on it is
-# the assistant's. Not here on purpose: login and login-link (a way to mint the owner's session),
-# /api/doc/edit and /api/reap (the assistant's), /api/hidden, /api/reconcile, the board's writes,
-# comments/meta, and the launcher and its resources.
+# What the guest's page uses, and nothing else. The guest draws on its own boards by hand (append and undo;
+# board.append stamps what it makes as the owner's, and only the owner may change or remove an element). Not here
+# on purpose: login and login-link (a way to mint the owner's session), /api/doc/edit and /api/reap (the
+# assistant's), /api/hidden, /api/reconcile, clearing and deleting a board, comments/meta, and the launcher and
+# its resources.
 GET = {"/", "/write", "/favicon.ico",
        "/api/tree", "/api/structure", "/api/doc", "/api/export", "/api/history", "/api/version",
        "/api/ysync",
@@ -40,6 +41,7 @@ POST = {"/api/mkdir", "/api/rmdir", "/api/move", "/api/delete", "/api/undelete",
         "/api/yupdate", "/api/awareness",
         "/api/comments", "/api/comments/reply", "/api/comments/resolve", "/api/comments/detach",
         "/api/comments/restore",
+        "/api/board/append", "/api/board/undo",
         "/api/upload", "/api/clientlog"}
 PUT = {"/api/doc", "/api/listening"}
 UPLOAD_PREFIX = "/api/upload/"       # GET of one image by its hash name
@@ -50,7 +52,8 @@ OTHER_BODY_CAP = 256 * 1024
 DOCUMENT_ROUTES = {"/api/doc", "/api/yupdate"}      # text of the guest's own writing
 UPLOAD_ROUTE = "/api/upload"
 # What adds to what is stored. The rest (delete, resolve, move, ...) stays possible when the guest is full.
-GROWS = DOCUMENT_ROUTES | {UPLOAD_ROUTE, "/api/comments", "/api/comments/reply", "/api/restore", "/api/mkdir"}
+GROWS = DOCUMENT_ROUTES | {UPLOAD_ROUTE, "/api/comments", "/api/comments/reply", "/api/restore", "/api/mkdir",
+                           "/api/board/append"}
 CHECKED_BY_ROUTE = {"/api/doc", "/api/yupdate"}      # the route knows whether the write grows anything, so it asks admit() itself
 USAGE_TTL_S = 2.0
 SHRINK_LEEWAY = 1.1          # a write that does not make the document bigger is let through up to this far over

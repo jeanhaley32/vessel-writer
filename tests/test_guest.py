@@ -374,8 +374,6 @@ class GuestAllowlistTest(GuestLockdownBase):
     def test_everything_else_is_not_found_for_the_guest_only(self):
         self.make_doc()
         closed = (("POST", "/api/comments/meta", {"path": "notes.md", "summary": "x"}),
-                  ("POST", "/api/board/append", {"path": "notes.md", "ops": []}),
-                  ("POST", "/api/board/undo", {"path": "notes.md"}),
                   ("POST", "/api/board/clear", {"path": "notes.md", "confirm": True}),
                   ("POST", "/api/board/delete", {"path": "notes.md", "board": "b", "confirm": True}),
                   ("POST", "/api/login", {"token": TOKEN}), ("GET", "/login?code=x", None),
@@ -391,6 +389,30 @@ class GuestAllowlistTest(GuestLockdownBase):
         self.assertEqual(self.assistant("POST", "/api/comments/meta", {"path": "notes.md", "summary": "x"})[0], 200)
         self.assertEqual(self.assistant("POST", "/api/board/undo", {"path": "notes.md"})[0], 404)   # an empty board, not a closed route
         self.assertEqual(self.assistant("GET", "/api/hidden")[0], 200)
+
+    def test_the_guest_draws_on_the_boards_of_its_own_documents_by_hand_and_nowhere_else(self):
+        self.make_doc("draw.md")
+        node = {"op": "node", "id": "a", "label": "A"}
+        status, body, _ = self.guest("POST", "/api/board/append", {"path": "draw.md", "ops": [node], "batch": "you: add node A"})
+        self.assertEqual(status, 200, body)
+        status, body, _ = self.guest("POST", "/api/board/append", {"path": "draw.md", "ops": [
+            {"op": "update", "id": "a", "label": "Alpha"}, {"op": "node", "id": "b", "label": "B"}, {"op": "remove", "id": "b"}]})
+        self.assertEqual(status, 200, body)
+        status, body, _ = self.guest("GET", "/api/board?path=draw.md")
+        stored = json.loads(body)["ops"]
+        self.assertEqual([(o["op"], o.get("by")) for o in stored], [("node", "owner")] + [(k, "owner") for k in ("update", "node", "remove")],
+                         "what the guest draws is the owner's, whatever the page said")
+        self.assertEqual(self.guest("POST", "/api/board/undo", {"path": "draw.md"})[0], 200)
+        # a name that is no document of the guest's own is no place to keep a board
+        self.assertEqual(self.guest("POST", "/api/board/append", {"path": "nothing-here.md", "ops": [node]})[0], 404)
+        self.assertEqual(self.assistant("GET", "/api/board?path=nothing-here.md")[0], 200)
+        self.assertEqual(json.loads(self.assistant("GET", "/api/board?path=nothing-here.md")[1])["ops"], [])
+        # the assistant on the same instance is still refused the guest's ops
+        status, body, _ = self.assistant("POST", "/api/board/append", {"path": "draw.md", "by": "owner", "ops": [{"op": "remove", "id": "a"}]})
+        self.assertEqual(status, 400, body)
+        # a full guest cannot add to a board
+        with_quota = self.guest("POST", "/api/board/append", {"path": "draw.md", "ops": [node, node], "pad": "x" * 300_000})
+        self.assertEqual(with_quota[0], 413)
 
     def test_a_write_from_another_site_or_in_another_shape_is_refused(self):
         body = {"path": "x.md", "content": "y"}

@@ -28,6 +28,12 @@
 // instead of to a span: the threads come from api/comments?board=, the same comments the assistant answers, and an
 // element with an open thread carries a small dot on the drawing and a count in the list.
 //
+// The owner draws on the board by hand from a toolbar under the tabs: add a node, link, zone or note, edit or move or
+// delete the selected element, undo. Each action is one batch posted to the same op log the assistant draws in
+// (api/board/append, by: "owner"), so Undo takes it off like anything else, and the page changes only when the log
+// does, as the stream says. An edit is an "update" op and a removal a "remove" op, replayed in order by model().
+// A link is picked by clicking its two nodes and a zone by clicking its members, with Escape to give up.
+//
 // The same drawing is shown read-only inside a document and a chat reply (a ```board fence): renderInto
 // lays a list of ops out at a given width and draws it into any element or shadow root, with none of the
 // pane's state. board-embed.js owns what surrounds it (fetching, placeholders, live updates, clicks).
@@ -78,6 +84,8 @@
   // name -> { ops, exists, unseen }; exists is false for a tab made here and not yet drawn on
   let boards = new Map([[MAIN, { ops: [], exists: false }]]), active = MAIN, loading = 0;
   let selected = null, current = null;                // selected: an element id; current: the model last drawn
+  let drawnFor = null;                                // the document `current` is a drawing of
+  let tools = null, tool = null, wantSelect = null, awaiting = null;   // the toolbar; what a click on a node means now; what to select, and what to wait for, once the log says so
   let asked = [], archived = [], askedFor = "";       // the active board's open and resolved comments, and whose they are
   let askedHeard = 0, comps = null, compsOpen = true, compsSig = "", resolvedOpen = false, drawnW = 0, releaseComments = null;
   const drafts = new Map();                           // text typed and not yet sent, so a redraw never takes it
@@ -137,15 +145,45 @@
   }
 
   // --- the ops folded into a model ---
+  // What an update may change on each kind of element (board.py CHANGEABLE); a field given as null is taken off.
+  const CHANGEABLE = { node: ["label", "sub", "kind", "rank", "order"], zone: ["label", "kind"], link: ["label", "kind", "step"], note: ["text", "rank"] };
   function model(list) {
-    const nodes = new Map(), links = [], notes = [], zones = new Map();
-    let marked = new Set();
+    const nodes = new Map(), zones = new Map();
+    let links = [], notes = [], marked = new Set();
+    // the element an id names, as board.py _element has it: a node or zone by id, "link:<seq>", "note:<seq>"
+    const found = (id) => {
+      if (nodes.has(id)) return ["node", nodes.get(id)];
+      if (zones.has(id)) return ["zone", zones.get(id)];
+      const l = links.find((x) => "link:" + x.seq === id), n = notes.find((x) => "note:" + x.seq === id);
+      return l ? ["link", l] : n ? ["note", n] : null;
+    };
     for (const op of list) {
       if (op.op === "node") nodes.set(op.id, { ...op, rank: op.rank || 0, order: op.order || 0 });
       else if (op.op === "link") links.push({ ...op });
       else if (op.op === "note") notes.push({ ...op, rank: op.rank || 0 });
       else if (op.op === "emphasize") marked = new Set(op.ids || []);
       else if (op.op === "zone") zones.set(op.id, { ...op, members: [...(op.ids || [])] });
+      else if (op.op === "update") {
+        const hit = found(op.id);
+        if (!hit) continue;
+        for (const f of CHANGEABLE[hit[0]]) if (f in op) { if (op[f] === null) delete hit[1][f]; else hit[1][f] = op[f]; }
+        if (hit[0] === "node") { hit[1].rank = hit[1].rank || 0; hit[1].order = hit[1].order || 0; }
+        if (hit[0] === "note") hit[1].rank = hit[1].rank || 0;
+        if (op.by === "owner") hit[1].edited = true;
+      } else if (op.op === "remove") {
+        const hit = found(op.id);
+        if (!hit) continue;
+        if (hit[0] === "node") {
+          nodes.delete(op.id);
+          marked.delete(op.id);
+          links = links.filter((l) => l.from !== op.id && l.to !== op.id);
+          for (const z of zones.values()) z.members = z.members.filter((id) => id !== op.id);
+        } else if (hit[0] === "zone") {
+          zones.delete(op.id);
+          for (const n of nodes.values()) if (n.zone === op.id) delete n.zone;
+        } else if (hit[0] === "link") links = links.filter((l) => l !== hit[1]);
+        else notes = notes.filter((n) => n !== hit[1]);
+      }
     }
     for (const n of nodes.values()) {
       if (n.zone && zones.has(n.zone)) zones.get(n.zone).members.push(n.id);
@@ -417,7 +455,9 @@
     const zone = m.zones.get(id);
     if (zone && zone.box) return { kind: "zone", item: zone };
     const link = m.links.find((l) => "link:" + l.seq === id);
-    return link && link.pts ? { kind: "link", item: link } : null;
+    if (link) return link.pts ? { kind: "link", item: link } : null;
+    const note = m.notes.find((n) => "note:" + n.seq === id);
+    return note ? { kind: "note", item: note } : null;
   }
 
   function facts(m, { kind, item }) {
@@ -449,8 +489,11 @@
     for (const g of canvas.querySelectorAll("[data-element]")) {
       const on = g.dataset.element === selected;
       g.classList.toggle("selected", on);
+      g.classList.toggle("pending", !!tool && tool.kind === "link" && tool.from === g.dataset.element);
+      g.classList.toggle("picked", !!tool && tool.kind === "zone" && tool.picked.has(g.dataset.element));
       if (g.hasAttribute("tabindex")) g.setAttribute("aria-pressed", String(on));
     }
+    syncTools();
   }
 
   function deselect(refocus) {
@@ -601,15 +644,17 @@
 
   // --- the components: what the board holds, as a list to read and to comment on ---
   const KINDS = [["node", "Nodes"], ["link", "Links"], ["zone", "Zones"]];
+  // who an element is the work of: ops without by are the assistant's, so only the owner's hand is marked
+  const authorship = (e) => (e.by === "owner" ? { by: "you" } : e.edited ? { by: "edited" } : {});
   function components(m) {
     const name = (id) => (m.nodes.get(id) || {}).label || id;
     const ends = (l) => `${name(l.from)} → ${name(l.to)}`;
     return {
-      node: [...m.nodes.values()].map((n) => ({ id: n.id, name: n.label || n.id, sub: n.sub || "", style: n.kind ? "k-" + n.kind : "" })),
+      node: [...m.nodes.values()].map((n) => ({ id: n.id, name: n.label || n.id, sub: n.sub || "", style: n.kind ? "k-" + n.kind : "", ...authorship(n) })),
       link: m.links.filter((l) => l.pts).map((l) => ({ id: "link:" + l.seq, name: l.label || ends(l), sub: l.label ? ends(l) : "",
-                                                        style: l.kind ? "k-" + l.kind : "", step: l.step })),
+                                                        style: l.kind ? "k-" + l.kind : "", step: l.step, ...authorship(l) })),
       zone: [...m.zones.values()].filter((z) => z.box).map((z) => ({ id: z.id, name: z.label || z.id,
-                                                                    sub: z.members.length + " inside", style: z.kind ? "z-" + z.kind : "" })),
+                                                                    sub: z.members.length + " inside", style: z.kind ? "z-" + z.kind : "", ...authorship(z) })),
     };
   }
 
@@ -627,6 +672,11 @@
     text.append(html("span", "bcl-name", (c.step ? c.step + ". " : "") + c.name));
     if (c.sub) text.append(html("span", "bcl-sub", c.sub));
     item.append(marker, text);
+    if (c.by) {
+      const chip = html("span", "bcl-by", c.by === "you" ? "you" : "edited");
+      chip.title = c.by === "you" ? "You drew this by hand" : "You edited this by hand";
+      item.append(chip);
+    }
     if (c.count) {
       const badge = html("span", "bcl-badge" + (c.state === "answered" ? " answered" : ""), String(c.count));
       const stage = c.state === "answered" ? `${who("rodin")} has answered` : `waiting for ${who("rodin")}`;
@@ -634,7 +684,7 @@
       badge.setAttribute("aria-label", badge.title);
       item.append(badge);
     }
-    item.onclick = () => (on ? deselect(false) : choose(c.id));
+    item.onclick = () => (tool ? activate(c.id) : on ? deselect(false) : choose(c.id));
     li.append(item);
     if (on) li.append(panelEl(findElement(current, selected)));
     return li;
@@ -799,9 +849,9 @@
 
   // The SVG for a composed board, appended to parent (before `before`, when given). `how` says what is
   // different about the owner's pane: fresh(op) is a class for chalk not seen before, dot() marks an element
-  // with an open thread, and pick() makes an element something to select. A read-only embed leaves all three
-  // plain, so what it draws has no state of its own.
-  const PLAIN = { fresh: () => "", dot: () => {}, pick: (g, id) => { g.dataset.element = id; } };
+  // with an open thread, and pick() and pickNote() make an element, or a note, something to select. A read-only
+  // embed leaves all of them plain, so what it draws has no state of its own.
+  const PLAIN = { fresh: () => "", dot: () => {}, pick: (g, id) => { g.dataset.element = id; }, pickNote: () => {} };
   // a dot on an element with an open thread, from stateAt(id): filled once the assistant has answered, hollow while it waits
   const dotter = (stateAt) => (id, x, y, layer) => {
     const state = stateAt(id);
@@ -880,9 +930,13 @@
       dot(n.id, n.x + n.w, n.y);
     }
     for (const note of lay.notes) {
+      const g = el("g", { class: "bnote" + fresh(note) }, gt);
+      how.pickNote(g, "note:" + note.seq, "note " + note.text);
+      const box = noteBox(note);
+      el("rect", { x: box.x - 5, y: box.y - 2, width: box.w + 10, height: box.h + 4, rx: 4, class: "bnote-hit" }, g);
       let y = note.y;
       for (const line of note.lines) {
-        const t = el("text", { x: note.x, y, class: "bn-note", "text-anchor": "middle" }, gt);
+        const t = el("text", { x: note.x, y, class: "bn-note", "text-anchor": "middle" }, g);
         t.textContent = line; y += LINE;
       }
     }
@@ -908,14 +962,16 @@
     drawnW = Math.floor(canvas.clientWidth);
     const { m, lay } = compose(ops, W);
     current = m;
+    drawnFor = path;
     const focused = document.activeElement && canvas.contains(document.activeElement)
       ? (document.activeElement.closest("[data-element]") || {}).dataset : null;
     canvas.querySelectorAll("svg.board-svg").forEach((s) => s.remove());
     // the dots are drawn from the same threads as the list
     const dot = dotter(markStates(asked, m));
-    const svg = drawSvg(canvas, null, m, lay, { fresh: (op) => (op.seq || 0) > seen ? " fresh" : "", dot, pick });
+    const svg = drawSvg(canvas, null, m, lay, { fresh: (op) => (op.seq || 0) > seen ? " fresh" : "", dot, pick, pickNote: pick });
     renderComponents();
     mark();
+    settleEdit();
     if (focused) {
       const g = svg.querySelector(`[data-element="${CSS.escape(focused.element)}"][tabindex]`);
       if (g) g.focus({ preventScroll: true });
@@ -1020,6 +1076,430 @@
     return report;
   }
 
+  // --- editing by hand ---
+  // The limits are the writer's (board.py); the page keeps to them so a refusal is rare, and shows the writer's
+  // words when it comes.
+  const LABEL_MAX = 28, SUB_MAX = 32, NOTE_MAX = 90, BATCH_MAX = 60, RANK_MAX = 30, STEP_MAX = 99;
+  const NODE_KINDS = ["actor", "service", "state", "boundary"], LINK_KINDS = ["state", "peer", "attempt", "failed"], ZONE_KINDS = ["segment", "trust", "container"];
+  const ARROWS = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+  let formBox = null, toolRow = null, toolStatus = null, flash = null, flashTimer = 0, statusKey = "";
+
+  const clip = (text) => (text.length > BATCH_MAX ? text.slice(0, BATCH_MAX - 1) + "…" : text);
+  const labelOf = (id) => (current && current.nodes.get(id) || {}).label || id;
+  function describe(id) {
+    const found = current && findElement(current, id);
+    if (!found) return id;
+    const it = found.item;
+    return found.kind + " " + (found.kind === "link" ? `${labelOf(it.from)} to ${labelOf(it.to)}` : found.kind === "note" ? it.text : it.label);
+  }
+
+  function buildTools() {
+    tools = html("section", "board-tools");
+    tools.setAttribute("aria-label", "Edit the board");
+    toolRow = html("div", "bt-row");
+    toolRow.setAttribute("role", "toolbar");
+    toolRow.setAttribute("aria-label", "Edit the board");
+    const button = (name, text, label, title, run) => {
+      const b = html("button", "bt-btn", text);
+      b.type = "button";
+      b.dataset.tool = name;
+      b.setAttribute("aria-label", label);
+      b.title = title;
+      b.onclick = () => { if (b.getAttribute("aria-disabled") !== "true") act(run); };
+      return b;
+    };
+    const group = (label, ...kids) => {
+      const g = html("span", "bt-group");
+      g.setAttribute("role", "group");
+      g.setAttribute("aria-label", label);
+      g.append(...kids);
+      return g;
+    };
+    toolRow.append(
+      group("Add to the board",
+        button("node", "Add node", "Add node", "Add a node: an actor, service, state or boundary", openNodeForm),
+        button("link", "Add link", "Add link", "Add a link: click the node it starts at, then the node it points to", startLink),
+        button("zone", "Add zone", "Add zone", "Add a zone: click the nodes to put inside it", startZone),
+        button("note", "Add note", "Add note", "Add a line of text under a row", openNoteForm)),
+      group("Change the selected element",
+        button("edit", "Edit", "Edit the selected element", "Change its label, sub-label, kind or step", openEditForm),
+        button("left", "←", "Move left", "Move the selected node left in its row (Shift+Left on the node)", () => move("left")),
+        button("right", "→", "Move right", "Move the selected node right in its row (Shift+Right on the node)", () => move("right")),
+        button("up", "↑", "Move up", "Move the selected node or note up a row (Shift+Up on the node)", () => move("up")),
+        button("down", "↓", "Move down", "Move the selected node or note down a row (Shift+Down on the node)", () => move("down")),
+        button("delete", "Delete", "Delete the selected element", "Delete the selected element (Delete key); Undo brings it back", removeSelected)),
+      group("History", button("undo", "Undo", "Undo the last change", "Take off the last change on this board, yours or the assistant's", undoLast)));
+    toolStatus = html("div", "bt-status");
+    toolStatus.setAttribute("role", "status");
+    formBox = html("div", "bt-formbox");
+    tools.append(toolRow, toolStatus, formBox);
+    pane.querySelector(".board-head").after(tools);
+  }
+
+  // One action at a time: while the last one has yet to show in the log, the next click would read a board that is
+  // about to change. A refusal is said in the status line, in the writer's words.
+  async function act(run) {
+    if (awaiting || !path) return;
+    try { await run(); } catch (e) { say(e.message, { bad: true }); }
+  }
+
+  function say(text, how = {}) {
+    flash = { text, ...how };
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => { flash = null; syncTools(); }, how.undo ? 12000 : 6000);
+    syncTools();
+  }
+
+  const rowOf = (n) => [...current.nodes.values()].filter((x) => x.group === n.group && x.rank === n.rank)
+    .sort((a, b) => a.order - b.order || (a.seq || 0) - (b.seq || 0));
+
+  function syncTools() {
+    if (!tools) return;
+    const ready = !!path && drawnFor === path && !!current;
+    const sel = ready && selected ? findElement(current, selected) : null;
+    const nodes = ready ? [...current.nodes.values()] : [];
+    const item = sel && sel.item, node = sel && sel.kind === "node" ? item : null;
+    const row = node ? rowOf(node) : [];
+    const rankable = sel && (sel.kind === "node" || sel.kind === "note");
+    // aria-disabled, not disabled: a button the nudge has just run out of room for keeps the focus it has
+    const on = (name, yes) => {
+      const b = toolRow.querySelector(`[data-tool="${name}"]`);
+      b.setAttribute("aria-disabled", String(!yes));
+      b.classList.toggle("off", !yes);
+    };
+    on("node", ready); on("link", ready && nodes.length > 1); on("zone", ready && nodes.some((n) => !n.group)); on("note", ready);
+    on("edit", sel); on("delete", sel);
+    on("left", node && row.indexOf(node) > 0); on("right", node && row.indexOf(node) < row.length - 1);
+    on("up", rankable && item.rank > 0); on("down", rankable && item.rank < RANK_MAX);
+    on("undo", ready && ops.length > 0);
+    for (const name of ["link", "zone"]) toolRow.querySelector(`[data-tool="${name}"]`).setAttribute("aria-pressed", String(!!tool && tool.kind === name));
+
+    let text = "", bad = false, undo = false;
+    if (flash) ({ text, bad = false, undo = false } = flash);
+    else if (tool && tool.kind === "link") text = tool.from ? `Link from ${labelOf(tool.from)}: now click the node it points to. Esc gives up.` : "Add link: click the node it starts at. Esc gives up.";
+    else if (sel) text = "Selected " + describe(selected);
+    const key = [text, bad, undo].join("\n");
+    if (key === statusKey) return;
+    statusKey = key;
+    toolStatus.classList.toggle("bad", bad);
+    toolStatus.setAttribute("role", bad ? "alert" : "status");
+    toolStatus.replaceChildren(html("span", "", text));
+    if (undo) {
+      const b = html("button", "bt-btn bt-inline", "Undo");
+      b.type = "button";
+      b.setAttribute("aria-label", "Undo: put it back");
+      b.onclick = () => act(undoLast);
+      toolStatus.append(b);
+    }
+  }
+
+  // After every draw: the element just made is selected as soon as it is drawn, and a wait for the log is over once
+  // the log has it.
+  function settleEdit() {
+    if (awaiting && awaiting()) awaiting = null;
+    if (wantSelect && current && findElement(current, wantSelect)) { const id = wantSelect; wantSelect = null; choose(id); }
+    syncTools();
+  }
+
+  // The log took the change (seqs), or it did not within a moment and the board is read again.
+  function awaitLog(name, until) {
+    awaiting = until;
+    setTimeout(async () => {
+      if (!awaiting || path === null || active !== name) return;
+      awaiting = null;
+      try {
+        const b = boards.get(name);
+        if (b) { b.ops = await load(path, name); b.exists = true; ops = b.ops; if (open) draw(); }
+      } catch (e) { console.warn("board: could not read it again", e); }
+      syncTools();
+    }, 1500);
+    settleEdit();       // the stream may have been quicker than the answer
+  }
+
+  // One owner action, one batch, labelled as his. select: an id, or a function of the answer giving one, to select
+  // when it is drawn.
+  async function commit(list, label, select) {
+    const name = active;
+    const res = await post("api/board/append", { path, board: name, ops: list, batch: clip(label), by: "owner" });
+    const last = res.seqs[res.seqs.length - 1];
+    if (select) wantSelect = typeof select === "function" ? select(res) : select;
+    awaitLog(name, () => (boards.get(name) || { ops: [] }).ops.some((o) => o.seq >= last));
+    return res;
+  }
+
+  async function undoLast() {
+    const last = ops[ops.length - 1];
+    if (!last) return;
+    const mine = last.by === "owner", what = last.batch_label || `${last.op} ${last.label || last.id || ""}`.trim();
+    const name = active, res = await post("api/board/undo", { path, board: name, by: "owner" });
+    awaitLog(name, () => !(boards.get(name) || { ops: [] }).ops.some((o) => o.batch === res.batch));
+    say(`Undid ${mine ? "your" : "the assistant's"} last change: ${what}`);
+  }
+
+  // --- what a click on the drawing means while a link or a zone is being made ---
+  function activate(id, focus) {
+    if (!tool) return choose(id, focus);
+    const node = current && current.nodes.get(id);
+    if (!node) return say("Click a node.", { bad: true });
+    if (tool.kind === "link") {
+      if (!tool.from) { tool.from = id; mark(); return; }
+      if (id === tool.from) return say("A link needs two different nodes.", { bad: true });
+      const from = tool.from;
+      tool = null;
+      mark();
+      openLinkForm(from, id);
+    } else if (tool.picked.has(id)) {
+      tool.picked.delete(id);
+      pickedChanged();
+    } else if (node.group) {
+      say(`${node.label} is already in a zone; a node sits in one.`, { bad: true });
+    } else {
+      tool.picked.add(id);
+      pickedChanged();
+    }
+  }
+
+  // Gives up a link or a zone being made, or an open form. True when there was something to give up.
+  function cancelPending() {
+    const had = !!tool || !!(formBox && formBox.firstChild);
+    tool = null;
+    if (formBox) formBox.replaceChildren();
+    if (had) { flash = null; mark(); }
+    return had;
+  }
+
+  // --- forms ---
+  // fields: { name, label, value, required, options: [[value, text]], type, maxlength, min, max }. run(values) is
+  // given the trimmed values and may refuse by throwing; the form stays open and says why.
+  function openForm({ title, hint, fields, submit, run }) {
+    flash = null;
+    formBox.replaceChildren();
+    const form = html("form", "bt-form");
+    form.setAttribute("aria-label", title);
+    const note = html("p", "bt-hint", hint || "");
+    form.append(html("h4", "bt-title", title), note);
+    const inputs = {};
+    for (const f of fields) {
+      const label = html("label", "bt-field");
+      label.append(html("span", "bt-lab", f.label));
+      let input;
+      if (f.options) {
+        input = html("select");
+        for (const [value, text] of f.options) { const o = html("option", "", text); o.value = value; input.append(o); }
+      } else {
+        input = html("input");
+        input.type = f.type || "text";
+        if (f.maxlength) input.maxLength = f.maxlength;
+        if (f.min !== undefined) input.min = f.min;
+        if (f.max !== undefined) input.max = f.max;
+        if (f.type === "number") input.step = 1;
+      }
+      input.value = f.value === undefined || f.value === null ? "" : String(f.value);
+      input.name = f.name;
+      input.required = !!f.required;
+      inputs[f.name] = input;
+      label.append(input);
+      form.append(label);
+    }
+    const fail = html("div", "bc-error");
+    fail.setAttribute("role", "alert");
+    const go = html("button", "bt-btn primary", submit);
+    go.type = "submit";
+    const no = html("button", "bt-btn", "Cancel");
+    no.type = "button";
+    no.onclick = () => { cancelPending(); };
+    const row = html("div", "bt-formrow");
+    row.append(go, no);
+    form.append(fail, row);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (awaiting) return;
+      fail.textContent = "";
+      go.disabled = true;
+      try {
+        const values = {};
+        for (const f of fields) values[f.name] = inputs[f.name].value.split(/\s+/).filter(Boolean).join(" ");
+        await run(values);
+        if (form.isConnected) { tool = null; formBox.replaceChildren(); mark(); }
+      } catch (err) { fail.textContent = err.message; } finally { go.disabled = false; }
+    });
+    formBox.append(form);
+    const first = form.querySelector("input, select");
+    if (first) first.focus({ preventScroll: false });
+    return { note, form };
+  }
+
+  const kindOptions = (kinds, none) => [["", none], ...kinds.map((k) => [k, k])];
+  const number = (text, what, lo, hi) => {
+    if (text === "") return null;
+    const n = Number(text);
+    if (!Number.isInteger(n) || n < lo || n > hi) throw new Error(`${what} is a whole number from ${lo} to ${hi}.`);
+    return n;
+  };
+
+  // an id from a label, free on the board: "Write path" -> "write-path", then "write-path-2"
+  function freshId(label, fallback) {
+    const base = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || fallback;
+    const taken = (id) => current.nodes.has(id) || current.zones.has(id);
+    let id = base, n = 2;
+    while (taken(id)) id = `${base}-${n++}`;
+    return id;
+  }
+
+  // where a new node goes: the row of the selected node, or the last row, at the end of it
+  function placement() {
+    const all = [...current.nodes.values()], sel = selected && current.nodes.get(selected);
+    const rank = sel ? sel.rank : all.length ? Math.max(...all.map((n) => n.rank)) : 0;
+    const row = all.filter((n) => n.rank === rank);
+    return { rank, order: row.length ? Math.max(...row.map((n) => n.order)) + 1 : 0 };
+  }
+
+  function openNodeForm() {
+    cancelPending();
+    openForm({
+      title: "Add node", hint: "It goes at the end of the selected node's row, or of the last row. Move it with the arrows.", submit: "Add node",
+      fields: [{ name: "label", label: "Label", required: true, maxlength: LABEL_MAX }, { name: "sub", label: "Sub-label", maxlength: SUB_MAX },
+               { name: "kind", label: "Kind", options: kindOptions(NODE_KINDS, "plain") }],
+      run: async (v) => {
+        if (!v.label) throw new Error("A node needs a label.");
+        const id = freshId(v.label, "node"), at = placement(), op = { op: "node", id, label: v.label, rank: at.rank, order: at.order };
+        if (v.sub) op.sub = v.sub;
+        if (v.kind) op.kind = v.kind;
+        await commit([op], `you: add node ${v.label}`, id);
+      },
+    });
+  }
+
+  function startLink() {
+    cancelPending();
+    tool = { kind: "link", from: null };
+    mark();
+  }
+
+  function openLinkForm(from, to) {
+    openForm({
+      title: `Add link: ${labelOf(from)} → ${labelOf(to)}`, submit: "Add link",
+      fields: [{ name: "kind", label: "Kind", options: kindOptions(LINK_KINDS, "plain arrow") }, { name: "label", label: "Label", maxlength: LABEL_MAX },
+               { name: "step", label: "Step number", type: "number", min: 1, max: STEP_MAX }],
+      run: async (v) => {
+        const op = { op: "link", from, to }, step = number(v.step, "A step", 1, STEP_MAX);
+        if (v.kind) op.kind = v.kind;
+        if (v.label) op.label = v.label;
+        if (step !== null) op.step = step;
+        await commit([op], `you: add link ${labelOf(from)} to ${labelOf(to)}`, (res) => "link:" + res.seqs[0]);
+      },
+    });
+  }
+
+  function startZone() {
+    cancelPending();
+    tool = { kind: "zone", picked: new Set() };
+    const { note } = openForm({
+      title: "Add zone", submit: "Add zone",
+      fields: [{ name: "label", label: "Label", required: true, maxlength: LABEL_MAX }, { name: "kind", label: "Kind", options: kindOptions(ZONE_KINDS, "plain") }],
+      run: async (v) => {
+        if (!tool || !tool.picked.size) throw new Error("Click at least one node on the drawing to put inside it.");
+        if (!v.label) throw new Error("A zone needs a label.");
+        const id = freshId(v.label, "zone"), op = { op: "zone", id, label: v.label, ids: [...tool.picked] };
+        if (v.kind) op.kind = v.kind;
+        await commit([op], `you: add zone ${v.label}`, id);
+      },
+    });
+    tool.note = note;
+    pickedChanged();
+  }
+
+  function pickedChanged() {
+    const names = [...tool.picked].map(labelOf);
+    tool.note.textContent = names.length ? `Inside: ${names.join(", ")}. Click a node again to take it out.` : "Click the nodes on the drawing to put inside it. A node already in a zone cannot join another.";
+    mark();
+  }
+
+  function openNoteForm() {
+    cancelPending();
+    const all = current ? [...current.nodes.values()] : [], sel = selected && current.nodes.get(selected);
+    openForm({
+      title: "Add note", hint: "A line of text under a row. Row 0 is the top.", submit: "Add note",
+      fields: [{ name: "text", label: "Text", required: true, maxlength: NOTE_MAX },
+               { name: "rank", label: "Row", type: "number", min: 0, max: RANK_MAX, value: sel ? sel.rank : all.length ? Math.max(...all.map((n) => n.rank)) : 0 }],
+      run: async (v) => {
+        if (!v.text) throw new Error("A note needs some text.");
+        await commit([{ op: "note", text: v.text, rank: number(v.rank, "A row", 0, RANK_MAX) ?? 0 }], `you: add note ${v.text}`, (res) => "note:" + res.seqs[0]);
+      },
+    });
+  }
+
+  function openEditForm() {
+    cancelPending();
+    const found = selected && current && findElement(current, selected);
+    if (!found) return;
+    const { kind, item } = found, id = selected, was = describe(id);
+    const fields = {
+      node: [{ name: "label", label: "Label", required: true, maxlength: LABEL_MAX, value: item.label }, { name: "sub", label: "Sub-label", maxlength: SUB_MAX, value: item.sub },
+             { name: "kind", label: "Kind", options: kindOptions(NODE_KINDS, "plain"), value: item.kind }],
+      zone: [{ name: "label", label: "Label", required: true, maxlength: LABEL_MAX, value: item.label },
+             { name: "kind", label: "Kind", options: kindOptions(ZONE_KINDS, "plain"), value: item.kind }],
+      link: [{ name: "kind", label: "Kind", options: kindOptions(LINK_KINDS, "plain arrow"), value: item.kind }, { name: "label", label: "Label", maxlength: LABEL_MAX, value: item.label },
+             { name: "step", label: "Step number", type: "number", min: 1, max: STEP_MAX, value: item.step }],
+      note: [{ name: "text", label: "Text", required: true, maxlength: NOTE_MAX, value: item.text },
+             { name: "rank", label: "Row", type: "number", min: 0, max: RANK_MAX, value: item.rank }],
+    }[kind];
+    openForm({
+      title: "Edit " + was, submit: "Save", fields,
+      run: async (v) => {
+        const change = { op: "update", id };
+        for (const f of fields) {
+          const had = item[f.name] === undefined || item[f.name] === null ? "" : String(item[f.name]);
+          if (v[f.name] === had) continue;
+          if (f.name === "step") change.step = number(v.step, "A step", 1, STEP_MAX);
+          else if (f.name === "rank") change.rank = number(v.rank, "A row", 0, RANK_MAX);
+          else change[f.name] = v[f.name] === "" ? null : v[f.name];
+        }
+        if (Object.keys(change).length === 2) { say("Nothing changed."); return; }
+        await commit([change], clip(`you: edit ${was}`));
+      },
+    });
+  }
+
+  // Nudges. Up and down change the row. Left and right swap places with the neighbour: orders can tie (the assistant
+  // often leaves them all 0, and the seq breaks the tie), so the row is renumbered, keeping its lowest order and only
+  // ever raising the rest, which leaves the order of the zones (their lowest member) as it was.
+  async function move(dir) {
+    const found = selected && current && findElement(current, selected);
+    if (!found || (found.kind !== "node" && found.kind !== "note")) return;
+    const it = found.item, label = clip(`you: move ${describe(selected)} ${dir}`);
+    if (dir === "up" || dir === "down") {
+      const rank = it.rank + (dir === "down" ? 1 : -1);
+      if (rank < 0 || rank > RANK_MAX) return;
+      return void await commit([{ op: "update", id: selected, rank }], label);
+    }
+    if (found.kind !== "node") return;
+    const row = rowOf(it), i = row.indexOf(it), j = i + (dir === "right" ? 1 : -1);
+    if (j < 0 || j >= row.length) return;
+    const slots = row.map((n) => n.order), next = row.slice();
+    [next[i], next[j]] = [next[j], next[i]];
+    let floor = -Infinity;
+    const list = [];
+    next.forEach((n, t) => {
+      const order = Math.max(slots[t], floor + 1);
+      floor = order;
+      if (order !== n.order) list.push({ op: "update", id: n.id, order });
+    });
+    if (list.length) await commit(list, label);
+  }
+
+  async function removeSelected() {
+    const id = selected, found = id && current && findElement(current, id);
+    if (!found) return;
+    const was = describe(id);
+    const links = found.kind === "node" ? current.links.filter((l) => l.from === id || l.to === id).length : 0;
+    await commit([{ op: "remove", id }], clip(`you: remove ${was}`));
+    selected = null;
+    mark();
+    renderComponents();
+    say(`Removed ${was}${links ? ` and its ${links === 1 ? "link" : links + " links"}` : ""}.`, { undo: true });
+  }
+
   // --- data ---
   const q = (p, name) => "path=" + encodeURIComponent(p) + "&board=" + encodeURIComponent(name);
   async function getJSON(url) {
@@ -1066,7 +1546,7 @@
     if (gen !== loading) return;
     boards = next;
     loadedFor = path;
-    if (!same) selected = null;   // a reload of the same document (the stream reconnecting) keeps what was selected, if it is still drawn
+    if (!same) { selected = null; cancelPending(); awaiting = null; }   // a reload of the same document (the stream reconnecting) keeps what was selected, if it is still drawn
     active = boards.has(want) ? want : RENDER_ONLY ? [...boards.keys()][0] : MAIN;
     ops = boards.get(active).ops;
     seen = Infinity;              // a board opening is not new chalk: nothing fades in
@@ -1094,6 +1574,8 @@
 
   function select(name) {
     if (!boards.has(name)) return;
+    cancelPending();
+    awaiting = null;
     active = name;
     selected = null;
     const b = boards.get(name);
@@ -1237,26 +1719,42 @@
     if (del) del.onclick = deleteBoard;
     canvas.addEventListener("click", (e) => {
       const g = e.target.closest("[data-element]");
-      if (g) choose(g.dataset.element);
-      else deselect(false);
+      if (g) activate(g.dataset.element);
+      else if (!tool) deselect(false);
     });
     pane.addEventListener("keydown", (e) => {
       const g = e.target.closest && e.target.closest("[data-element][tabindex]");
-      if (g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); choose(g.dataset.element, true); }
+      if (!g) return;
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activate(g.dataset.element, true); }
+      else if (e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && ARROWS[e.key] && !tool) {
+        e.preventDefault();
+        if (g.dataset.element !== selected) choose(g.dataset.element);
+        act(() => move(ARROWS[e.key]));
+      }
     });
-    // on the window, ahead of the page's own Escape handlers (version preview, focus mode), so deselecting is all it does;
-    // not on the pane, because pressing a button in the list and having it redrawn leaves focus on the body
+    // on the window, ahead of the page's own Escape handlers (version preview, focus mode), so giving up a pick or a
+    // form, or deselecting, is all it does; not on the pane, because pressing a button in the list and having it
+    // redrawn leaves focus on the body
     window.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape" || !open || !selected || !(pane.contains(e.target) || e.target === document.body)) return;
+      if (e.key !== "Escape" || !open || !(pane.contains(e.target) || e.target === document.body)) return;
+      if (cancelPending()) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+      if (!selected) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       deselect(true);
     }, true);
+    window.addEventListener("keydown", (e) => {
+      if (e.key !== "Delete" || e.defaultPrevented || !open || !selected || tool) return;
+      if (!(pane.contains(e.target) || e.target === document.body) || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+      e.preventDefault();
+      act(removeSelected);
+    });
     // only a change of width lays the board out again; the list under the drawing changing the canvas's height does not
     ro = new ResizeObserver(() => { if ((open || RENDER_ONLY) && Math.floor(canvas.clientWidth) !== drawnW) draw(); });
     ro.observe(canvas);
     if (!RENDER_ONLY) {
       try { compsOpen = localStorage.getItem(COMPS_KEY) !== "0"; } catch { /* storage off: open */ }
+      buildTools();
       buildComponents();
     }
     if (RENDER_ONLY) {
@@ -1280,5 +1778,6 @@
 
   window.vesselBoardRender = { renderInto };
   window.vesselBoard = { setOpen, show, redraw: draw, path: () => path, board: () => active, select, selectedElement: () => selected,
+                         busy: () => !!awaiting,
                          boards: () => [...boards].map(([name, b]) => ({ name, count: b.ops.length, exists: b.exists })) };
 })();
