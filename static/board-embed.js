@@ -11,8 +11,9 @@
 //     answers only for a document that exists. The ops that come back are drawn with createElementNS and
 //     textContent, so no markup from a message or a document is ever parsed, and the page's CSP is untouched.
 //   - A board that has not been drawn, or a document that is not there, is a one-line note, not an error.
-//   - It is live: while an embed is on the page it shares one board stream, and a change to its board draws
-//     it again. Embeds in the reading view are rebuilt whenever the view is, and draw from the last answer
+//   - It is live: while an embed is on the page it shares one board stream and one comment stream, and a change
+//     to its board or to the comments on it draws it again. An element with an open thread carries the pane's dot,
+//     and a click on the dot opens the pane on that element. Embeds in the reading view are rebuilt whenever the view is, and draw from the last answer
 //     at once, then check it is still current.
 //   - Clicking it (or Enter on it) opens that board in the board pane, and the element clicked when it was
 //     one, through vesselBoard.show. A Full screen button reuses the diagram viewer (diagrams.js).
@@ -76,11 +77,22 @@
   }
 
   // --- the answers, shared by every embed of the same board ---
-  const cache = new Map();   // "path\nname" -> { status: "ok" | "nodoc" | "error", exists, ops, at, version, inflight }
+  const cache = new Map();   // "path\nname" -> { status: "ok" | "nodoc" | "error", exists, ops, comments, at, version, inflight }
   const keyOf = (path, board) => path + "\n" + board;
 
+  // The open comments on the board's elements, cut down to what a dot needs.
+  async function fetchComments(path, board) {
+    const res = await fetch("api/comments?path=" + encodeURIComponent(path) + "&board=" + encodeURIComponent(board),
+                            { cache: "no-store", credentials: "same-origin" });
+    if (!res.ok) throw new Error("comments " + res.status);
+    const body = await res.json();
+    return (Array.isArray(body.comments) ? body.comments : []).filter((c) => c && c.anchor).map((c) => ({
+      id: c.id, author: c.author, at: c.at, gone: !!c.gone, anchor: { element: c.anchor.element, seq: c.anchor.seq },
+      replies: (c.replies || []).map((r) => ({ author: r.author, at: r.at })) }));
+  }
+
   function fetchBoard(key, path, board) {
-    const entry = cache.get(key) || { status: null, exists: false, ops: [], at: 0, version: 0, inflight: null };
+    const entry = cache.get(key) || { status: null, exists: false, ops: [], comments: [], at: 0, version: 0, inflight: null };
     cache.set(key, entry);
     if (entry.inflight) return entry.inflight;
     entry.inflight = (async () => {
@@ -88,15 +100,23 @@
       try {
         const res = await fetch("api/board/embed?path=" + encodeURIComponent(path) + "&board=" + encodeURIComponent(board),
                                 { cache: "no-store", credentials: "same-origin" });
-        if (res.status === 404) next = { status: "nodoc", exists: false, ops: [] };
+        if (res.status === 404) next = { status: "nodoc", exists: false, ops: [], comments: [] };
         else if (!res.ok) throw new Error("board " + res.status);
-        else { const body = await res.json(); next = { status: "ok", exists: !!body.exists, ops: Array.isArray(body.ops) ? body.ops : [] }; }
+        else {
+          const body = await res.json();
+          next = { status: "ok", exists: !!body.exists, ops: Array.isArray(body.ops) ? body.ops : [], comments: entry.comments };
+          // the dots are a garnish: the board shows without them when its comments cannot be had
+          if (next.exists) next.comments = await fetchComments(path, board).catch(() => entry.comments);
+          else next.comments = [];
+        }
       } catch (e) {
         // a board already shown stays on show through a failed check
-        next = entry.status === "ok" ? { status: "ok", exists: entry.exists, ops: entry.ops } : { status: "error", exists: false, ops: [] };
+        next = entry.status === "ok" ? { status: "ok", exists: entry.exists, ops: entry.ops, comments: entry.comments }
+                                     : { status: "error", exists: false, ops: [], comments: [] };
       }
       entry.at = Date.now();
-      if (next.status !== entry.status || next.exists !== entry.exists || JSON.stringify(next.ops) !== JSON.stringify(entry.ops)) {
+      if (next.status !== entry.status || next.exists !== entry.exists || JSON.stringify(next.ops) !== JSON.stringify(entry.ops)
+          || JSON.stringify(next.comments) !== JSON.stringify(entry.comments)) {
         Object.assign(entry, next);
         entry.version++;
       }
@@ -110,19 +130,34 @@
   // board.js's one stream for the page, shared with the pane (a stream of our own would be one more of the few
   // connections a browser holds to a server over HTTP/1.1).
   const handles = new Set();
-  let release = null, sweeper = null;
+  let release = null, releaseComments = null, sweeper = null;
   const timers = new Map();
 
   function sweep() {
     for (const h of [...handles]) if (!h.fig.isConnected) { h.ro.disconnect(); handles.delete(h); }
-    if (!handles.size && release) { release(); release = null; clearInterval(sweeper); sweeper = null; }
+    if (!handles.size && release) {
+      release(); release = null;
+      if (releaseComments) { releaseComments(); releaseComments = null; }
+      clearInterval(sweeper); sweeper = null;
+    }
   }
   function ensureStream() {
     const hub = window.vesselBoardStream;
     if (release || !hub || !handles.size) return;
     // a reconnect may have missed frames; the first connection has not
     release = hub.use({ message: onEvent, open: (first) => { if (!first) for (const h of handles) schedule(h); } });
+    // the comments' stream is board.js's too, opened with the first embed and closed with the last
+    const comments = window.vesselCommentStream;
+    if (comments) releaseComments = comments.use({ message: onCommentEvent, open: (first) => { if (!first) for (const h of handles) schedule(h); } });
     sweeper = setInterval(sweep, 15000);
+  }
+  // only what is said about a board's elements concerns a picture of one
+  function onCommentEvent(ev) {
+    sweep();
+    let e; try { e = JSON.parse(ev.data); } catch { return; }
+    if (!/^board_/.test(e.type || "")) return;
+    const path = e.path || (e.comment && e.comment.path);
+    for (const h of handles) if (h.path === path) schedule(h);
   }
   function onEvent(ev) {
     sweep();
@@ -235,7 +270,7 @@
       if (!h.fig.isConnected) return;
     }
     try {
-      const drawn = R.renderInto(h.root, entry.ops, width);
+      const drawn = R.renderInto(h.root, entry.ops, width, { comments: entry.comments });
       h.svg = drawn.svg;
       entry.height = drawn.height;
     } catch (e) { console.warn("board embed:", e); return say(h, "The board could not be drawn."); }
