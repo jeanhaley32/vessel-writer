@@ -127,11 +127,15 @@
 }
 /* DOS cyan: a two-panel file manager, black on cyan with white and yellow highlights */
 :root[data-theme="norton"] {
-  --paper: #00aaaa; --ink: #000000; --ink-soft: #002e2e; --hair: #005f5f;
-  --accent: #0000aa; --side: #44cccc; --sel: #aaffff; --shadow: rgba(0, 40, 40, .55);
-  --panel: #55dada; --line: rgba(0, 0, 0, .5);
-  --agent: #0000aa; --mark: #ffff55; --mark-line: #0000aa;
-  --ok: #003300; --warn: #3d2400; --bad: #650000;
-  --heading: #0000aa; --link: #00007a; --code: #1a1a1a; --quote: #002e2e;
-  --dia-1: #00007a; --dia-2: #7a0000; --dia-3: #004d00; --dia-4: #550055; --dia-5: #003d3d; --dia-6: #4d3300;
+  --paper: #5fb4b0; --ink: #0a0a0a; --ink-soft: #12302e; --hair: #2e7a76;
+  --accent: #0b1f78; --side: #78c4c0; --sel: #a6e2de; --shadow: rgba(0, 30, 30, .45);
+  --panel: #7ccac6; --line: rgba(0, 0, 0, .45);
+  --agent: #0b1f78; --mark: #ffff55; --mark-line: #0b1f78;
+  --ok: #0d4a12; --warn: #5a3a00; --bad: #7a1010;
+  --heading: #0b1f78; --link: #0a2a8a; --code: #5a1800; --quote: #123a36;
+  --dia-1: #0b1f78; --dia-2: #7a1010; --dia-3: #0d4a12; --dia-4: #4a0d5a; --dia-5: #5a3a00; --dia-6: #202020;
+}
+/* the file panel: dark blue with cyan text, the way the two panels looked */
+:root[data-theme="norton"] #sidebar {
+  background: #14246e; --side: #14246e; --ink: #a8f0f0; --ink-soft: #6ccfcf; --hair: #2c3f9a; --sel: #2a3c96; --accent: #ffff55;
 }
