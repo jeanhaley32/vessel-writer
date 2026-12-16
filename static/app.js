@@ -1099,6 +1099,7 @@ function renderPreview() {
   preview.querySelectorAll(":scope > .table-wrap > .table-scroll").forEach((n, i) => { if (inner[i]) { n.scrollLeft = inner[i][0]; n.scrollTop = inner[i][1]; } });
   renderMermaid();
   renderBoards();
+  if (window.vesselTypst) window.vesselTypst.renderIn(preview);   // ```typst fences, drawn on the server (typst-figures.js)
   annotatePreviewComments();
   preview.scrollTop = scrollTop;
 }
