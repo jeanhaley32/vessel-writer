@@ -24,7 +24,7 @@ layout will not do. Everything below needs no import.
 
 | Call | Draws |
 |---|---|
-| `flow(nodes, edges: (), dir: "right")` | a flowchart, laid out for you |
+| `flow(nodes, edges: (), dir: "right", gap: auto, check: false)` | a flowchart, laid out for you |
 | `seq(who, steps)` | a sequence diagram |
 | `callout(kind, body, title: auto)` | a boxed note |
 | `timeline(..events, dir: "right")` | events along a line |
@@ -45,6 +45,18 @@ You never give coordinates. List the nodes in reading order; the layout puts eac
 after the nodes that point to it and spreads a fork around its parent. An edge back to a node that
 comes earlier in the list is drawn as a curved loop-back. `dir` is `"right"`, `"down"`, `"left"` or
 `"up"`. Ids are plain strings and an unknown id in an edge is an error that names it.
+
+The layout works from measured sizes, so long text does not need managing by hand:
+
+- The space between two steps grows to hold the longest edge label across it, so a label never lands on a node.
+- Nodes on the same step are spaced by their real size, so a wide diamond does not touch its neighbour.
+- An edge that skips a step, or a loop-back over several, runs round the nodes in between (out through a free
+  column) instead of through them. An edge into a step beside a wide node bends in the gap for the same reason.
+- An edge into a `"db"` ends on the cylinder's rim, with its arrowhead showing, from every direction.
+
+`gap:` sets the space between nodes (a length, or `(x, y)`); the default is `(34pt, 18pt)` going right or left
+and `(18pt, 28pt)` going down or up. `check: true` turns an overlap (two nodes, a label on a node, an edge
+through a node) into an error that names the culprits, which is useful while a figure is being drawn.
 
 ### seq
 
@@ -100,6 +112,21 @@ The same idea running down the page, with colours picked by hand:
 ), edges: (
   ("fetch", "parse"), ("parse", "ok"), ("ok", "store", "yes"), ("ok", "log", "no"),
   ("store", "done"), ("log", "done"),
+))
+```
+
+A decision ladder. The "yes" edge from the first diamond skips a step, so it goes round the second:
+
+```typst
+#flow(dir: "down", (
+  ("tick", "Cull tick", "pill"),
+  ("small", "Library under 50 items?", "diamond"),
+  ("fav", "Favourite, or played in 30 days?", "diamond"),
+  ("keep", "Keep everything", "pill"),
+  ("drop", "Drop the oldest", "hex", 6),
+), edges: (
+  ("tick", "small"), ("small", "keep", "yes"), ("small", "fav", "no"),
+  ("fav", "keep", "yes"), ("fav", "drop", "no"),
 ))
 ```
 

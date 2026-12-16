@@ -4,6 +4,7 @@
 // figure follows the page between light and dark. Docs: docs/typst-figures.md.
 #import "@preview/fletcher:0.6.0" as fl
 #import "@preview/chronos:0.3.0" as ch
+#import "@preview/cetz:0.5.3" as _cetz
 
 // --- theme -------------------------------------------------------------------
 #let _in(key, fallback) = rgb(sys.inputs.at(key, default: fallback))
@@ -31,10 +32,21 @@
 // --- flow --------------------------------------------------------------------
 #let _shapes = (
   rect: "rect", pill: "pill", diamond: "diamond", circle: "circle", ellipse: "ellipse", hex: "hexagon",
-  io: "parallelogram", db: "cylinder", house: "house", chevron: "chevron",
+  io: "parallelogram", db: "dbcyl", house: "house", chevron: "chevron",
 )
 // category colour when the author does not pick one: decisions, terminals and stores stand apart
 #let _shape-kind = (diamond: 2, pill: 3, circle: 3, db: 5)
+
+// Fletcher snaps an edge to every curve a node draws, and the cylinder's lid has a front arc that is
+// one of them: an edge arriving from above stopped on that arc and its head was painted over by the
+// node. This is the same shape with the arc left out of the snapping outline (which is drawn without
+// a `cell`), so an edge ends on the visible rim.
+#let _cylinder = fl.shapes.NODE_SHAPES.at("cylinder") + (draw: node => {
+  let n = node
+  if "cell" not in n { n.style.rings = none }
+  fl.shapes.cylinder(n)
+})
+#let _diagram(..args) = fl.diagram(node-dbcyl: _cylinder, ..args)
 
 #let _node(n) = {
   if type(n) != array or n.len() < 2 {
@@ -51,6 +63,14 @@
   spec
 }
 
+#let _fl-node(pos, s, name: none) = {
+  let c = dia(s.kind)
+  fl.node(
+    pos, text(fill: theme.ink, [#s.label]), name: name, shape: _shapes.at(s.shape),
+    fill: tint(c), stroke: 1pt + c, inset: 7pt, corner-radius: 4pt,
+  )
+}
+
 #let _edge(e) = {
   if type(e) != array or e.len() < 2 {
     panic("flow: an edge is (\"from\", \"to\", \"label\"), got " + repr(e))
@@ -61,11 +81,84 @@
   spec
 }
 
-// Layers by longest path along edges that point forward in the node list; an edge back to an
-// earlier node is a loop-back and only drawn. A node sits at the mean of its parents, a fan of
-// children is spread around its parent, and a taken slot moves to the nearest free one.
-#let _layout(nodes, edges) = {
+// Rank = longest path along edges that point forward in the node list; an edge back to an earlier
+// node is a loop-back and only drawn.
+#let _ranks(n, fwd) = {
+  let rank = (0,) * n
+  for v in range(n) {
+    for p in fwd { if p.at(1) == v { rank.at(v) = calc.max(rank.at(v), rank.at(p.at(0)) + 1) } }
+  }
+  rank
+}
+
+// Centres for nodes that want to sit at `want` but are `ext` wide and need `gap` between neighbours:
+// the order is kept and the total displacement is least (pool adjacent violators).
+#let _spread(want, ext, gap) = {
+  let k = want.len()
+  let order = range(k).sorted(key: i => (want.at(i), i))
+  let off = (0pt,)
+  for j in range(1, k) { off.push(off.at(j - 1) + (ext.at(order.at(j - 1)) + ext.at(order.at(j))) / 2 + gap) }
+  let blocks = ()
+  for (j, i) in order.enumerate() {
+    blocks.push((want.at(i) - off.at(j), 1))
+    while blocks.len() > 1 and blocks.at(-2).at(0) / blocks.at(-2).at(1) > blocks.at(-1).at(0) / blocks.at(-1).at(1) {
+      let top = blocks.pop()
+      let below = blocks.pop()
+      blocks.push((below.at(0) + top.at(0), below.at(1) + top.at(1)))
+    }
+  }
+  let centres = (0pt,) * k
+  let j = 0
+  for b in blocks {
+    for _ in range(b.at(1)) {
+      centres.at(order.at(j)) = b.at(0) / b.at(1) + off.at(j)
+      j += 1
+    }
+  }
+  centres
+}
+
+// Does the segment p to q (each (u, m)) pass through the interior of box (u0, u1, m0, m1)? (Liang-Barsky)
+#let _passes(p, q, box) = {
+  let (t0, t1) = (0.0, 1.0)
+  for i in (0, 1) {
+    let (lo, hi) = (box.at(2 * i), box.at(2 * i + 1))
+    let (a, d) = (p.at(i) / 1pt, (q.at(i) - p.at(i)) / 1pt)
+    if d == 0 {
+      if a <= lo / 1pt or a >= hi / 1pt { return false }
+    } else {
+      let (x, y) = ((lo / 1pt - a) / d, (hi / 1pt - a) / d)
+      t0 = calc.max(t0, calc.min(x, y))
+      t1 = calc.min(t1, calc.max(x, y))
+    }
+  }
+  t0 < t1
+}
+
+/// A flowchart. nodes: ("id", "Label", ..options) with options a shape name ("pill", "diamond",
+/// "circle", "db", "io", "hex", ...) and/or a colour 1 to 6. edges: ("from", "to", "label", ..flags)
+/// with flags "dashed", "plain" (no arrowhead) or "both". Without edges the nodes are chained in order.
+/// dir: "right" (default), "down", "left" or "up". gap: space between nodes, a length or (x, y).
+/// The layout works from the nodes' and labels' measured sizes: a gap between ranks grows to hold the
+/// labels on the edges across it, siblings are spaced by their real size, and an edge that would cross a
+/// node is routed around it. check: true makes a node or label that overlaps another an error.
+#let flow(nodes, edges: (), dir: "right", gap: auto, check: false) = context {
+  if dir not in ("right", "down", "left", "up") {
+    panic("flow: dir is \"right\", \"down\", \"left\" or \"up\", got " + repr(dir))
+  }
+  let nodes = nodes.map(_node)
+  let edges = if edges.len() == 0 {
+    range(nodes.len() - 1).map(i => (nodes.at(i).id, nodes.at(i + 1).id))
+  } else { edges }.map(_edge)
   let n = nodes.len()
+  if n == 0 { return }
+  let across = dir in ("right", "left")
+  let (gx, gy) = if gap == auto { if across { (34pt, 18pt) } else { (18pt, 28pt) } } else if type(gap) == array { gap } else { (gap, gap) }
+  let (gap-m, gap-u) = if across { (gx, gy) } else { (gy, gx) }   // along the flow, and across it
+  let pad = 5pt         // clearance round a label
+  let sep = 3pt         // a label's distance from its edge
+  let lane = 11pt       // how far into a gap a routed edge runs along it
+
   let index = (:)
   for (i, s) in nodes.enumerate() { index.insert(str(s.id), i) }
   let at(id) = {
@@ -75,81 +168,204 @@
   }
   let pairs = edges.map(e => (at(e.from), at(e.to)))
   let fwd = pairs.filter(p => p.at(0) < p.at(1))
-  let rank = (0,) * n
-  for v in range(n) {
-    for p in fwd { if p.at(1) == v { rank.at(v) = calc.max(rank.at(v), rank.at(p.at(0)) + 1) } }
-  }
-  let row = (0.0,) * n
-  let taken = range(calc.max(..rank) + 1).map(_ => ())
-  let roots = 0
-  for v in range(n) {
-    let parents = fwd.filter(p => p.at(1) == v).map(p => p.at(0))
-    let want = 0.0
-    if parents.len() == 0 {
-      want = roots
-      roots += 1
-    } else {
-      let guesses = ()
-      for u in parents {
-        let kids = fwd.filter(p => p.at(0) == u and rank.at(p.at(1)) == rank.at(u) + 1).map(p => p.at(1))
-        let place = kids.position(k => k == v)
-        guesses.push(row.at(u) + if place == none { 0 } else { place - (kids.len() - 1) / 2 })
-      }
-      want = guesses.sum() / guesses.len()
-    }
-    let free(c) = taken.at(rank.at(v)).all(t => calc.abs(t - c) > 0.99)
-    let chosen = want
-    for d in range(0, 2 * n + 2) {
-      let hit = (want + d, want - d).find(free)
-      if hit != none { chosen = hit; break }
-    }
-    row.at(v) = chosen
-    taken.at(rank.at(v)).push(chosen)
-  }
-  let top = calc.min(..row)
-  (rank: rank, row: row.map(r => r - top), pairs: pairs)
-}
+  let rank = _ranks(n, fwd)
+  let nr = calc.max(..rank) + 1
 
-/// A flowchart. nodes: ("id", "Label", ..options) with options a shape name ("pill", "diamond",
-/// "circle", "db", "io", "hex", ...) and/or a colour 1 to 6. edges: ("from", "to", "label", ..flags)
-/// with flags "dashed", "plain" (no arrowhead) or "both". Without edges the nodes are chained in order.
-/// dir: "right" (default), "down", "left" or "up".
-#let flow(nodes, edges: (), dir: "right", gap: auto) = {
-  let nodes = nodes.map(_node)
-  let edges = if edges.len() == 0 {
-    range(nodes.len() - 1).map(i => (nodes.at(i).id, nodes.at(i + 1).id))
-  } else { edges }.map(_edge)
-  let place = _layout(nodes, edges)
-  let across = dir in ("right", "left")
-  let coord(i) = {
-    let (r, w) = (place.rank.at(i), place.row.at(i))
-    if dir == "right" { (r, w) } else if dir == "left" { (-r, w) } else if dir == "down" { (w, r) } else if dir == "up" { (w, -r) }
-    else { panic("flow: dir is \"right\", \"down\", \"left\" or \"up\", got " + repr(dir)) }
+  // measured sizes, along the flow (m) and across it (u)
+  let sizes = ()
+  let known = (:)      // nodes alike in shape and text are measured once
+  for s in nodes {
+    let key = s.shape + "|" + repr(s.label)
+    if key not in known { known.insert(key, measure(_diagram(_fl-node((0, 0), s)))) }
+    sizes.push(known.at(key))
+  }
+  let em = sizes.map(z => (if across { z.width } else { z.height }) + 1pt)
+  let eu = sizes.map(z => (if across { z.height } else { z.width }) + 1pt)
+  let words = edges.map(e => if e.label == none or e.label == "" { none } else { text(size: 8pt, fill: theme.ink-soft, [#e.label]) })
+  let lsize = words.map(w => if w == none { none } else {
+    let z = measure(w)
+    (m: if across { z.width } else { z.height }, u: if across { z.height } else { z.width })
+  })
+
+  // how each edge runs: "loop" (same rank), "next" (one rank on), "back" (one rank back), "far" (skips
+  // ranks forward) or "wrap" (skips ranks backward)
+  let kind = pairs.map(p => {
+    let d = rank.at(p.at(1)) - rank.at(p.at(0))
+    if d == 0 { "loop" } else if d == 1 { "next" } else if d == -1 { "back" } else if d > 1 { "far" } else { "wrap" }
+  })
+
+  // positions across the flow: a node wants the mean of its parents, a fan of children is spread
+  // about its parent, then each rank is spread out by the nodes' real widths
+  let incoming = range(n).map(v => {
+    let w = edges.enumerate().filter(((k, e)) => pairs.at(k).at(1) == v and lsize.at(k) != none and kind.at(k) == "next").map(((k, e)) => lsize.at(k).u + 2 * pad)
+    if w.len() == 0 { 0pt } else { calc.max(..w) }
+  })
+  let wide = range(n).map(v => calc.max(eu.at(v), incoming.at(v)))
+  let u = (0pt,) * n
+  for r in range(nr) {
+    let members = range(n).filter(v => rank.at(v) == r)
+    let want = members.map(v => {
+      let parents = fwd.filter(p => p.at(1) == v).map(p => p.at(0))
+      if parents.len() == 0 { return 0pt }
+      let guesses = parents.map(p => {
+        let kids = fwd.filter(q => q.at(0) == p and rank.at(q.at(1)) == rank.at(p) + 1).map(q => q.at(1))
+        let place = kids.position(k => k == v)
+        if place == none { return u.at(p) }
+        let pitch = kids.map(k => wide.at(k)).sum() / kids.len() + gap-u
+        u.at(p) + (place - (kids.len() - 1) / 2) * pitch
+      })
+      guesses.sum() / guesses.len()
+    })
+    let got = _spread(want, members.map(v => wide.at(v)), gap-u)
+    for (j, v) in members.enumerate() { u.at(v) = got.at(j) }
+  }
+
+  // positions along the flow: a gap between ranks holds the widest label on the edges across it
+  let rext = range(nr).map(r => calc.max(..range(n).filter(v => rank.at(v) == r).map(v => em.at(v))))
+  let band-of(k) = {   // the gap a labelled edge's label sits in, or none
+    if lsize.at(k) == none { return none }
+    let (ra, rb) = (rank.at(pairs.at(k).at(0)), rank.at(pairs.at(k).at(1)))
+    if kind.at(k) == "next" or kind.at(k) == "far" { ra } else if kind.at(k) == "back" { rb } else { none }
+  }
+  // the gaps where a skip or a loop-back may leave or arrive keep a lane free of labels at each rank
+  let turns = ()
+  for k in range(edges.len()) {
+    if kind.at(k) == "far" or kind.at(k) == "wrap" {
+      let (ra, rb) = (rank.at(pairs.at(k).at(0)), rank.at(pairs.at(k).at(1)))
+      turns += (calc.min(ra, rb), calc.max(ra, rb) - 1)
+    }
+  }
+  let along(bands) = {
+    let gaps = (gap-m,) * calc.max(nr - 1, 0)
+    for (k, e) in edges.enumerate() {
+      let b = band-of(k)
+      if b != none and k in bands { gaps.at(b) = calc.max(gaps.at(b), lsize.at(k).m + 2 * pad + if b in turns { 2 * lane } else { 0pt }) }
+    }
+    let mpos = (0pt,)
+    for r in range(1, nr) { mpos.push(mpos.at(r - 1) + rext.at(r - 1) / 2 + gaps.at(r - 1) + rext.at(r) / 2) }
+    (mpos: mpos, mid: range(nr - 1).map(r => mpos.at(r) + rext.at(r) / 2 + gaps.at(r) / 2))
+  }
+  // does the straight line between two nodes pass through any other node?
+  let blocked(a, b, mpos) = {
+    let (p, q) = ((u.at(a), mpos.at(rank.at(a))), (u.at(b), mpos.at(rank.at(b))))
+    range(n).any(v => {
+      if v == a or v == b { return false }
+      let m = mpos.at(rank.at(v))
+      _passes(p, q, (u.at(v) - eu.at(v) / 2 - 4pt, u.at(v) + eu.at(v) / 2 + 4pt, m - em.at(v) / 2 - 4pt, m + em.at(v) / 2 + 4pt))
+    })
+  }
+  let every = range(edges.len())
+  let first = along(every.filter(k => kind.at(k) != "far"))
+  // forward skips go straight when nothing is in the way (and then their label is in a gap), else round
+  let straight = every.filter(k => kind.at(k) == "far" and not blocked(pairs.at(k).at(0), pairs.at(k).at(1), first.mpos))
+  let layout = along(every.filter(k => kind.at(k) != "far" or k in straight))
+  let straight = straight.filter(k => not blocked(pairs.at(k).at(0), pairs.at(k).at(1), layout.mpos))
+  // an edge to the next rank that would clip a sibling (a wide node beside its target) bends in the gap
+  let elbows = every.filter(k => kind.at(k) == "next" and blocked(pairs.at(k).at(0), pairs.at(k).at(1), layout.mpos))
+  let (mpos, mid) = layout
+
+  let page(u, m) = {
+    if dir == "right" { (m, -u) } else if dir == "left" { (-m, -u) } else if dir == "down" { (u, -m) } else { (u, m) }
   }
   let name(i) = label("n" + str(i))
   let body = ()
-  for (i, s) in nodes.enumerate() {
-    let c = dia(s.kind)
-    body.push(fl.node(
-      coord(i), text(fill: theme.ink, [#s.label]), name: name(i), shape: _shapes.at(s.shape),
-      fill: tint(c), stroke: 1pt + c, inset: 7pt, corner-radius: 4pt,
-    ))
-  }
+  for (i, s) in nodes.enumerate() { body.push(_fl-node(page(u.at(i), mpos.at(rank.at(i))), s, name: name(i))) }
+
+  let boxes = ()     // (what, u, m, across, along): every node and label as laid out, for check
+  for i in range(n) { boxes.push((str(nodes.at(i).id), u.at(i), mpos.at(rank.at(i)), eu.at(i), em.at(i), true)) }
+  let paths = ()     // (from, to, points (u, m)): the routes of straight and routed edges, for check
+  let used = (0, 0)   // channels taken on the left and on the right
   for (k, e) in edges.enumerate() {
-    let (a, b) = place.pairs.at(k)
-    let back = a >= b
-    let skips = not back and place.rank.at(b) - place.rank.at(a) > 1
+    let (a, b) = pairs.at(k)
     let marks = if "plain" in e.flags { "-" } else if "both" in e.flags { "<->" } else { "->" }
     let stroke = 0.9pt + theme.ink-soft
     if "dashed" in e.flags { stroke = (paint: theme.ink-soft, thickness: 0.9pt, dash: "dashed") }
-    let words = if e.label == none or e.label == "" { none } else { text(size: 8pt, fill: theme.ink-soft, [#e.label]) }
-    body.push(fl.edge(name(a), name(b), marks, stroke: stroke, label: words,
-      label-side: auto, bend: if back { if across { -35deg } else { 35deg } } else if skips { 22deg } else { 0deg }))
+    let (lo, hi) = if rank.at(a) <= rank.at(b) { (a, b) } else { (b, a) }
+    let (rl, rh) = (rank.at(lo), rank.at(hi))
+    let tell = if lsize.at(k) == none { none } else { lsize.at(k) }
+    let label-at = none           // (u, m) of the label's centre, when it is ours to place
+    let bend = 0deg
+    let verts = ()
+    if kind.at(k) == "loop" {
+      bend = if across { -35deg } else { 35deg }
+    } else if kind.at(k) == "far" and k in straight or kind.at(k) == "next" or kind.at(k) == "back" {
+      if kind.at(k) == "back" { bend = if across { -35deg } else { 35deg } }
+      // the line the label sits beside: centre to centre, or between the two ends of an elbow
+      let (p, q) = ((u.at(lo), mpos.at(rl)), (u.at(hi), mpos.at(rh)))
+      if k in elbows {
+        let (m1, m2) = (mpos.at(rl) + rext.at(rl) / 2 + lane, mpos.at(rh) - rext.at(rh) / 2 - lane)
+        (p, q) = ((u.at(lo), m1), (u.at(hi), m2))
+        verts = (p, q).map(z => page(..z))
+        paths.push((a, b, ((u.at(a), mpos.at(rank.at(a))), p, q, (u.at(b), mpos.at(rank.at(b))))))
+      } else if kind.at(k) != "back" {
+        paths.push((a, b, ((u.at(a), mpos.at(rank.at(a))), (u.at(b), mpos.at(rank.at(b))))))
+      }
+      if tell != none {
+        let m = mid.at(rl)
+        let line = p.at(0) + (q.at(0) - p.at(0)) * ((m - p.at(1)) / (q.at(1) - p.at(1)))
+        let slope = (q.at(0) - p.at(0)) / (q.at(1) - p.at(1))
+        let reach = tell.u / 2 + sep + calc.abs(slope) * tell.m / 2
+        if kind.at(k) == "back" {
+          // the arc bulges away from where a forward edge's label would sit
+          let chord = calc.sqrt(calc.pow((q.at(0) - p.at(0)) / 1pt, 2) + calc.pow((q.at(1) - p.at(1)) / 1pt, 2)) * 1pt
+          let side = if dir in ("right", "down") { -1 } else { 1 }
+          label-at = (line + side * (reach + chord / 2 * calc.tan(17.5deg)), m)
+        } else {
+          label-at = (line + (if across { -1 } else { 1 }) * reach, m)
+        }
+      }
+    } else {
+      // a skip that would cross a node, or a loop-back over several ranks: out through a free column
+      let between = range(n).filter(v => rank.at(v) > rl and rank.at(v) < rh)
+      let lows = between.map(v => u.at(v) - eu.at(v) / 2)
+      let highs = between.map(v => u.at(v) + eu.at(v) / 2)
+      let (left, right) = (calc.min(..lows) - 10pt, calc.max(..highs) + 10pt)
+      let centre = (u.at(lo) + u.at(hi)) / 2
+      let side = if calc.abs(left - centre) <= calc.abs(right - centre) { -1 } else { 1 }
+      let slot = if side < 0 { 0 } else { 1 }
+      let taken = used.at(slot)
+      let c = if side < 0 { left - taken * 9pt } else { right + taken * 9pt }
+      used.at(slot) += 1
+      let (m1, m2) = (mpos.at(rl) + rext.at(rl) / 2 + lane, mpos.at(rh) - rext.at(rh) / 2 - lane)
+      // leave and arrive off the node's centre line, toward the channel, so the edge does not run
+      // into the head of the plain edge that arrives there
+      let shift(v) = side * calc.min(eu.at(v) / 4 + taken * 10pt, eu.at(v) / 2 - 4pt)
+      verts = ((u.at(lo) + shift(lo), m1), (c, m1), (c, m2), (u.at(hi) + shift(hi), m2))
+      if rank.at(a) > rank.at(b) { verts = verts.rev() }
+      paths.push((a, b, ((u.at(a), mpos.at(rank.at(a))), ..verts, (u.at(b), mpos.at(rank.at(b))))))
+      verts = verts.map(p => page(..p))
+      if tell != none { label-at = (c + side * (tell.u / 2 + sep), (m1 + m2) / 2) }
+    }
+    if label-at != none {
+      boxes.push((str(e.label), label-at.at(0), label-at.at(1), tell.u, tell.m, false))
+      body.push(_cetz.draw.content(page(..label-at), words.at(k)))
+    }
+    let loose = if tell != none and label-at == none { words.at(k) } else { none }
+    body.push(fl.edge(name(a), ..verts, name(b), marks, stroke: stroke, label: loose, label-side: auto,
+      corner-radius: 5pt, ..if bend != 0deg { (bend: bend) }))
   }
-  fl.diagram(
-    spacing: if gap != auto { gap } else if across { (34pt, 18pt) } else { (18pt, 28pt) },
-    ..body,
-  )
+
+  if check {
+    for (i, p) in boxes.enumerate() {
+      for q in boxes.slice(i + 1) {
+        let overlap = calc.abs(p.at(2) - q.at(2)) < (p.at(4) + q.at(4)) / 2 and calc.abs(p.at(1) - q.at(1)) < (p.at(3) + q.at(3)) / 2
+        if overlap and (p.at(5) or q.at(5)) { panic("flow: \"" + p.at(0) + "\" overlaps \"" + q.at(0) + "\"") }
+      }
+    }
+  }
+  if check {
+    for (a, b, pts) in paths {
+      for v in range(n).filter(v => v != a and v != b) {
+        let box = (u.at(v) - eu.at(v) / 2, u.at(v) + eu.at(v) / 2, mpos.at(rank.at(v)) - em.at(v) / 2, mpos.at(rank.at(v)) + em.at(v) / 2)
+        for j in range(pts.len() - 1) {
+          if _passes(pts.at(j), pts.at(j + 1), box) {
+            panic("flow: the edge from \"" + str(nodes.at(a).id) + "\" to \"" + str(nodes.at(b).id) + "\" runs through \"" + str(nodes.at(v).id) + "\"")
+          }
+        }
+      }
+    }
+  }
+  _diagram(..body)
 }
 
 // --- seq ---------------------------------------------------------------------

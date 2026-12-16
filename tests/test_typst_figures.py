@@ -637,6 +637,136 @@ class CompileTest(CacheDir):
             self.assertTrue(svg.startswith("<svg "), name)
 
 
+def svg_paths(svg: str) -> list[dict]:
+    """Every <path> in a drawing as its attributes, with the translate split out as x and y."""
+    out = []
+    for m in re.finditer(r"<path ([^>]*)>", svg):
+        attrs = dict(re.findall(r'([\w:-]+)="([^"]*)"', m.group(1)))
+        t = re.match(r"translate\(([-\d.]+)(?: ([-\d.]+))?\)", attrs.get("transform", ""))
+        attrs["x"], attrs["y"] = (float(t.group(1)), float(t.group(2) or 0)) if t else (0.0, 0.0)
+        out.append(attrs)
+    return out
+
+
+def drawing_width(svg: str) -> float:
+    return float(re.match(r'<svg viewBox="0 0 ([\d.]+) ', svg).group(1))
+
+
+def drawing_height(svg: str) -> float:
+    return float(re.match(r'<svg viewBox="0 0 [\d.]+ ([\d.]+)"', svg).group(1))
+
+
+REPORTED = ('(("train","Train\\ndev workbench",1),("reg","Dev MLflow","db",5),("copy","Copy task\\ndev cluster",2),'
+            '("dp","Data-pipeline MLflow","db",5),("act","Activate\\napproval gate","diamond",2),'
+            '("avm","AVM service\\nstaging / prod","pill",3)), edges: (("train","reg","register"),("reg","copy"),'
+            '("copy","dp","inert copy"),("dp","act"),("act","avm","move prod alias, restart"))')
+CULL = ('(("tick","Cull tick","pill"),("small","Library under 50 items?","diamond"),("keep1","Keep","pill"),'
+        '("fav","Favourite, or played in 30 days?","diamond"),("keep2","Keep","pill"),("ttl","Past its TTL?","diamond"),'
+        '("keep3","Keep","pill"),("drop","Drop it","hex",6)), edges: (("tick","small"),("small","keep1","yes"),'
+        '("small","fav","no"),("fav","keep2","yes"),("fav","ttl","no"),("ttl","keep3","no"),("ttl","drop","yes"))')
+
+
+@NEEDS_TYPST
+class FlowLayoutTest(CacheDir):
+    """flow lays out from measured sizes. check: true makes Typst refuse a figure in which two boxes overlap,
+    a label sits on a node, or a skipping edge runs through one, so a figure that compiles has none."""
+
+    def draw(self, source, theme="light"):
+        svg, _ = tf.render(source, theme)
+        return svg
+
+    def test_the_reported_figure_has_no_overlap_in_any_direction(self):
+        for d in ("right", "down", "left", "up"):
+            self.draw(f'#flow(check: true, dir: "{d}", {REPORTED})')
+
+    def test_the_cull_ladder_has_no_overlap(self):
+        for d in ("down", "right"):
+            self.draw(f'#flow(check: true, dir: "{d}", {CULL})')
+
+    def test_check_does_refuse_an_overlap(self):
+        for source, want in (
+            ('#flow(check: true, gap: (-30pt, 18pt), (("a", "Alpha"), ("b", "Beta")))', "overlaps"),
+            ('#flow(check: true, gap: (18pt, -40pt), dir: "down", (("a", "Alpha"), ("b", "Beta")))', "overlaps"),
+        ):
+            with self.assertRaises(tf.FigureError) as ctx:
+                self.draw(source)
+            self.assertEqual(ctx.exception.status, 422)
+            self.assertIn(want, ctx.exception.message)
+
+    def test_the_gap_between_steps_grows_with_the_label(self):
+        def two(label, d):
+            return self.draw(f'#flow(check: true, dir: "{d}", (("a", "A"), ("b", "B")), edges: (("a", "b", "{label}"),))')
+        # going right a label costs width: the gap is as wide as the text
+        self.assertGreater(drawing_width(two("an unusually long edge label", "right")) - drawing_width(two("ok", "right")), 60)
+        # going down it costs height: a label of four lines needs a taller gap than the standard one
+        self.assertGreater(drawing_height(two("one\\ntwo\\nthree\\nfour", "down")) - drawing_height(two("ok", "down")), 10)
+
+    def test_a_head_into_a_cylinder_shows_above_its_rim(self):
+        svg = self.draw('#flow(dir: "down", (("a", "A"), ("b", "Store", "db")))')
+        shaft = [p for p in svg_paths(svg) if p.get("stroke") == "#6b6456" and re.search(r"v [\d.]+$", p["d"])]
+        self.assertEqual(len(shaft), 1)
+        end = shaft[0]["y"] + float(re.search(r"v ([\d.]+)$", shaft[0]["d"]).group(1))
+        body = [p for p in svg_paths(svg) if p.get("stroke") == "#17707a" and p.get("fill") not in (None, "none")]
+        self.assertEqual(len(body), 1)
+        # the arrow stops at the rim, not on the lid's front arc inside the cylinder where its head is painted over
+        self.assertLessEqual(end, body[0]["y"] + 0.6)
+
+    def test_every_shape_takes_an_edge_from_every_direction(self):
+        shapes = ("rect", "pill", "diamond", "circle", "ellipse", "hex", "io", "db", "house", "chevron")
+        nodes = ",".join(f'("{s}", "{s}", "{s}")' for s in shapes)
+        edges = ",".join(f'("src", "{s}")' for s in shapes)
+        for d in ("right", "down", "left", "up"):
+            svg = self.draw(f'#flow(check: true, dir: "{d}", (("src", "Source"), {nodes}), edges: ({edges}))')
+            self.assertTrue(svg.startswith("<svg "), d)
+
+    def test_wide_siblings_do_not_overlap(self):
+        for d in ("right", "down"):
+            self.draw(f'''#flow(check: true, dir: "{d}", (("a", "Start", "pill"),
+              ("b", "Read before, and fits under the cap?", "diamond"), ("c", "Wanted (pinned)"), ("d", "Keep", "pill"),
+              ("e", "Fetch it"), ("f", "Fits under the cap?", "diamond"), ("g", "Drop", "hex", 6)),
+              edges: (("a", "b"), ("a", "c"), ("b", "d", "yes"), ("b", "e", "no"), ("c", "f"), ("f", "g", "no")))''')
+
+    def test_the_layout_helpers_do_their_arithmetic(self):
+        self.draw("""
+#assert(_passes((0pt, 0pt), (10pt, 10pt), (2pt, 5pt, 2pt, 5pt)))
+#assert(not _passes((0pt, 0pt), (0pt, 10pt), (2pt, 5pt, 2pt, 5pt)))
+#assert(not _passes((5pt, 0pt), (5pt, 10pt), (2pt, 5pt, 2pt, 5pt)))
+#assert.eq(_spread((0pt, 0pt, 0pt), (20pt, 40pt, 20pt), 10pt), (-40pt, 0pt, 40pt))
+#assert.eq(_spread((0pt, 100pt), (20pt, 40pt), 10pt), (0pt, 100pt))
+#assert.eq(_spread((10pt, 0pt), (20pt, 20pt), 10pt), (20pt, -10pt))
+""")
+
+    def test_an_edge_that_skips_a_step_goes_round_the_nodes_between(self):
+        chain = '(("a", "Start"), ("b", "Middle one"), ("c", "Middle two"), ("d", "Join")), edges: (("a", "b"), ("b", "c"), ("c", "d"), ("a", "d", "skips"))'
+        for d in ("right", "down"):
+            self.draw(f'#flow(check: true, dir: "{d}", {chain})')
+        # a node with parents at two depths, and loop-backs over several steps
+        self.draw('''#flow(check: true, dir: "down", (("a", "Start"), ("b", "Middle one"), ("c", "Middle two"), ("d", "Join"), ("e", "Late parent")),
+          edges: (("a", "b"), ("b", "c"), ("c", "d"), ("a", "d", "skips"), ("e", "d"), ("d", "a", "again", "dashed")))''')
+
+    def test_the_docs_loop_example_with_a_loop_back_over_nodes(self):
+        self.draw('''#flow(check: true, (("req", "Request", "pill"), ("auth", "Signed in?", "diamond"), ("load", "Load profile"),
+          ("cache", "Cache", "db"), ("deny", "Reject 401", "pill", 6), ("out", "Respond", "pill")),
+          edges: (("req", "auth"), ("auth", "load", "yes"), ("auth", "deny", "no"), ("load", "cache", "miss", "dashed"),
+          ("load", "out"), ("cache", "out"), ("out", "req", "next", "dashed")))''')
+
+    def test_a_random_batch_of_graphs_lays_out_clean(self):
+        import random
+        shapes = ("rect", "pill", "diamond", "circle", "ellipse", "hex", "io", "db", "house", "chevron")
+        texts = ("Short", "A much longer node label here", "Read before, and fits under the cap?", "x", "Two\\nlines")
+        notes = ("yes", "no", "inert copy", "move prod alias, restart", "a fairly long edge label that goes on")
+        for seed in range(6):
+            r = random.Random(seed)
+            n = r.randint(4, 8)
+            nodes = ",".join(f'("n{i}", "{r.choice(texts)}", "{r.choice(shapes)}")' for i in range(n))
+            pairs = [(r.randrange(j), j) for j in range(1, n)]
+            pairs += [(r.randrange(n), r.randrange(n)) for _ in range(r.randint(0, 3))]
+            edges = ",".join(f'("n{a}", "n{b}"' + (f', "{r.choice(notes)}"' if r.random() < 0.6 else "") + ")"
+                             for a, b in pairs if a != b)
+            d = ("right", "down", "left", "up")[seed % 4]
+            self.draw(f'#flow(check: true, dir: "{d}", ({nodes},), edges: ({edges},))')
+
+
 @unittest.skipIf(tf is None, "needs the app's dependencies (run with .venv/bin/python)")
 class EndpointTest(unittest.TestCase):
     @classmethod
