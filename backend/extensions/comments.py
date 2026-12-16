@@ -630,6 +630,26 @@ def _on_purge(vfs=None, path=None, **_):
     _on_loop(_archive_board_comments, path)
 
 
+def _follow_move(old: str, new: str):
+    """A document's comments, open and archived, and its summary follow it to its new path, like its boards."""
+    moved = _by_path.pop(old, None)
+    meta = _meta.pop(old, None)
+    if moved is None and meta is None:
+        return
+    for comment in moved or []:
+        comment["path"] = new
+    if moved:
+        _by_path.setdefault(new, []).extend(moved)
+    if meta is not None:
+        _meta[new] = meta
+    _persist()
+    _publish({"type": "moved", "old": old, "path": new})
+
+
+def _on_move(vfs=None, old=None, new=None, **_):
+    _on_loop(_follow_move, old, new)
+
+
 def _remember_loop():
     global _loop
     _loop = asyncio.get_running_loop()
@@ -637,5 +657,6 @@ def _remember_loop():
 
 registry.on("on_board_deleted", _on_board_deleted)
 registry.on("on_purge", _on_purge)
+registry.on("on_move", _on_move)
 router.add_event_handler("startup", _remember_loop)
 registry.route(router)

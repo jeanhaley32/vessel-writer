@@ -98,6 +98,21 @@ class BoardCommentTest(unittest.TestCase):
         self.assertEqual(self.on_board("post.md", "other"), [])
         self.assertNotIn("post.md", self.call("GET", "/api/comments/counts")[1]["counts"])
 
+    def test_comments_follow_their_document_on_move(self):
+        self.assertEqual(self.call("PUT", "/api/doc", {"path": "mv.md", "content": "a line to talk about\n"})[0], 200)
+        self.draw("mv.md")
+        on_text = self.call("POST", "/api/comments", {"path": "mv.md", "text": "on the text", "line": 1, "author": "rodin"})
+        self.assertEqual(on_text[0], 200, on_text[1])
+        on_board = self.ask("mv.md", "db")
+        self.assertEqual(on_board[0], 200, on_board[1])
+        status, body = self.call("POST", "/api/move", {"old": "mv.md", "new": "mv2.md"})
+        self.assertEqual(status, 200, body)
+        moved = self.call("GET", "/api/comments?path=mv2.md")[1]["comments"]
+        self.assertEqual([(c["id"], c["path"]) for c in moved], [(on_text[1]["id"], "mv2.md")])
+        self.assertEqual([c["id"] for c in self.on_board("mv2.md")], [on_board[1]["id"]])
+        self.assertEqual(self.call("GET", "/api/comments?path=mv.md")[1]["comments"], [])
+        self.assertEqual(self.call("GET", "/api/comments/counts")[1]["counts"].get("mv2.md"), 1)
+
     def test_a_link_is_asked_about_by_the_seq_that_drew_it_and_a_zone_by_its_id(self):
         seqs = self.draw("kinds.md")
         link = f"link:{seqs[-1]}"
