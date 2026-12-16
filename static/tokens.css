@@ -97,9 +97,9 @@
 }
 /* DOS blue: a word processor's blue screen, light grey text, white for emphasis */
 :root[data-theme="wordperfect"] {
-  --paper: #0000aa; --ink: #c8c8c8; --ink-soft: #a8a8f0; --hair: #5a5ad2;
-  --accent: #ffff55; --side: #000080; --sel: #3636d0; --shadow: rgba(0, 0, 40, .6);
-  --panel: #0a0ab4; --line: rgba(200, 200, 200, .45);
+  --paper: #1a1e96; --ink: #c8c8c8; --ink-soft: #a8a8f0; --hair: #5a5ec4;
+  --accent: #ffff55; --side: #12157a; --sel: #3a3ec0; --shadow: rgba(0, 0, 40, .6);
+  --panel: #2226a2; --line: rgba(200, 200, 200, .45);
   --agent: #55ffff; --mark: #00588c; --mark-line: #ffff55;
   --ok: #55ff55; --warn: #ffff55; --bad: #ff7777;
   --heading: #ffffff; --link: #55ffff; --code: #ffff55; --quote: #aaffaa;
