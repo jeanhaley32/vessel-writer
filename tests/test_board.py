@@ -36,6 +36,59 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(status, 200)
         return body["ops"]
 
+    def make_doc(self, path):
+        status, raw, _ = self.server.request("PUT", "/api/doc", {"path": path, "content": "hello\n"})
+        self.assertEqual(status, 200, raw)
+
+    def embed(self, query):
+        return self.call("GET", "/api/board/embed?" + query)
+
+    def test_embed_answers_for_a_document_that_is_there(self):
+        self.make_doc("emb/a.md")
+        self.append("emb/a.md", node("x"), node("y"), board="flow")
+        status, body = self.embed("path=emb/a.md&board=flow")
+        self.assertEqual(status, 200, body)
+        self.assertEqual((body["path"], body["board"], body["exists"], body["count"]), ("emb/a.md", "flow", True, 2))
+        self.assertEqual([o["id"] for o in body["ops"]], ["x", "y"])
+        self.assertEqual(body["ops"], self.call("GET", "/api/board?path=emb/a.md&board=flow")[1]["ops"])
+
+    def test_embed_with_no_board_means_main_and_cleans_the_path_like_the_board_api(self):
+        self.make_doc("emb/b.md")
+        self.append("emb/b.md", node("m"))
+        for query in ("path=emb/b.md", "path=/emb//b.md&board=", "path=../emb/./b.md&board=main"):
+            status, body = self.embed(query)
+            self.assertEqual((status, body.get("board"), body.get("exists"), body.get("path")), (200, "main", True, "emb/b.md"), query)
+
+    def test_an_unknown_board_is_a_plain_answer_not_an_error(self):
+        self.make_doc("emb/c.md")
+        status, body = self.embed("path=emb/c.md&board=nothing%20yet")
+        self.assertEqual(status, 200, body)
+        self.assertEqual((body["exists"], body["ops"], body["count"]), (False, [], 0))
+        status, body = self.embed("path=emb/c.md")          # main, never drawn on
+        self.assertEqual((status, body["exists"], body["ops"]), (200, False, []))
+
+    def test_embed_will_not_say_anything_about_a_document_that_is_not_there(self):
+        self.append("emb/ghost.md", node("g"))        # the assistant may draw before a document exists
+        self.assertEqual(self.ops("emb/ghost.md")[0]["id"], "g")
+        status, body = self.embed("path=emb/ghost.md")
+        self.assertEqual((status, body), (404, {"detail": "no such document"}))
+        self.assertEqual(self.embed("path=emb/never-was.md&board=x")[0], 404)
+
+    def test_a_deleted_document_stops_showing_its_board(self):
+        self.make_doc("emb/d.md")
+        self.append("emb/d.md", node("d"))
+        self.assertEqual(self.embed("path=emb/d.md")[0], 200)
+        status, raw, _ = self.server.request("POST", "/api/delete", {"path": "emb/d.md"})
+        self.assertEqual(status, 200, raw)
+        self.assertEqual(self.embed("path=emb/d.md")[0], 404)
+
+    def test_embed_refuses_a_bad_name_or_path_the_way_the_board_api_does(self):
+        self.make_doc("emb/e.md")
+        for query in ("path=emb/e.md&board=a/b", "path=emb/e.md&board=" + "x" * 25, "path=emb/e.md&board=<script>",
+                      "path=&board=main", "path=%2F%2E%2E%2F&board=main"):
+            self.assertEqual(self.embed(query)[0], 400, query)
+        self.assertEqual(self.call("GET", "/api/board/embed")[0], 422)
+
     def test_append_numbers_every_op_and_names_the_batch(self):
         status, body = self.append("a.md", node("x", rank=0), node("y", rank=1),
                                    {"op": "link", "from": "x", "to": "y", "label": "asks", "step": 1})
@@ -363,7 +416,8 @@ class BoardAuthTest(unittest.TestCase):
     def test_board_routes_are_behind_the_login(self):
         server = Server(token=TOKEN)
         try:
-            for method, path in (("GET", "/api/board?path=a.md"), ("GET", "/board-render?path=a.md"),
+            for method, path in (("GET", "/api/board?path=a.md"), ("GET", "/api/board/embed?path=a.md"),
+                                 ("GET", "/board-render?path=a.md"),
                                  ("POST", "/api/board/append")):
                 status, _, _ = server.request(method, path, {} if method == "POST" else None)
                 self.assertEqual(status, 401, path)

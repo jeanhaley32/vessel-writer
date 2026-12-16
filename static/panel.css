@@ -423,3 +423,9 @@ body.mode-writer.chat-bar-open #chat-panel .chat-banner:not([hidden]) { display:
 .diagram-viewer-bar button:disabled { opacity: .45; cursor: default; }
 .diagram-viewer-close { font-size: 1.4rem !important; }
 .diagram-viewer-level { min-width: 3.4em; text-align: center; font-size: .85rem; color: var(--chat-soft); font-variant-numeric: tabular-nums; }
+
+/* a board in a reply takes the transcript's frame colours (board-embed.js; the rest is board.css) */
+.chat-md .board-embed { border-color: var(--chat-hair); }
+.chat-md .board-embed[data-state="ready"]:hover { border-color: var(--chat-accent); }
+.chat-md .board-embed-view:focus-visible { outline-color: var(--chat-accent); }
+.chat-md .board-embed-note, .chat-md .board-embed-cap, .chat-md .board-embed-full { color: var(--chat-soft); }

@@ -140,6 +140,16 @@ optional and off unless configured.
   with each document's board as its `main` and is kept as `boards-v1.json`.
   `tools/board_tabs_check.mjs` checks the tabs headless against a scratch
   writer.
+  A board can be embedded, read-only, in a document or a chat reply: a
+  ```` ```board ```` fence whose body is a board name (empty means `main`),
+  ```` ```board other.md#flow ```` for another document's board. The picture is
+  the pane's own renderer (`static/board.js`, shown by `static/board-embed.js`),
+  themed with the page's tokens, in a shadow root in the chat. It reads
+  `GET /api/board/embed`, which answers only for a document that exists; a board
+  not drawn yet, or a document that is not there, shows as one line. It follows
+  the board live over the page's one board stream, a click opens the board (or
+  the element clicked) in the pane, and in the chat Full screen reuses the diagram
+  viewer. `tests/board_embed.test.mjs` covers it in a browser.
 - **Tickets.** A second tab beside the writing, for the owner's
   [beads](https://github.com/gastownhall/beads) tracker. The `bd` command line
   is the only store: every read and edit is a `bd` call, so the page and the

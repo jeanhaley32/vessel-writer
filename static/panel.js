@@ -227,7 +227,7 @@
       a.textContent = label;
       img.replaceWith(a);
     }
-    if (addDiagrams(box)) parent.classList.add("chat-wide");   // a drawing gets the bubble's full width
+    if (addDiagrams(box) + addBoards(box)) parent.classList.add("chat-wide");   // a drawing gets the bubble's full width
     addChoices(box, text);
     parent.append(box);
     parent.dataset.text = text;   // the source, for anything that matches messages by text (Wren's transcript copy)
@@ -388,6 +388,20 @@
     why.textContent = "Diagram not drawn: " + error;
     fig.dataset.state = "failed";
     fig.replaceChildren(pre, why);
+  }
+
+  // --- boards ---
+  // A ```board fence is a board of a document (board-embed.js): read-only, in a shadow root with its own copy of
+  // board.css, kept current from the board stream, and a click opens it in the board pane. A fence that names no
+  // document means the one open in the editor when the picture first has room. Without the embed module on the
+  // page the block stays the code block it was.
+  function addBoards(box) {
+    const embed = window.vesselBoardEmbed;
+    if (!embed || !embed.available()) return 0;
+    const codes = box.querySelectorAll("pre > code.language-board");
+    const open = () => (window.vesselWriter && window.vesselWriter.currentPath && window.vesselWriter.currentPath()) || null;
+    for (const code of codes) code.parentElement.replaceWith(embed.figure(code.textContent, { shadow: true, doc: open }));
+    return codes.length;
   }
 
   // --- multiple-choice answers ---

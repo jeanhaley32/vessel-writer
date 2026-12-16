@@ -41,6 +41,7 @@ from extensions import registry
 from extensions import ingestion
 from extensions import hidden
 from extensions import comments
+from extensions import board as boards
 
 log = logging.getLogger("vessel-writer")
 ROOT = siteconfig.WRITER_ROOT
@@ -53,6 +54,7 @@ if school.enabled() and school.missing_settings():
     raise SystemExit("vessel-writer: SCHOOL_MODE needs " + ", ".join(school.missing_settings()))
 vfs = VFS(ROOT)
 comments.bind_documents(lambda path: (vfs.read(path) or {}).get("path"))
+boards.bind_documents(lambda path: (vfs.read(path, live_only=True) or {}).get("path"))
 app = FastAPI(title="vessel-writer")
 
 

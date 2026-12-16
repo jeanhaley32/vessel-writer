@@ -48,10 +48,24 @@
     return clean(html, strict).innerHTML;
   }
 
+  // A ```board fence may name its board on the opening line (```board path/to/doc.md#flow), where marked
+  // keeps only the first word as the block's class. The rest is moved into the block's text, so the fence
+  // reaches the page as <code class="language-board"> holding what board-embed.js reads, whichever way it
+  // was written. Installed on the page's marked and on the chat's own.
+  const boardFence = {
+    walkTokens(token) {
+      if (token.type !== "code" || !/^board(\s|$)/.test(token.lang || "")) return;
+      const named = token.lang.slice(5).trim();
+      token.lang = "board";
+      if (named) token.text = named;
+    },
+  };
+  if (window.marked && typeof window.marked.use === "function") window.marked.use(boardFence);
+
   // Chat messages keep their single line breaks, as they read on every other channel.
   let chatMarked = null;
   const chatParser = () => {
-    if (!chatMarked && window.marked && window.marked.Marked) chatMarked = new window.marked.Marked({ gfm: true, breaks: true });
+    if (!chatMarked && window.marked && window.marked.Marked) chatMarked = new window.marked.Marked({ gfm: true, breaks: true }, boardFence);
     return chatMarked;
   };
   const available = () => !!chatParser();

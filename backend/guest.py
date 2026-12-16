@@ -34,7 +34,7 @@ GET = {"/", "/write", "/favicon.ico",
        "/api/ysync",
        "/api/comments", "/api/comments/stream",
        "/api/listening",
-       "/api/board", "/api/board/list", "/api/board/stream", "/board-render",
+       "/api/board", "/api/board/embed", "/api/board/list", "/api/board/stream", "/board-render",
        "/api/auth/check"}
 POST = {"/api/mkdir", "/api/rmdir", "/api/move", "/api/delete", "/api/undelete", "/api/restore",
         "/api/yupdate", "/api/awareness",

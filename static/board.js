@@ -26,6 +26,10 @@
 // the document anchored to (board, element) instead of to a span: the threads
 // come from api/comments?board=, the same comments the assistant answers, and an
 // element with an open thread carries a small dot.
+//
+// The same drawing is shown read-only inside a document and a chat reply (a ```board fence): renderInto
+// lays a list of ops out at a given width and draws it into any element or shadow root, with none of the
+// pane's state. board-embed.js owns what surrounds it (fetching, placeholders, live updates, clicks).
 (() => {
   const SVGNS = "http://www.w3.org/2000/svg";
   const M = 14;                 // outer margin
@@ -37,9 +41,37 @@
   const TAG_H = 16;
 
   const RENDER_ONLY = typeof window.boardRenderPath === "string";
-  let pane, canvas, measurer;
+  // One board stream for the whole page, shared by the pane and by embedded boards (board-embed.js): a browser
+  // holds only a handful of connections to one server over HTTP/1.1, and a stream each would starve its fetches.
+  // A user is { message(ev), open(first) }; the stream is open while any user is, and a user that joins an open
+  // stream hears open(true) at once. A reconnect is open(false): frames may have been missed.
+  const hub = (() => {
+    const users = new Set();
+    let src = null, opened = false;
+    const ensure = () => {
+      if (src || !users.size) return;
+      src = new EventSource("api/board/stream");
+      src.onmessage = (ev) => users.forEach((u) => u.message && u.message(ev));
+      src.onopen = () => { const first = !opened; opened = true; users.forEach((u) => u.open && u.open(first)); };
+    };
+    return {
+      use(user) {
+        users.add(user);
+        if (src && opened) queueMicrotask(() => { if (users.has(user) && user.open) user.open(true); });
+        ensure();
+        return () => {
+          users.delete(user);
+          if (!users.size && src) { src.close(); src = null; opened = false; }
+        };
+      },
+    };
+  })();
+  window.vesselBoardStream = hub;
+
+  let pane, canvas, mroot = null;   // mroot: where text is measured while an embed draws; the pane's canvas otherwise
+  const measurers = new WeakMap();
   const MAIN = "main", BOARD_CAP = 12, NAME = /^[A-Za-z0-9 _-]{1,24}$/, TABS_KEY = "vw_board_tabs";
-  let path = null, ops = [], seen = 0, open = false, es = null, ro = null;
+  let path = null, ops = [], seen = 0, open = false, release = null, ro = null;
   // name -> { ops, exists, unseen }; exists is false for a tab made here and not yet drawn on
   let boards = new Map([[MAIN, { ops: [], exists: false }]]), active = MAIN, loading = 0;
   let selected = null, card = null, current = null;   // selected: an element id; current: the model last drawn
@@ -62,9 +94,12 @@
 
   // --- text measurement, with the same classes the board draws with ---
   function measure(text, cls) {
-    if (!measurer) {
+    const root = mroot || canvas || document.body;
+    let measurer = measurers.get(root);
+    if (!measurer || measurer.parentNode !== root) {
       measurer = el("svg", { class: "board-measure", width: 10, height: 10, "aria-hidden": "true" });
-      (canvas || document.body).appendChild(measurer);
+      root.appendChild(measurer);
+      measurers.set(root, measurer);
     }
     const t = el("text", { class: cls }, measurer);
     t.textContent = text;
@@ -98,10 +133,10 @@
   }
 
   // --- the ops folded into a model ---
-  function model() {
+  function model(list) {
     const nodes = new Map(), links = [], notes = [], zones = new Map();
     let marked = new Set();
-    for (const op of ops) {
+    for (const op of list) {
       if (op.op === "node") nodes.set(op.id, { ...op, rank: op.rank || 0, order: op.order || 0 });
       else if (op.op === "link") links.push({ ...op });
       else if (op.op === "note") notes.push({ ...op, rank: op.rank || 0 });
@@ -620,32 +655,29 @@
     g.setAttribute("aria-pressed", "false");
   }
 
-  function draw() {
-    if (!canvas) return;
-    const W = Math.max(300, Math.floor(canvas.clientWidth || 300));
-    const m = model();
+  // The ops laid out at width W: the model, and where everything goes.
+  function compose(list, W) {
+    const m = model(list);
     const lay = layout(m, W);
     route(m);
     placeTags(m, lay);
-    current = m;
-    const focused = document.activeElement && canvas.contains(document.activeElement)
-      ? (document.activeElement.closest("[data-element]") || {}).dataset : null;
-    canvas.querySelectorAll("svg.board-svg").forEach((s) => s.remove());
+    return { m, lay };
+  }
+
+  // The SVG for a composed board, appended to parent (before `before`, when given). `how` says what is
+  // different about the owner's pane: fresh(op) is a class for chalk not seen before, dot() marks an element
+  // with an open thread, and pick() makes an element something to select. A read-only embed leaves all three
+  // plain, so what it draws has no state of its own.
+  const PLAIN = { fresh: () => "", dot: () => {}, pick: (g, id) => { g.dataset.element = id; } };
+  function drawSvg(parent, before, m, lay, how = PLAIN) {
     const svg = el("svg", { class: "board-svg", width: lay.W, height: lay.H, viewBox: `0 0 ${lay.W} ${lay.H}`, role: "img",
                             "aria-label": "board" });
-    canvas.insertBefore(svg, card);     // the card stays last, so a redraw does not take focus from its box
-    const fresh = (op) => (op.seq || 0) > seen ? " fresh" : "";
+    parent.insertBefore(svg, before || null);
+    const { fresh, pick } = how;
     const gz = el("g", { class: "layer-zones" }, svg), gl = el("g", { class: "layer-links" }, svg);
     const gn = el("g", { class: "layer-nodes" }, svg), gt = el("g", { class: "layer-tags" }, svg);
     const gm = el("g", { class: "layer-marks" }, svg);
-    // a dot on an element with an open thread: filled once the assistant has answered, hollow while it waits
-    const dot = (id, x, y) => {
-      const thread = threadsOf(id);
-      if (!thread.length) return;
-      const last = thread.flatMap((c) => [c, ...c.replies]).sort((a, b) => a.at - b.at).pop();
-      const g = el("g", { class: "bmark" + (last.author === "jean" ? "" : " answered"), "data-element": id, "aria-hidden": "true" }, gm);
-      el("circle", { cx: x, cy: y, r: 6, class: "bm-dot" }, g);
-    };
+    const dot = (id, x, y) => how.dot(id, x, y, gm);
 
     for (const z of m.zones.values()) {
       if (!z.box) continue;
@@ -714,6 +746,38 @@
         t.textContent = line; y += LINE;
       }
     }
+    return svg;
+  }
+
+  // Draws a board into an element or shadow root that is on the page and has a width, replacing the board
+  // it drew before. Text is measured in that root, so the root's own styles decide the sizes.
+  function renderInto(root, list, width) {
+    mroot = root;
+    try {
+      const { m, lay } = compose(list, Math.max(220, Math.floor(width)));
+      root.querySelectorAll("svg.board-svg").forEach((x) => x.remove());
+      return { svg: drawSvg(root, null, m, lay), width: lay.W, height: lay.H };
+    } finally { mroot = null; }
+  }
+
+  function draw() {
+    if (!canvas) return;
+    const W = Math.max(300, Math.floor(canvas.clientWidth || 300));
+    const { m, lay } = compose(ops, W);
+    current = m;
+    const focused = document.activeElement && canvas.contains(document.activeElement)
+      ? (document.activeElement.closest("[data-element]") || {}).dataset : null;
+    canvas.querySelectorAll("svg.board-svg").forEach((s) => s.remove());
+    // a dot on an element with an open thread: filled once the assistant has answered, hollow while it waits
+    const dot = (id, x, y, layer) => {
+      const thread = threadsOf(id);
+      if (!thread.length) return;
+      const last = thread.flatMap((c) => [c, ...c.replies]).sort((a, b) => a.at - b.at).pop();
+      const g = el("g", { class: "bmark" + (last.author === "jean" ? "" : " answered"), "data-element": id, "aria-hidden": "true" }, layer);
+      el("circle", { cx: x, cy: y, r: 6, class: "bm-dot" }, g);
+    };
+    // the card stays last, so a redraw does not take focus from its box
+    const svg = drawSvg(canvas, card, m, lay, { fresh: (op) => (op.seq || 0) > seen ? " fresh" : "", dot, pick });
     mark();
     syncCard();
     if (focused) {
@@ -842,8 +906,11 @@
     } catch { /* storage off: the tab is just not remembered */ }
   }
 
-  async function switchTo(p) {
+  let loadedFor = null;           // the document whose boards are in `boards` now; null while they are being fetched
+  const switchTo = (p) => loadFor(p);
+  async function loadFor(p) {
     const gen = ++loading, same = p === path;
+    loadedFor = null;
     const want = same ? active : remembered(p);
     const before = boards;
     path = p || null;
@@ -862,6 +929,7 @@
     }
     if (gen !== loading) return;
     boards = next;
+    loadedFor = path;
     selected = null;
     active = boards.has(want) ? want : RENDER_ONLY ? [...boards.keys()][0] : MAIN;
     ops = boards.get(active).ops;
@@ -871,6 +939,21 @@
     loadAsked();
     if (open || RENDER_ONLY) draw();
     seen = Math.max(0, ...ops.map((o) => o.seq || 0));
+  }
+
+  // Shows one board of one document in the pane, and one of its elements when asked: how an embedded board
+  // leads to the board it is a picture of. The document is opened first when it is not the one in the editor.
+  async function show(p, name, element) {
+    const w = window.vesselWriter;
+    if (!w || RENDER_ONLY) return false;
+    if (p && p !== w.currentPath()) await w.openDoc(p);
+    w.setMode("board");
+    // the boards load behind the document opening, and again when the stream connects: wait for them to settle
+    for (let waited = 0; loadedFor !== p && waited < 5000; waited += 40) await new Promise((ok) => setTimeout(ok, 40));
+    if (path !== p || loadedFor !== p) return false;
+    if (boards.has(name)) select(name);
+    if (element && open && current && findElement(current, element)) choose(element);
+    return boards.has(name);
   }
 
   function select(name) {
@@ -969,17 +1052,15 @@
   }
 
   function connect() {
-    if (es) return;
-    es = new EventSource("api/board/stream");
-    es.onmessage = onEvent;
+    if (release) return;
     // EventSource retries by itself; on reopen the boards are reloaded in case frames were missed
-    es.onopen = () => { if (path) switchTo(path); };
+    release = hub.use({ message: onEvent, open: () => { if (path) switchTo(path); } });
     cs = new EventSource("api/comments/stream");
     cs.onmessage = onAsked;
     cs.onopen = () => { if (path) loadAsked(); };
   }
   function disconnect() {
-    if (es) { es.close(); es = null; }
+    if (release) { release(); release = null; }
     if (cs) { cs.close(); cs = null; }
   }
 
@@ -1057,6 +1138,7 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount);
   else mount();
 
-  window.vesselBoard = { setOpen, redraw: draw, path: () => path, board: () => active, select, selectedElement: () => selected,
+  window.vesselBoardRender = { renderInto };
+  window.vesselBoard = { setOpen, show, redraw: draw, path: () => path, board: () => active, select, selectedElement: () => selected,
                          boards: () => [...boards].map(([name, b]) => ({ name, count: b.ops.length, exists: b.exists })) };
 })();

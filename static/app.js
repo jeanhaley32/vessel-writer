@@ -1098,6 +1098,7 @@ function renderPreview() {
   wrapPreviewTables();
   preview.querySelectorAll(":scope > .table-wrap > .table-scroll").forEach((n, i) => { if (inner[i]) { n.scrollLeft = inner[i][0]; n.scrollTop = inner[i][1]; } });
   renderMermaid();
+  renderBoards();
   annotatePreviewComments();
   preview.scrollTop = scrollTop;
 }
@@ -1346,6 +1347,15 @@ function renderMermaid() {
     window.vesselDiagrams.configure();   // strict, and the theme nearest the writer's; shared with the chat (diagrams.js)
     mermaid.run({ nodes: preview.querySelectorAll(".mermaid"), suppressErrors: true });
   } catch (e) { console.error("mermaid:", e); }
+}
+// A ```board fence becomes that board, read-only (board-embed.js). The picture draws itself when it is on the
+// page with room, keeps itself current from the board stream, and opens the board pane when clicked.
+function renderBoards() {
+  const embed = window.vesselBoardEmbed;
+  if (!embed || !embed.available()) return;
+  for (const code of preview.querySelectorAll("pre > code.language-board")) {
+    code.parentElement.replaceWith(embed.figure(code.textContent, { doc: current }));
+  }
 }
 function setView(on) {
   if (previewing) return;   // history preview owns the view region

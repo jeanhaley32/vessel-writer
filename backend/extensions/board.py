@@ -14,6 +14,11 @@ Undo removes the most recent batch, so a bad drawing comes off without wiping
 the board. Clear is the owner's: see clear() for what that does and does not
 guarantee.
 
+A board can also be embedded read-only in a document's reading view or a chat
+reply (a ```board fence). The embed asks for it through /api/board/embed, which
+answers only for a document that exists, so a fence cannot probe for boards of
+paths that are not there; see embed().
+
 A document can hold several boards, each with a name, shown as tabs. "main" is
 the one every call means when it names none, so a caller that has never heard
 of names keeps working. Any other board comes into being with its first
@@ -83,6 +88,12 @@ _STATE = "boards"
 _VERSION = 2
 _subscribers: set[asyncio.Queue] = set()
 _guest_subscribers: set[asyncio.Queue] = set()
+_find_document = None      # set by the app: path -> the live document's own path, or None when there is none
+
+
+def bind_documents(lookup):
+    global _find_document
+    _find_document = lookup
 
 
 def _is_one_board(entry) -> bool:
@@ -370,6 +381,21 @@ def find_element(path: str, name: str, element: str) -> dict | None:
 @router.get("/api/board")
 async def get_board(path: str, board: str | None = None):
     path, name = _clean_path(path), _clean_name(board)
+    found = _board(path, name)
+    return {"path": path, "board": name, "exists": _exists(path, name), "ops": found["ops"],
+            "count": len(found["ops"]), "cap": OP_CAP}
+
+
+@router.get("/api/board/embed")
+async def embed(path: str, board: str | None = None):
+    """One board for a ```board fence: what GET /api/board answers, but only for a live document. The
+    fence names its document in text anyone can write, so this is the one board route that checks the
+    document is there (404 otherwise, the same for a path that never was and one that was deleted);
+    the plain route answers for any path, as the assistant draws before a document exists. A board
+    that has not been drawn is not an error: exists is false and the page says so."""
+    path, name = _clean_path(path), _clean_name(board)
+    if _find_document is None or _find_document(path) is None:
+        raise HTTPException(404, "no such document")
     found = _board(path, name)
     return {"path": path, "board": name, "exists": _exists(path, name), "ops": found["ops"],
             "count": len(found["ops"]), "cap": OP_CAP}

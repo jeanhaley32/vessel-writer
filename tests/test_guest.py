@@ -351,10 +351,25 @@ class GuestAllowlistTest(GuestLockdownBase):
                              ("GET", "/api/doc?path=notes.md"), ("GET", "/api/history?path=notes.md"),
                              ("GET", "/api/comments?path=notes.md"), ("GET", "/api/listening"),
                              ("GET", "/api/board?path=notes.md"), ("GET", "/api/board/list?path=notes.md"),
-                             ("GET", "/static/app.js"), ("GET", "/api/auth/check")):
+                             ("GET", "/api/board/embed?path=notes.md"), ("GET", "/static/app.js"), ("GET", "/api/auth/check")):
             self.assertIn(self.guest(method, path)[0], (200, 204), f"{method} {path}")
         self.assertEqual(self.guest("PUT", "/api/listening", {"listening": False})[0], 200)
         self.assertEqual(self.guest("POST", "/api/clientlog", {"msg": "x"})[0], 200)
+
+    def test_a_guest_embeds_the_boards_of_documents_that_exist_and_no_others(self):
+        self.make_doc()
+        drawn = {"path": "notes.md", "board": "flow", "ops": [{"op": "node", "id": "a", "label": "A"}]}
+        self.assertEqual(self.assistant("POST", "/api/board/append", drawn)[0], 200)
+        self.assertEqual(self.assistant("POST", "/api/board/append", {**drawn, "path": "unwritten.md"})[0], 200)
+        status, body, _ = self.guest("GET", "/api/board/embed?path=notes.md&board=flow")
+        self.assertEqual(status, 200, body)
+        self.assertEqual([o["id"] for o in json.loads(body)["ops"]], ["a"])
+        status, body, _ = self.guest("GET", "/api/board/embed?path=notes.md&board=not-drawn")
+        self.assertEqual((status, json.loads(body)["exists"]), (200, False))           # a board not drawn yet: a plain answer
+        for path in ("unwritten.md", "../notes.md/../other.md", "elsewhere/notes.md"):   # drawn on, or made up, with no document
+            self.assertEqual(self.guest("GET", f"/api/board/embed?path={path}&board=flow")[0], 404, path)
+        self.assertEqual(self.guest("POST", "/api/delete", {"path": "notes.md"})[0], 200)   # the guest deletes its own document
+        self.assertEqual(self.guest("GET", "/api/board/embed?path=notes.md&board=flow")[0], 404)
 
     def test_everything_else_is_not_found_for_the_guest_only(self):
         self.make_doc()
