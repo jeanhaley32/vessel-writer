@@ -19,7 +19,7 @@
 // the theme's categorical colour n (1 to 6; wraps)
 #let dia(n) = theme.dia.at(calc.rem(n - 1, 6))
 // a colour as a soft fill: mostly the page, a little of the colour
-#let tint(c, amount: 16%) = color.mix((c, amount), (theme.paper, 100% - amount))
+#let tint(c, amount: 16%) = color.mix((c, amount), (theme.paper, 100% - amount), space: rgb)
 
 #let house(body) = {
   set page(width: auto, height: auto, margin: 8pt, fill: none)
