@@ -229,6 +229,7 @@
     }
     if (addDiagrams(box)) parent.classList.add("chat-wide");   // a drawing gets the bubble's full width
     addChoices(box, text);
+    if (window.vesselTypst && window.vesselTypst.renderIn(box, { viewer: true })) parent.classList.add("chat-wide");   // ```typst fences (typst-figures.js)
     parent.append(box);
     parent.dataset.text = text;   // the source, for anything that matches messages by text (Wren's transcript copy)
     return true;

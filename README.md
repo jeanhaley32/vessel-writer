@@ -49,6 +49,15 @@ optional and off unless configured.
   that says to export a smaller folder. It only reads: it is open wherever
   `GET /api/doc` is (the owner, the assistant's token, a guest in their own
   writer, a student in theirs), and is not counted against a guest's storage.
+- **Typst figures.** A ```` ```typst ```` block, in a document or a chat reply, is
+  drawn as a figure in the theme's colours: a flowchart, sequence diagram, timeline or callout
+  from a few lines of house helpers, or hand-drawn with CeTZ or fletcher
+  (`docs/typst-figures.md` is the page for whoever writes them). It is compiled on the
+  server, under bubblewrap with no network, a read-only root and a time and memory limit, by a
+  pinned Typst whose only packages are three, and the SVG is cleaned before it is cached or shown
+  (`POST /api/typst/render`, `backend/extensions/typst_figures.py`). Install the pinned compiler
+  and packages once with `python3 tools/typst_seed.py`; without them a figure shows an error
+  that says so, and nothing else changes.
 - **Images.** Paste or drop a screenshot into a document or the chat. Images are
   stored once, named by the hash of their bytes. Only PNG, JPEG, GIF and WebP are
   accepted; SVG is refused because it can carry script.

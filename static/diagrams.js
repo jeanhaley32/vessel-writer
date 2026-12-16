@@ -223,15 +223,19 @@
 
   // mermaid's SVG text in, a cleaned <svg> (adopted into this document, never serialised again) and its
   // stylesheet out. The text is parsed in an inert document, where nothing loads or runs.
+  // Without an id (an SVG that did not come from mermaid, see cleanSvg) there is no scope to hold rules to,
+  // so it keeps none: its <style> goes with the other elements not on the list.
   function clean(svgText, id) {
     const doc = new DOMParser().parseFromString(svgText, "text/html");
     const svg = doc.body.firstElementChild;
-    if (!svg || svg.namespaceURI !== SVG_NS || svg.localName !== "svg" || svg.id !== id) throw new Error("the drawing was not an SVG");
-    const css = [...svg.querySelectorAll("style")].map((s) => s.textContent).join("\n");
+    if (!svg || svg.namespaceURI !== SVG_NS || svg.localName !== "svg" || (id && svg.id !== id)) throw new Error("the drawing was not an SVG");
+    const css = id ? [...svg.querySelectorAll("style")].map((s) => s.textContent).join("\n") : "";
     cleanNode(svg, false);
     keepAttrs(svg, (n) => SVG_ATTRS.has(n) || /^(data|aria)-[\w.-]+$/.test(n));
-    return { svg: document.adoptNode(svg), sheet: scopedSheet(css, id) };
+    return { svg: document.adoptNode(svg), sheet: scopedSheet(css, id || "") };
   }
+  // An SVG from the server's renderers (typst figures), cleaned the same way and ready for mount().
+  const cleanSvg = (svgText) => clean(String(svgText), null);
 
   // A mermaid error as one short line: for a parse error, where; for anything else, its first sentence.
   function oneLine(message) {
@@ -436,5 +440,5 @@
 
   function make(tag, attrs) { const n = document.createElement(tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; }
 
-  window.vesselDiagrams = { theme, configure, available, onTheme, render, mount, openViewer, closeViewer };
+  window.vesselDiagrams = { theme, configure, available, onTheme, render, cleanSvg, mount, openViewer, closeViewer };
 })();
