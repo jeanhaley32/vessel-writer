@@ -6,9 +6,10 @@
 (() => {
   // --- one mermaid setup for every caller ---
   // Strict security, and the theme nearest the writer's.
+  const DARK_THEMES = ["dark", "night", "rose", "green", "amber", "wordperfect", "turbo", "norton"];
   function theme() {
     const dt = document.documentElement.getAttribute("data-theme");
-    return (dt === "dark" || dt === "night" || dt === "rose") ? "dark"
+    return DARK_THEMES.includes(dt) ? "dark"
       : (dt === "sepia") ? "neutral"
       : (dt ? "default" : (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "default"));
   }

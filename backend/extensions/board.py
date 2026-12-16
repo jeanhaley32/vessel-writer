@@ -73,7 +73,7 @@ FIELDS = {
 }
 
 STATIC = Path(__file__).resolve().parent.parent.parent / "static"
-THEMES = ("light", "sepia", "dark", "night", "rose")
+THEMES = ("light", "sepia", "dark", "night", "rose", "green", "amber", "wordperfect", "turbo", "mac", "norton")
 # Cut themes still render, as the one of light or dark nearest in brightness.
 RETIRED_THEMES = {"nord": "dark", "gruvbox": "dark", "forest": "dark", "solarized": "light"}
 

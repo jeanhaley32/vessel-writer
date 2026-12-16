@@ -2,7 +2,7 @@
    old page keeps tokens.css and style.css as they are. The theme blocks sit on the body, where wren.css maps the tokens
    (--paper is the design's --surface, --side its --bg, --ink-soft its --ink-3, --hair its --rule). */
 
-body.wren { --page-fs: var(--editor-fs, 18px); }
+body.wren { --page-fs: var(--editor-fs, var(--editor-size, 18px)); }   /* a retro theme sets --editor-size */
 
 /* Light: also what "Match the system" gets when the OS is not dark. Night already has the design's values (tokens.css),
    bar the mid ink that wren.css would otherwise mix. */

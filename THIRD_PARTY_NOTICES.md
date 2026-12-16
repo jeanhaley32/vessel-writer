@@ -15,6 +15,15 @@ the copyright lines are theirs.
 | [xterm.js](https://github.com/xtermjs/xterm.js) and `@xterm/addon-fit` | 5.5.0 / 0.10.0 | Copyright (c) 2017-2019, The xterm.js authors; Copyright (c) 2014-2016, SourceLair Private Company; Copyright (c) 2012-2013, Christopher Jeffrey | `static/vendor/xterm/` |
 | [EB Garamond](https://github.com/octaviopardo/EBGaramond12) (via @fontsource/eb-garamond 5.1.0) | 1.0 | Copyright 2017 The EB Garamond Project Authors; SIL Open Font License 1.1 (`OFL-EB-Garamond.txt`) | `static/vendor/fonts/` |
 
+The retro themes' faces are self-hosted in `static/vendor/fonts/`, each with its licence beside it. They are not MIT:
+
+| Font | Copyright and licence | Source | Where |
+|---|---|---|---|
+| VT323 (converted from TTF to WOFF2) | Copyright 2011 The VT323 Project Authors; SIL Open Font License 1.1 | [fonts.google.com/specimen/VT323](https://fonts.google.com/specimen/VT323) (file already vendored in this repo) | `vt323/` |
+| IBM 3270 v3.0.1 (subset to Latin, punctuation, arrows and box drawing; WOFF2) | Copyright 2011-2022 Ricardo Banffy and the 3270font authors; BSD 3-Clause (`LICENSE.txt`) | [github.com/rbanffy/3270font](https://github.com/rbanffy/3270font/releases/tag/v3.0.1) | `ibm-3270/` |
+| WebPlus IBM VGA 8x16 and WebPlus IBM EGA 8x14 (unmodified .woff) | (c) 2016-2020 VileR, Ultimate Oldschool PC Font Pack v2.2; Creative Commons Attribution-ShareAlike 4.0 (`LICENSE-CC-BY-SA-4.0.txt`). The licence covers the font files; pages set in them are not adaptations. | [int10h.org/oldschool-pc-fonts](https://int10h.org/oldschool-pc-fonts/) | `int10h-oldschool/` |
+| ChicagoFLF v2.0 (converted from TTF to WOFF2) | Robin Casady, who put it in the public domain (`PUBLIC-DOMAIN-NOTICE.txt`) | [github.com/css-pkg/chicago.css](https://github.com/css-pkg/chicago.css) | `chicago-flf/` |
+
 `static/vendor/editor/BUILD.md` records how the editor bundle is rebuilt.
 
 The Go MCP adapter depends on

@@ -5,7 +5,7 @@
 // tick) has exactly one owner that closes it.
 
 import { slateNode } from "./lessons-slate.js?v=les29";
-import { storedTheme } from "./theme.js?v=th1";
+import { storedTheme } from "./theme.js?v=th2";
 
 const cfg = window.vesselConfig || {};
 const $ = (id) => document.getElementById(id);

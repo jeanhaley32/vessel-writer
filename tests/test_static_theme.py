@@ -26,7 +26,7 @@ def theme_blocks(css):
 
 
 SEMANTIC = ("--panel", "--line", "--ok", "--warn", "--bad", "--agent", "--mark", "--mark-line")
-THEMES = ("sepia", "dark", "night", "rose")     # plus Light (the default block) and the system block
+THEMES = ("sepia", "dark", "night", "rose", "green", "amber", "wordperfect", "turbo", "mac", "norton")     # plus Light (the default block) and the system block
 
 
 class ThemeTest(unittest.TestCase):
@@ -34,7 +34,7 @@ class ThemeTest(unittest.TestCase):
         blocks = theme_blocks(read("tokens.css"))
         return {s: b for s, b in blocks.items() if "--paper" in b}
 
-    def test_five_themes_and_the_system_block(self):
+    def test_every_theme_and_the_system_block(self):
         selectors = set(self.palettes())
         self.assertEqual(selectors, {":root", ":root:not([data-theme])"} | {f':root[data-theme="{t}"]' for t in THEMES})
 
@@ -67,9 +67,9 @@ class ThemeTest(unittest.TestCase):
         for old in ('id="type-btn"', 'id="history-btn"', 'id="ooc-toggle"', 'id="commons-toggle"', 'id="phone-toggle"', 'id="editor-link"'):
             self.assertIn(old, page)
 
-    def test_the_theme_menu_offers_the_five_and_the_system_setting(self):
+    def test_the_theme_menu_offers_every_theme_and_the_system_setting(self):
         menu = re.search(r'<div class="choice-group" data-kind="theme">(.*?)</div>', read("index.html"), re.S).group(1)
-        self.assertEqual(re.findall(r'data-value="(\w+)"', menu), ["system", "light", "sepia", "dark", "night", "rose"])
+        self.assertEqual(re.findall(r'data-value="(\w+)"', menu), ["system", "light", "sepia", "dark", "night", "rose", "green", "amber", "wordperfect", "turbo", "mac", "norton"])
         self.assertIn("Match the system", menu)
 
     def test_the_icon_sprite_resolves_every_reference(self):
@@ -96,7 +96,7 @@ class StoredThemeTest(unittest.TestCase):
         return out[0], (out[1] if len(out) > 1 else None)
 
     def test_kept_themes_pass_through(self):
-        for t in ("system", "light", "sepia", "dark", "night", "rose"):
+        for t in ("system", "light", "sepia", "dark", "night", "rose", "green", "amber", "wordperfect", "turbo", "mac", "norton"):
             self.assertEqual(self.stored(t), (t, t))
 
     def test_nothing_stored_is_the_system_setting(self):
@@ -539,7 +539,7 @@ class TypeTest(unittest.TestCase):
         self.assertIn("font-family: var(--editor-font)", scroller)
         self.assertIn("font-size: var(--page-fs)", scroller)
         self.assertIn("line-height: 1.72", scroller)
-        self.assertRegex(self.block("body.wren"), r"--page-fs:\s*var\(--editor-fs, 18px\)")      # a size set with A-/A+ still wins
+        self.assertRegex(self.block("body.wren"), r"--page-fs:\s*var\(--editor-fs, var\(--editor-size, 18px\)\)")      # a size set with A-/A+ still wins
         self.assertIn("max-width: 584px", self.block("body.wren .cm-editor .cm-content"))           # 520px of text and 32px either side
 
     def test_the_selector_outranks_the_ones_it_replaces(self):
@@ -737,6 +737,49 @@ class DockDetailsTest(unittest.TestCase):
         live = js[js.index('"Live"') - 200:js.index('"Live"')]
         self.assertIn('addEventListener("load"', live)
         self.assertIn("mine !== attempt", js)                                # an answer for a closed panel is dropped, so no frame appears
+
+
+RETRO = {"green": "VT323", "amber": "IBM 3270", "wordperfect": "IBM VGA 8x16", "turbo": "IBM EGA 8x14", "mac": "ChicagoFLF", "norton": "IBM VGA 8x16"}
+
+
+class RetroThemeTest(unittest.TestCase):
+    def test_every_registry_lists_the_same_themes(self):
+        listed = ["system", "light", "sepia", "dark", "night", "rose", *RETRO]
+        self.assertEqual(re.findall(r'"(\w+)"', re.search(r"THEMES = \[(.*?)\]", read("theme.js")).group(1)), listed)
+        wren = read("wren.html")
+        self.assertEqual(re.findall(r'data-pref="theme" data-v="(\w+)"', wren), listed)
+        self.assertEqual(re.findall(r'data-value="(\w+)"', re.search(r'data-kind="theme">(.*?)</div>', wren[wren.index('id="appearance"'):], re.S).group(1)), listed)
+        board = (STATIC.parent / "backend" / "extensions" / "board.py").read_text()
+        self.assertEqual(re.findall(r'"(\w+)"', re.search(r"^THEMES = \((.*?)\)", board, re.M).group(1)), listed[1:])
+
+    def test_each_retro_theme_sets_both_faces_and_the_face_is_declared_and_shipped(self):
+        css = read("style.css")
+        for theme, face in RETRO.items():
+            self.assertRegex(css, rf':root\[data-theme="{theme}"\]\s*{{\s*--face: "{re.escape(face)}"')
+            declared = re.search(rf'@font-face {{ font-family: "{re.escape(face)}"; src: url\("([^"]+)"\) format\("\w+"\); font-display: swap; }}', css)
+            self.assertTrue(declared, face)
+            font = STATIC / declared.group(1)
+            self.assertTrue(font.is_file(), declared.group(1))
+            self.assertTrue(list(font.parent.glob("*.txt")), f"no licence beside {declared.group(1)}")
+        group = re.search(r":root:is\((.*?)\) \{\s*--editor-font: var\(--face\); --ui-font: var\(--face\)", css).group(1)
+        self.assertEqual(re.findall(r'data-theme="(\w+)"', group), list(RETRO))
+
+    def test_a_retro_theme_sets_the_document_size_for_the_wren_page_too(self):
+        self.assertIn("var(--editor-size, 18px)", read("wren/m12-type.css"))
+        self.assertIn("var(--editor-size, 1.18rem)", read("style.css"))
+
+    def test_the_mermaid_theme_is_dark_for_every_dark_retro_look_and_light_for_the_mac(self):
+        match = re.search(r"const DARK_THEMES = \[(.*?)\]", read("diagrams.js"))
+        dark = re.findall(r'"(\w+)"', match.group(1))
+        self.assertEqual(set(dark), {"dark", "night", "rose", "green", "amber", "wordperfect", "turbo", "norton"})
+        self.assertNotIn("mac", dark)
+
+    def test_the_mac_look_is_black_white_and_grey(self):
+        mac = theme_blocks(read("tokens.css"))[':root[data-theme="mac"]']
+        for role in ("paper", "ink", "hair", "heading", "link", "code", "quote", "accent", *(f"dia-{i}" for i in range(1, 7))):
+            value = re.search(rf"--{role}:\s*#([0-9a-f]{{6}})", mac).group(1)
+            self.assertEqual(value[0:2], value[2:4], f"--{role} is not grey")
+            self.assertEqual(value[2:4], value[4:6], f"--{role} is not grey")
 
 
 if __name__ == "__main__":

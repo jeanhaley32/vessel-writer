@@ -1,6 +1,6 @@
 // The stored theme, shared by the writer and the lessons page. The key is
 // vw_theme and a value of "system" (or none) means "Match the system".
-export const THEMES = ["system", "light", "sepia", "dark", "night", "rose"];
+export const THEMES = ["system", "light", "sepia", "dark", "night", "rose", "green", "amber", "wordperfect", "turbo", "mac", "norton"];
 
 // Themes that were cut, each to the one of Light or Dark nearest in brightness.
 const RETIRED = { nord: "dark", gruvbox: "dark", forest: "dark", solarized: "light" };

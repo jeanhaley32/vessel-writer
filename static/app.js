@@ -4,7 +4,7 @@ import {
   indentWithTab, markdown, syntaxHighlighting, defaultHighlightStyle, HighlightStyle, Decoration, ViewPlugin, yCollab,
   Awareness, encodeAwarenessUpdate, applyAwarenessUpdate,
 } from "./vendor/editor/vessel-editor.bundle.mjs";
-import { storedTheme } from "./theme.js?v=th1";
+import { storedTheme } from "./theme.js?v=th2";
 import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=cmt13";
 import { imageExtensions } from "./images.js?v=brd9";
 import { authorshipExtension } from "./authorship.js?v=brd9";

@@ -2,7 +2,7 @@
    Scale: six type sizes, six spacing steps, one radius. Colour: a palette per
    theme (paper/ink/side/hair/accent/sel/panel/line) plus the semantic colours
    (ok, warn, bad, agent, mark). Structure roles follow Base16/GitHub practice:
-   heading, link, code, quote, and six categorical diagram hues (dia-1..6) that never carry status. Five themes; "Match the system" sets no
+   heading, link, code, quote, and six categorical diagram hues (dia-1..6) that never carry status. Eleven themes, the last six retro; "Match the system" sets no
    data-theme and takes Light or Dark from the OS. */
 :root {
   --fs-1: 12px; --fs-2: 13px; --fs-3: 15px; --fs-4: 18px; --fs-5: 23px; --fs-6: 36px;
@@ -71,4 +71,67 @@
   --ok: #9ccfd8; --warn: #f6c177; --bad: #eb8fa8;
   --heading: #ebbcba; --link: #c4a7e7; --code: #9ccfd8; --quote: #908caa;
   --dia-1: #9ccfd8; --dia-2: #f6c177; --dia-3: #c4a7e7; --dia-4: #eb6f92; --dia-5: #3e8fb0; --dia-6: #ebbcba;
+}
+
+/* Retro looks: generic period palettes, each with a matching face in style.css. The phosphor themes are one hue
+   at different brightnesses, so their structure roles differ by brightness (and a nudge of hue), not by colour. */
+/* Green phosphor: a VT100-era terminal */
+:root[data-theme="green"] {
+  --paper: #071007; --ink: #4cff6a; --ink-soft: #2fb84c; --hair: #144a1f;
+  --accent: #9dffb0; --side: #040a04; --sel: #14602a; --shadow: rgba(0, 0, 0, .7);
+  --panel: #0c1c0e; --line: rgba(76, 255, 106, .3);
+  --agent: #7dffd0; --mark: #174d1f; --mark-line: #9dffb0;
+  --ok: #4cff6a; --warn: #e2ff4c; --bad: #ff8e6e;
+  --heading: #b8ffc6; --link: #7dffd0; --code: #d4ff7a; --quote: #38c455;
+  --dia-1: #4cff6a; --dia-2: #b8ffc6; --dia-3: #7dffd0; --dia-4: #d4ff7a; --dia-5: #38c455; --dia-6: #8de0a0;
+}
+/* Amber phosphor: a monochrome monitor, amber on near-black */
+:root[data-theme="amber"] {
+  --paper: #130b00; --ink: #ffb21f; --ink-soft: #c98a1a; --hair: #4a2e00;
+  --accent: #ffd479; --side: #0b0600; --sel: #5a3a00; --shadow: rgba(0, 0, 0, .7);
+  --panel: #1e1200; --line: rgba(255, 178, 31, .3);
+  --agent: #ffd479; --mark: #4d3300; --mark-line: #ffb21f;
+  --ok: #b8e04a; --warn: #ffd23f; --bad: #ff7355;
+  --heading: #ffd98a; --link: #ffc95c; --code: #ffe9a8; --quote: #d99a2b;
+  --dia-1: #ffb21f; --dia-2: #ffe0a0; --dia-3: #e8801f; --dia-4: #ff8a66; --dia-5: #d8c040; --dia-6: #c9985a;
+}
+/* DOS blue: a word processor's blue screen, light grey text, white for emphasis */
+:root[data-theme="wordperfect"] {
+  --paper: #0000aa; --ink: #c8c8c8; --ink-soft: #a8a8f0; --hair: #5a5ad2;
+  --accent: #ffff55; --side: #000080; --sel: #3636d0; --shadow: rgba(0, 0, 40, .6);
+  --panel: #0a0ab4; --line: rgba(200, 200, 200, .45);
+  --agent: #55ffff; --mark: #00588c; --mark-line: #ffff55;
+  --ok: #55ff55; --warn: #ffff55; --bad: #ff7777;
+  --heading: #ffffff; --link: #55ffff; --code: #ffff55; --quote: #aaffaa;
+  --dia-1: #55ffff; --dia-2: #ffff55; --dia-3: #55ff55; --dia-4: #ff77ff; --dia-5: #ffaa55; --dia-6: #ffffff;
+}
+/* Borland blue: an IDE's deep blue editor, yellow text, cyan and light green for structure */
+:root[data-theme="turbo"] {
+  --paper: #00007a; --ink: #ffff55; --ink-soft: #b4b4ee; --hair: #4848c4;
+  --accent: #55ffff; --side: #000058; --sel: #2828c0; --shadow: rgba(0, 0, 30, .65);
+  --panel: #08088c; --line: rgba(255, 255, 85, .35);
+  --agent: #55ffff; --mark: #5a5a00; --mark-line: #ffff55;
+  --ok: #55ff55; --warn: #ffaa33; --bad: #ff6a6a;
+  --heading: #ffffff; --link: #55ffff; --code: #55ff55; --quote: #c8c8c8;
+  --dia-1: #55ffff; --dia-2: #55ff55; --dia-3: #ffff55; --dia-4: #ff77ff; --dia-5: #ffaa55; --dia-6: #ffffff;
+}
+/* Classic Mac: one bit. Black on white, so structure is weight, rules and dashes; every role is black or a grey */
+:root[data-theme="mac"] {
+  --paper: #ffffff; --ink: #000000; --ink-soft: #4d4d4d; --hair: #000000;
+  --accent: #000000; --side: #ffffff; --sel: #d0d0d0; --shadow: rgba(0, 0, 0, .55);
+  --panel: #ffffff; --line: #000000;
+  --agent: #000000; --mark: #dcdcdc; --mark-line: #000000;
+  --ok: #1d6b2e; --warn: #8a5a00; --bad: #b3001b;
+  --heading: #000000; --link: #000000; --code: #1a1a1a; --quote: #333333;
+  --dia-1: #000000; --dia-2: #262626; --dia-3: #404040; --dia-4: #595959; --dia-5: #6e6e6e; --dia-6: #808080;
+}
+/* DOS cyan: a two-panel file manager, black on cyan with white and yellow highlights */
+:root[data-theme="norton"] {
+  --paper: #00aaaa; --ink: #000000; --ink-soft: #002e2e; --hair: #005f5f;
+  --accent: #0000aa; --side: #44cccc; --sel: #aaffff; --shadow: rgba(0, 40, 40, .55);
+  --panel: #55dada; --line: rgba(0, 0, 0, .5);
+  --agent: #0000aa; --mark: #ffff55; --mark-line: #0000aa;
+  --ok: #003300; --warn: #3d2400; --bad: #650000;
+  --heading: #0000aa; --link: #00007a; --code: #1a1a1a; --quote: #002e2e;
+  --dia-1: #00007a; --dia-2: #7a0000; --dia-3: #004d00; --dia-4: #550055; --dia-5: #003d3d; --dia-6: #4d3300;
 }

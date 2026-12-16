@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>vessel-writer</title>
 <script>window.vesselConfig = /*{{config}}*/null;</script>
-<link rel="stylesheet" href="static/tokens.css?v=tok3">
-<link rel="stylesheet" href="static/style.css?v=hue2">
+<link rel="stylesheet" href="static/tokens.css?v=tok4">
+<link rel="stylesheet" href="static/style.css?v=hue3">
 <link rel="stylesheet" href="static/panel.css?v=chat6">
 <link rel="stylesheet" href="static/rail.css?v=brd9">
 <link rel="stylesheet" href="static/comments.css?v=cmt11">
 <link rel="stylesheet" href="static/listening.css?v=brd9">
-<link rel="stylesheet" href="static/board.css?v=brd14">
+<link rel="stylesheet" href="static/board.css?v=brd15">
 <link rel="stylesheet" href="static/tickets.css?v=tk2">
 <link rel="stylesheet" href="static/wren/wren.css?v=s3">
 <link rel="stylesheet" href="static/wren/m3-doclist.css?v=exp1">
@@ -22,7 +22,7 @@
 <link rel="stylesheet" href="static/wren/m8-dock.css?v=s3">
 <link rel="stylesheet" href="static/wren/m10-goto-chat.css?v=s3">
 <link rel="stylesheet" href="static/wren/m9-docbar.css?v=s3">
-<link rel="stylesheet" href="static/wren/m12-type.css?v=tbl1">
+<link rel="stylesheet" href="static/wren/m12-type.css?v=tbl2">
 <link rel="stylesheet" href="static/wren/m13-details.css?v=x1">
 <link rel="stylesheet" href="static/wren/m14-distinct.css?v=d2">
 <link rel="stylesheet" href="static/wren/m11-phone.css?v=s3">
@@ -85,7 +85,7 @@
     <p class="menu-note">Select text and right-click to ask {{assistant}} about it or to comment on it. On a Mac, use &#8984; in place of Ctrl.</p>
   </div>
   <div class="menu top" id="m-appearance" role="menu" hidden>
-    <div class="menu-h">Theme</div><div class="menu-grid"><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="system" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Match the system</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="light" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Light</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="sepia" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Sepia</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="dark" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Dark</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="night" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Night</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="rose" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Rosé Pine</button></div>
+    <div class="menu-h">Theme</div><div class="menu-grid"><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="system" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Match the system</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="light" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Light</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="sepia" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Sepia</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="dark" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Dark</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="night" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Night</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="rose" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Rosé Pine</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="green" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Green phosphor</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="amber" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Amber phosphor</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="wordperfect" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>DOS blue (WordPerfect)</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="turbo" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Borland blue</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="mac" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Classic Mac</button><button class="menu-item" role="menuitemradio" data-pref="theme" data-v="norton" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>DOS cyan (Norton)</button></div>
     <hr><div class="menu-h">Typeface</div><div class="menu-grid"><button class="menu-item" role="menuitemradio" data-pref="font" data-v="book" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Book serif</button><button class="menu-item" role="menuitemradio" data-pref="font" data-v="modern" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Modern serif</button><button class="menu-item" role="menuitemradio" data-pref="font" data-v="sans" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Humanist sans</button><button class="menu-item" role="menuitemradio" data-pref="font" data-v="mono" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Monospace</button></div>
     <hr><div class="menu-h">Text size</div>
     <div class="menu-row"><span>Document</span><span class="seg" role="group" aria-label="Document text size"><button data-fs="editor" data-d="-1" title="Smaller text" aria-label="Smaller document text">A&minus;</button><output id="fs-editor" aria-live="polite"></output><button data-fs="editor" data-d="1" title="Larger text" aria-label="Larger document text">A+</button></span></div>
@@ -108,7 +108,7 @@
     <div id="help"></div>
     <div id="appearance">
       <div class="choice-group" data-kind="theme">
-        <button data-value="system"></button><button data-value="light"></button><button data-value="sepia"></button><button data-value="dark"></button><button data-value="night"></button><button data-value="rose"></button>
+        <button data-value="system"></button><button data-value="light"></button><button data-value="sepia"></button><button data-value="dark"></button><button data-value="night"></button><button data-value="rose"></button><button data-value="green"></button><button data-value="amber"></button><button data-value="wordperfect"></button><button data-value="turbo"></button><button data-value="mac"></button><button data-value="norton"></button>
       </div>
       <div class="choice-group" data-kind="font">
         <button data-value="book"></button><button data-value="modern"></button><button data-value="sans"></button><button data-value="mono"></button>
@@ -205,8 +205,8 @@
   <script src="static/vendor/marked/marked.min.js"></script>
   <script src="static/markdown.js?v=md1"></script>
   <script src="static/vendor/mermaid/mermaid.min.js"></script>
-  <script src="static/diagrams.js?v=dg1"></script>
-  <script type="module" src="static/app.js?v=dg1"></script>
+  <script src="static/diagrams.js?v=dg2"></script>
+  <script type="module" src="static/app.js?v=dg2"></script>
   <script src="static/panel.js?v=chat8"></script>
   <script src="static/rail.js?v=brd9"></script>
   <script src="static/listening.js?v=brd9"></script>

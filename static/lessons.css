@@ -14,6 +14,7 @@
   :root:not([data-theme]) { --ok: #7fbf8c; --bad: #e08a78; color-scheme: dark; }
 }
 :root[data-theme="dark"], :root[data-theme="night"], :root[data-theme="rose"] { --ok: #7fbf8c; --bad: #e08a78; color-scheme: dark; }
+:root[data-theme="green"], :root[data-theme="amber"], :root[data-theme="wordperfect"], :root[data-theme="turbo"] { color-scheme: dark; }   /* their own --ok and --bad are in tokens.css */
 
 body.lessons {
   display: grid; height: 100vh; height: 100dvh; overflow: hidden;
@@ -377,7 +378,6 @@ body.phone #story-question { --q-room: 40dvh; }
 .term-state { font: .7rem var(--mono); color: #8a8f98; }
 .term .xterm-viewport { background: #0e0f11 !important; }
 .term-body { flex: 1; min-height: 0; padding: .3rem .4rem; }
-@font-face { font-family: "VT323"; src: url("vendor/fonts/VT323-Regular.ttf") format("truetype"); font-display: swap; }
 .term-crt { all: unset; cursor: pointer; font: 600 .65rem var(--mono); letter-spacing: .08em; color: #8a8f98; border: 1px solid #3a3f46; border-radius: 4px; padding: .1rem .4rem; margin-left: auto; }
 .term-crt[aria-pressed="true"] { color: #0e0f11; background: #7cff9a; border-color: #7cff9a; }
 .term.crt .term-body { position: relative; background: #061008; }
