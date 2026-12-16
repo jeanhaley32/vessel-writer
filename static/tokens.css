@@ -1,7 +1,8 @@
 /* The shared design tokens, loaded before every other stylesheet.
    Scale: six type sizes, six spacing steps, one radius. Colour: a palette per
    theme (paper/ink/side/hair/accent/sel/panel/line) plus the semantic colours
-   (ok, warn, bad, agent, mark). Five themes; "Match the system" sets no
+   (ok, warn, bad, agent, mark). Structure roles follow Base16/GitHub practice:
+   heading, link, code, quote, and six categorical diagram hues (dia-1..6) that never carry status. Five themes; "Match the system" sets no
    data-theme and takes Light or Dark from the OS. */
 :root {
   --fs-1: 12px; --fs-2: 13px; --fs-3: 15px; --fs-4: 18px; --fs-5: 23px; --fs-6: 36px;
@@ -16,7 +17,8 @@
   --panel: #fffdf8; --line: rgba(35, 32, 26, .2);   /* raised card (comment threads, bubbles) and its border */
   --agent: #23688c; --mark: #fbeeb8; --mark-line: #b98a12;
   --ok: #2f7550; --warn: #96600a; --bad: #a8321f;
-  --hue2: #1d6577; --hue3: #8a3a5e;   /* a cool and a contrasting hue, for structure: headings, code, board kinds */
+  --heading: #7a5c2e; --link: #0b5cad; --code: #2b6b2f; --quote: #1e6470;
+  --dia-1: #1f5fa8; --dia-2: #b5531a; --dia-3: #2f7a3a; --dia-4: #7d3f98; --dia-5: #17707a; --dia-6: #b23a3a;
 }
 @media (prefers-color-scheme: dark) {
   /* Only "Match the system" (no explicit data-theme set) follows the OS into
@@ -27,17 +29,19 @@
     --panel: #201d16; --line: rgba(233, 224, 207, .18);
     --agent: #82c2e2; --mark: #4b3e14; --mark-line: #d9ae3f;
     --ok: #7fbf97; --warn: #e0a94a; --bad: #ef8a76;
-    --hue2: #7cc4cf; --hue3: #e09ab8;
+    --heading: #d0a25a; --link: #7fb4ea; --code: #9bcf8a; --quote: #7cc4cf;
+    --dia-1: #7fb4ea; --dia-2: #f0a070; --dia-3: #9bcf8a; --dia-4: #c9a0e6; --dia-5: #72c7c0; --dia-6: #ef8a76;
   }
 }
 /* Sepia: aged paper, always warm-light even if the OS is dark */
 :root[data-theme="sepia"] {
-  --paper: #f3e9d2; --ink: #433019; --ink-soft: #7d6a4a; --hair: #e0d2b0;
+  --paper: #f3e9d2; --ink: #433019; --ink-soft: #76643f; --hair: #e0d2b0;
   --accent: #8c5a22; --side: #ebdfc2; --sel: #e2cf9f; --shadow: rgba(67, 48, 25, .22);
   --panel: #f8f1de; --line: rgba(67, 48, 25, .22);
   --agent: #1f5f80; --mark: #f0da93; --mark-line: #a47810;
   --ok: #2c6e4b; --warn: #8a5808; --bad: #9c2d1b;
-  --hue2: #1f5e6e; --hue3: #85364f;
+  --heading: #8c5a22; --link: #1d4f8c; --code: #2d6230; --quote: #1f5e66;
+  --dia-1: #1d4f8c; --dia-2: #9c4614; --dia-3: #2d6a33; --dia-4: #713a8a; --dia-5: #1a6670; --dia-6: #a1332f;
 }
 :root[data-theme="dark"] {
   --paper: #16140f; --ink: #e9e0cf; --ink-soft: #9b917d; --hair: #2c281f;
@@ -45,7 +49,8 @@
   --panel: #201d16; --line: rgba(233, 224, 207, .18);
   --agent: #82c2e2; --mark: #4b3e14; --mark-line: #d9ae3f;
   --ok: #7fbf97; --warn: #e0a94a; --bad: #ef8a76;
-  --hue2: #7cc4cf; --hue3: #e09ab8;
+  --heading: #d0a25a; --link: #7fb4ea; --code: #9bcf8a; --quote: #7cc4cf;
+  --dia-1: #7fb4ea; --dia-2: #f0a070; --dia-3: #9bcf8a; --dia-4: #c9a0e6; --dia-5: #72c7c0; --dia-6: #ef8a76;
 }
 /* Night: near-black, higher contrast, lamp-lit accent */
 :root[data-theme="night"] {
@@ -54,7 +59,8 @@
   --panel: #131316; --line: rgba(232, 230, 225, .16);
   --agent: #82c2e2; --mark: #33301f; --mark-line: #c9b47a;
   --ok: #7fbf97; --warn: #e0a94a; --bad: #ef8a76;
-  --hue2: #7fc8d6; --hue3: #e3a1c0;
+  --heading: #c9b47a; --link: #8cc0f2; --code: #a6d995; --quote: #86ccd6;
+  --dia-1: #8cc0f2; --dia-2: #f3a97c; --dia-3: #a6d995; --dia-4: #d2aaee; --dia-5: #7dd0c9; --dia-6: #f39482;
 }
 /* Rosé Pine: muted mauve dark */
 :root[data-theme="rose"] {
@@ -63,5 +69,6 @@
   --panel: #211f31; --line: rgba(224, 222, 244, .16);
   --agent: #c4a7e7; --mark: #403a2a; --mark-line: #f6c177;
   --ok: #9ccfd8; --warn: #f6c177; --bad: #eb8fa8;
-  --hue2: #9ccfd8; --hue3: #c4a7e7;
+  --heading: #ebbcba; --link: #c4a7e7; --code: #9ccfd8; --quote: #908caa;
+  --dia-1: #9ccfd8; --dia-2: #f6c177; --dia-3: #c4a7e7; --dia-4: #eb6f92; --dia-5: #3e8fb0; --dia-6: #ebbcba;
 }
