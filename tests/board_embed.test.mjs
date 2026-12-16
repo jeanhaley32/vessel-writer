@@ -201,6 +201,23 @@ async function scenario(ui) {
     await call("POST", "/api/board/undo", { path: "notes.md", board: "main" });
     await p.waitForFunction(() => document.querySelector("#preview .board-embed .board-embed-view").querySelectorAll(".bnode").length === 2, null, { timeout: 5000 });
     truthy(`${ui}: an undo shows too`, true);
+    // the owner's hand edits (update and remove), drawn by the same replay: the label changes, the node goes, a note is there
+    // and none of it can be picked in a read-only embed
+    const view = (p) => p.evaluate(() => { const v = document.querySelector("#preview .board-embed .board-embed-view");
+      return { labels: [...v.querySelectorAll(".bnode .bn-label")].map((t) => t.textContent), notes: [...v.querySelectorAll(".bn-note")].map((t) => t.textContent),
+               pickable: v.querySelectorAll("[tabindex], [role=button]").length }; });
+    const first = (await call("GET", "/api/board?path=notes.md&board=main")).ops.find((o) => o.op === "node");
+    await call("POST", "/api/board/append", { path: "notes.md", board: "main", by: "owner", batch: "you: edit by hand", ops: [
+      { op: "update", id: first.id, label: "Renamed by hand" }, { op: "note", text: "a note by hand" }] });
+    await p.waitForFunction(() => [...document.querySelectorAll("#preview .board-embed .board-embed-view .bn-note")].some((t) => t.textContent === "a note by hand"), null, { timeout: 5000 });
+    expect(`${ui}: an owner's edit and note show in the embed, read-only`, [(await view(p)).labels.includes("Renamed by hand"), (await view(p)).notes, (await view(p)).pickable], [true, ["a note by hand"], 0]);
+    await call("POST", "/api/board/append", { path: "notes.md", board: "main", by: "owner", ops: [{ op: "remove", id: first.id }] });
+    await p.waitForFunction(() => document.querySelector("#preview .board-embed .board-embed-view").querySelectorAll(".bnode").length === 1, null, { timeout: 5000 });
+    expect(`${ui}: a removal takes the node and its links out of the embed`, [(await view(p)).labels.includes("Renamed by hand"), await p.evaluate(() => document.querySelectorAll("#preview .board-embed .board-embed-view .blink").length)], [false, 0]);
+    await call("POST", "/api/board/undo", { path: "notes.md", board: "main" });
+    await call("POST", "/api/board/undo", { path: "notes.md", board: "main" });
+    await p.waitForFunction(() => document.querySelector("#preview .board-embed .board-embed-view").querySelectorAll(".bnode").length === 2, null, { timeout: 5000 });
+    truthy(`${ui}: undoing the edits puts the drawing back as it was`, true);
     await draw(call, "notes.md", "nothing yet", node("n", "Born"));
     await p.waitForFunction(() => [...document.querySelectorAll("#preview .board-embed")][4].dataset.state === "ready", null, { timeout: 5000 });
     truthy(`${ui}: a board drawn for the first time replaces its note`, true);

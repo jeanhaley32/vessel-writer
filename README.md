@@ -172,6 +172,32 @@ optional and off unless configured.
   click on one opens the pane on that element). The pane and the embeds share
   one comment stream and one board stream. `tests/board_components.test.mjs`
   covers it in a browser, on both pages, as the owner and as a guest.
+  The owner can also **edit the board by hand**, from a toolbar under the tabs:
+  Add node (label, sub-label, kind), Add link (click the two nodes, then kind,
+  label, step), Add zone (click its members, then label and kind), Add note,
+  Edit the selected element, Move it (left and right swap places with the
+  neighbour in the row, up and down change the row; Shift+arrow on a focused
+  node does the same), Delete (the Delete key too, with an Undo beside the
+  confirmation line) and Undo. Escape gives up a pending pick or form. Each
+  action is one batch through the same `POST /api/board/append`, sent with
+  `by: "owner"` and labelled (`you: add node Writer`), so the board's Undo takes
+  it off like the assistant's own drawing. Two ops exist for it, `update`
+  (`id` of a node, zone, `link:<seq>` or `note:<seq>`, then the fields to change;
+  `null` takes one off) and `remove` (a node takes its links and its place in a
+  zone with it); they are the owner's, and the assistant is refused them (it
+  undoes its own drawing instead). They are replayed in order by the reader
+  (`board.py` `_apply`, `board.js` `model()`), an element keeps the seq of the
+  op that drew it so a comment on it stays on it, and a board from before has
+  none and reads as it did. Ops the owner made carry `by: "owner"`, which
+  `board_read` returns; those without it are the assistant's. The Components
+  list marks what is his ("you", or "edited" on an element he changed). The
+  assistant is told, through the same inject as a comment, once per burst of
+  edits (`BOARD_TELL_QUIET_S`, 8, after the last one; at the latest
+  `BOARD_TELL_MAX_S`, 40, after the first), with the labels of his steps quoted.
+  On a guest instance the guest's own boards are edited the same way (`append`
+  and `undo` are on its allowlist; what it makes is stamped as the owner's, and
+  Clear and Delete stay closed). Embedded boards stay read-only.
+  `tests/test_board_edit.py` and `tests/board_edit.test.mjs` cover it.
 - **Tickets.** A second tab beside the writing, for the owner's
   [beads](https://github.com/gastownhall/beads) tracker. The `bd` command line
   is the only store: every read and edit is a `bd` call, so the page and the
