@@ -1,0 +1,16 @@
+{
+  "typst": {
+    "version": "0.15.1",
+    "url": "https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz",
+    "sha256": "a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c",
+    "binary_sha256": "29273eaa04f6d00edd0c2bec578f565fc9c65be856bfbffc894567c68ed0b237",
+    "sha256_note": "the digest GitHub publishes for this release asset, checked against the download on 2026-12-16"
+  },
+  "packages": [
+    {"name": "fletcher", "version": "0.6.0", "sha256": "c6e2718bc14ad6d759f560ec75c99ea76466ac24cf213f6fdfabb56b96c8fe48", "license": "MIT", "user": true},
+    {"name": "chronos", "version": "0.3.0", "sha256": "542100f787c0b61735f7a6981dfaa3f5621971a1717dcdc5c2358f29a1cab125", "license": "Apache-2.0", "user": true},
+    {"name": "cetz", "version": "0.5.3", "sha256": "79ca64869c60aefaf0eccc7e7371ab47cc6cb85bce1ad222e42cf1879c965b5f", "license": "LGPL-3.0-or-later", "user": true},
+    {"name": "cetz", "version": "0.4.2", "sha256": "e1d2f121b166f1520fc529cad834e2ca5e0b6bcab6816e1d0e07d70836aa0b59", "license": "LGPL-3.0-or-later", "user": false, "needed_by": "chronos 0.3.0"},
+    {"name": "oxifmt", "version": "1.0.0", "sha256": "7d17a1fc8ad01740ec3cb2b03c7360a4225ff9318e5710765fa98ea6fd59594f", "license": "MIT OR Apache-2.0", "user": false, "needed_by": "chronos 0.3.0"}
+  ]
+}

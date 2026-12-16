@@ -32,6 +32,20 @@ The Go MCP adapter depends on
 see `go.mod`. The Python backend's dependencies are in `requirements.txt` and
 are installed, not vendored.
 
+The ```` ```typst ```` figures run programs that are fetched, not vendored, by `tools/typst_seed.py` into
+`~/.local/share/vessel-writer/typst`, each pinned by sha256 in `backend/extensions/typst/typst.lock`. They are
+used unmodified, as separate programs and packages the writer calls:
+
+| Program or package | Version | Licence |
+|---|---|---|
+| [Typst](https://github.com/typst/typst) (the compiler, with its embedded Libertinus Serif, New Computer Modern and DejaVu Sans Mono) | 0.15.1 | Apache-2.0 (fonts: SIL Open Font License 1.1, Bitstream Vera) |
+| [fletcher](https://typst.app/universe/package/fletcher) | 0.6.0 | MIT |
+| [chronos](https://typst.app/universe/package/chronos) | 0.3.0 | Apache-2.0 |
+| [CeTZ](https://typst.app/universe/package/cetz) | 0.5.3 and 0.4.2 (chronos's) | LGPL-3.0-or-later |
+| [oxifmt](https://typst.app/universe/package/oxifmt) | 1.0.0 | MIT OR Apache-2.0 |
+
+`bubblewrap` (LGPL-2.0-or-later) is the system's own, used as a command.
+
 ## MIT License
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
