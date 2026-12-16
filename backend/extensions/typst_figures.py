@@ -360,7 +360,9 @@ def _argv_linux(workdir: str, inputs: dict[str, str]) -> list[str]:
 #                         /usr/lib (dyld, libSystem, libiconv) and /System/Library (CoreFoundation,
 #                         CoreServices, Security, which the typst binary links), and the paths the dyld
 #                         shared cache can live at (/private/var/db/dyld, older systems; the Cryptex
-#                         under /System/Volumes/Preboot, Ventura and later); /dev/null, /dev/urandom.
+#                         under /System/Volumes/Preboot, Ventura and later); /dev/null, /dev/urandom;
+#                         and the root directory itself, a literal "/" and not a subpath: without it every
+#                         compile aborts at startup (SIGABRT, empty stderr) on a real Mac, Darwin 25.6, arm64.
 #   file-map-executable   the binary and those system directories: dyld maps code from them.
 #   file-read-metadata    stat of any path, no contents. Resolving the working directory and the
 #                         binary's own path walks parents that are not otherwise listed. It tells a
@@ -383,6 +385,7 @@ SANDBOX_PROFILE = """(version 1)
   (subpath "/System/Library")
   (subpath "/private/var/db/dyld")
   (subpath "/System/Volumes/Preboot/Cryptexes")
+  (literal "/")
   (literal "/dev/null")
   (literal "/dev/urandom"))
 (allow file-map-executable

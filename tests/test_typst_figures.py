@@ -301,7 +301,7 @@ class DarwinProfileTest(unittest.TestCase):
     def test_what_may_be_read_is_the_three_inputs_and_the_system(self):
         reads = " ".join(self.allowed("file-read"))
         for need in ('(literal (param "BIN"))', '(subpath (param "PKGS"))', '(subpath (param "WORK"))',
-                     '(subpath "/usr/lib")', '(subpath "/System/Library")'):
+                     '(subpath "/usr/lib")', '(subpath "/System/Library")', '(literal "/")'):
             self.assertIn(need, reads)
         for broad in ('(subpath "/")', '(subpath "/Users")', '(subpath "/private")', '(subpath "/etc")', '(subpath "/tmp")',
                       '(subpath "/var")', '(subpath "/Library")'):
