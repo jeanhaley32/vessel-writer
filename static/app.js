@@ -5,7 +5,7 @@ import {
   Awareness, encodeAwarenessUpdate, applyAwarenessUpdate,
 } from "./vendor/editor/vessel-editor.bundle.mjs";
 import { storedTheme } from "./theme.js?v=th2";
-import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=cmt13";
+import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=cmt14";
 import { imageExtensions } from "./images.js?v=brd9";
 import { authorshipExtension } from "./authorship.js?v=brd9";
 
@@ -1382,23 +1382,30 @@ let previewCommentStream = null;
 
 function openPreviewCommentStream() {
   closePreviewCommentStream();
+  const onEvent = (e) => {
+    let event;
+    try { event = JSON.parse(e.data); } catch (_) { return; }
+    const path = event.path || (event.comment && event.comment.path);
+    if (path && path !== current) return;
+    if (["comment", "reply", "resolve"].includes(event.type)) renderPreview();
+  };
+  // One comments stream per page (board.js's hub): over HTTP/1.1 every extra stream takes one of the
+  // browser's six connections to this host, and with them gone the chat's own stream and sends stall.
+  if (window.vesselCommentStream) {
+    previewCommentStream = window.vesselCommentStream.use({ message: onEvent });
+    return;
+  }
   try {
     const stream = new EventSource("api/comments/stream");
-    stream.onmessage = (e) => {
-      let event;
-      try { event = JSON.parse(e.data); } catch (_) { return; }
-      const path = event.path || (event.comment && event.comment.path);
-      if (path && path !== current) return;
-      if (["comment", "reply", "resolve"].includes(event.type)) renderPreview();
-    };
+    stream.onmessage = onEvent;
     stream.onerror = () => {};
-    previewCommentStream = stream;
+    previewCommentStream = () => stream.close();
   } catch (_) {}
 }
 
 function closePreviewCommentStream() {
   if (!previewCommentStream) return;
-  try { previewCommentStream.close(); } catch (_) {}
+  try { previewCommentStream(); } catch (_) {}
   previewCommentStream = null;
 }
 

@@ -627,16 +627,22 @@ export function commentsAttach(view, path) {
   view.dom.addEventListener("click", onMarkClick);
   view.dom.addEventListener("mouseover", onOver);
   view.dom.addEventListener("mouseleave", onLeave);
-  try {
-    const stream = new EventSource("api/comments/stream");
-    stream.onmessage = (e) => {
-      let event;
-      try { event = JSON.parse(e.data); receive(event); } catch (_) {}
-      for (const fn of event ? streamListeners : []) { try { fn(event); } catch (err) { console.error("comment stream listener failed", err); } }
-    };
-    stream.onerror = () => {};
-    active.stream = stream;
-  } catch (_) {}
+  const onEvent = (e) => {
+    let event;
+    try { event = JSON.parse(e.data); receive(event); } catch (_) {}
+    for (const fn of event ? streamListeners : []) { try { fn(event); } catch (err) { console.error("comment stream listener failed", err); } }
+  };
+  if (window.vesselCommentStream) {     // the page's one comments stream (board.js), so this takes no connection of its own
+    const release = window.vesselCommentStream.use({ message: onEvent });
+    active.stream = { close: release };
+  } else {
+    try {
+      const stream = new EventSource("api/comments/stream");
+      stream.onmessage = onEvent;
+      stream.onerror = () => {};
+      active.stream = stream;
+    } catch (_) {}
+  }
   loadBacklog(path).catch(() => {});
 }
 
