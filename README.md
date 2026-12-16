@@ -159,6 +159,19 @@ optional and off unless configured.
   the board live over the page's one board stream, a click opens the board (or
   the element clicked) in the pane, and in the chat Full screen reuses the diagram
   viewer. `tests/board_embed.test.mjs` covers it in a browser.
+  Under the drawing the pane lists the board's **Components**: every node, link
+  and zone, grouped by kind, each with a marker drawn like the element and the
+  number of open threads on it. Selecting one, in the list or on the drawing,
+  lights it and opens its thread in the list, set like the document's own
+  comments: the replies, a box to comment or reply as the owner, Resolve, and
+  Restore for what was resolved. It is the same comment API the assistant
+  answers (`/api/comments` with `board` and `element`), so nothing new is
+  stored and the assistant is told as before. An element with an open thread
+  carries a dot on the drawing, hollow while it waits for the assistant and
+  filled once it has answered, and an embedded board carries the same dots (a
+  click on one opens the pane on that element). The pane and the embeds share
+  one comment stream and one board stream. `tests/board_components.test.mjs`
+  covers it in a browser, on both pages, as the owner and as a guest.
 - **Tickets.** A second tab beside the writing, for the owner's
   [beads](https://github.com/gastownhall/beads) tracker. The `bd` command line
   is the only store: every read and edit is a `bd` call, so the page and the

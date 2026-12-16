@@ -22,10 +22,11 @@
 // a draw that finds the element gone (undo, clear) drops it. A link has no id of
 // its own; it is "link:<seq>", the seq of the op that drew it.
 //
-// The card is also where the owner asks about the element. That is a comment on
-// the document anchored to (board, element) instead of to a span: the threads
-// come from api/comments?board=, the same comments the assistant answers, and an
-// element with an open thread carries a small dot.
+// Under the drawing is the board's Components list: every node, link and zone, by kind, each with the number of
+// open threads on it. Selecting one (there or on the drawing) opens its thread in the list: the owner asks about
+// the element there, as in the margin of a document. That is a comment on the document anchored to (board, element)
+// instead of to a span: the threads come from api/comments?board=, the same comments the assistant answers, and an
+// element with an open thread carries a small dot on the drawing and a count in the list.
 //
 // The same drawing is shown read-only inside a document and a chat reply (a ```board fence): renderInto
 // lays a list of ops out at a given width and draws it into any element or shadow root, with none of the
@@ -41,16 +42,16 @@
   const TAG_H = 16;
 
   const RENDER_ONLY = typeof window.boardRenderPath === "string";
-  // One board stream for the whole page, shared by the pane and by embedded boards (board-embed.js): a browser
-  // holds only a handful of connections to one server over HTTP/1.1, and a stream each would starve its fetches.
-  // A user is { message(ev), open(first) }; the stream is open while any user is, and a user that joins an open
-  // stream hears open(true) at once. A reconnect is open(false): frames may have been missed.
-  const hub = (() => {
+  // One stream of each kind for the whole page, shared by the pane and by embedded boards (board-embed.js): a
+  // browser holds only a handful of connections to one server over HTTP/1.1, and a stream each would starve its
+  // fetches. A user is { message(ev), open(first) }; a stream is open while any user is, and a user that joins an
+  // open stream hears open(true) at once. A reconnect is open(false): frames may have been missed.
+  const streamHub = (url) => {
     const users = new Set();
     let src = null, opened = false;
     const ensure = () => {
       if (src || !users.size) return;
-      src = new EventSource("api/board/stream");
+      src = new EventSource(url);
       src.onmessage = (ev) => users.forEach((u) => u.message && u.message(ev));
       src.onopen = () => { const first = !opened; opened = true; users.forEach((u) => u.open && u.open(first)); };
     };
@@ -65,17 +66,20 @@
         };
       },
     };
-  })();
+  };
+  const hub = streamHub("api/board/stream"), commentHub = streamHub("api/comments/stream");
   window.vesselBoardStream = hub;
+  window.vesselCommentStream = commentHub;
 
   let pane, canvas, mroot = null;   // mroot: where text is measured while an embed draws; the pane's canvas otherwise
   const measurers = new WeakMap();
-  const MAIN = "main", BOARD_CAP = 12, NAME = /^[A-Za-z0-9 _-]{1,24}$/, TABS_KEY = "vw_board_tabs";
+  const MAIN = "main", BOARD_CAP = 12, NAME = /^[A-Za-z0-9 _-]{1,24}$/, TABS_KEY = "vw_board_tabs", COMPS_KEY = "vw_board_components";
   let path = null, ops = [], seen = 0, open = false, release = null, ro = null;
   // name -> { ops, exists, unseen }; exists is false for a tab made here and not yet drawn on
   let boards = new Map([[MAIN, { ops: [], exists: false }]]), active = MAIN, loading = 0;
-  let selected = null, card = null, current = null;   // selected: an element id; current: the model last drawn
-  let asked = [], askedFor = "", cs = null;           // the active board's open comments, whose they are, and the stream that keeps them
+  let selected = null, current = null;                // selected: an element id; current: the model last drawn
+  let asked = [], archived = [], askedFor = "";       // the active board's open and resolved comments, and whose they are
+  let askedHeard = 0, comps = null, compsOpen = true, compsSig = "", resolvedOpen = false, drawnW = 0, releaseComments = null;
   const drafts = new Map();                           // text typed and not yet sent, so a redraw never takes it
 
   function html(tag, cls, text) {
@@ -426,13 +430,18 @@
     return rows.filter(([, v]) => v !== undefined && v !== null && v !== "");
   }
 
+  // Selecting an element, on the drawing or in the Components list, lights it in both and opens its thread in
+  // the list, which is opened if it was folded away.
   function choose(id, focus) {
     if (id !== selected) {
       selected = id;
+      compsOpen = true;
       mark();
-      syncCard();
+      renderComponents();
     }
-    if (focus && card) card.querySelector("textarea")?.focus({ preventScroll: true });
+    const row = comps && [...comps.querySelectorAll("[data-comp]")].find((li) => li.dataset.comp === id);
+    if (row) row.scrollIntoView({ block: "nearest" });
+    if (focus && comps) comps.querySelector(".bcl-panel textarea")?.focus({ preventScroll: true });
   }
 
   function mark() {
@@ -444,55 +453,39 @@
     }
   }
 
-  function closeCard(refocus) {
+  function deselect(refocus) {
     const was = selected;
     selected = null;
     mark();
-    syncCard();
+    renderComponents();
     if (refocus && was) {
       const g = canvas.querySelector(`[data-element="${CSS.escape(was)}"][tabindex]`);
       if (g) g.focus({ preventScroll: true });
     }
   }
 
-  function syncCard() {
-    const found = selected && current && findElement(current, selected);
-    if (!found) {
-      if (card) { card.remove(); card = null; }
-      selected = null;
-      return;
-    }
-    if (!card) {
-      card = html("aside", "board-card");
-      card.setAttribute("role", "dialog");
-      card.append(html("div", "bc-top"), html("div", "bc-thread"));
-      canvas.appendChild(card);
-    }
-    card.setAttribute("aria-label", `${found.kind} ${selected}`);
-    renderFacts(found);
-    if (card.dataset.for !== selected) { card.dataset.for = selected; renderThreads(); }
-    placeCard();
-  }
-
-  function renderFacts(found) {
-    const head = html("div", "bc-head");
-    const close = html("button", "bc-close", "\u00d7");
-    close.type = "button";
-    close.title = "Close (Esc)";
-    close.setAttribute("aria-label", "Close");
-    close.onclick = () => closeCard(true);
-    head.append(html("span", "bc-kind", found.kind), html("code", "bc-id", selected), close);
-    const list = html("dl", "bc-facts");
-    for (const [k, v] of facts(current, found)) list.append(html("dt", "", k), html("dd", "", String(v)));
-    card.querySelector(".bc-top").replaceChildren(head, list);
-  }
-
-  // --- asking: the element's threads in its card ---
+  // --- the open threads of the active board ---
   const who = (author) => (author === "jean" ? "You" : (window.vesselConfig || {}).assistant || "Assistant");
-  // The open threads on an element: only those made on the very element drawn now, not an earlier one with its id.
-  function threadsOf(id) {
+  // The threads in list on an element: only those made on the very element drawn now, not an earlier one with its id.
+  function threadsOf(id, list = asked) {
     const found = current && findElement(current, id);
-    return found ? asked.filter((c) => !c.gone && c.anchor.element === id && c.anchor.seq === found.item.seq) : [];
+    return found ? list.filter((c) => !c.gone && c.anchor.element === id && c.anchor.seq === found.item.seq) : [];
+  }
+  // hollow while the assistant has yet to answer the last word, filled once it has; null for no thread
+  function stateOf(threads) {
+    const last = threads.flatMap((c) => [c, ...(c.replies || [])]).sort((a, b) => a.at - b.at).pop();
+    return last ? (last.author === "jean" ? "waiting" : "answered") : null;
+  }
+  // What each element of model m says of the comments in list: a function from an element id to its state.
+  function markStates(list, m) {
+    const by = new Map();
+    for (const c of list) {
+      const a = c.anchor, found = a && !c.gone && findElement(m, a.element);
+      if (!found || found.item.seq !== a.seq) continue;
+      if (!by.has(a.element)) by.set(a.element, []);
+      by.get(a.element).push(c);
+    }
+    return (id) => stateOf(by.get(id) || []);
   }
   const post = async (url, body) => {
     const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -502,17 +495,18 @@
 
   // A box that sends on Enter. What is typed is held in drafts until it is sent, so a redraw or a close keeps it.
   function composer(key, placeholder, label, send) {
-    const form = html("div", "bc-form");
+    const wrap = html("div", "bcp-compose");
+    const form = html("div", "vw-thread-form");
     const draft = [path, active, key].join("\n");
     const input = html("textarea");
     input.rows = 2;
     input.placeholder = placeholder;
     input.value = drafts.get(draft) || "";
-    input.dataset.draft = key;
+    input.dataset.focus = "draft:" + key;
     input.setAttribute("aria-label", placeholder);
     input.addEventListener("input", () => drafts.set(draft, input.value));
     const note = html("div", "bc-error");
-    const button = html("button", "bc-send", label);
+    const button = html("button", "vw-thread-send", label);
     button.type = "button";
     const submit = async () => {
       const text = input.value.trim();
@@ -530,52 +524,195 @@
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
     });
-    form.append(input, button, note);
-    return form;
+    form.append(input, button);
+    wrap.append(form, note);
+    return wrap;
   }
 
+  // One thread, as the document's comments read: the comment, the replies under it, a box to answer.
   function threadEl(comment) {
-    const box = html("div", "bc-threadbox");
-    const head = html("div", "bc-threadhead", "Thread");
-    const resolve = html("button", "bc-resolve", "Resolve");
+    const box = html("div", "bcp-thread");
+    box.dataset.kind = comment.kind || "note";
+    box.dataset.comment = comment.id;
+    const head = html("div", "vw-thread-head");
+    const resolve = html("button", "vw-thread-dismiss", "Resolve");
     const note = html("div", "bc-error");
     resolve.type = "button";
-    resolve.title = "Resolve this thread and take it off the board.";
+    resolve.dataset.focus = "resolve:" + comment.id;
+    resolve.title = "Resolve this comment. It leaves the board and can be restored.";
     resolve.onclick = async () => {
       try { await post("api/comments/resolve", { path, id: comment.id }); dropAsked(comment.id); } catch (e) { note.textContent = "Could not resolve: " + e.message; }
     };
-    head.append(resolve);
+    head.append(html("span", "", "Comment"), resolve);
     box.append(head, note);
     for (const m of [comment, ...(comment.replies || [])]) {
-      const msg = html("div", "bc-msg bc-from-" + (m.author === "jean" ? "jean" : "rodin"));
-      msg.append(html("div", "bc-who", who(m.author)), html("div", "bc-text", m.text));
+      const msg = html("div", "vw-thread-msg vw-from-" + (m.author === "jean" ? "jean" : "rodin"));
+      msg.append(html("div", "vw-thread-who", who(m.author)), html("div", "vw-thread-text", m.text));
       box.append(msg);
     }
-    box.append(composer(comment.id, "Reply\u2026", "Send", async (text) => {
+    box.append(composer(comment.id, "Reply…", "Send", async (text) => {
       const res = await post("api/comments/reply", { path, id: comment.id, text, author: "jean" });
       addReply(comment.id, { id: res.id, author: "jean", text, at: Date.now() / 1000 });
     }));
     return box;
   }
 
-  function renderThreads() {
-    if (!card) return;
-    const box = card.querySelector(".bc-thread");
-    const typing = box.contains(document.activeElement) ? document.activeElement.dataset.draft : null;
-    const found = selected && current && findElement(current, selected);
-    if (!found) { syncCard(); return; }
+  function resolvedEl(list) {
+    const box = html("details", "bcp-resolved");
+    box.open = resolvedOpen;
+    box.addEventListener("toggle", () => { resolvedOpen = box.open; });
+    box.append(html("summary", "", `Resolved (${list.length})`));
+    for (const c of list) {
+      const row = html("div", "bcp-resolved-row");
+      const restore = html("button", "vw-thread-dismiss", "Restore");
+      const note = html("div", "bc-error");
+      restore.type = "button";
+      restore.dataset.focus = "restore:" + c.id;
+      restore.onclick = async () => {
+        try { await post("api/comments/restore", { path, id: c.id }); restoreAsked(c); } catch (e) { note.textContent = "Could not restore: " + e.message; }
+      };
+      const text = c.text.length > 90 ? c.text.slice(0, 89) + "…" : c.text;
+      row.append(html("span", "bcp-resolved-text", text), restore, note);
+      box.append(row);
+    }
+    return box;
+  }
+
+  // What the selected element is, its threads, and a box to comment when it has none.
+  function panelEl(found) {
+    const box = html("div", "bcl-panel");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", `Comments on ${found.kind} ${selected}`);
+    const list = html("dl", "bc-facts");
+    for (const [k, v] of facts(current, found)) if (k !== "label" && k !== "sub") list.append(html("dt", "", k), html("dd", "", String(v)));   // the row above says those
+    if (list.children.length) box.append(list);
+    const open = threadsOf(selected), resolved = threadsOf(selected, archived);
     const element = selected, board = active, seq = found.item.seq;
-    const open = threadsOf(element);
-    box.replaceChildren(...open.map(threadEl), ...(open.length ? [] : [composer("ask", "Ask about this\u2026", "Ask", async (text) => {
-      const res = await post("api/comments", { path, board, element, text, kind: "note", author: "jean" });
-      if (board === active) upsertAsked({ id: res.id, path, author: "jean", text, anchor: { board, element, seq }, replies: [], at: Date.now() / 1000 });
-    })]));
-    const again = typing && box.querySelector(`textarea[data-draft="${CSS.escape(typing)}"]`);
-    if (again) again.focus({ preventScroll: true });
+    box.append(...open.map(threadEl));
+    if (!open.length) {
+      box.append(composer("ask", "Comment on this…", "Comment", async (text) => {
+        const res = await post("api/comments", { path, board, element, text, kind: "note", author: "jean" });
+        if (board === active) upsertAsked({ id: res.id, path, author: "jean", text, anchor: { board, element, seq }, replies: [], at: Date.now() / 1000 });
+      }));
+    }
+    if (resolved.length) box.append(resolvedEl(resolved));
+    return box;
+  }
+
+  // --- the components: what the board holds, as a list to read and to comment on ---
+  const KINDS = [["node", "Nodes"], ["link", "Links"], ["zone", "Zones"]];
+  function components(m) {
+    const name = (id) => (m.nodes.get(id) || {}).label || id;
+    const ends = (l) => `${name(l.from)} → ${name(l.to)}`;
+    return {
+      node: [...m.nodes.values()].map((n) => ({ id: n.id, name: n.label || n.id, sub: n.sub || "", style: n.kind ? "k-" + n.kind : "" })),
+      link: m.links.filter((l) => l.pts).map((l) => ({ id: "link:" + l.seq, name: l.label || ends(l), sub: l.label ? ends(l) : "",
+                                                        style: l.kind ? "k-" + l.kind : "", step: l.step })),
+      zone: [...m.zones.values()].filter((z) => z.box).map((z) => ({ id: z.id, name: z.label || z.id,
+                                                                    sub: z.members.length + " inside", style: z.kind ? "z-" + z.kind : "" })),
+    };
+  }
+
+  function componentRow(kind, c) {
+    const on = c.id === selected;
+    const li = html("li", "bcl-li" + (on ? " selected" : ""));
+    li.dataset.comp = c.id;
+    const item = html("button", "bcl-item");
+    item.type = "button";
+    item.dataset.focus = "item:" + c.id;
+    item.setAttribute("aria-pressed", String(on));
+    const marker = html("span", ["bcl-mark", kind, c.style].filter(Boolean).join(" "));
+    marker.setAttribute("aria-hidden", "true");
+    const text = html("span", "bcl-text");
+    text.append(html("span", "bcl-name", (c.step ? c.step + ". " : "") + c.name));
+    if (c.sub) text.append(html("span", "bcl-sub", c.sub));
+    item.append(marker, text);
+    if (c.count) {
+      const badge = html("span", "bcl-badge" + (c.state === "answered" ? " answered" : ""), String(c.count));
+      const stage = c.state === "answered" ? `${who("rodin")} has answered` : `waiting for ${who("rodin")}`;
+      badge.title = `${c.count} open ${c.count === 1 ? "thread" : "threads"}, ${stage}`;
+      badge.setAttribute("aria-label", badge.title);
+      item.append(badge);
+    }
+    item.onclick = () => (on ? deselect(false) : choose(c.id));
+    li.append(item);
+    if (on) li.append(panelEl(findElement(current, selected)));
+    return li;
+  }
+
+  function buildComponents() {
+    comps = html("section", "board-components");
+    comps.id = "board-components";
+    comps.setAttribute("aria-label", "Components");
+    const head = html("div", "bcl-head");
+    const toggle = html("button", "bcl-toggle");
+    toggle.type = "button";
+    toggle.setAttribute("aria-controls", "board-components-body");
+    toggle.append(html("span", "bcl-caret"), html("span", "bcl-title", "Components"), html("span", "bcl-n"));
+    toggle.onclick = () => {
+      compsOpen = !compsOpen;
+      try { localStorage.setItem(COMPS_KEY, compsOpen ? "1" : "0"); } catch { /* storage off: it is just not remembered */ }
+      renderComponents();
+    };
+    head.append(toggle, html("span", "bcl-open"));
+    const body = html("div", "bcl-body");
+    body.id = "board-components-body";
+    comps.append(head, body);
+    canvas.after(comps);
+  }
+
+  // The list is rebuilt only when something it shows changed, so a redraw for any other reason (a resize, a
+  // stroke on another board) does not take the caret out of a box being typed in.
+  function renderComponents() {
+    if (!comps) return;
+    if (selected && !(current && findElement(current, selected))) { selected = null; mark(); }
+    const parts = current ? components(current) : { node: [], link: [], zone: [] };
+    const groups = KINDS.map(([kind]) => parts[kind].map((c) => {
+      const threads = threadsOf(c.id);
+      return { ...c, count: threads.length, state: stateOf(threads) };
+    }));
+    const view = { path, board: active, open: compsOpen, selected, groups };
+    if (selected) {
+      const found = findElement(current, selected);
+      Object.assign(view, { facts: facts(current, found), threads: threadsOf(selected), resolved: threadsOf(selected, archived), resolvedOpen });
+    }
+    const sig = JSON.stringify(view);
+    if (sig === compsSig) return;
+    compsSig = sig;
+
+    const keyed = () => [...comps.querySelectorAll("[data-focus]")];
+    const was = document.activeElement && comps.contains(document.activeElement) ? document.activeElement : null;
+    const key = was && was.dataset.focus, caret = was && was.selectionStart !== undefined ? [was.selectionStart, was.selectionEnd] : null;
+
+    const total = groups.flat().length, threads = groups.flat().reduce((n, c) => n + c.count, 0);
+    const toggle = comps.querySelector(".bcl-toggle"), body = comps.querySelector(".bcl-body");
+    toggle.setAttribute("aria-expanded", String(compsOpen));
+    toggle.querySelector(".bcl-n").textContent = String(total);
+    comps.querySelector(".bcl-open").textContent = threads ? `${threads} open ${threads === 1 ? "thread" : "threads"}` : "";
+    comps.classList.toggle("folded", !compsOpen);
+    comps.classList.toggle("has-selection", !!selected);
+    body.hidden = !compsOpen;
+    body.replaceChildren(...KINDS.flatMap(([kind, title], i) => {
+      if (!groups[i].length) return [];
+      const group = html("section", "bcl-group");
+      group.dataset.kind = kind;
+      const head = html("h3", "bcl-ghead", title);
+      head.append(html("span", "bcl-n", String(groups[i].length)));
+      const list = html("ul", "bcl-list");
+      list.append(...groups[i].map((c) => componentRow(kind, c)));
+      group.append(head, list);
+      return [group];
+    }));
+
+    const again = key && keyed().find((n) => n.dataset.focus === key);
+    if (again) {
+      again.focus({ preventScroll: true });
+      if (caret && again.setSelectionRange) again.setSelectionRange(caret[0], caret[1]);
+    }
   }
 
   function askedChanged() {
-    renderThreads();
+    askedHeard++;
     if (open) draw();
   }
   function upsertAsked(comment) {
@@ -589,21 +726,34 @@
     comment.replies.push(reply);
     askedChanged();
   }
+  // A resolved comment is archived, not gone: it stays listed on its element, to be restored.
   function dropAsked(id) {
-    if (!asked.some((c) => c.id === id)) return;
+    const comment = asked.find((c) => c.id === id);
+    if (!comment) return;
     asked = asked.filter((c) => c.id !== id);
+    if (!archived.some((c) => c.id === id)) archived.push({ ...comment, archived: true });
+    askedChanged();
+  }
+  function restoreAsked(comment) {
+    archived = archived.filter((c) => c.id !== comment.id);
+    upsertAsked({ ...comment, archived: undefined });
     askedChanged();
   }
 
-  async function loadAsked() {
-    const p = path, name = active, whose = p + "\n" + name;
-    if (whose !== askedFor) asked = [];
+  // What the stream said while a list was on its way is newer than the list: load it again, a few times at most.
+  async function loadAsked(again = 3) {
+    const p = path, name = active, whose = p + "\n" + name, heard = askedHeard;
+    if (whose !== askedFor) { asked = []; archived = []; }
     askedFor = whose;
     if (!p || RENDER_ONLY) return;
     try {
-      const data = await getJSON("api/comments?" + q(p, name));
+      const [data, old] = await Promise.all([getJSON("api/comments?" + q(p, name)),
+                                             getJSON("api/comments?" + q(p, name) + "&archived=1").catch(() => ({}))]);
       if (p !== path || name !== active) return;
-      asked = (data.comments || []).map((c) => ({ ...c, replies: c.replies || [] }));
+      if (heard !== askedHeard && again > 0) return loadAsked(again - 1);
+      const mine = (list) => (list || []).map((c) => ({ ...c, replies: c.replies || [] }));
+      asked = mine(data.comments);
+      archived = mine(old.comments);
       askedChanged();
     } catch (e) { console.warn("board: could not load its comments", e); }
   }
@@ -613,28 +763,11 @@
     const c = e.comment;
     if (e.type === "board_comment" && c.path === path && c.anchor.board === active) {
       asked = asked.filter((a) => a.id !== c.id);
+      archived = archived.filter((a) => a.id !== c.id);
       upsertAsked(c);
     } else if (e.path !== path) return;
     else if (e.type === "board_reply") addReply(e.id, e.reply);
     else if (e.type === "board_resolve") dropAsked(e.id);
-  }
-
-  // Beside the element: of right, left, under and over it, the place that covers the least of the other boxes.
-  function placeCard() {
-    const g = canvas.querySelector(`[data-element="${CSS.escape(selected)}"]`);
-    if (!g || !card) return;
-    const b = g.getBBox(), room = canvas.clientWidth, w = card.offsetWidth, h = card.offsetHeight, gap = 10;
-    const clampX = (x) => Math.max(4, Math.min(x, room - w - 4));
-    const others = [...current.nodes.values()].filter((n) => n.id !== selected);
-    const covered = (c) => others.reduce((sum, n) =>
-      sum + Math.max(0, Math.min(c.x + w, n.x + n.w) - Math.max(c.x, n.x)) * Math.max(0, Math.min(c.y + h, n.y + n.h) - Math.max(c.y, n.y)), 0);
-    const spots = [{ x: b.x + b.width + gap, y: b.y }, { x: b.x - gap - w, y: b.y },
-                   { x: b.x, y: b.y + b.height + gap }, { x: b.x, y: b.y - gap - h }]
-      .map((c) => ({ x: clampX(c.x), y: Math.max(4, c.y) }))
-      .filter((c) => c.x + w <= b.x || c.x >= b.x + b.width || c.y + h <= b.y || c.y >= b.y + b.height);
-    const best = spots.reduce((a, c) => (covered(c) < covered(a) ? c : a), spots[0] || { x: clampX(b.x), y: b.y + b.height + gap });
-    card.style.left = Math.round(best.x) + "px";
-    card.style.top = Math.round(best.y) + "px";
   }
 
   // --- draw ---
@@ -669,6 +802,13 @@
   // with an open thread, and pick() makes an element something to select. A read-only embed leaves all three
   // plain, so what it draws has no state of its own.
   const PLAIN = { fresh: () => "", dot: () => {}, pick: (g, id) => { g.dataset.element = id; } };
+  // a dot on an element with an open thread, from stateAt(id): filled once the assistant has answered, hollow while it waits
+  const dotter = (stateAt) => (id, x, y, layer) => {
+    const state = stateAt(id);
+    if (!state) return;
+    const g = el("g", { class: "bmark" + (state === "answered" ? " answered" : ""), "data-element": id, "aria-hidden": "true" }, layer);
+    el("circle", { cx: x, cy: y, r: 6, class: "bm-dot" }, g);
+  };
   function drawSvg(parent, before, m, lay, how = PLAIN) {
     const svg = el("svg", { class: "board-svg", width: lay.W, height: lay.H, viewBox: `0 0 ${lay.W} ${lay.H}`, role: "img",
                             "aria-label": "board" });
@@ -750,36 +890,32 @@
   }
 
   // Draws a board into an element or shadow root that is on the page and has a width, replacing the board
-  // it drew before. Text is measured in that root, so the root's own styles decide the sizes.
-  function renderInto(root, list, width) {
+  // it drew before. Text is measured in that root, so the root's own styles decide the sizes. opts.comments, the
+  // board's comments, puts a dot on each element with an open thread; the picture is otherwise still plain.
+  function renderInto(root, list, width, opts = {}) {
     mroot = root;
     try {
       const { m, lay } = compose(list, Math.max(220, Math.floor(width)));
       root.querySelectorAll("svg.board-svg").forEach((x) => x.remove());
-      return { svg: drawSvg(root, null, m, lay), width: lay.W, height: lay.H };
+      const how = opts.comments ? { ...PLAIN, dot: dotter(markStates(opts.comments, m)) } : PLAIN;
+      return { svg: drawSvg(root, null, m, lay, how), width: lay.W, height: lay.H };
     } finally { mroot = null; }
   }
 
   function draw() {
     if (!canvas) return;
     const W = Math.max(300, Math.floor(canvas.clientWidth || 300));
+    drawnW = Math.floor(canvas.clientWidth);
     const { m, lay } = compose(ops, W);
     current = m;
     const focused = document.activeElement && canvas.contains(document.activeElement)
       ? (document.activeElement.closest("[data-element]") || {}).dataset : null;
     canvas.querySelectorAll("svg.board-svg").forEach((s) => s.remove());
-    // a dot on an element with an open thread: filled once the assistant has answered, hollow while it waits
-    const dot = (id, x, y, layer) => {
-      const thread = threadsOf(id);
-      if (!thread.length) return;
-      const last = thread.flatMap((c) => [c, ...c.replies]).sort((a, b) => a.at - b.at).pop();
-      const g = el("g", { class: "bmark" + (last.author === "jean" ? "" : " answered"), "data-element": id, "aria-hidden": "true" }, layer);
-      el("circle", { cx: x, cy: y, r: 6, class: "bm-dot" }, g);
-    };
-    // the card stays last, so a redraw does not take focus from its box
-    const svg = drawSvg(canvas, card, m, lay, { fresh: (op) => (op.seq || 0) > seen ? " fresh" : "", dot, pick });
+    // the dots are drawn from the same threads as the list
+    const dot = dotter(markStates(asked, m));
+    const svg = drawSvg(canvas, null, m, lay, { fresh: (op) => (op.seq || 0) > seen ? " fresh" : "", dot, pick });
+    renderComponents();
     mark();
-    syncCard();
     if (focused) {
       const g = svg.querySelector(`[data-element="${CSS.escape(focused.element)}"][tabindex]`);
       if (g) g.focus({ preventScroll: true });
@@ -930,7 +1066,7 @@
     if (gen !== loading) return;
     boards = next;
     loadedFor = path;
-    selected = null;
+    if (!same) selected = null;   // a reload of the same document (the stream reconnecting) keeps what was selected, if it is still drawn
     active = boards.has(want) ? want : RENDER_ONLY ? [...boards.keys()][0] : MAIN;
     ops = boards.get(active).ops;
     seen = Infinity;              // a board opening is not new chalk: nothing fades in
@@ -1055,13 +1191,12 @@
     if (release) return;
     // EventSource retries by itself; on reopen the boards are reloaded in case frames were missed
     release = hub.use({ message: onEvent, open: () => { if (path) switchTo(path); } });
-    cs = new EventSource("api/comments/stream");
-    cs.onmessage = onAsked;
-    cs.onopen = () => { if (path) loadAsked(); };
+    // the comments come on the page's one stream of them, which the embedded boards read too
+    releaseComments = commentHub.use({ message: onAsked, open: () => { if (path) loadAsked(); } });
   }
   function disconnect() {
     if (release) { release(); release = null; }
-    if (cs) { cs.close(); cs = null; }
+    if (releaseComments) { releaseComments(); releaseComments = null; }
   }
 
   function setOpen(on) {
@@ -1103,22 +1238,27 @@
     canvas.addEventListener("click", (e) => {
       const g = e.target.closest("[data-element]");
       if (g) choose(g.dataset.element);
-      else if (!e.target.closest(".board-card")) closeCard(false);
+      else deselect(false);
     });
     pane.addEventListener("keydown", (e) => {
       const g = e.target.closest && e.target.closest("[data-element][tabindex]");
       if (g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); choose(g.dataset.element, true); }
     });
-    // on the window, ahead of the page's own Escape handlers (version preview, focus mode), so closing the card is all it does;
-    // not on the pane, because pressing a button in the card and having it redrawn leaves focus on the body
+    // on the window, ahead of the page's own Escape handlers (version preview, focus mode), so deselecting is all it does;
+    // not on the pane, because pressing a button in the list and having it redrawn leaves focus on the body
     window.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape" || !open || !card || !(pane.contains(e.target) || e.target === document.body)) return;
+      if (e.key !== "Escape" || !open || !selected || !(pane.contains(e.target) || e.target === document.body)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      closeCard(true);
+      deselect(true);
     }, true);
-    ro = new ResizeObserver(() => { if (open || RENDER_ONLY) draw(); });
+    // only a change of width lays the board out again; the list under the drawing changing the canvas's height does not
+    ro = new ResizeObserver(() => { if ((open || RENDER_ONLY) && Math.floor(canvas.clientWidth) !== drawnW) draw(); });
     ro.observe(canvas);
+    if (!RENDER_ONLY) {
+      try { compsOpen = localStorage.getItem(COMPS_KEY) !== "0"; } catch { /* storage off: open */ }
+      buildComponents();
+    }
     if (RENDER_ONLY) {
       active = typeof window.boardRenderBoard === "string" ? window.boardRenderBoard : MAIN;
       path = window.boardRenderPath;
