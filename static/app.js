@@ -725,7 +725,9 @@ function rulerPage() {
 function measurePx() {
   const v = parseInt(localStorage.getItem(MEASURE_KEY), 10);
   if (Number.isFinite(v) && v >= MEASURE_MIN) return v;
-  return DEFAULT_MEASURE_REM * parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const css = getComputedStyle(document.documentElement), m = /^\s*([\d.]+)(px|rem)\s*$/.exec(css.getPropertyValue("--measure"));
+  if (m) return m[2] === "px" ? +m[1] : +m[1] * parseFloat(css.fontSize);   // the stylesheet's default (Wren's differs from the classic page's)
+  return DEFAULT_MEASURE_REM * parseFloat(css.fontSize);
 }
 const rulerWatch = new ResizeObserver(() => placeRuler());
 function placeRuler() {

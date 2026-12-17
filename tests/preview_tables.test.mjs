@@ -363,6 +363,26 @@ async function suite(ui) {
       await p.context().close();
     }
 
+    // ---- the width ruler sets the text column in the reading view; a widened table reaches the pane's left edge
+    {
+      const p = await session(srv.base, { width: 2000 });
+      await p.addInitScript(() => { try { localStorage.setItem("vw_measure", "900"); localStorage.setItem("vw_width", "centered"); } catch (_) {} });
+      await openPreview(p);
+      const m = await p.evaluate(() => {
+        const pv = document.querySelector("#preview"), para = pv.querySelector(":scope > p"), r = para.getBoundingClientRect();
+        const ticks = [...document.querySelectorAll(".measure-tick")].map((t) => t.getBoundingClientRect()), wrap = pv.querySelector(".table-wrap");
+        return { para: r.width, right: r.right, wrap: wrap.getBoundingClientRect().width, span: ticks[1].left - ticks[0].left, pvLeft: pv.getBoundingClientRect().left };
+      });
+      near(`${label}: a paragraph is the ruler's 900px`, m.para, 900, 1);
+      near(`${label}: the ruler's ticks sit 900px apart`, m.span, 900, 2);
+      near(`${label}: an unwidened table stays in the 900px column`, m.wrap, 900, 1);
+      await wrapOf(p).locator(".table-wide-btn").click();
+      const w = await p.evaluate(() => document.querySelector("#preview .table-wrap").getBoundingClientRect());
+      near(`${label}: a widened table starts at the pane's side padding`, w.left - m.pvLeft, ui === "wren" ? 24 : 24, 1);
+      if (ui === "wren") near(`${label}: a widened table stops where the comment margin starts`, w.right, m.right, 1);
+      await p.context().close();
+    }
+
     // ---- screenshots in the themes, Wren at 1400
     if (SHOT_DIR && ui === "wren") {
       for (const theme of ["light", "dark"]) {

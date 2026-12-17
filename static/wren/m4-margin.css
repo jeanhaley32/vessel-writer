@@ -6,10 +6,14 @@
 /* The margin is room on the page's right, inside its scroller: the text column and the margin are centred together. */
 #wren-doc #preview { position: relative; }
 #wren-doc.m4-wide .cm-scroller { padding-right: 272px; }
+/* The column is --measure (the width ruler); cqw is the editor pane (#main), so a child can undo the side padding too. */
 #wren-doc.m4-wide #preview.rendered:not(.raw) {
-  --m4-side: max(1.5rem, calc(50% - 21rem - 136px));
+  --m4-side: max(1.5rem, calc(50cqw - var(--measure) / 2 - 136px));
   padding-left: var(--m4-side); padding-right: calc(var(--m4-side) + 272px);
 }
+html[data-width="full"] #wren-doc.m4-wide #preview.rendered:not(.raw) { --m4-side: 1.5rem; }
+/* A widened table reaches the pane's left edge and stops where the margin starts, so it never runs under a comment. */
+#wren-doc.m4-wide #preview.rendered:not(.raw) > .table-wrap.wide { margin-left: calc(1.5rem - var(--m4-side)); }
 
 .m4-layer { position: absolute; top: 0; left: 0; width: 0; height: 0; z-index: 3; }
 .m4-layer > * { position: absolute; box-sizing: border-box; text-align: left; white-space: normal; cursor: auto; }

@@ -395,8 +395,12 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     return {
       scroller: preview, pad: { above: -8, below: 24 },
       column(base) {
+        // the text column is the blocks' max-width (--measure from the width ruler, or none at full width), centred in the padding
         const r = preview.getBoundingClientRect(), cs = getComputedStyle(preview);
-        return { left: r.left + parseFloat(cs.paddingLeft) - base.left, right: r.left + preview.clientWidth - parseFloat(cs.paddingRight) - base.left };
+        const left = r.left + parseFloat(cs.paddingLeft) - base.left, right = r.left + preview.clientWidth - parseFloat(cs.paddingRight) - base.left;
+        const text = Array.from(preview.children).find((n) => !ownNode(n) && !n.classList.contains("wide")), cap = text ? parseFloat(getComputedStyle(text).maxWidth) : NaN;
+        const cut = Number.isFinite(cap) && cap < right - left ? (right - left - cap) / 2 : 0;
+        return { left: left + cut, right: right - cut };
       },
       anchor(key, base) {
         const first = firstBlock(), docTop = (first ? first.getBoundingClientRect().top : preview.getBoundingClientRect().top) - base.top;

@@ -43,7 +43,9 @@ html[data-theme="rose"] body.wren {
 /* Write: CodeMirror injects `.cm-scroller { font-family: monospace; line-height: 1.4 }`, which beats style.css, so the page
    text is set here with a longer selector. A size chosen with A-/A+ arrives as --editor-fs on <html>. */
 body.wren .cm-editor .cm-scroller { font-family: var(--editor-font); font-size: var(--page-fs); line-height: 1.72; }
-body.wren .cm-editor .cm-content { max-width: 584px; padding: var(--s-6) 32px 120px; }   /* a 520px column inside the padding */
+/* The column is --measure, set by the width ruler (app.js); Wren's default is the 42rem the margin layout always had. Both views share it. */
+html:root { --measure: 42rem; }
+body.wren .cm-editor .cm-content { max-width: calc(var(--measure) + 64px); padding: var(--s-6) 32px 120px; }
 html[data-width="full"] body.wren .cm-editor .cm-content { max-width: none; }
 body.wren .cm-editor .cm-line { padding: 0; }   /* codemirror's 6px of side padding would put the text off the column the preview has */
 body.wren .cm-editor .cm-line.cm-md-h1 { font-size: 2em; line-height: 1.12; letter-spacing: -.01em; font-weight: 400; }
@@ -54,9 +56,8 @@ body.wren .cm-editor .cm-line.cm-md-h5, body.wren .cm-editor .cm-line.cm-md-h6 {
 /* Preview */
 body.wren #preview.rendered {
   font-family: var(--editor-font); font-size: var(--page-fs); line-height: 1.72;
-  --pad-top: var(--s-6); padding: var(--pad-top) max(32px, calc(50% - 260px)) 120px;
+  --pad-top: var(--s-6); padding: var(--pad-top) 32px 120px;   /* children sit at --measure, centred (style.css); a wide table takes the pane */
 }
-html[data-width="full"] body.wren #preview.rendered { padding-inline: 32px; }
 body.wren .rendered h1, body.wren .rendered h2, body.wren .rendered h3, body.wren .rendered h4 { font-family: var(--editor-font); text-wrap: balance; }
 body.wren .rendered h1 { font: 400 calc(var(--page-fs) * 2)/1.12 var(--editor-font); letter-spacing: -.01em; margin: 0 0 var(--s-3); }
 body.wren .rendered h2 { font: italic 400 calc(var(--page-fs) * 1.28)/1.3 var(--editor-font); margin: var(--s-6) 0 var(--s-2); }
