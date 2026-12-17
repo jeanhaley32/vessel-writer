@@ -28,8 +28,8 @@ body.wren #wren-chat #chat-panel .chat-dot.live { background: var(--ok); }
 body.wren #wren-chat #chat-panel .chat-dot.offline { background: var(--bad); box-shadow: none; }
 body.wren #wren-chat #chat-panel .chat-title { order: 0; }     /* "Name ● Connected": the dot belongs to the state beside it */
 .wren-state { order: 2; flex: 1; font-size: var(--fs-1); color: var(--ink-3); }
-body.wren #wren-chat #chat-panel .chat-head .wren-expand, body.wren #wren-chat #chat-panel .chat-head .wren-min, body.wren #wren-chat #chat-panel .chat-head .wren-close { order: 3; display: inline-flex; align-items: center; color: var(--ink-2); font-size: var(--fs-2); padding: var(--s-1) var(--s-2); border-radius: var(--r); }
-body.wren #wren-chat #chat-panel .chat-head .wren-expand:hover, body.wren #wren-chat #chat-panel .chat-head .wren-min:hover, body.wren #wren-chat #chat-panel .chat-head .wren-close:hover { color: var(--ink); background: var(--bg); }
+body.wren #wren-chat #chat-panel .chat-head .wren-chat-width, body.wren #wren-chat #chat-panel .chat-head .wren-expand, body.wren #wren-chat #chat-panel .chat-head .wren-min, body.wren #wren-chat #chat-panel .chat-head .wren-close { order: 3; display: inline-flex; align-items: center; color: var(--ink-2); font-size: var(--fs-2); padding: var(--s-1) var(--s-2); border-radius: var(--r); }
+body.wren #wren-chat #chat-panel .chat-head .wren-chat-width:hover, body.wren #wren-chat #chat-panel .chat-head .wren-expand:hover, body.wren #wren-chat #chat-panel .chat-head .wren-min:hover, body.wren #wren-chat #chat-panel .chat-head .wren-close:hover { color: var(--ink); background: var(--bg); }
 .wren-expand[aria-pressed="true"] { color: var(--ink); background: var(--bg); }
 body.wren #wren-chat #chat-panel .chat-head .wren-close { display: none; }
 
@@ -75,8 +75,13 @@ body.wren #wren-chat #chat-panel .chat-banner:not([hidden]) { display: flex; }
 @media (min-width: 761px) {
   .wren.mode-chat .right { grid-area: auto; grid-column: 2 / 4; grid-row: 1; width: auto; max-width: none; border-left: 0; }
   .wren.mode-chat #wren-chat #chat-panel .chat-dock-grip { display: none; }
-  .wren.mode-chat #wren-chat #chat-panel .chat-head, .wren.mode-chat #wren-chat #chat-panel .chat-body, .wren.mode-chat #wren-chat #chat-panel .chat-input, .wren.mode-chat #wren-chat #chat-panel .chat-banner { width: min(100%, 720px); margin-inline: auto; box-sizing: border-box; }
+  .wren.mode-chat #wren-chat #chat-panel .chat-head, .wren.mode-chat #wren-chat #chat-panel .chat-body, .wren.mode-chat #wren-chat #chat-panel .chat-input, .wren.mode-chat #wren-chat #chat-panel .chat-banner { width: min(100%, var(--chat-col, 720px)); max-width: none; margin-inline: auto; box-sizing: border-box; }   /* max-width: panel.css caps the old chat view at 52rem */
+  body.wren[data-chat-width="wide"] { --chat-col: 1100px; }
+  body.wren[data-chat-width="full"] { --chat-col: 100%; }
 }
+/* the width switch belongs to the Chat view only */
+body.wren:not(.mode-chat) #wren-chat #chat-panel .chat-head .wren-chat-width { display: none; }
+@media (max-width: 760px) { body.wren #wren-chat #chat-panel .chat-head .wren-chat-width { display: none; } }
 
 /* phone: the panel is a sheet over the page; Close returns to it */
 @media (max-width: 760px) {

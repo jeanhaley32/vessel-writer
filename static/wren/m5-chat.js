@@ -72,8 +72,21 @@
     min.className = "wren-min"; min.type = "button"; min.textContent = "Minimize"; min.title = `Minimize the chat with ${AI}`;
     const close = document.createElement("button");
     close.className = "wren-close"; close.type = "button"; close.textContent = "Close"; close.title = `Close the chat with ${AI}`;
+    // Chat view width: a centred column, a wider one, or the whole area; remembered per browser
+    const WIDTHS = [["column", "Column", "a centred column"], ["wide", "Wide", "a wide column"], ["full", "Full", "the full width"]], WIDTH_KEY = "vw_chat_width";
+    const width = document.createElement("button");
+    width.className = "wren-chat-width"; width.type = "button";
+    const setWidth = (w) => {
+      const i = Math.max(0, WIDTHS.findIndex(([k]) => k === w)), [k, label, what] = WIDTHS[i], [, , next] = WIDTHS[(i + 1) % WIDTHS.length];
+      body.dataset.chatWidth = k; width.textContent = label;
+      width.title = width.ariaLabel = `Chat width: ${what}. Click for ${next}.`;
+      try { localStorage.setItem(WIDTH_KEY, k); } catch { /* private mode: this page keeps it */ }
+    };
+    width.onclick = () => setWidth(WIDTHS[(WIDTHS.findIndex(([k]) => k === body.dataset.chatWidth) + 1) % WIDTHS.length][0]);
+    let savedWidth = null; try { savedWidth = localStorage.getItem(WIDTH_KEY); } catch { /* none */ }
+    setWidth(savedWidth);
     $(".chat-title", panel).after(state);
-    head.append(expand, min, close);
+    head.append(width, expand, min, close);
     const pill = document.createElement("button");
     pill.id = "wren-chat-pill"; pill.type = "button"; pill.hidden = true;
     pill.innerHTML = `<svg class="i"><use href="#i-chat"/></svg><span>Chat</span><i class="dot" hidden></i>`;
