@@ -6,7 +6,7 @@
 (() => {
   // --- one mermaid setup for every caller ---
   // Strict security, and the theme nearest the writer's.
-  const DARK_THEMES = ["dark", "night", "rose", "green", "amber", "wordperfect", "turbo", "norton"];
+  const DARK_THEMES = ["dark", "night", "rose", "green", "amber", "wordperfect", "turbo"];
   function theme() {
     const dt = document.documentElement.getAttribute("data-theme");
     return DARK_THEMES.includes(dt) ? "dark"

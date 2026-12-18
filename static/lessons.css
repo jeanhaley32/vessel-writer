@@ -239,7 +239,7 @@ body.phone #commons .float-grip { display: none; }
 #talk.narrow:not([data-view="talk"]) #talk-convo { display: none; }
 .talk-who { display: flex; align-items: center; gap: .55rem; min-width: 0; }
 #talk-face { width: 2.2rem; height: 2.2rem; flex: none; border-radius: 50%; overflow: hidden; display: grid; place-items: center;
-  background: var(--accent); color: #fff; font: 700 1rem Georgia, serif; }
+  background: var(--accent); color: var(--paper); font: 700 1rem Georgia, serif; }
 #talk-face img { width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; background: var(--paper); }
 #talk-name { font: 600 .9rem var(--ui-font); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #talk-people { display: flex; gap: .35rem; padding: .35rem .6rem; border-bottom: 1px solid var(--hair); overflow-x: auto; scrollbar-width: none; }

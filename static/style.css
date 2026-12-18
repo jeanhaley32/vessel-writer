@@ -140,7 +140,7 @@ body.zen #sidebar-grip { display: none; }
   font-size: .9rem; padding: .3rem .2rem; }
 #path:focus { outline: none; color: var(--accent); }
 #status { font-size: .72rem; color: var(--ink-soft); min-width: 5.5rem; text-align: right;
-  letter-spacing: .04em; opacity: .55; transition: opacity .4s ease; font-variant-numeric: tabular-nums; }
+  letter-spacing: .04em; opacity: 1; transition: opacity .4s ease; font-variant-numeric: tabular-nums; }
 #status.busy { opacity: 1; }
 
 /* appearance popover (theme + typeface) */
@@ -389,3 +389,19 @@ th:hover > .col-grip::after, .col-grip:hover::after, .col-grip:focus-visible::af
   clip-path: polygon(15% 20%, 85% 20%, 50% 90%); }
 .measure-tick:hover, .measure-tick.dragging { color: var(--accent); opacity: 1; }
 @media (max-width: 640px) { #measure-ruler { display: none; } }
+
+/* --- What every theme must get right, whatever a component sets (the 2026-12-18 theme audit) --- */
+/* The browser's own scrollbars and form controls follow the theme. */
+:root { color-scheme: light; }
+:root[data-theme="dark"], :root[data-theme="night"], :root[data-theme="rose"], :root[data-theme="green"],
+:root[data-theme="amber"], :root[data-theme="wordperfect"], :root[data-theme="turbo"] { color-scheme: dark; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) { color-scheme: dark; } }
+/* The browser's grey placeholder fails on most papers; the theme's soft ink is checked on every one. */
+::placeholder { color: var(--ink-soft); opacity: 1; }
+/* A field's edge must be visible (3:1): the hairline is for dividers, too faint to find a text box by. */
+:root { --field-line: color-mix(in srgb, var(--ink-soft) 75%, var(--paper)); }
+#tickets-pane input, #tickets-pane select, #tickets-pane textarea,
+.chat-input textarea, body.wren #wren-chat #chat-panel .chat-input textarea, .m4-field,
+#act-input, #ooc-input, #talk-input { border-color: var(--field-line); }
+/* Classic Mac's accent is its ink, so a focused field whose border turns accent shows no change: draw a ring instead. */
+:root[data-theme="mac"] :is(input, textarea, select):focus-visible { outline: 2px solid var(--ink) !important; outline-offset: 1px; }

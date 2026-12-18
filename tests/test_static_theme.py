@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -475,6 +476,35 @@ console.log(JSON.stringify([
         self.assertEqual(json.loads(r.stdout), ["14:21", "Yesterday", "Wed", "12 Nov", "3 Nov 2025"])
 
 
+class ThemeClarityTest(unittest.TestCase):
+    """The 2026-12-18 theme audit: colours set outside the palettes must still follow the theme."""
+
+    def test_the_contrast_check_covers_the_wren_palettes_and_the_sidebar_and_passes(self):
+        out = subprocess.run([sys.executable, "tools/check_contrast.py"], cwd=STATIC.parent, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout)
+
+    def test_the_classic_editor_does_not_use_the_fixed_highlight_colours(self):
+        self.assertIn('spec.color ? { ...spec, color: "var(--ink-soft)" } : spec', read("app.js").split("const classicHighlight")[1][:300])
+
+    def test_no_fixed_comment_or_ticket_colour_is_used_as_text(self):
+        self.assertNotIn("#b4533a", read("tickets.css"))
+        for f, sel in (("comments.css", "#comments-btn .count"), ("comments.css", ".vw-meta-head"), ("board.css", ".bcl-open")):
+            rule = re.search(re.escape(sel) + r"\s*\{([^}]*)\}", read(f)).group(1)
+            self.assertIn("var(--vw-comment-ink)", rule, sel)
+
+    def test_the_primary_ticket_button_outranks_the_pane_button_rule(self):
+        self.assertIn("#tickets-pane .tk-btn.primary {", read("tickets.css"))
+
+    def test_the_avatar_letter_uses_the_paper_not_white(self):
+        self.assertIn("background: var(--accent); color: var(--paper);", read("lessons.css"))
+
+    def test_dark_themes_set_a_dark_color_scheme_and_placeholders_follow_the_theme(self):
+        css = read("style.css")
+        for theme in ("dark", "night", "rose", "green", "amber", "wordperfect", "turbo"):
+            self.assertIn(f':root[data-theme="{theme}"]', css.split("color-scheme: dark")[0].rsplit("color-scheme: light", 1)[1])
+        self.assertIn("::placeholder { color: var(--ink-soft); opacity: 1; }", css)
+
+
 class TypeTest(unittest.TestCase):
     """m12-type: the page's typeface, sizes, palettes and comment marks on the Wren page only, read as text."""
     def css(self):
@@ -567,7 +597,7 @@ class TypeTest(unittest.TestCase):
     def test_the_markdown_source_is_restyled_only_on_the_wren_page(self):
         app = read("app.js")
         self.assertIn('const wren = document.body.classList.contains("wren");', app)
-        self.assertIn("syntaxHighlighting(wren ? wrenHighlight : defaultHighlightStyle)", app)
+        self.assertIn("syntaxHighlighting(wren ? wrenHighlight : classicHighlight)", app)
         self.assertIn("...(wren ? [wrenHeadings] : [])", app)
         self.assertIn('"cm-md-h" + level[1].length', app)
         self.assertIn("(```|~~~)", app)                                   # a # comment inside a code fence is not a heading
@@ -768,11 +798,12 @@ class RetroThemeTest(unittest.TestCase):
         self.assertIn("var(--editor-size, 18px)", read("wren/m12-type.css"))
         self.assertIn("var(--editor-size, 1.18rem)", read("style.css"))
 
-    def test_the_mermaid_theme_is_dark_for_every_dark_retro_look_and_light_for_the_mac(self):
+    def test_the_mermaid_theme_is_dark_for_every_dark_retro_look_and_light_for_the_mac_and_norton(self):
         match = re.search(r"const DARK_THEMES = \[(.*?)\]", read("diagrams.js"))
         dark = re.findall(r'"(\w+)"', match.group(1))
-        self.assertEqual(set(dark), {"dark", "night", "rose", "green", "amber", "wordperfect", "turbo", "norton"})
+        self.assertEqual(set(dark), {"dark", "night", "rose", "green", "amber", "wordperfect", "turbo"})
         self.assertNotIn("mac", dark)
+        self.assertNotIn("norton", dark)   # black on cyan: mermaid's dark theme drew light grey labels on it
 
     def test_the_mac_look_is_black_white_and_grey(self):
         mac = theme_blocks(read("tokens.css"))[':root[data-theme="mac"]']

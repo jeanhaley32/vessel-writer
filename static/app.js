@@ -17,6 +17,8 @@ const wren = document.body.classList.contains("wren");
 const wrenHighlight = wren && HighlightStyle.define(defaultHighlightStyle.specs.map((spec) =>
   spec.fontWeight === "bold" && spec.textDecoration === "underline" ? { tag: spec.tag, textDecoration: "none" }
     : spec.color ? { ...spec, color: "var(--ink-soft)" } : spec));
+const classicHighlight = !wren && HighlightStyle.define(defaultHighlightStyle.specs.map((spec) =>
+  spec.color ? { ...spec, color: "var(--ink-soft)" } : spec));   // the default palette is fixed colours tuned for white
 function headingLines(view) {
   const lines = [];
   let fenced = false;
@@ -484,7 +486,7 @@ async function buildEditor(path, content, yseed, session, writer) {
         keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
         EditorView.lineWrapping,
         markdown(),
-        syntaxHighlighting(wren ? wrenHighlight : defaultHighlightStyle),
+        syntaxHighlighting(wren ? wrenHighlight : classicHighlight),
         ...(wren ? [wrenHeadings] : []),
         yCollab(ytext, awareness),
         ...(() => { try { return commentExtensions(); } catch (e) { console.error("comment layer unavailable", e); return []; } })(),

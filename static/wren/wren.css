@@ -195,3 +195,5 @@ body.wren #sidebar { grid-column: 1; grid-row: 1; }
 .wren.mode-chat #sidebar { width: auto; flex: none; min-width: 0; }
 .wren.view-tickets #main { display: none !important; }
 .wren.view-tickets #tickets-pane:not([hidden]) { position: fixed; top: 44px; left: var(--w-docs); right: 0; bottom: var(--sb-h); height: auto; z-index: 15; background: var(--surface); }
+/* the segment clips its children (for the rounded ends), so a focus ring has to sit inside the button */
+.wren .seg button:focus-visible { outline-offset: -3px; }

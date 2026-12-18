@@ -6,6 +6,7 @@
 :root {
   --vw-comment: #c98a2b;
   --vw-comment-tint: rgba(201, 138, 43, .17);
+  --vw-comment-ink: color-mix(in srgb, var(--vw-comment) 35%, var(--ink));   /* for text: the amber alone fails on most papers */
   --vw-comment-praise: #3f8f5f;
   --vw-comment-praise-tint: rgba(63, 143, 95, .17);
   --vw-comment-flag: #c0392b;
@@ -57,7 +58,7 @@
 @media (prefers-reduced-motion: reduce) { .vw-comment-meta { transition: none; } }
 .vw-comment-meta[hidden] { display: none; }
 .vw-comment-meta:hover { opacity: 1; }
-.vw-meta-head { font-weight: 600; letter-spacing: .02em; color: var(--vw-comment); margin-bottom: .25rem; }
+.vw-meta-head { font-weight: 600; letter-spacing: .02em; color: var(--vw-comment-ink); margin-bottom: .25rem; }
 .vw-meta-summary { margin-bottom: .35rem; }
 .vw-meta-item { display: block; width: 100%; text-align: left; margin: 0 0 .3rem; padding: .25rem .4rem;
   background: none; border: 1px solid transparent; border-radius: 5px; color: inherit; font: inherit; cursor: pointer; opacity: .9; }
@@ -102,7 +103,7 @@
 #comments-btn { background: none; border: 1px solid var(--hair); border-radius: 4px; color: var(--ink-soft);
   font: inherit; font-size: .72rem; padding: .18rem .5rem; cursor: pointer; }
 #comments-btn[hidden] { display: none; }
-#comments-btn .count { color: var(--vw-comment); font-weight: 600; margin-left: .15rem; }
+#comments-btn .count { color: var(--vw-comment-ink); font-weight: 600; margin-left: .15rem; }
 #comments-btn[aria-pressed="true"], #comments-btn:hover { color: var(--accent); border-color: var(--accent); }
 
 /* The reading-view highlight (app.js annotatePreviewComments): the exact

@@ -35,8 +35,8 @@
 }
 /* Sepia: aged paper, always warm-light even if the OS is dark */
 :root[data-theme="sepia"] {
-  --paper: #f3e9d2; --ink: #433019; --ink-soft: #76643f; --hair: #e0d2b0;
-  --accent: #8c5a22; --side: #ebdfc2; --sel: #e2cf9f; --shadow: rgba(67, 48, 25, .22);
+  --paper: #f3e9d2; --ink: #433019; --ink-soft: #6e5c38; --hair: #e0d2b0;
+  --accent: #7f501b; --side: #ebdfc2; --sel: #e2cf9f; --shadow: rgba(67, 48, 25, .22);
   --panel: #f8f1de; --line: rgba(67, 48, 25, .22);
   --agent: #1f5f80; --mark: #f0da93; --mark-line: #a47810;
   --ok: #2c6e4b; --warn: #8a5808; --bad: #9c2d1b;
@@ -64,7 +64,7 @@
 }
 /* Rosé Pine: muted mauve dark */
 :root[data-theme="rose"] {
-  --paper: #191724; --ink: #e0def4; --ink-soft: #908caa; --hair: #26233a;
+  --paper: #191724; --ink: #e0def4; --ink-soft: #9894b3; --hair: #26233a;
   --accent: #ebbcba; --side: #1f1d2e; --sel: #403d52; --shadow: rgba(0, 0, 0, .6);
   --panel: #211f31; --line: rgba(224, 222, 244, .16);
   --agent: #c4a7e7; --mark: #403a2a; --mark-line: #f6c177;
@@ -137,5 +137,8 @@
 }
 /* the file panel: dark blue with cyan text, the way the two panels looked */
 :root[data-theme="norton"] #sidebar {
-  background: #14246e; --side: #14246e; --ink: #a8f0f0; --ink-soft: #6ccfcf; --hair: #2c3f9a; --sel: #2a3c96; --accent: #ffff55;
+  background: #14246e; --side: #14246e; --paper: #1c2f8a; --panel: #1c2f8a; --ink: #a8f0f0; --ink-soft: #6ccfcf;
+  --hair: #2c3f9a; --sel: #2a3c96; --accent: #ffff55; --mark: #2a3c96; --mark-line: #ffff55;
+  /* wren derives these on the body, so they would keep the cyan panel's values without being restated here */
+  --bg: var(--side); --surface: var(--paper); --ink-2: #8fe0e0; --ink-3: var(--ink-soft); --rule: var(--hair);
 }
