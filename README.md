@@ -64,7 +64,10 @@ optional and off unless configured.
   patrols, sight cones and cover. It is parsed in plain Python and drawn by a fixed Typst program in
   the same sandbox as typst figures; the bar under it downloads the same plan as DXF, level JSON or
   the ASCII map (`docs/blueprint-figures.md`, `backend/extensions/blueprint.py`, and the decision in
-  `docs/adr/0001-blueprint-figures.md`).
+  `docs/adr/0001-blueprint-figures.md`). A plan with `actor` and `event` lines also plays: guards walk
+  their routes with sight cones that sweep and are cut by walls, doors open and close, and the scrubber
+  marks the moments the player is seen (`static/blueprint-motion.js`, drawn over the still SVG from
+  timeline data the server works out).
 - **Images.** Paste or drop a screenshot into a document or the chat. Images are
   stored once, named by the hash of their bytes. Only PNG, JPEG, GIF and WebP are
   accepted; SVG is refused because it can carry script.

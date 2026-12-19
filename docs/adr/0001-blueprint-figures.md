@@ -71,3 +71,24 @@ same Python.
 - The language is tile-based. Walls that are not on the grid, curves and multi-storey plans are out of scope.
   They would extend the same display list, and the Typst and DXF writers would barely change.
 - DXF R12 has no HATCH entity, so zone fills export as closed outlines on their own layers, not as hatches.
+
+## Addendum: actions (phase 2, same day)
+
+Jean asked for plans that move: "could we model actions in our CAD drawings, and have it loop through those
+movements on the page?" The language took this the way it takes everything else, as more lines of facts:
+`actor NAME [kind] [speed] [fov] [range] route ... [loop]` with `wait` and `turn` steps, `event T door X open`,
+`event T NAME route ...` and `timeline S`. No expressions, no scripting, the same caps.
+
+- **Motion is data, computed on the server.** `timeline()` turns every actor into keyframes (t, x, y, heading)
+  over the loop, so one source always gives one animation, and decides by sampling every 0.1 s when a guard's
+  cone holds the player with nothing in between. The render answer carries this as `motion` beside the SVG.
+- **The SVG stays still.** No SMIL, no script, nothing new through the cleaners. A small page module
+  (`static/blueprint-motion.js`, loaded only when a blueprint has actors) draws an SVG overlay in the
+  figure's shadow root, interpolates the keyframes, ray-casts the cones it draws with the same tile stepping as
+  the server, and adds play/pause, a scrubber marked where the player is seen, and a speed. Reduced motion
+  starts it paused.
+- **The still drawing still documents the plan.** Routes are drawn in each actor's colour, starts numbered,
+  events listed in the key, and the DXF and level JSON carry all of it.
+
+What it does not do: pathfinding (routes are straight legs between the points given, and a leg through a wall
+is an error), actors blocking each other's sight, or the full-screen viewer playing the motion.

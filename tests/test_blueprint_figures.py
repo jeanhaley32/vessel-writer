@@ -7,6 +7,7 @@ The drawing tests need the pinned typst and the platform's sandbox (python3 tool
 sandbox-exec) and skip without them; everything else is plain Python and runs anywhere.
 """
 import json
+import math
 import os
 import re
 import sys
@@ -54,7 +55,8 @@ def doc_examples():
     return re.findall(r"```blueprint\n(.*?)```", text, re.S)
 
 
-HALCYON = doc_examples()[-1]
+HALCYON = next(e for e in doc_examples() if e.startswith("title Halcyon Block\n"))
+HEIST = next(e for e in doc_examples() if e.startswith("title Halcyon Block · the heist\n"))
 ROOM = "map\n#####\n#...#\n#...#\n#####\nend\n"
 
 
@@ -303,6 +305,167 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(ctx.exception.status, 400)
 
 
+HALL = "map\n#########\n#.......#\n#.......#\n#.......#\n#########\nend\n"
+
+
+@NEEDS_APP
+class TimelineTest(unittest.TestCase):
+    """The timeline maths: where an actor is at time t, how turns and waits take time, loops that wrap, cones
+    cut by walls and doors, and when the player is seen."""
+    def keys(self, source, name):
+        return bp.timeline(bp.parse(source))["actors"][name]
+
+    def assertAt(self, keys, t, want, places=3):
+        got = bp.position(keys, t)
+        for g, w in zip(got, want):
+            self.assertAlmostEqual(g, w, places, f"at {t}: {got} != {want}")
+
+    def test_position_at_time_t_walks_straight_at_the_speed(self):
+        keys = self.keys(HALL + "actor g guard speed 2 route 1,1 5,1\n", "g")
+        self.assertAt(keys, 0, (1.5, 1.5, 90))
+        self.assertAt(keys, 1, (3.5, 1.5, 90))
+        self.assertAt(keys, 2, (5.5, 1.5, 90))
+        self.assertAt(keys, 99, (5.5, 1.5, 90))            # after the end it stays
+        self.assertAt(keys, -1, (1.5, 1.5, 90))
+
+    def test_turns_and_waits_take_time(self):
+        keys = self.keys(HALL + "actor g guard speed 2 route 1,1 wait 2 5,1 5,3 turn w wait 1\n", "g")
+        self.assertAt(keys, 2, (1.5, 1.5, 90))             # waiting
+        self.assertAt(keys, 4, (5.5, 1.5, 90))             # walked 4 m at 2 m/s
+        turn = 90 / bp.TURN_RATE
+        self.assertAt(keys, 4 + turn / 2, (5.5, 1.5, 135))  # turning on the spot, halfway
+        self.assertAt(keys, 4 + turn + 0.5, (5.5, 2.5, 180))
+        self.assertAt(keys, 5 + turn + turn / 2, (5.5, 3.5, 225))
+        self.assertAlmostEqual(keys[-1][0], 5 + 2 * turn + 1)
+
+    def test_a_heading_turns_the_short_way(self):
+        keys = [(0, 0, 0, 350), (1, 0, 0, 10)]
+        self.assertAlmostEqual(bp.position(keys, 0.5)[2], 0)
+        keys = [(0, 0, 0, 10), (1, 0, 0, 350)]
+        self.assertAlmostEqual(bp.position(keys, 0.25)[2], 5)
+
+    def test_a_loop_wraps_and_repeats_exactly(self):
+        plan = bp.parse(HALL + "actor g guard speed 1 route 1,1 3,1 loop\nactor player speed 1 path 1,3 2,3\n")
+        tl = bp.timeline(plan)
+        cycle = 2 + 180 / bp.TURN_RATE + 2 + 180 / bp.TURN_RATE
+        self.assertAlmostEqual(tl["period"], math.ceil(cycle * 10) / 10)
+        keys = tl["actors"]["g"]
+        self.assertGreaterEqual(keys[-1][0], tl["period"])  # the keyframes run the whole loop
+        for t in (0.3, 1.0, 2.2, 3.9):
+            self.assertAt(keys, t, bp.position(keys, t + cycle)) if t + cycle <= keys[-1][0] else None
+        self.assertAt(keys, 2 + 180 / bp.TURN_RATE + 1, (2.5, 1.5, 270))   # on the way back
+
+    def test_a_still_loop_does_not_spin_forever(self):
+        keys = self.keys(HALL + "actor c camera route 3,2 loop\nactor player path 1,1 2,1\n", "c")
+        self.assertLessEqual(len(keys), 3)
+        cam = self.keys(HALL + "actor cam camera route 3,2 turn n wait 1 turn e wait 1 loop\nactor player path 1,1 2,1\n", "cam")
+        self.assertGreater(len(cam), 6)
+        self.assertAt(cam, 0.5, (3.5, 2.5, 0))
+
+    def test_the_timeline_is_deterministic(self):
+        a = bp.timeline(bp.parse(HEIST))
+        b = bp.timeline(bp.parse(HEIST))
+        self.assertEqual(a, b)
+        self.assertEqual(json.dumps(bp.level(bp.parse(HEIST))), json.dumps(bp.level(bp.parse(HEIST))))
+
+    def test_events_open_doors_and_send_actors_elsewhere(self):
+        plan = bp.parse("map\n#######\n#..K..#\n#######\nend\ndoor K slide keycard Gate\n"
+                        "actor g guard speed 1 route 1,1 wait 10\nevent 2 door K open\nevent 4 door 3,1 close\n"
+                        "event 3 g route 5,1\n")
+        tl = bp.timeline(plan)
+        state = tl["doors"][(3, 1)]
+        self.assertEqual([bp.is_open(state, t) for t in (0, 2.5, 4.5)], [False, True, False])
+        keys = tl["actors"]["g"]
+        self.assertAt(keys, 3, (1.5, 1.5, 0))
+        self.assertAlmostEqual(bp.position(keys, 3 + 90 / bp.TURN_RATE + 1)[0], 2.5)
+        self.assertAlmostEqual(bp.position(keys, 99)[0], 5.5)
+
+    def test_cones_are_cut_by_walls_cover_and_closed_doors(self):
+        src = ("map\n#########\n#.......#\n#...#...#\n#...D...#\n#########\nend\ndoor D slide Door\n"
+               "actor g guard fov 90 range 8 route 1,3 turn e wait 9\nactor player speed 0.5 path 7,3 7,1\nevent 1 door D open\n")
+        plan = bp.parse(src)
+        tl = bp.timeline(plan)
+        doors = tl["doors"]
+        g, w, p = tl["actors"]["g"], plan.actors[0], tl["actors"]["player"]
+        sees = lambda t, cover=frozenset(): bp.sees(plan, g, w, p, t, doors, set(cover))
+        self.assertFalse(sees(0.5))                          # the door is shut
+        self.assertTrue(sees(1.05))                          # open, and the player has hardly moved
+        self.assertFalse(sees(1.05, {(5, 3)}))               # cover in between
+        far = bp.parse(src.replace("range 8", "range 3"))
+        self.assertFalse(bp.sees(far, g, far.actors[0], p, 1.05, doors, set()))     # out of range
+        self.assertFalse(sees(2.4))                          # walked up behind the wall over the door
+        # the wall above the door hides the top row
+        self.assertFalse(bp.sees(plan, [(0, 1.5, 3.5, 45)], w, [(0, 6.5, 1.5, 0)], 0, doors, set()))
+
+    def test_when_the_player_is_seen(self):
+        # the guard faces east from 1,2; the player walks east along the row above at 1 m/s
+        src = HALL + "actor g guard fov 90 range 5 route 1,2 turn e wait 30\nactor player speed 1 path 1,1 7,1\n"
+        seen = bp.timeline(bp.parse(src))["seen"]
+        self.assertEqual(seen, [{"by": "g", "who": "player", "from": 1.0, "to": 4.8}])   # into the cone at 45°; at 4.9 s it is 5.001 m off
+        wide = bp.timeline(bp.parse(src.replace("fov 90", "fov 180")))["seen"]
+        self.assertEqual(wide[0]["from"], 0.0)                # a 180° view: straight north of the guard is on its edge
+
+    def test_the_heist_fails_where_the_docs_say(self):
+        seen = bp.timeline(bp.parse(HEIST))["seen"]
+        self.assertEqual([(s["by"], s["who"]) for s in seen], [("desk", "player"), ("patrol", "player"), ("desk", "player")])
+        self.assertLess(seen[0]["from"], 12)                  # at the keycard door, on the way in
+        self.assertGreater(seen[1]["from"], 18)               # and twice on the way out
+
+    def test_the_language_refuses_what_it_cannot_do(self):
+        refused = ParseTest.refused
+        refused(self, HALL + "actor g route 1,1 9,1\n", "off the map")
+        refused(self, "map\n#####\n#.#.#\n#####\nend\nactor g route 1,1 3,1\n", "through the wall at 2,1")
+        refused(self, HALL + "actor c camera route 1,1 3,1\n", "camera stays on one point")
+        refused(self, HALL + "actor g speed fast route 1,1\n", "speed (m/s) is a number")
+        refused(self, HALL + "actor g route 1,1\nactor g route 2,2\n", 'already an actor called "g"')
+        refused(self, HALL + "actor g fly 3 route 1,1\n", '"fly" is not an actor option')
+        refused(self, HALL + "actor route 1,1\n", "needs a name first")
+        refused(self, HALL + "event 3 ghost route 1,1\n", '"ghost" is not an actor')
+        refused(self, HALL + "event 3 door Q open\n", "not a door on the map")
+        refused(self, HALL + "timeline 9000\n", "between 1 and 600")
+        refused(self, HALL + "".join(f"actor a{i} route 1,1\n" for i in range(bp.CAPS["actor"] + 1)), "at most 16 actors")
+        refused(self, HALL + "actor g route 1,1\n" + "event 1 g route 2,2\n" * (bp.CAPS["event"] + 1), "at most 100 events")
+        refused(self, HALL + "actor g route " + " ".join(["1,1"] * (bp.CAPS["point"] + 1)) + "\n", "at most 200 steps")
+
+    def test_the_busiest_timeline_the_caps_allow_is_bounded(self):
+        guards = "".join(f"actor g{i} guard speed 12 fov 360 range 40 route {1 + i % 7},1 {1 + i % 7},3 loop\n" for i in range(bp.CAPS["actor"] - 1))
+        src = HALL + "timeline 600\n" + guards + "actor player speed 0.1 path 1,2 7,2\n"
+        started = time.monotonic()
+        tl = bp.timeline(bp.parse(src))
+        self.assertLess(time.monotonic() - started, 15)
+        self.assertEqual(tl["period"], 600)
+        self.assertTrue(all(len(k) <= bp.MAX_KEYS for k in tl["actors"].values()))
+
+    def test_actors_are_on_the_still_drawing_and_in_the_exports(self):
+        d = bp.draw(bp.parse(HEIST))
+        routes = [i for i in d["items"] if i["s"] == "route"]
+        self.assertEqual(len(routes), 4 - 1)                  # the desk guard's own route is one point; its later route is drawn
+        self.assertEqual(len([i for i in d["items"] if i["s"] == "route-later"]), 1)
+        labels = [e["label"] for e in d["legend"]]
+        self.assertIn("player: player, 2 m/s", labels)
+        self.assertIn("8 s: Keycard door opens", labels)
+        level = bp.level(bp.parse(HEIST))
+        self.assertEqual([a["name"] for a in level["actors"]], ["patrol", "desk", "cook", "player"])
+        self.assertEqual(level["timeline"]["seen"], bp.timeline(bp.parse(HEIST))["seen"])
+        text, _, _ = bp.export(HEIST, "dxf")
+        self.assertIn("GAME-ACTOR", text)
+
+    def test_the_page_gets_motion_only_when_there_are_actors(self):
+        self.assertIsNone(bp.timeline(bp.parse(HALCYON)))
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(tf, "CACHE_DIR", Path(d)):
+            self.assertIsNone(bp.motion(HALCYON, "light"))
+            m = bp.motion(HEIST, "dark")
+            self.assertEqual(m, bp.motion(HEIST, "dark"))    # the second comes from the cache
+            self.assertEqual(len(list(Path(d).glob("*-motion.svg"))), 2)
+        self.assertEqual(m["origin"], [bp.SHEET_ORIGIN] * 2)
+        self.assertEqual(m["grid"][0], "#" * 30)
+        self.assertEqual(m["grid"][19][26:28], "##")         # the dumpster is cover
+        self.assertEqual(m["colours"]["6"], tf.themes()["dark"]["dia-6"][:7])
+        k = next(d for d in m["doors"] if (d["x"], d["y"]) == (14, 6))
+        self.assertEqual((k["closed"], k["changes"]), (True, [[8.0, True], [12.0, False], [21.0, True]]))
+        self.assertEqual({a["name"]: a["fov"] for a in m["actors"]}, {"patrol": 90, "desk": 110, "cook": 0, "player": 0})
+
+
 class CacheDir(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -393,6 +556,12 @@ class DrawTest(CacheDir):
                 self.assertTrue(svg.startswith("<svg "), source[:40])
                 self.assertNotIn("<script", svg)
 
+    def test_the_plan_sits_where_the_page_puts_the_moving_layer(self):
+        d = bp.draw(bp.parse(HEIST))
+        svg, _ = bp.render(HEIST, "light")
+        width = float(re.match(r'<svg [^>]*viewBox="0 0 ([\d.]+) ', svg).group(1))
+        self.assertAlmostEqual(width, (d["view"][2] - d["view"][0]) * d["unit"] + 2 * bp.SHEET_ORIGIN, places=1)
+
     def test_typst_in_a_label_is_only_text(self):
         svg, _ = bp.render(ROOM + 'title #panic("boom")\nlabel 1,1 #read("/etc/passwd")\n', "light")
         self.assertTrue(svg.startswith("<svg "))
@@ -463,6 +632,11 @@ class EndpointTest(unittest.TestCase):
         self.assertFalse(first["cached"])
         status, raw, _ = self.post("/api/blueprint/render", {"source": ROOM, "theme": "sepia"})
         self.assertEqual((status, json.loads(raw)["cached"]), (200, True))
+        self.assertIsNone(json.loads(raw)["motion"])
+        status, raw, _ = self.post("/api/blueprint/render", {"source": ROOM + "actor g route 1,1 3,1 loop\nactor player path 1,2 3,2\n"})
+        motion = json.loads(raw)["motion"]
+        self.assertEqual(status, 200)
+        self.assertEqual([a["name"] for a in motion["actors"]], ["g", "player"])
 
 
 if __name__ == "__main__":

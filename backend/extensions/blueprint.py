@@ -1,12 +1,14 @@
 """```blueprint figures: a floor plan written as text, drawn as an architectural sheet, and the same source
 exported as CAD (DXF) and as level data (JSON, the ASCII map rows).
 
-POST /api/blueprint/render {source, theme} answers {svg, cached, version}, with the statuses of
+POST /api/blueprint/render {source, theme} answers {svg, cached, version, motion}, with the statuses of
 /api/typst/render: 400 for a body or theme it cannot use, 413 for a source over the cap, 422 for a plan that
 does not parse (detail names the line) or does not draw, 503 when the renderer is missing or busy, 504 when
 the drawing ran past its time.
 POST /api/blueprint/export {source, format} answers the file: "dxf", "json", "map" (the ASCII rows) or "gd"
-(the rows as a GDScript const).
+(the rows as a GDScript const). motion is null, or, when the plan has actors, the timeline the page plays over
+the drawing (motion(), below): actors walking their routes with sight cones that sweep and are cut by walls,
+doors opening and closing, and the moments a guard sees the player. It is data; the SVG stays static.
 
 The source is a small declarative language (docs/blueprint-figures.md), not a program: no expressions, no
 loops, no imports. It is parsed here, in plain Python with a cap on every count, into a plan (tiles, walls,
@@ -42,7 +44,8 @@ MAIN = '#import "blueprint.typ": sheet\n#sheet(json("plan.json"))\n'
 MAX_SOURCE = int(os.environ.get("WRITER_BLUEPRINT_MAX_SOURCE", 20 * 1024))   # bytes of source
 MAX_SIDE = 120          # tiles, either way
 MAX_TEXT = 80           # characters in a label
-CAPS = {"room": 200, "label": 200, "patrol": 32, "point": 200, "sight": 16, "cover": 400, "dim": 100, "at": 200, "key": 60}
+CAPS = {"room": 200, "label": 200, "patrol": 32, "point": 200, "sight": 16, "cover": 400, "dim": 100, "at": 200, "key": 60,
+        "actor": 16, "event": 100}
 SIGHT_RANGE = 40        # metres
 
 _compiler_digest = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
@@ -99,6 +102,9 @@ class Plan:
     cover: list = field(default_factory=list)       # (x0, y0, x1, y1), inclusive tiles
     dimlines: list = field(default_factory=list)    # ((x, y), (x, y), offset)
     ats: list = field(default_factory=list)         # (x, y, kind, label)
+    actors: list = field(default_factory=list)      # Actor
+    events: list = field(default_factory=list)      # (t, "door", [tiles], open, line) | (t, "actor", name, (steps, loop), line)
+    period: float = 0.0                             # seconds the scene loops over; 0 works it out
 
     @property
     def width(self) -> int:
@@ -222,6 +228,7 @@ EXAMPLES = {
     "fixture": "fixture = Security desk", "mark": "mark g guard Desk guard", "room": "room 4,2 Vault",
     "label": "label 20,18 Alley", "patrol": "patrol 11,1 26,1 26,4 11,4 loop", "sight": "sight 21,8 west 8 90",
     "cover": "cover 12,3 13,3", "dim": "dim 0,10 30,10 1", "at": "at 15,19 exit Manhole",
+    "actor": "actor guard1 guard speed 1.4 route 11,1 26,1 wait 3 26,4 11,4 loop", "event": "event 12 door K open",
 }
 
 
@@ -264,14 +271,16 @@ def parse(source: str) -> Plan:
             plan.wall = 1.0 if w == "full" else 0.3 if w == "thin" else _number(n, w, "walls (full, thin or a thickness in metres)", 0.1, 1)
         elif word == "dims":
             plan.dims = (rest[0] if rest else "on").lower() != "off"
+        elif word == "timeline":
+            plan.period = _number(n, (rest[0] if rest else "").rstrip("s"), "timeline (seconds)", 1, MAX_PERIOD)
         elif word in ("wall", "zone", "door", "fixture", "mark"):
             _legend(n, word, rest, plan)
-        elif word in ("room", "label", "patrol", "sight", "cover", "dim", "at"):
+        elif word in ("room", "label", "patrol", "sight", "cover", "dim", "at", "actor", "event"):
             later.append((n, word, rest))
         else:
             raise PlanError(n, f'"{word}" is not something a blueprint knows. Lines start with: title, subtitle, '
                                f"map, wall, zone, door, fixture, mark, room, label, patrol, sight, cover, dim, at, "
-                               f"walls, north, dims, {', '.join(FIELDS)}")
+                               f"actor, event, timeline, walls, north, dims, {', '.join(FIELDS)}")
     if not plan.map_line:
         raise PlanError(0, "a blueprint needs a map: a line saying map, the rows of tiles, then a line saying end")
     if not rows:
@@ -292,7 +301,7 @@ def parse(source: str) -> Plan:
         raise PlanError(n, f'the map uses "{c}" at {x},{n - plan.map_line - 1}{more}, and no line says what it is. '
                            f"Add one, like: mark {c} item Label, or zone {c} Label")
     plan.rows = [r.ljust(plan.width) for r in plan.rows]
-    for n, word, rest in later:
+    for n, word, rest in sorted(later, key=lambda line: line[1] != "actor"):     # actors first, so an event may name any
         _annotation(n, word, rest, plan)
     return plan
 
@@ -343,6 +352,10 @@ def _annotation(n: int, word: str, rest: list[str], plan: Plan) -> None:
             raise PlanError(n, "a dimension needs two different points")
         off = _number(n, rest[2], "the offset", -10, 10) if len(rest) > 2 else 1.0
         plan.dimlines.append((a, b, off))
+    elif word == "actor":
+        _actor(n, rest, plan)
+    elif word == "event":
+        _event(n, rest, plan)
     elif word == "at":
         _cap(n, plan.ats, "at")
         x, y = _point(n, rest[0], plan)
@@ -655,6 +668,353 @@ def _dimension(out: Items, a, b, off: float, layer="DIMS") -> None:
     out.text(layer, "dim-text", mid[0], mid[1], f"{length:g} m" if length == int(length) else f"{length:.2f} m", r=round(angle, 2))
 
 
+# --- actions: actors, events and the timeline --------------------------------------------------------
+# An actor walks a route at a speed, waits, turns, and (a guard or a camera) sees through a cone. The whole
+# scene is a loop of plan.period seconds. timeline() turns it into keyframes, (t, x, y, heading) with straight
+# lines between them, so the same source always gives the same motion, and the page only interpolates. It
+# also works out, by sampling, when a guard's cone holds the player with nothing in between: the design
+# question a moving plan answers.
+ACTOR_KINDS = {     # kind -> (speed m/s, field of view, reach m, colour, symbol)
+    "guard": (1.4, 90.0, 8.0, 6, "disc"), "camera": (0.0, 60.0, 10.0, 6, "triangle"),
+    "player": (2.0, 0.0, 0.0, 3, "circle"), "npc": (1.0, 0.0, 0.0, 5, "circle"),
+}
+TURN_RATE = 270.0       # degrees a second
+MAX_PERIOD = 600.0      # seconds
+SAMPLE = 0.1            # seconds between looks when working out who sees whom
+MAX_KEYS = 20000        # keyframes in one plan
+
+
+@dataclass
+class Actor:
+    name: str
+    kind: str
+    line: int
+    speed: float
+    fov: float
+    reach: float
+    start: float = 0.0
+    steps: list = field(default_factory=list)      # ("go", (x, y)) | ("wait", s) | ("turn", degrees)
+    loop: bool = False
+
+
+def _steps(n: int, words: list[str], plan: Plan) -> tuple[list, bool]:
+    """route tokens: points, "wait S", "turn DIR", and "loop" at the end."""
+    loop = bool(words) and words[-1].lower() == "loop"
+    words = words[:-1] if loop else words
+    steps, i = [], 0
+    while i < len(words):
+        w = words[i].lower()
+        if w in ("wait", "turn"):
+            if i + 1 >= len(words):
+                raise PlanError(n, f"{w} needs a value after it, like: wait 3, turn w")
+            steps.append(("wait", _number(n, words[i + 1], "a wait", 0, MAX_PERIOD)) if w == "wait" else ("turn", _angle(n, words[i + 1], "a turn")))
+            i += 2
+            continue
+        steps.append(("go", _point(n, words[i], plan)))
+        i += 1
+    if not any(s[0] == "go" for s in steps):
+        raise PlanError(n, "a route needs at least one point")
+    if len(steps) > CAPS["point"]:
+        raise PlanError(n, f"at most {CAPS['point']} steps in a route")
+    return steps, loop
+
+
+def _actor(n: int, rest: list[str], plan: Plan) -> None:
+    if len(plan.actors) >= CAPS["actor"]:
+        raise PlanError(n, f"at most {CAPS['actor']} actors in one blueprint")
+    if not rest or POINT.match(rest[0]) or rest[0].lower() in ("route", "path", "speed", "fov", "range", "start"):
+        raise PlanError(n, f"an actor needs a name first, like: {EXAMPLES['actor']}")
+    name, words = rest[0], rest[1:]
+    if not re.fullmatch(r"[\w-]{1,24}", name):
+        raise PlanError(n, "an actor's name is one word, letters, digits, - or _")
+    if any(a.name == name for a in plan.actors):
+        raise PlanError(n, f'there is already an actor called "{name}"')
+    if words and words[0].lower() in ACTOR_KINDS:
+        kind = words.pop(0).lower()
+    else:       # unsaid, the name decides: "player", "player2" and "camera" are what they say; anyone else is a guard
+        kind = next((k for k in ACTOR_KINDS if name.lower().startswith(k)), "guard")
+    speed, fov, reach, _, _ = ACTOR_KINDS[kind]
+    a = Actor(name, kind, n, speed, fov, reach)
+    while words and words[0].lower() not in ("route", "path"):
+        opt = words.pop(0).lower()
+        if not words:
+            raise PlanError(n, f"{opt} needs a value, like: {EXAMPLES['actor']}")
+        v = words.pop(0)
+        if opt == "speed":
+            a.speed = _number(n, v, "speed (m/s)", 0.1, 12)
+        elif opt == "fov":
+            a.fov = _number(n, v, "the field of view", 1, 360)
+        elif opt == "range":
+            a.reach = _number(n, v, "the range", 0.5, SIGHT_RANGE)
+        elif opt == "start":
+            a.start = _number(n, v, "the start", 0, MAX_PERIOD)
+        else:
+            raise PlanError(n, f'"{opt}" is not an actor option; they are speed, fov, range, start, then route')
+    if not words:
+        raise PlanError(n, f"an actor needs a route, like: {EXAMPLES['actor']}")
+    a.steps, a.loop = _steps(n, words[1:], plan)
+    _legs(n, name, a.steps, a.loop, plan)
+    if kind == "camera" and any(s[0] == "go" for s in a.steps[1:]) and len({s[1] for s in a.steps if s[0] == "go"}) > 1:
+        raise PlanError(n, "a camera stays on one point; give it turns and waits")
+    plan.actors.append(a)
+
+
+def _event(n: int, rest: list[str], plan: Plan) -> None:
+    if len(plan.events) >= CAPS["event"]:
+        raise PlanError(n, f"at most {CAPS['event']} events in one blueprint")
+    if len(rest) < 3:
+        raise PlanError(n, f"an event is a time and what happens, like: {EXAMPLES['event']}")
+    t = _number(n, rest[0].rstrip("s"), "the time (seconds)", 0, MAX_PERIOD)
+    what = rest[1].lower()
+    if what == "door":
+        if len(rest) < 4 or rest[3].lower() not in ("open", "close"):
+            raise PlanError(n, "a door event is: event 12 door K open (or close); K is the door's map character or x,y")
+        tiles = _door_tiles(n, rest[2], plan)
+        plan.events.append((t, "door", tiles, rest[3].lower() == "open", n))
+    else:
+        if not any(a.name == rest[1] for a in plan.actors):
+            raise PlanError(n, f'"{rest[1]}" is not an actor (or say door); the actors are: '
+                               f"{', '.join(a.name for a in plan.actors) or 'none'}")
+        if rest[2].lower() not in ("route", "path"):
+            raise PlanError(n, "an actor event gives a new route: event 12 guard2 route 22,8 26,7")
+        steps, loop = _steps(n, rest[3:], plan)
+        _legs(n, rest[1], steps, loop, plan)
+        plan.events.append((t, "actor", rest[1], (steps, loop), n))
+
+
+def _legs(n: int, name: str, steps: list, loop: bool, plan: Plan) -> None:
+    """Refuse a route with a leg through a wall, naming the tile (the walk checks again from wherever an
+    event finds the actor)."""
+    points = [v for k, v in steps if k == "go"]
+    for a, b in zip(points, points[1:] + (points[:1] if loop else [])):
+        wall = _through_wall(plan, a, b)
+        if wall:
+            raise PlanError(n, f"{name}'s route from {a[0]},{a[1]} to {b[0]},{b[1]} goes through the wall at {wall[0]},{wall[1]}")
+
+
+def _door_tiles(n: int, word: str, plan: Plan) -> list:
+    if POINT.match(word):
+        x, y = _point(n, word, plan)
+        if plan.kind(x, y) != "door":
+            raise PlanError(n, f"{x},{y} is not a door")
+        return [(x, y)]
+    if len(word) == 1 and word in plan.keys and plan.keys[word].kind == "door":
+        tiles = [(x, y) for y in range(plan.height) for x in range(plan.width) if plan.char(x, y) == word]
+        if tiles:
+            return tiles
+    raise PlanError(n, f'"{word}" is not a door on the map; name it by its character or its x,y')
+
+
+def _compass(dx: float, dy: float) -> float:
+    return math.degrees(math.atan2(dx, -dy)) % 360
+
+
+def _turn(h0: float, h1: float) -> float:
+    return abs((h1 - h0 + 540) % 360 - 180)
+
+
+def _through_wall(plan: Plan, a, b):
+    """The first wall tile on the straight walk from a to b (tile centres), or None."""
+    (ax, ay), (bx, by) = (a[0] + .5, a[1] + .5), (b[0] + .5, b[1] + .5)
+    steps = max(1, int(math.dist((ax, ay), (bx, by)) / 0.05))
+    for i in range(steps + 1):
+        x, y = ax + (bx - ax) * i / steps, ay + (by - ay) * i / steps
+        tx, ty = math.floor(x), math.floor(y)
+        if plan.kind(tx, ty) == "wall":
+            return tx, ty
+    return None
+
+
+def _walk(actor: Actor, plan: Plan, steps, loop, t: float, pos, heading, until: float, line: int) -> list:
+    """Keyframes for steps from (t, pos, heading), the steps run once, or again and again up to until when
+    loop. pos is a tile centre or anywhere (an event's actor may be between tiles)."""
+    keys = [(t, pos[0], pos[1], heading)]
+    first_go = next(s[1] for s in steps if s[0] == "go")
+
+    def go(target):
+        nonlocal t, pos, heading
+        tx, ty = target[0] + .5, target[1] + .5
+        d = math.dist(pos, (tx, ty))
+        if d < 1e-9:
+            return
+        if actor.speed <= 0:
+            raise PlanError(line, f"{actor.name} is a {actor.kind}, which does not move; give it one point, turns and waits")
+        h = _compass(tx - pos[0], ty - pos[1])
+        if _turn(heading, h) > 0.5:
+            t += _turn(heading, h) / TURN_RATE
+            keys.append((t, pos[0], pos[1], h))
+        heading, t, pos = h, t + d / actor.speed, (tx, ty)
+        keys.append((t, tx, ty, h))
+
+    prev = (math.floor(pos[0]), math.floor(pos[1]))
+    while True:
+        round_start = t
+        for kind, value in steps:
+            if kind == "go":
+                wall = _through_wall(plan, prev, value)
+                if wall:
+                    raise PlanError(line, f"{actor.name}'s route from {prev[0]},{prev[1]} to {value[0]},{value[1]} "
+                                          f"goes through the wall at {wall[0]},{wall[1]}")
+                go(value)
+                prev = value
+            elif kind == "wait":
+                t += value
+                keys.append((t, pos[0], pos[1], heading))
+            else:
+                if _turn(heading, value) > 0.5:
+                    t += _turn(heading, value) / TURN_RATE
+                    heading = value
+                    keys.append((t, pos[0], pos[1], heading))
+            if len(keys) > MAX_KEYS:
+                raise PlanError(line, f"{actor.name}'s timeline has over {MAX_KEYS} moves; make the loop longer or the timeline shorter")
+        if not loop or t >= until:
+            break
+        if t - round_start < 1e-6:
+            break               # a loop that takes no time is standing still
+        if (math.floor(pos[0]), math.floor(pos[1])) != first_go:
+            go(first_go)
+        prev = first_go
+    return keys
+
+
+def _cut(keys: list, t: float) -> tuple[list, tuple, float]:
+    """keys up to time t, and where and facing which way the actor is then."""
+    x, y, h = position(keys, t)
+    kept = [k for k in keys if k[0] < t]
+    return kept + [(t, x, y, h)], (x, y), h
+
+
+def position(keys: list, t: float) -> tuple[float, float, float]:
+    """(x, y, heading) at time t: straight lines between keyframes, the heading turning the short way;
+    before the first keyframe the actor is at it, after the last it stays."""
+    if t <= keys[0][0]:
+        return keys[0][1:]
+    if t >= keys[-1][0]:
+        return keys[-1][1:]
+    lo, hi = 0, len(keys) - 1
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if keys[mid][0] <= t:
+            lo = mid
+        else:
+            hi = mid
+    t0, x0, y0, h0 = keys[lo]
+    t1, x1, y1, h1 = keys[hi]
+    f = (t - t0) / (t1 - t0) if t1 > t0 else 1.0
+    dh = (h1 - h0 + 540) % 360 - 180
+    return x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, (h0 + dh * f) % 360
+
+
+def door_states(plan: Plan) -> dict:
+    """Each door tile: (closed at the start, [(t, open), ...] in time order)."""
+    out = {}
+    for y in range(plan.height):
+        for x in range(plan.width):
+            if plan.kind(x, y) == "door":
+                key = plan.keys[plan.char(x, y)]
+                out[(x, y)] = (key.door == "slide" or bool(key.lock), [])
+    for t, kind, what, value, _ in sorted(plan.events, key=lambda e: (e[0], e[4])):
+        if kind == "door":
+            for tile in what:
+                out[tile][1].append((t, value))
+    return out
+
+
+def is_open(state, t: float) -> bool:
+    closed, changes = state
+    open_ = not closed
+    for when, value in changes:
+        if when <= t:
+            open_ = value
+    return open_
+
+
+def timeline(plan: Plan) -> dict | None:
+    """The plan's motion: the loop's length, every actor's keyframes over it, the doors over time, and when
+    a guard or camera sees the player. None when the plan has no actors."""
+    if not plan.actors:
+        return None
+    ends = [e[0] + 2 for e in plan.events]
+    for a in plan.actors:
+        first = next(s[1] for s in a.steps if s[0] == "go")
+        start = (first[0] + .5, first[1] + .5)
+        once = _walk(a, plan, a.steps, False, a.start, start, _initial_heading(a, start), 0, a.line)
+        ends.append(once[-1][0] + (0 if a.loop else 1))
+        if a.loop:
+            # once round, back to the start and facing the way it set off is the loop's length
+            h0 = _initial_heading(a, start)
+            back = _walk(a, plan, a.steps + [("go", first), ("turn", h0)], False, a.start, start, h0, 0, a.line)
+            ends.append(back[-1][0])
+    period = plan.period or min(MAX_PERIOD, max(4.0, max(ends)))
+    period = math.ceil(period * 10) / 10
+    actors = {}
+    for a in plan.actors:
+        first = next(s[1] for s in a.steps if s[0] == "go")
+        start = (first[0] + .5, first[1] + .5)
+        actors[a.name] = _walk(a, plan, a.steps, a.loop, a.start, start, _initial_heading(a, start), period, a.line)
+    for t, kind, name, value, line in sorted(plan.events, key=lambda e: (e[0], e[4])):
+        if kind != "actor":
+            continue
+        a = next(x for x in plan.actors if x.name == name)
+        kept, pos, h = _cut(actors[name], t)
+        steps, loop = value
+        actors[name] = kept[:-1] + _walk(a, plan, steps, loop, t, pos, h, period, line)
+    doors = door_states(plan)
+    return {"period": period, "actors": actors, "doors": doors, "seen": seen(plan, actors, doors, period)}
+
+
+def _initial_heading(a: Actor, start) -> float:
+    for kind, value in a.steps:
+        if kind == "turn":
+            return value
+        if kind == "go" and (value[0] + .5, value[1] + .5) != start:
+            return _compass(value[0] + .5 - start[0], value[1] + .5 - start[1])
+    return 0.0
+
+
+def seen(plan: Plan, actors: dict, doors: dict, period: float) -> list:
+    """The intervals in which a guard's or camera's cone holds a player with no wall, cover or closed door
+    between them, sampled every SAMPLE seconds: [{"by", "who", "from", "to"}]."""
+    watchers = [a for a in plan.actors if a.kind in ("guard", "camera") and a.fov > 0]
+    players = [a for a in plan.actors if a.kind == "player"]
+    cover = {(x, y) for x0, y0, x1, y1 in plan.cover for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)}
+    out = []
+    for w in watchers:
+        for p in players:
+            run = None
+            steps = int(round(period / SAMPLE))
+            for i in range(steps + 1):
+                t = i * SAMPLE
+                if sees(plan, actors[w.name], w, actors[p.name], t, doors, cover):
+                    run = run or [t, t]
+                    run[1] = t
+                elif run:
+                    out.append({"by": w.name, "who": p.name, "from": round(run[0], 2), "to": round(run[1], 2)})
+                    run = None
+            if run:
+                out.append({"by": w.name, "who": p.name, "from": round(run[0], 2), "to": round(run[1], 2)})
+    return sorted(out, key=lambda s: (s["from"], s["by"], s["who"]))
+
+
+def sees(plan: Plan, wkeys, w: Actor, pkeys, t: float, doors: dict, cover: set) -> bool:
+    wx, wy, h = position(wkeys, t)
+    px, py, _ = position(pkeys, t)
+    d = math.dist((wx, wy), (px, py))
+    if d > w.reach or d < 1e-6:
+        return d < 1e-6
+    if _turn(h, _compass(px - wx, py - wy)) > w.fov / 2:
+        return False
+    home = (math.floor(wx), math.floor(wy))
+
+    def blocked(x, y):
+        if (x, y) == home:
+            return False
+        if not (0 <= x < plan.width and 0 <= y < plan.height) or plan.kind(x, y) == "wall" or (x, y) in cover:
+            return True
+        return (x, y) in doors and not is_open(doors[(x, y)], t)
+    return _cast(wx, wy, (px - wx) / d, (py - wy) / d, d, blocked) >= d - 1e-9
+
+
 def draw(plan: Plan) -> dict:
     """The display list and the sheet's furniture for a plan: what plan.json holds."""
     W, H = plan.width, plan.height
@@ -742,6 +1102,17 @@ def draw(plan: Plan) -> dict:
         shape, c = MARKS[kind]
         out.add("mark", "GAME-MARK", "mark", x=x + 0.5, y=y + 0.5, shape=shape, c=c, n=number(kind, label))
 
+    # actors: each one's route (and any route an event gives it later), and where it starts
+    for a in plan.actors:
+        _, _, _, c, shape = ACTOR_KINDS[a.kind]
+        routes = [(a.steps, a.loop, "route")] + [(v[0], v[1], "route-later") for t, k, name, v, _ in plan.events if k == "actor" and name == a.name]
+        for steps, loop, style in routes:
+            centres = [(p[0] + 0.5, p[1] + 0.5) for k, p in steps if k == "go"]
+            if len(centres) >= 2:       # a later route starts wherever the actor is then, so only its own legs are drawn
+                _route(out, "GAME-ACTOR", style, centres, loop, c=c)
+        x, y = next(p for k, p in a.steps if k == "go")
+        out.add("mark", "GAME-ACTOR", "mark", x=x + 0.5, y=y + 0.5, shape=shape, c=c, n=number("actor", a.name))
+
     # dimensions: the whole map along the top and down the left, then the author's
     if plan.dims:
         _dimension(out, (0, 0), (W, 0), 1.5)
@@ -775,6 +1146,18 @@ def draw(plan: Plan) -> dict:
         legend.append({"kind": "patrol", "label": f"Patrol{' ' + name if name else ''} ({'loop' if loop else 'there and back'})"})
     if plan.sights:
         legend.append({"kind": "sight", "label": "Sight cone (walls block it)"})
+    for a in plan.actors:
+        _, _, _, c, shape = ACTOR_KINDS[a.kind]
+        moves = f"{a.speed:g} m/s" if a.kind != "camera" else "fixed"
+        sees = f", sees {a.fov:g}° to {a.reach:g} m" if a.kind in ("guard", "camera") else ""
+        legend.append({"kind": "mark", "shape": shape, "c": c, "n": number("actor", a.name),
+                       "label": f"{a.name}: {a.kind}, {moves}{sees}{', loops' if a.loop else ''}"})
+    for t, k, what, value, _ in sorted(plan.events, key=lambda e: (e[0], e[4])):
+        if k == "door":
+            name = plan.keys[plan.char(*what[0])].label
+            legend.append({"kind": "event", "label": f"{t:g} s: {name} {'opens' if value else 'closes'}"})
+        else:
+            legend.append({"kind": "event", "label": f"{t:g} s: {what} takes a new route"})
 
     # how much room the drawing needs beyond the map
     pts = [(0, 0), (W, H), (-2.6 if plan.dims else -1.2, -2.6 if plan.dims else -1.2), (W + 0.6, H + 0.6)]
@@ -798,13 +1181,27 @@ def draw(plan: Plan) -> dict:
     }
 
 
+def _route(out: Items, layer: str, style: str, centres: list, loop: bool, **data) -> None:
+    """A route through tile centres, with an arrow halfway along each leg."""
+    out.poly(layer, style, centres + (centres[:1] if loop else []), False, **data)
+    for p, q in zip(centres, centres[1:] + (centres[:1] if loop else [])):
+        length = math.dist(p, q)
+        if length < 1e-6:
+            continue
+        d = ((q[0] - p[0]) / length, (q[1] - p[1]) / length)
+        m = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+        out.poly(layer, style + "-arrow", [(m[0] + d[0] * .28, m[1] + d[1] * .28),
+                                           (m[0] - d[0] * .16 - d[1] * .2, m[1] - d[1] * .16 + d[0] * .2),
+                                           (m[0] - d[0] * .16 + d[1] * .2, m[1] - d[1] * .16 - d[0] * .2)], True, **data)
+
+
 def _layer_name(label: str) -> str:
     return re.sub(r"[^A-Z0-9]+", "-", label.upper()).strip("-")[:24] or "ZONE"
 
 
 # --- export ---------------------------------------------------------------------------------------
 DXF_COLOURS = {"WALL": 7, "DOOR": 4, "FIXTURE": 8, "GRID": 9, "TEXT": 7, "DIMS": 3, "GAME-MARK": 2,
-               "GAME-PATROL": 1, "GAME-SIGHT": 1, "GAME-COVER": 8}
+               "GAME-PATROL": 1, "GAME-SIGHT": 1, "GAME-COVER": 8, "GAME-ACTOR": 6}
 DXF_TEXT = {"room": 0.45, "note": 0.3, "grid-label": 0.28, "dim-text": 0.3, "lock": 0.22, "fixture-label": 0.25}
 
 
@@ -900,7 +1297,21 @@ def level(plan: Plan) -> dict:
         "patrols": [{"name": name or None, "loop": loop, "points": [list(p) for p in pts]} for pts, loop, name in plan.patrols],
         "sight": [{"x": x, "y": y, "facing": f, "range": r, "fov": v} for x, y, f, r, v in plan.sights],
         "cover": [{"x0": a, "y0": b, "x1": c, "y1": d} for a, b, c, d in plan.cover],
+        "actors": [{"name": a.name, "kind": a.kind, "speed": a.speed, "fov": a.fov, "range": a.reach, "start": a.start,
+                    "loop": a.loop, "steps": [[k, list(v) if k == "go" else v] for k, v in a.steps]} for a in plan.actors],
+        "events": [{"t": t, "door": [list(p) for p in what], "open": value} if k == "door"
+                   else {"t": t, "actor": what, "steps": [[sk, list(sv) if sk == "go" else sv] for sk, sv in value[0]], "loop": value[1]}
+                   for t, k, what, value, _ in sorted(plan.events, key=lambda e: (e[0], e[4]))],
+        "timeline": _timeline_json(plan),
     }
+
+
+def _timeline_json(plan: Plan) -> dict | None:
+    tl = timeline(plan)
+    if tl is None:
+        return None
+    return {"period": tl["period"], "seen": tl["seen"],
+            "keys": {name: [[round(v, 3) for v in k] for k in keys] for name, keys in tl["actors"].items()}}
 
 
 def gdscript(plan: Plan) -> str:
@@ -955,6 +1366,42 @@ def render(source: str, theme: str) -> tuple[str, bool]:
     return svg, False
 
 
+# Where the plan sits on the sheet, in the SVG's units (pt): blueprint.typ's page margin (6pt), then the
+# insets of the outer frame (3pt) and the inner frame (9pt). The page puts the moving layer here.
+SHEET_ORIGIN = 6 + 3 + 9
+
+
+def motion(source: str, theme: str) -> dict | None:
+    """What the page needs to play a blueprint's actors over its drawing, or None when it has none: the loop's
+    length, each actor's keyframes, the doors over time, the tiles that block sight, when the player is seen,
+    where the plan is on the sheet and the theme's colours. Cached beside the drawing. Raises FigureError."""
+    check_source(source)
+    key = cache_key(source, theme) + "-motion"
+    hit = tf.cache_get(key)         # the cache stores text; this entry is JSON
+    if hit is not None:
+        return json.loads(hit)
+    plan = parse(source)
+    tl = timeline(plan)
+    if tl is None:
+        out = None
+    else:
+        drawing = draw(plan)
+        inputs = tf._inputs(theme)
+        cover = {(x, y) for x0, y0, x1, y1 in plan.cover for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)}
+        out = {
+            "period": tl["period"], "unit": drawing["unit"], "view": drawing["view"][:2], "origin": [SHEET_ORIGIN, SHEET_ORIGIN],
+            "colours": {**{str(i): inputs[f"dia-{i}"][:7] for i in range(1, 7)}, "paper": inputs["paper"][:7], "ink": inputs["ink"][:7]},
+            "grid": ["".join("#" if plan.kind(x, y) == "wall" or (x, y) in cover else "." for x in range(plan.width)) for y in range(plan.height)],
+            "doors": [{"x": x, "y": y, "closed": closed, "changes": [[t, v] for t, v in changes]} for (x, y), (closed, changes) in sorted(tl["doors"].items())],
+            "actors": [{"name": a.name, "kind": a.kind, "c": ACTOR_KINDS[a.kind][3],
+                        "fov": a.fov if a.kind in ("guard", "camera") else 0, "range": a.reach,
+                        "keys": [[round(v, 3) for v in k] for k in tl["actors"][a.name]]} for a in plan.actors],
+            "seen": tl["seen"],
+        }
+    tf.cache_put(key, json.dumps(out))
+    return out
+
+
 def export(source: str, fmt: str) -> tuple[str, str, str]:
     """(text, media type, file name) of a blueprint in one export format. Raises FigureError."""
     if fmt not in EXPORTS:
@@ -998,9 +1445,10 @@ async def render_route(request: Request):
     body = await _body(request, RenderBody)
     try:
         svg, cached = await run_in_threadpool(render, body.source, body.theme)
+        moving = await run_in_threadpool(motion, body.source, body.theme)
     except FigureError as exc:
         raise HTTPException(exc.status, exc.message)
-    return {"svg": svg, "cached": cached, "version": tf.VERSION}
+    return {"svg": svg, "cached": cached, "version": tf.VERSION, "motion": moving}
 
 
 @router.post("/api/blueprint/export")

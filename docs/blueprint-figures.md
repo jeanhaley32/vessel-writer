@@ -78,7 +78,53 @@ A swing door opens into the smaller of the two spaces it joins.
 | `at 15,19 exit Manhole` | a mark that is not on the map |
 
 Caps: 20 KB of source; 200 rooms, labels and marks by point; 32 patrols of up to 200 points; 16 sight cones of
-up to 40 m; 400 cover lines; 100 dimensions; 60 map characters; labels up to 80 characters.
+up to 40 m; 400 cover lines; 100 dimensions; 60 map characters; labels up to 80 characters. Actions have their
+own, below.
+
+## Actions: a plan that moves
+
+Actors walk routes in a loop on the page, so a plan can be played and not only read: guards on patrol, the
+player's planned path, an NPC's errand. A guard's or camera's cone sweeps with its heading and is ray-cast
+against the walls, cover and closed doors at every moment; doors open and close at given times; and the
+moments a guard sees the player are marked on the timeline. That is the question a heist plan has to answer:
+does it work?
+
+```
+actor patrol guard speed 1.4 fov 90 range 7 route 11,1 26,1 wait 2 26,4 11,4 loop
+actor player speed 2 path 13,19 13,9 14,7 wait 2 14,6 14,5 9,2
+event 8 door K open
+event 19 desk route 22,7 16,7 wait 3 22,8 turn w
+```
+
+| Line | Means |
+|---|---|
+| `actor NAME [kind] [speed S] [fov D] [range R] [start T] route ...` | an actor. Kind: `guard` (sees: 90°, 8 m, 1.4 m/s), `camera` (sees: 60°, 10 m, stays put), `player` (2 m/s, is the one who must not be seen), `npc` (1 m/s). Unsaid, the name decides (`player`, `camera2`) and anyone else is a guard. `start` holds it still for that many seconds first. `route` and `path` mean the same |
+| route steps | points walked in straight lines between tile centres at the actor's speed; `wait S` stands still; `turn DIR` turns to face a direction (a compass word or degrees). Walking turns the actor to face the way it goes, at 270° a second. `loop` at the end walks back to the first point and starts again |
+| `event T door X open` (or `close`) | at T seconds the door with map character X (every tile of it), or the door at x,y, opens or closes. A sliding or locked door starts closed, any other open |
+| `event T NAME route ...` | at T seconds the actor leaves what it was doing and takes this route from wherever it is |
+| `timeline S` | the loop's length in seconds; unsaid, long enough for every route to finish once (and every loop to come round) |
+
+A route that walks through a wall is an error naming the tile, which catches a typo in a point before it
+becomes a ghost walking through the vault.
+
+On the page the drawing gets a bar: Play and Pause, a scrubber with red marks where the player is seen, the
+time, a speed (0.5x to 4x) and a line saying who sees whom. The player is ringed in red while seen and the
+guard's cone darkens. With the system's reduced-motion setting the scene starts paused. It only runs while it
+is on screen. The full-screen view shows the still drawing.
+
+On the still drawing, and in the DXF, each actor's route is drawn in its colour (dash-dot; dotted for a route an
+event gives it later) with its number where it starts, and the key lists the actors and the events in order.
+The level JSON has `actors`, `events` and `timeline` (`period`, the `seen` moments and every actor's
+keyframes).
+
+How it is worked out, so it can be trusted: the server turns each actor into keyframes, (time, x, y, heading)
+with straight lines between them, over the whole loop. The same source always gives the same motion. Who sees
+whom is decided on the server too, every 0.1 s: the player is seen when within the cone's range and angle with
+no wall, cover or closed door on the straight line between them (the game's own `clear_line` rule). The page
+interpolates the keyframes and casts the cones it draws with the same tile stepping. Nothing moves in the SVG
+itself: the drawing stays a still, cleaned SVG, and the motion is data drawn over it.
+
+Caps: 16 actors, 200 steps a route, 100 events, a loop of at most 600 s.
 
 ## Errors
 
@@ -218,6 +264,83 @@ cover 22,3
 cover 15,4
 cover 26,19 27,19
 dim 13,9 15,9 0.6
+```
+
+The same block with the heist planned on it: two guards, the cook, and the player's way in and out. Play it and
+the scrubber shows the plan failing three times: at the keycard door, and twice on the way out.
+
+```blueprint
+title Halcyon Block · the heist
+subtitle Bleedthrough · level 1 · the prototype heist
+drawn Rodin
+date 2026-12-19
+rev A
+sheet L-01
+
+map
+##############################
+#,,,,,,,#,,1,,,,,,,,,,,,,,1,,#
+#,,,X,,,P,,,,,,,,,,,,,,,,,,,,#
+#,,,,,,,#,,,,,,,,,,,,,,,,,,,,#
+#########,,1,,,,,,,,,,,,,,1,,#
+#########,,,,,,,,,,,,,,,,,,,,#
+##############K###############
+#----------------------------#
+#----------------=====g------#
+#############--###############
+#............................#
+#............................#
+#.######.............#######.#
+#.#....#.............#.....#.#
+#.#C.N.D.............D..L..#.#
+#.#....#.............#.....#.#
+#.######.............#######.#
+#............................#
+#......................T.....#
+#.V..........S...............#
+##############################
+end
+
+// what each character is
+zone . Street
+zone - dots 5 Lobby
+zone , hatch 6 Restricted floor
+fixture = Security desk
+door D swing Shop door
+door K slide keycard Keycard door
+door P slide pin Vault door
+mark S spawn Player start
+mark V exit Getaway van
+mark T terminal solid Alley terminal
+mark N npc solid Noodle cook
+mark C npc solid Night cleaner
+mark L item solid Laundry lockers
+mark X objective solid Prototype
+mark g guard Desk guard
+mark 1 patrol Patrol waypoint
+
+// rooms, named where the label goes
+room 5,3 Vault
+room 18,3 Restricted floor
+room 6,7 Lobby
+room 4,13 Noodle bar
+room 24,15 Wash 24
+room 14,11 Street
+
+// the plan: who moves, and when
+cover 18,2
+cover 22,3
+cover 15,4
+cover 26,19 27,19
+actor patrol guard speed 1.4 fov 90 range 7 route 11,1 26,1 wait 2 26,4 11,4 loop
+actor desk guard fov 110 range 10 route 22,8 turn w wait 5 turn s wait 3 turn nw wait 4 loop
+actor cook npc speed 0.8 route 5,15 wait 3 6,15 wait 2 loop
+actor player speed 2 path 13,19 13,10 13,9 14,7 wait 2 14,6 14,5 9,2 wait 3 8,2 5,2 wait 2 8,2 9,2 14,5 14,6 14,7 13,9 13,10 8,17 2,19
+event 8 door K open
+event 12 door K close
+event 15 door P open
+event 21 door K open
+event 19 desk route 22,7 16,7 wait 3 22,8 turn w
 ```
 
 ## For whoever runs it

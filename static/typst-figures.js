@@ -7,7 +7,8 @@
 //
 //   vesselTypst.renderIn(root, { viewer })  replaces each pre > code.language-typst (or language-blueprint)
 //     under root with a figure and starts drawing it; returns how many it found. viewer: a click opens the
-//     full-screen view. A blueprint also gets a bar that downloads it as DXF, level JSON or the ASCII map.
+//     full-screen view. A blueprint also gets a bar that downloads it as DXF, level JSON or the ASCII map,
+//     and when it has actors, the moving layer and its controls from blueprint-motion.js, loaded then.
 //
 // A figure is drawn when it comes near the visible part of the page, one at a time. What was drawn is
 // remembered by source and theme, so the reading view, which rebuilds its HTML on every refresh, puts a
@@ -67,7 +68,7 @@
         const res = await fetch(KINDS[kind].url, { method: "POST", credentials: "same-origin",
           headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source, theme }) });
         const body = await res.json().catch(() => ({}));
-        if (res.ok && typeof body.svg === "string") { result = { svg: body.svg }; keep = true; }
+        if (res.ok && typeof body.svg === "string") { result = { svg: body.svg, motion: body.motion || null }; keep = true; }
         else {
           result = { error: String(body.detail || `the figure could not be drawn (${res.status})`) };
           keep = res.status === 422 || res.status === 413;
@@ -87,6 +88,7 @@
   const sources = new WeakMap();    // figure -> its source
   const kinds = new WeakMap();      // figure -> "typst" | "blueprint"
   const drawnOf = new WeakMap();    // figure -> { svg, sheet } for the viewer
+  const moving = new WeakMap();     // figure -> undoes its moving layer (blueprint-motion.js)
   const queue = [];
   let watcher = null, busy = false, themed = false;
 
@@ -115,6 +117,7 @@
   // Typst's message, a few lines of it, and the source folded under it
   function fail(fig, message) {
     const kind = kinds.get(fig), head = `${KINDS[kind].noun} not drawn`;
+    if (moving.has(fig)) { moving.get(fig)(); moving.delete(fig); }
     const box = el("div", { class: "typst-error", role: "group", "aria-label": head });
     box.append(el("p", { class: "typst-error-head" }, head));
     box.append(el("pre", { class: "typst-error-msg" }, String(message).split("\n").slice(0, 8).join("\n").slice(0, 900)));
@@ -135,18 +138,40 @@
     try { drawn = D().cleanSvg(result.svg); } catch (e) { fail(fig, "the drawing was not an SVG"); return; }
     let view = fig.querySelector(".typst-figure-view");
     if (!view) { view = el("div", { class: "typst-figure-view" }); fig.replaceChildren(view); }
+    if (moving.has(fig)) { moving.get(fig)(); moving.delete(fig); }
     D().mount(view, drawn);
     drawnOf.set(fig, drawn);
     fig.dataset.state = "done";
     fig.dataset.theme = theme;
     const kind = kinds.get(fig);
     if (KINDS[kind].exports && !fig.querySelector(".blueprint-exports")) fig.append(exportBar(fig));
+    if (result.motion) {
+      const svg = drawn.svg;
+      loadMotion().then((M) => {      // still the drawing it was asked for: a newer theme may have replaced it
+        if (M && fig.isConnected && drawnOf.get(fig) && drawnOf.get(fig).svg === svg && !moving.has(fig)) moving.set(fig, M.attach(fig, view, result.motion));
+      });
+    }
     if (fig._viewer) {
       view.setAttribute("role", "button");
       view.setAttribute("tabindex", "0");
       view.setAttribute("aria-label", `${KINDS[kind].noun}. Open it full screen`);
       view.title = "Open full screen";
     }
+  }
+
+  // The moving layer's code is only fetched by a page that shows a blueprint with actors in it.
+  let motionScript = null;
+  function loadMotion() {
+    if (window.vesselBlueprintMotion) return Promise.resolve(window.vesselBlueprintMotion);
+    if (!motionScript) {
+      motionScript = new Promise((ok) => {
+        const s = el("script", { src: "static/blueprint-motion.js?v=bm1" });
+        s.onload = () => ok(window.vesselBlueprintMotion || null);
+        s.onerror = () => { motionScript = null; ok(null); };
+        document.head.append(s);
+      });
+    }
+    return motionScript;
   }
 
   // Download the same source as CAD or level data (POST api/blueprint/export). The file comes back as a blob

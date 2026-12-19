@@ -1,6 +1,8 @@
 // Browser test of ```blueprint figures: in the reading view (drawn beside a typst figure, an error naming its
 // line, the download bar saving DXF and the ASCII map, remembered across a refresh, redrawn on a new theme, a
-// hostile label inert) and in the chat pane (drawn from a reply, full-screen viewer). Like typst_figures.test.mjs
+// hostile label inert), a plan with actors (paused under reduced motion, playing otherwise, the scrubber
+// showing the moments the server says the player is seen, the page's timeline maths, a still SVG) and the chat
+// pane (drawn from a reply, full-screen viewer). Like typst_figures.test.mjs
 // it starts the app from this checkout with a throwaway root, state and cache (the real typst install is used),
 // and a stub chat page beside a fake relay. Skips cleanly when typst is not installed.
 //
@@ -106,8 +108,8 @@ const STUB = `http://127.0.0.1:${stubPort}`;
 
 const browser = await chromium.launch({ executablePath: chromiumPath, args: ["--no-sandbox"] });
 const outside = [];
-async function session(url, { width = 1100, height = 900 } = {}) {
-  const ctx = await browser.newContext({ viewport: { width, height }, acceptDownloads: true });
+async function session(url, { width = 1100, height = 900, reducedMotion = "no-preference" } = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height }, acceptDownloads: true, reducedMotion });
   await ctx.addInitScript(() => {
     if (window.top === window && !sessionStorage.getItem("seeded")) { sessionStorage.setItem("seeded", "1"); localStorage.setItem("vw_chat_open", "true"); }
     window.__hits = [];
@@ -200,6 +202,94 @@ try {
     truthy("dark theme: the plan is redrawn in the dark palette", !figs[0].markup.includes("#b23a3a") && figs[0].hasSvg);
     expect("dark theme: the download bar is still one bar", await p.evaluate(() => document.querySelectorAll("#preview .blueprint-figure:first-child .blueprint-exports").length <= 1), true);
     expect("reading view: no page errors after the theme change", p.errors, []);
+    await p.context().close();
+  }
+
+  // ---- a plan that moves
+  {
+    const MOVING = ["title Moving", "map", "#########", "#.......#", "#...#...#", "#...D...#", "#########", "end", "door D slide Door",
+      "actor g guard fov 90 range 8 route 1,3 turn e wait 9", "actor player speed 0.5 path 7,3 7,1", "event 1 door D open"].join("\n");
+    await fetch(APP + "/api/doc", { method: "PUT", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: "moving.md", content: "# Moving\n\n```blueprint\n" + MOVING + "\n```\n\n```blueprint\n" + PLAN + "\n```\n" }) });
+    const served = await (await fetch(APP + "/api/blueprint/render", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ source: MOVING, theme: "light" }) })).json();
+    truthy("motion: the server sends the timeline with the drawing", served.motion && served.motion.actors.length === 2 && served.motion.seen.length >= 1);
+    truthy("motion: the drawing itself has nothing that moves or runs", !/<(animate|animateMotion|animateTransform|set|script)\b/.test(served.svg));
+    const still = await (await fetch(APP + "/api/blueprint/render", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ source: PLAN, theme: "light" }) })).json();
+    expect("motion: a plan with no actors sends none", still.motion, null);
+
+    const open = async (opts) => {
+      const p = await session(`${APP}/?doc=moving.md`, opts);
+      await p.waitForFunction(() => document.querySelector("#editor .cm-content")?.textContent.includes("Moving"));
+      await p.evaluate(() => document.querySelector("#view-btn").click());
+      await p.waitForFunction(() => { const f = document.querySelector("#preview .blueprint-figure"); if (!f) return false; f.scrollIntoView({ block: "center" }); return f.dataset.motion === "ready"; }, null, { timeout: 30000, polling: 200 });
+      return p;
+    };
+    const state = (p) => p.evaluate(() => {
+      const f = document.querySelector("#preview .blueprint-figure"), root = f.querySelector(".typst-figure-view").shadowRoot;
+      const layer = root.querySelectorAll("svg")[1];
+      return { play: f.querySelector(".bm-play").textContent, pressed: f.querySelector(".bm-play").getAttribute("aria-pressed"),
+        t: Number(f.querySelector(".blueprint-motion input[type=range]").value), status: f.querySelector(".bm-status").textContent,
+        marks: f.querySelectorAll(".bm-seen span").length, svgs: root.querySelectorAll("svg").length,
+        halos: [...(layer?.querySelectorAll("circle[visibility=visible]") || [])].length, cones: layer?.querySelectorAll("polygon").length || 0,
+        bars: document.querySelectorAll("#preview .blueprint-motion").length };
+    });
+
+    // reduced motion: paused at the start, and it stays there
+    let p = await open({ reducedMotion: "reduce" });
+    let s1 = await state(p);
+    expect("reduced motion: starts paused", [s1.play, s1.pressed, s1.t], ["Play", "false", 0]);
+    await sleep(600);
+    expect("reduced motion: still at 0 s", (await state(p)).t, 0);
+    expect("motion: one moving layer over the drawing, one bar, only the moving plan's", [s1.svgs, s1.bars], [2, 1]);
+    expect("motion: a cone for the guard", s1.cones, 1);
+    expect("motion: the scrubber is marked where the player is seen", s1.marks, served.motion.seen.length);
+    // scrub into the first moment the server says the player is seen
+    const first = served.motion.seen[0], mid = (first.from + first.to) / 2;
+    await p.locator("#preview .blueprint-motion input[type=range]").evaluate((r, t) => { r.value = String(t); r.dispatchEvent(new Event("input", { bubbles: true })); }, mid);
+    s1 = await state(p);
+    expect("scrub: the line says who is seen", s1.status, "player seen by g");
+    expect("scrub: the player is ringed", s1.halos, 1);
+    await p.locator("#preview .blueprint-motion input[type=range]").evaluate((r) => { r.value = "0.5"; r.dispatchEvent(new Event("input", { bubbles: true })); });
+    s1 = await state(p);
+    truthy("scrub: before the door opens nobody is seen", !/seen by/.test(s1.status) && s1.halos === 0);
+    if (SHOT_DIR) await p.locator("#preview .blueprint-figure").first().screenshot({ path: path.join(SHOT_DIR, "test-motion.png") });
+
+    // the page's timeline maths, against the answers the server's tests pin
+    const maths = await p.evaluate(() => {
+      const M = window.vesselBlueprintMotion;
+      const keys = [[0, 1.5, 1.5, 90], [2, 5.5, 1.5, 90], [3, 5.5, 1.5, 180]];
+      const grid = ["#######", "#.....#", "#######"], doors = [{ x: 3, y: 1, closed: true, changes: [[2, true]] }];
+      return { mid: M.at(keys, 1), turning: M.at(keys, 2.5), after: M.at(keys, 9), wrap: M.at([[0, 0, 0, 350], [1, 0, 0, 10]], 0.5)[2],
+        wall: M.cast(1.5, 1.5, 1, 0, 20, M.blockedAt(grid, [], 0)), shut: M.cast(1.5, 1.5, 1, 0, 20, M.blockedAt(grid, doors, 1)),
+        opened: M.cast(1.5, 1.5, 1, 0, 20, M.blockedAt(grid, doors, 2)), reach: M.cast(1.5, 1.5, 1, 0, 2, M.blockedAt(grid, [], 0)),
+        door: [M.doorOpen(doors[0], 1.9), M.doorOpen(doors[0], 2)] };
+    });
+    expect("maths: position at t", maths.mid, [3.5, 1.5, 90]);
+    expect("maths: turning on the spot", maths.turning, [5.5, 1.5, 135]);
+    expect("maths: after the last keyframe it stays", maths.after, [5.5, 1.5, 180]);
+    expect("maths: a heading turns the short way", Math.round(maths.wrap * 1000) / 1000 % 360, 0);
+    expect("maths: a ray stops at the wall", maths.wall, 4.5);
+    expect("maths: a closed door stops it", maths.shut, 1.5);
+    expect("maths: an open one does not", maths.opened, 4.5);
+    expect("maths: nor does a short reach end anywhere but its end", maths.reach, 2);
+    expect("maths: a door opens at its time", maths.door, [false, true]);
+    expect("motion: no page errors", p.errors, []);
+    await p.context().close();
+
+    // without reduced motion it plays, and a rebuilt preview keeps one bar
+    p = await open({});
+    await sleep(800);
+    let s2 = await state(p);
+    truthy("playing: time moves on its own", s2.play === "Pause" && s2.t > 0);
+    await p.evaluate(() => document.querySelector("#view-btn").click());
+    await p.evaluate(() => document.querySelector("#view-btn").click());
+    await p.waitForFunction(() => document.querySelector("#preview .blueprint-figure")?.dataset.motion === "ready", null, { timeout: 30000 });
+    expect("playing: a rebuilt preview has one moving layer", (await state(p)).bars, 1);
+    await p.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await p.waitForFunction(() => { const f = document.querySelector("#preview .blueprint-figure"); return f.dataset.theme === "dark" && f.dataset.motion === "ready" && f.querySelector(".typst-figure-view").shadowRoot.querySelectorAll("svg").length === 2; }, null, { timeout: 30000 });
+    s2 = await state(p);
+    expect("dark theme: the moving layer comes back once", [s2.bars, s2.svgs], [1, 2]);
+    expect("playing: no page errors", p.errors, []);
     await p.context().close();
   }
 

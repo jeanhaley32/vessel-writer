@@ -142,6 +142,11 @@
     place(line(start: (0pt, 5.5pt), end: (18pt, 5.5pt), stroke: (paint: dia(6), thickness: 0.9pt, dash: "dashed")))
     place(polygon(fill: dia(6), (12pt, 5.5pt), (7pt, 2.5pt), (7pt, 8.5pt)))
   }
+  else if k == "event" {
+    place(dx: 4pt, dy: 0.5pt, circle(radius: 5pt, fill: sheet-fill, stroke: 0.7pt + ink))
+    place(line(start: (9pt, 5.5pt), end: (9pt, 2pt), stroke: 0.7pt + ink))
+    place(line(start: (9pt, 5.5pt), end: (11.5pt, 5.5pt), stroke: 0.7pt + ink))
+  }
   else if k == "sight" {
     place(polygon(fill: dia(6).transparentize(78%), stroke: (paint: dia(6), thickness: 0.5pt, dash: "dashed"), (1pt, 5.5pt), (18pt, 0pt), (18pt, 11pt)))
   }
@@ -168,6 +173,7 @@
   else if s == "door-leaf" { ink }
   else if s == "sight" { dia(6).transparentize(if _dark { 74% } else { 80% }) }
   else if s == "patrol-arrow" { dia(6) }
+  else if s == "route-arrow" or s == "route-later-arrow" { dia(it.c) }
   else { none }
 }
 
@@ -203,6 +209,10 @@
   let items = plan.items
   let thin = plan.wall < 1
   let fill(it) = _fill(it, u, thin)
+  // an actor's route takes the actor's colour: dash-dot for its own route, dots for one an event gives it
+  let stroke(it) = if it.s == "route" { (paint: dia(it.c), thickness: 1pt, dash: "dash-dotted") }
+    else if it.s == "route-later" { (paint: dia(it.c), thickness: 0.8pt, dash: "dotted") }
+    else { _stroke(it.s) }
   box(width: (vx1 - vx0) * u, height: (vy1 - vy0) * u, {
     for it in items {
       let k = it.k
@@ -214,9 +224,9 @@
       } else if k == "poly" {
         let pts = it.p.map(pt)
         if it.z {
-          place(polygon(fill: fill(it), stroke: _stroke(it.s), ..pts))
+          place(polygon(fill: fill(it), stroke: stroke(it), ..pts))
         } else {
-          place(curve(stroke: _stroke(it.s), curve.move(pts.first()), ..pts.slice(1).map(p => curve.line(p))))
+          place(curve(stroke: stroke(it), curve.move(pts.first()), ..pts.slice(1).map(p => curve.line(p))))
         }
       }
     }
