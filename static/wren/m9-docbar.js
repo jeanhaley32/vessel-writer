@@ -52,6 +52,18 @@ const m9DocBar = () => {
   renderMode();
   chip.title = "Go to the next open comment";
 
+  // ---- Download: the open document as its own .md file, the same export the list's row menu uses ----
+  const downloadButton = $("#download-btn");
+  if (downloadButton) {
+    const showDownload = () => { downloadButton.hidden = !writer.currentPath(); };
+    downloadButton.addEventListener("click", () => {
+      const path = writer.currentPath();
+      if (path) writer.download("path=" + encodeURIComponent(path));
+    });
+    writer.onDocOpened(showDownload);
+    showDownload();
+  }
+
   // ---- the open document's comment count: comments.js keeps #comments-btn in step with the thread list ----
   const openComments = () => chip.hidden ? 0 : parseInt(chip.querySelector(".count").textContent, 10) || 0;
 

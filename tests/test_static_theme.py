@@ -529,7 +529,7 @@ class TypeTest(unittest.TestCase):
     def test_light_and_the_system_setting_take_the_designs_light_palette(self):
         body = self.block('html[data-theme="light"] body.wren, html:not([data-theme]) body.wren')
         for token, value in (("--paper", "#ffffff"), ("--side", "#f3f3f0"), ("--ink", "#1c1b19"), ("--ink-2", "#504d47"),
-                             ("--ink-soft", "#6d6961"), ("--hair", "#dddbd4"), ("--accent", "#9a3324"), ("--agent", "#23688c"),
+                             ("--ink-soft", "#65615a"), ("--hair", "#dddbd4"), ("--accent", "#9a3324"), ("--agent", "#23688c"),
                              ("--mark", "#fbeeb8"), ("--mark-line", "#b98a12")):
             self.assertRegex(body, rf"{token}:\s*{value};")
 

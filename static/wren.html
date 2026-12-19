@@ -45,6 +45,7 @@
     <symbol id="i-wide" viewBox="0 0 16 16"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></symbol>
     <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4.5h4l1.5 1.5H14v6.5H2z"/></symbol>
     <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></symbol>
+    <symbol id="i-download" viewBox="0 0 16 16"><path d="M8 2.5v7.5M5 7l3 3 3-3M3.5 13h9"/></symbol>
     <symbol id="i-dots" viewBox="0 0 16 16"><path d="M3.5 8h.01M8 8h.01M12.5 8h.01" stroke-width="2.2"/></symbol>
   </svg>
 
@@ -155,6 +156,7 @@
         <span class="seg" role="group" aria-label="Mode"><button id="view-btn" aria-pressed="false" title="Preview (Ctrl Shift P)">Preview</button></span>
         <button id="comments-btn" class="btn plain" type="button" hidden title="Comments on this document" aria-pressed="false"><svg class="i"><use href="#i-note"/></svg><span class="lbl">Comments</span> <span class="count">0</span></button>
         <button id="history-btn" class="btn plain" title="Earlier versions of this document" aria-haspopup="true" aria-expanded="false"><svg class="i"><use href="#i-clock"/></svg><span class="lbl">History</span></button>
+        <button id="download-btn" class="btn plain" type="button" title="Download this document (.md)" aria-label="Download this document"><svg class="i"><use href="#i-download"/></svg><span class="lbl">Download</span></button>
         <span class="sep panels-sep hide-phone"></span>
         <span class="seg panels hide-phone" role="group" aria-label="Panels beside the document">
           <button data-panel="tickets" id="wren-panel-tickets" aria-pressed="false" hidden><svg class="i"><use href="#i-inbox"/></svg><span class="lbl">Tickets</span></button>
@@ -223,7 +225,7 @@
   <script src="static/wren/m7-tools-lessons.js?v=w1"></script>
   <script src="static/wren/m8-dock.js?v=d3"></script>
   <script src="static/wren/m10-goto-chat.js?v=w2"></script>
-  <script src="static/wren/m9-docbar.js?v=s2"></script>
+  <script src="static/wren/m9-docbar.js?v=s3"></script>
   <script src="static/wren/m13-details.js?v=x1"></script>
   <script src="static/wren/m11-phone.js?v=s2"></script>
 </body>
