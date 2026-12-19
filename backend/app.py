@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import datetime
+import hashlib
 import html
 import json
 import logging
@@ -19,6 +20,7 @@ import os
 import secrets
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from urllib.parse import parse_qs
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
@@ -110,9 +112,25 @@ def tree():
     return {"documents": vfs.tree()}
 
 
+def _etag_matches(header: str | None, etag: str) -> bool:
+    """If-None-Match against our ETag, by weak comparison: a compressing proxy turns "x" into W/"x" on the way out,
+    and the browser sends back what it was given."""
+    if not header:
+        return False
+    wanted = etag.removeprefix("W/")
+    return any(tag.strip() == "*" or tag.strip().removeprefix("W/") == wanted for tag in header.split(","))
+
+
 @app.get("/api/structure")
-def structure(all: bool = False):
-    return vfs.structure() if all else hidden.visible(vfs.structure())
+def structure(request: Request, all: bool = False):
+    """The file list. The page polls it every few seconds, so it carries an ETag (a hash of the body) and an
+    unchanged list answers If-None-Match with a bare 304 instead of the whole list again."""
+    body = JSONResponse(vfs.structure() if all else hidden.visible(vfs.structure())).body
+    etag = '"' + hashlib.sha256(body).hexdigest()[:24] + '"'
+    headers = {"ETag": etag, "Cache-Control": "no-cache"}
+    if _etag_matches(request.headers.get("if-none-match"), etag):
+        return Response(status_code=304, headers=headers)
+    return Response(body, media_type="application/json", headers=headers)
 
 
 @app.post("/api/mkdir")
@@ -1127,7 +1145,23 @@ def index(request: Request):
     return HTMLResponse(page)
 
 
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
+class VersionedStatic(StaticFiles):
+    """StaticFiles that lets the browser keep a file for good when it was asked for with a ?v= version. The
+    pages change the version whenever the file changes, so that URL never names different bytes. Files asked
+    for without one keep the plain ETag revalidation. Private: the pages sit behind a login, and a shared cache has
+    no business keeping them."""
+
+    IMMUTABLE = "private, max-age=31536000, immutable"
+
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        versioned = "v" in parse_qs(scope.get("query_string", b"").decode("latin-1"))
+        if versioned and response.status_code in (200, 304):
+            response.headers["Cache-Control"] = self.IMMUTABLE
+        return response
+
+
+app.mount("/static", VersionedStatic(directory=STATIC), name="static")
 
 
 def include_extension_routers():

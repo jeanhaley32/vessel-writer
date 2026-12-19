@@ -441,6 +441,18 @@ boundary cannot erode by accident. A non-2xx response, an
 unreachable writer and a wrong-shaped body each come back as an error, never as
 an empty result.
 
+## Slow connections
+
+Opening a document answers the tap first: the row lights, the header names the file and the pane shows a skeleton,
+all before any request. The load then runs in the background, the latest tap wins and an earlier load is aborted
+(`static/latest.js`), and the document being left saves without holding the switch up. After 10 s the skeleton offers
+Retry. `/api/structure` carries an ETag and answers `If-None-Match` with a 304, so the polls that keep the list fresh
+cost only headers. Static files requested with a `?v=` version are cached for a year (`VersionedStatic` in
+`backend/app.py`), so a changed file needs a new `?v=` in the page that loads it. The diagram library (2.5 MB) loads
+only when a diagram is about to be drawn (`loadMermaid()` in `static/diagrams.js`). The side dock asks
+`/api/tickets?fields=summary`, and only `?fields=count` while it is not shown. `tests/test_slow_network.py` and
+`tests/latest.test.mjs` cover them.
+
 ## Tests
 
 ```

@@ -1,8 +1,10 @@
 // Mermaid diagrams, for the reading view (app.js, a module) and the chat pane (panel.js, a plain
-// script). Both read window.vesselDiagrams, so this is a plain script too, loaded after the vendored
-// mermaid and before either. The reading view takes the shared setup (configure) and draws with the
-// page's mermaid as it always has. The chat draws each diagram in a sandboxed frame (render), cleans
-// what comes back, and shows it in a shadow root (mount), with a full-screen viewer (openViewer).
+// script). Both read window.vesselDiagrams, so this is a plain script too, loaded before either. The
+// vendored mermaid (2.5 MB) is not in the page: loadMermaid() brings it down when a diagram is about to
+// be drawn, so a page without diagrams never fetches it. The reading view takes the shared setup
+// (configure) and draws with the page's mermaid once loadMermaid() has resolved. The chat draws each
+// diagram in a sandboxed frame (render), cleans what comes back, and shows it in a shadow root (mount),
+// with a full-screen viewer (openViewer).
 (() => {
   // --- one mermaid setup for every caller ---
   // Strict security, and the theme nearest the writer's.
@@ -20,10 +22,32 @@
     window.mermaid.initialize(settings(name));
     return name;
   }
-  // The chat needs the page to ship mermaid (the frame loads the same file) and shadow roots that take
-  // constructed stylesheets.
+  // Where mermaid comes from: a page that still ships it in a <script> tag, or the vendored file, by a URL
+  // relative to the page like the page's own scripts.
+  const MERMAID_PATH = "static/vendor/mermaid/mermaid.min.js";
   const mermaidScript = () => document.querySelector("script[src*='vendor/mermaid/mermaid.min.js']");
-  const available = () => !!(mermaidScript() && window.CSSStyleSheet && "adoptedStyleSheets" in Document.prototype);
+  const mermaidUrl = () => (mermaidScript() ? mermaidScript().src : new URL(MERMAID_PATH, document.baseURI).href);
+
+  // The page's mermaid, loaded the first time it is asked for and once only. Whoever draws with window.mermaid
+  // awaits this first. A failed load can be asked for again.
+  let loading = null;
+  function loadMermaid() {
+    if (window.mermaid) return Promise.resolve(window.mermaid);
+    if (!loading) {
+      loading = new Promise((ok, fail) => {
+        const s = document.createElement("script");
+        s.src = mermaidUrl();
+        s.onload = () => ok(window.mermaid);
+        s.onerror = () => { s.remove(); loading = null; fail(new Error("mermaid could not be loaded")); };
+        document.head.append(s);
+      });
+    }
+    return loading;
+  }
+
+  // The chat needs shadow roots that take constructed stylesheets. Its frame fetches the library itself (below),
+  // so the page's own copy is not needed and not loaded for it.
+  const available = () => !!(window.CSSStyleSheet && "adoptedStyleSheets" in Document.prototype);
 
   // fn() runs when the theme mermaid would use changes, whether by the writer's setting or the system's
   function onTheme(fn) {
@@ -95,7 +119,7 @@
     f.listener = (e) => {
       if (e.source !== el.contentWindow || !e.data) return;
       if (e.data.kind === "ready") {
-        fetch(mermaidScript().src, { credentials: "same-origin" })
+        fetch(mermaidUrl(), { credentials: "same-origin" })
           .then((r) => { if (!r.ok) throw new Error("mermaid could not be fetched (" + r.status + ")"); return r.text(); })
           .then((code) => { el.contentWindow.postMessage({ kind: "lib", code }, "*"); f.started(); })
           .catch((err) => { f.failed(err); dropFrame(f); });
@@ -440,5 +464,5 @@
 
   function make(tag, attrs) { const n = document.createElement(tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; }
 
-  window.vesselDiagrams = { theme, configure, available, onTheme, render, cleanSvg, mount, openViewer, closeViewer };
+  window.vesselDiagrams = { theme, loadMermaid, configure, available, onTheme, render, cleanSvg, mount, openViewer, closeViewer };
 })();

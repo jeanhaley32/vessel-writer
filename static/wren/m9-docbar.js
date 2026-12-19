@@ -131,11 +131,17 @@ const m9DocBar = () => {
   const updatedAt = (path) => documents.get(path) || null;
   const listHead = $("#sidebar .docs-head > span");
   async function loadJson(url) { const r = await fetch(url); if (!r.ok) throw new Error(url + " " + r.status); return r.json(); }
+  let structureTag = null;   // the file list's ETag: an unchanged list answers 304 and costs only headers
   async function refreshList() {
     try {
-      const s = await loadJson("api/structure");
-      documents = new Map((s.documents || []).map((d) => [d.path, d.updated_at]));
-      total = documents.size;
+      const r = await fetch("api/structure", { headers: structureTag ? { "If-None-Match": structureTag } : {} });
+      if (r.status !== 304) {
+        if (!r.ok) throw new Error("api/structure " + r.status);
+        const s = await r.json();
+        structureTag = r.headers.get("ETag");
+        documents = new Map((s.documents || []).map((d) => [d.path, d.updated_at]));
+        total = documents.size;
+      }
     } catch (_) {}
     try { counts = (await loadJson("api/comments/counts")).counts || {}; } catch (_) { counts = {}; }
     paintList(); renderSaved();

@@ -152,6 +152,7 @@ const m3DocList = () => {
   }
   pathInput.addEventListener("change", paintTitle);
   writer.onDocOpened(paintTitle);
+  writer.onDocOpening?.(paintTitle);      // the title names the document at the tap, not when it has loaded
 
   // ---- sidebar width grip: 160 to 480px, remembered under the key the old page used ----
   const KEY = "vw_sidebar_w", MIN = 160, MAX = 480;
