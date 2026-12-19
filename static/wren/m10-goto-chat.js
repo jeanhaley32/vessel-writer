@@ -86,7 +86,7 @@ if (typeof document !== "undefined") (() => {
   async function load() {
     if (Date.now() - loadedAt < m10.FRESH_MS) return;
     const mine = ++version;
-    const [structure, ticketList] = await Promise.all([getJson("api/structure"), CONFIG.tickets ? getJson("api/tickets") : null]);
+    const [structure, ticketList] = await Promise.all([getJson("api/structure"), CONFIG.tickets ? getJson("api/tickets?fields=summary") : null]);
     if (mine !== version) return;
     loadFailed = !structure;
     if (structure) docs = structure.documents || [];

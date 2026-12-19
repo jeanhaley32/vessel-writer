@@ -241,7 +241,7 @@
   // visible part of the transcript, so a long history does not hold the pane up, and a reply that was
   // pinned to the bottom stays there when a drawing lands and changes its height. Under each one,
   // Copy source, and Insert into document when the page has an editor to insert into. A source mermaid
-  // cannot draw shows as a code block with one line saying why. Without mermaid on the page the block
+  // cannot draw shows as a code block with one line saying why. On a page without diagrams.js the block
   // stays the code block it was.
   const diagramSource = new WeakMap();   // figure → its mermaid source
   const diagramDrawn = new WeakMap();    // figure → what diagrams.js drew, for the viewer

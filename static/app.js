@@ -8,6 +8,7 @@ import { storedTheme } from "./theme.js?v=th2";
 import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=cmt14";
 import { imageExtensions } from "./images.js?v=brd9";
 import { authorshipExtension } from "./authorship.js?v=brd9";
+import { latestWins, wasAborted } from "./latest.js?v=slow1";
 
 const $ = (s) => document.querySelector(s);
 
@@ -48,7 +49,8 @@ let currentHash = null;      // hash of the open doc's current version (to detec
 let ydoc = null, ytext = null;  // the open doc's CRDT (bound to CodeMirror via yCollab)
 let ySession = null;         // id of the server's live session this tab joined
 let yWriter = null;          // the session's own Yjs client id: text it created is the assistant's
-let lastStructJSON = "";     // last-seen /api/structure, for change polling
+let structure = null;        // the last /api/structure, as drawn in the tree
+let structureTag = null;     // its ETag: sent back so an unchanged list costs a 304, not the whole list
 let viewMode = false;        // reading view (rendered markdown) instead of the editor
 const viewBtn = $("#view-btn"), preview = $("#preview");
 const expanded = new Set(JSON.parse(localStorage.getItem("vw_expanded") || "[]"));
@@ -118,8 +120,8 @@ const escapeHtml = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;
 const parentOf = (p) => p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
 const nameOf = (p) => p.slice(p.lastIndexOf("/") + 1);
 
-async function api(method, url, body) {
-  const opt = { method, headers: {} };
+async function api(method, url, body, signal) {
+  const opt = { method, headers: {}, signal };
   if (body) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   const r = await fetch(url, opt);
   if (!r.ok) { const e = new Error((await r.text()) || r.status); e.status = r.status; throw e; }
@@ -214,7 +216,7 @@ function renderNode(node, container, depth) {
       row.ondragleave = () => row.classList.remove("drop");
       row.ondrop = (e) => { e.preventDefault(); row.classList.remove("drop"); onDrop(child.path); };
     } else {
-      if (child.path === current) row.classList.add("active");
+      if (child.path === (navPath ?? current)) row.classList.add("active");
       row.onclick = (e) => { e.stopPropagation(); openDoc(child.path); };
       row.draggable = true;
       row.ondragstart = () => dragPath = child.path;
@@ -268,8 +270,30 @@ function drawTree(structure) {
   renderNode(root, treeEl, 0);
 }
 
-async function render() {
-  drawTree(await api("GET", "api/structure"));
+// The file list, fetched with the tag of the one we have. Null when the server says it is unchanged.
+async function fetchStructure() {
+  const r = await fetch("api/structure", { headers: structureTag ? { "If-None-Match": structureTag } : {} });
+  if (r.status === 304) return null;
+  if (!r.ok) throw new Error("api/structure " + r.status);
+  structureTag = r.headers.get("ETag");
+  return r.json();
+}
+
+// Bring the tree up to date. It is redrawn only when the list changed, and every new list is also checked for a
+// new version of the open document.
+async function syncStructure() {
+  const fresh = await fetchStructure();
+  if (!fresh) return;
+  structure = fresh;
+  drawTree(fresh);
+  checkOpenDocument(fresh);
+}
+
+// Redraw at once from the list we have (a folder that opens or an inline row that appears must not wait on the
+// network), then bring the list up to date, which redraws again only if it changed.
+function render() {
+  if (structure) drawTree(structure);
+  return syncStructure();
 }
 
 // --- ops ---
@@ -310,21 +334,109 @@ async function deleteNode(child) {
   }
 }
 
+// --- opening a document ---
+// A tap is answered before anything is asked of the network: the row lights, the header names the document and the
+// pane shows a skeleton. The load then runs in the background, and the latest tap wins (latest.js).
+const navigation = latestWins();
+let navPath = null;          // the row to light: the document being opened (or one that failed to open), else the open one
+let navBusy = false;         // an open is in flight
+let slowTimer = null;
+const SLOW_LOAD_MS = 10000;
+const docOpeningHandlers = [];
 const docOpenedHandlers = [];
 
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+}
+
+function markActive(path) {
+  for (const row of treeEl.querySelectorAll(".node.file")) row.classList.toggle("active", row.dataset.path === path);
+}
+
+// The skeleton goes where the document will appear: the editor, or the reading view when that is showing.
+const loadingPane = () => (viewMode ? preview : editor);
+
+function showLoading(path) {
+  const skeleton = el("div", "doc-loading");
+  skeleton.setAttribute("aria-busy", "true");
+  skeleton.setAttribute("aria-label", "Opening " + nameOf(path));
+  for (let i = 0; i < 7; i++) skeleton.append(el("div", "doc-loading-bar"));
+  skeleton.append(el("p", "doc-loading-note"));
+  loadingPane().replaceChildren(skeleton);
+}
+
+function showLoadingNote(path, text) {
+  const note = loadingPane().querySelector(".doc-loading-note");
+  if (!note) return;
+  const retry = el("button", null, "Retry");
+  retry.type = "button";
+  retry.onclick = () => openDoc(path);
+  note.replaceChildren(text + " ", retry);
+}
+
+// The document being left is saved without holding the switch up. What is written is what was captured here, the
+// path and the text of the document being left: the page's own state already belongs to the next one.
+function saveLeaving() {
+  clearTimeout(saveTimer);
+  if (!dirty || !view) return null;
+  const path = pathInput.value.trim(), content = getContent();
+  const session = ySession && path === yPath ? ySession : null;
+  dirty = false;
+  if (!path || content === lastSaved) return null;
+  if (content.trim() === "" && lastSaved && lastSaved.trim() !== "") {
+    clog("warn", "BLOCKED empty-overwrite save of " + path + " (lastSaved had " + lastSaved.length + " chars)");
+    return null;
+  }
+  const done = api("PUT", "api/doc", session ? { path, content, collab: true, session } : { path, content })
+    .catch((e) => { setStatus("save failed"); toast(`“${nameOf(path)}” could not be saved`); console.error(e); });
+  return { path, done };
+}
+
 async function openDoc(path) {
+  const ticket = navigation.begin();
+  clearTimeout(slowTimer);
   if (previewing) exitPreview(true);   // leave preview before switching files
-  if (dirty) await save(true);
-  rejoinRefused = null;
-  const doc = await api("GET", "api/doc?collab=1&path=" + encodeURIComponent(path));
-  current = doc.path; pathInput.value = doc.path;
-  lastSaved = doc.content; currentHash = doc.hash; dirty = false; setStatus("opened");
-  await buildEditor(doc.path, doc.content, doc.yseed, doc.ysession, doc.ywriter);   // CodeMirror + live CRDT for this document
-  selectedFolder = parentOf(path); render();
-  if (viewMode) { closePreviewThread(); renderPreview(); }   // keep the reading view in sync when switching docs
-  // A listener must never be able to stop a document opening.
-  for (const fn of docOpenedHandlers) {
-    try { fn(doc.path); } catch (e) { console.error("onDocOpened listener failed", e); }
+  const leaving = saveLeaving();
+  closePreviewThread();
+  teardownEditor();
+  current = null; lastSaved = ""; rejoinRefused = null;
+  navPath = path; navBusy = true;
+  pathInput.value = path;
+  markActive(path);
+  showLoading(path);
+  setStatus("Opening " + nameOf(path) + "…");
+  for (const fn of docOpeningHandlers) {
+    try { fn(path); } catch (e) { console.error("onDocOpening listener failed", e); }
+  }
+  slowTimer = setTimeout(() => showLoadingNote(path, "Still loading on a slow connection."), SLOW_LOAD_MS);
+  try {
+    if (leaving && leaving.path === path) await leaving.done;   // the same document again: read it back only once it is written
+    const doc = await api("GET", "api/doc?collab=1&path=" + encodeURIComponent(path), null, ticket.signal);
+    if (!ticket.isLatest()) return;
+    clearTimeout(slowTimer);
+    navPath = null; navBusy = false;
+    current = doc.path; pathInput.value = doc.path;
+    lastSaved = doc.content; currentHash = doc.hash; dirty = false; setStatus("opened");
+    editor.replaceChildren();
+    await buildEditor(doc.path, doc.content, doc.yseed, doc.ysession, doc.ywriter);   // CodeMirror + live CRDT for this document
+    if (!ticket.isLatest()) return;
+    selectedFolder = parentOf(path); markActive(current);
+    if (viewMode) renderPreview();   // keep the reading view in sync when switching docs
+    // A listener must never be able to stop a document opening.
+    for (const fn of docOpenedHandlers) {
+      try { fn(doc.path); } catch (e) { console.error("onDocOpened listener failed", e); }
+    }
+  } catch (e) {
+    if (wasAborted(e) || !ticket.isLatest()) return;
+    clearTimeout(slowTimer);
+    navBusy = false;
+    setStatus("could not open");
+    console.error(e);
+    showLoadingNote(path, "Could not open " + nameOf(path) + ".");
+    loadingPane().querySelector(".doc-loading")?.setAttribute("aria-busy", "false");
   }
 }
 
@@ -345,7 +457,7 @@ async function save(immediate) {
     const live = ySession && path === yPath;
     const res = await api("PUT", "api/doc", live ? { path, content, collab: true, session: ySession } : { path, content });
     current = res.path; lastSaved = content; currentHash = res.hash; dirty = false;
-    setStatus(res.changed ? "saved ✓" : "saved"); render();
+    setStatus(res.changed ? "saved ✓" : "saved"); syncStructure().catch(() => {});
   } catch (e) {
     if (String(e.message).includes("live session")) { rejoinSession(); return; }
     setStatus("save failed"); console.error(e);
@@ -530,6 +642,7 @@ const toggleSideBtn = $("#toggle-side");
 toggleSideBtn.onclick = () => document.body.classList.toggle(NARROW.matches ? "side-open" : "zen");
 const closeDrawer = () => document.body.classList.remove("side-open");
 NARROW.addEventListener("change", closeDrawer);
+docOpeningHandlers.push(() => { if (NARROW.matches) closeDrawer(); });   // the tap is answered in the pane behind it
 docOpenedHandlers.push(() => { if (NARROW.matches) closeDrawer(); });
 document.addEventListener("click", (e) => {
   if (NARROW.matches && !sidebarEl.contains(e.target) && !toggleSideBtn.contains(e.target)) closeDrawer();
@@ -1338,19 +1451,23 @@ document.addEventListener("mousedown", (e) => {
   closePreviewThread();
 });
 
-function renderMermaid() {
-  if (!window.mermaid) return;
-  const codes = preview.querySelectorAll("pre > code.language-mermaid, code.language-mermaid");
+// The diagram library comes down only when a document has a diagram to draw (diagrams.js loadMermaid). Until it
+// arrives the fences stay the code blocks they were, and one that was redrawn away in the meantime is skipped.
+async function renderMermaid() {
+  const codes = [...preview.querySelectorAll("pre > code.language-mermaid, code.language-mermaid")];
   if (!codes.length) return;
-  codes.forEach((code) => {
+  try { await window.vesselDiagrams.loadMermaid(); } catch (e) { console.error("mermaid:", e); return; }
+  const holders = codes.filter((code) => code.isConnected).map((code) => {
     const holder = document.createElement("div");
     holder.className = "mermaid";
     holder.textContent = code.textContent;
     (code.closest("pre") || code).replaceWith(holder);
+    return holder;
   });
+  if (!holders.length) return;
   try {
     window.vesselDiagrams.configure();   // strict, and the theme nearest the writer's; shared with the chat (diagrams.js)
-    mermaid.run({ nodes: preview.querySelectorAll(".mermaid"), suppressErrors: true });
+    mermaid.run({ nodes: holders, suppressErrors: true });
   } catch (e) { console.error("mermaid:", e); }
 }
 // A ```board fence becomes that board, read-only (board-embed.js). The picture draws itself when it is on the
@@ -1432,16 +1549,9 @@ document.addEventListener("keydown", (e) => {
 });
 
 // --- detect external changes (e.g. Rodin writing a doc) and refresh live ---
-async function pollChanges() {
-  if (pending) return;                       // don't disrupt an inline rename/new-file
-  let s;
-  try { s = await api("GET", "api/structure"); } catch { return; }
-  const j = JSON.stringify(s);
-  if (j === lastStructJSON) return;
-  lastStructJSON = j;
-  drawTree(s);
-  // did the open document change underneath us?
-  if (!current) return;
+// The open document changed underneath us (Rodin writing it, say), going by the list's version of it.
+function checkOpenDocument(s) {
+  if (!current || navBusy) return;            // an open in flight brings its own fresh copy
   const d = (s.documents || []).find((x) => x.path === current);
   if (!d) return;                            // deletion is handled elsewhere
   if (d.current_hash && d.current_hash !== currentHash) {
@@ -1454,11 +1564,20 @@ async function pollChanges() {
     }
   }
 }
+
+// One poll at a time, and none while the tab is hidden: on a weak link a slow poll must not queue another behind it.
+let polling = false;
+async function pollChanges() {
+  if (pending || polling || document.hidden) return;   // pending: don't disrupt an inline rename/new-file
+  polling = true;
+  try { await syncStructure(); } catch {} finally { polling = false; }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) pollChanges(); });
 setInterval(pollChanges, 3000);
 
 (async () => {
-  let struct;
-  try { struct = await api("GET", "api/structure"); lastStructJSON = JSON.stringify(struct); } catch {}
+  try { await syncStructure(); } catch {}
+  const struct = structure;
   // a ?doc= param is a deep link (e.g. a redirect like /k8s-track/); it wins
   // over the default "open the first file" only when that doc actually exists.
   // Checked against the structure data, not the tree DOM: a doc inside a
@@ -1469,8 +1588,7 @@ setInterval(pollChanges, 3000);
     for (let p = parentOf(wanted); p; p = parentOf(p)) expanded.add(p);
     persistExpanded();
   }
-  await render();
-  if (found) openDoc(wanted);
+  if (found) { drawTree(struct); openDoc(wanted); }   // drawn again: the folders the link opens are in `expanded` now
   else {
     const firstFile = treeEl.querySelector(".file");
     if (firstFile) openDoc(firstFile.dataset.path); else pathInput.value = "";
@@ -1504,6 +1622,7 @@ window.vesselWriter = {
   canInsert,
   insertBlock,
   setMode,
+  onDocOpening(fn) { docOpeningHandlers.push(fn); },
   onDocOpened(fn) { docOpenedHandlers.push(fn); },
   // the tree's own operations, for a document list that draws its own row menu (static/wren/m3-doclist.js)
   renameNode(path) { pending = { mode: "rename", oldPath: path }; render(); },

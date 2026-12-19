@@ -235,6 +235,21 @@ body.zen #bar:hover, body.zen #bar:focus-within { opacity: 1; }
 #editor { flex: 1; min-height: 0; display: flex; background: var(--paper);
   transition: background .25s ease, color .25s ease; }
 #editor[hidden] { display: none; }
+
+/* A document on its way: grey lines in the shape of text, from the theme's own ink so every theme has them. */
+.doc-loading { flex: 1; align-self: flex-start; box-sizing: border-box; width: 100%; max-width: 46rem; margin: 0 auto;
+  padding: var(--s-6) var(--s-5); }
+.doc-loading-bar { height: .9rem; margin: 0 0 var(--s-3); border-radius: var(--r); background: var(--line);
+  animation: doc-loading-pulse 1.4s ease-in-out infinite; }
+.doc-loading-bar:nth-child(1) { width: 45%; height: 1.4rem; margin-bottom: var(--s-5); }
+.doc-loading-bar:nth-child(3n + 2) { width: 92%; }
+.doc-loading-bar:nth-child(3n + 3) { width: 78%; }
+.doc-loading-bar:nth-child(5) { width: 55%; }
+.doc-loading-note { margin: var(--s-5) 0 0; font-size: var(--fs-2); color: var(--ink-soft); }
+.doc-loading-note button { margin-left: var(--s-2); padding: var(--s-1) var(--s-3); font-size: var(--fs-2); color: var(--ink);
+  background: var(--paper); border: 1px solid var(--line); border-radius: var(--r); cursor: pointer; }
+@keyframes doc-loading-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .doc-loading-bar { animation: none; } }
 .cm-editor { flex: 1; height: 100%; background: var(--paper); color: var(--ink); }
 .cm-editor.cm-focused { outline: none; }
 .cm-scroller { overflow: auto; font-family: var(--editor-font); font-size: 1.18rem; line-height: 1.75; }

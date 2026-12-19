@@ -145,7 +145,9 @@
     if (phone.matches) place();
     const head = $(".chat-head");
     if (head) new MutationObserver(render).observe(head, { attributes: true, attributeFilter: ["class"] });
-    window.vesselWriter?.onDocOpened(() => { setSheet(""); body.classList.remove("side-open"); });
+    const closeSheets = () => { setSheet(""); body.classList.remove("side-open"); };
+    window.vesselWriter?.onDocOpening?.(closeSheets);    // the tap is answered in the page behind the sheet
+    window.vesselWriter?.onDocOpened(closeSheets);
     render();
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", whenBuilt); else whenBuilt();

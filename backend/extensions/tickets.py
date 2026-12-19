@@ -408,6 +408,14 @@ def _slim(issue: dict) -> dict:
     return row
 
 
+SUMMARY_FIELDS = ("id", "title", "status", "priority", "assignee", "updated_at")
+
+
+def _summary(issue: dict) -> dict:
+    """A row for the side dock and the go-to list: what they show and sort by, with no labels and no search text."""
+    return {k: issue.get(k) for k in SUMMARY_FIELDS}
+
+
 def _linked(items) -> list[dict]:
     return [{k: item.get(k) for k in ("id", "title", "status", "priority", "issue_type", "dependency_type")}
             for item in (items or []) if isinstance(item, dict)]
@@ -506,14 +514,23 @@ def _answer(call):
 # --- routes ---
 
 @router.get("")
-def list_tickets():
+def list_tickets(fields: str | None = None):
+    """The tracker's tickets. By default each row is slim (_slim), for the full Tickets tab. ?fields=summary sends
+    only what the dock and the go-to list show (about a fifth of the bytes), and ?fields=count only how many are
+    open, for the badge on the Tickets switch."""
+    if fields not in (None, "summary", "count"):
+        raise HTTPException(400, "fields is summary or count")
+
     def go():
         with exclusive():
             issues = _json(run(["list", "--all", "-n", "0", "--json"]))
         if not isinstance(issues, list):
             raise BdError(502, "bd answered with something that is not a list")
-        rows = [_slim(i) for i in issues[:MAX_LIST] if isinstance(i, dict) and isinstance(i.get("id"), str)]
-        return {"tickets": rows, "truncated": len(issues) > MAX_LIST}
+        kept = [i for i in issues[:MAX_LIST] if isinstance(i, dict) and isinstance(i.get("id"), str)]
+        truncated = len(issues) > MAX_LIST
+        if fields == "count":
+            return {"open": sum(1 for i in kept if i.get("status") != "closed"), "total": len(kept), "truncated": truncated}
+        return {"tickets": [(_summary if fields == "summary" else _slim)(i) for i in kept], "truncated": truncated}
     return _answer(go)
 
 

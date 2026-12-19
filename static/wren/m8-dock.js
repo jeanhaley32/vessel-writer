@@ -1,6 +1,7 @@
 // Wren m8-dock: the side dock to the right of the page. The Tickets and Terminal switches in the page bar each toggle a
 // panel there, stacked above and below the chat that m5-chat.js docks. The Tickets panel reads the owner's tracker through
-// /api/tickets, the same endpoints tickets.js uses, and sends "All tickets" and "New ticket" to that full view. The Terminal
+// /api/tickets, the same endpoints tickets.js uses (but only the summary of each ticket, and only a count while the panel
+// is not shown: the full list is the biggest thing a page load would fetch), and sends "All tickets" and "New ticket" to that full view. The Terminal
 // panel holds the live terminal (ttyd, term/) in a frame that exists only while the panel is open, so closing it detaches
 // the client. The dock is only on the page in the Documents and Board views: the Chat view, the full Tickets view and full
 // screen cover it, and a panel the page hides is emptied, not just hidden, which is also what disconnects the terminal.
@@ -47,9 +48,9 @@
   const shown = (name) => wanted(name) && allowed(name) && dockAvailable();
 
   // ---- tickets: the list, one ticket's detail, closing with its confirmation ----
-  let tickets = [], loaded = false, listError = "", signature = "";
+  let tickets = [], loaded = false, listError = "", signature = "", openCount = null;
   let selected = null, detail = null, detailError = "", confirmText = "", busy = false;
-  let pollTimer = null, lastFetch = 0;
+  let pollTimer = null, lastFetch = 0, lastCount = 0;
 
   async function api(method, url, payload) {
     const options = { method, headers: {} };
@@ -100,15 +101,23 @@
     if (!link) return;
     let count = $(".dk-count", link);
     if (!count) { count = mk("small", "dk-count"); count.dataset.ticketCount = ""; link.append(count); }
-    count.hidden = !loaded || !!listError;
-    count.textContent = String(openOnes().length);
-    count.title = `${openOnes().length} open tickets`;
+    if (loaded && !listError) openCount = openOnes().length;   // the list is the fresher source once there is one
+    count.hidden = openCount === null || !!listError;
+    count.textContent = String(openCount);
+    count.title = `${openCount} open tickets`;
   }
+
+  // The badge on the Tickets switch needs a number, not the tickets: while the panel is not shown that is all that is asked.
+  async function refreshCount() {
+    lastCount = Date.now();
+    try { openCount = (await api("GET", "?fields=count")).open; renderCount(); } catch { /* the badge stays as it was */ }
+  }
+  const refreshTickets = () => (shown("tickets") ? refresh() : refreshCount());
 
   async function refresh() {
     lastFetch = Date.now();
     try {
-      const data = await api("GET", "");
+      const data = await api("GET", "?fields=summary");
       const next = data.tickets.map((t) => `${t.id}\u0000${t.status}\u0000${t.priority}\u0000${t.updated_at}\u0000${t.title}\u0000${t.assignee}`).join("\n");
       const changed = next !== signature || listError || !loaded;
       tickets = data.tickets; signature = next; loaded = true; listError = "";
@@ -275,7 +284,7 @@
   function schedulePoll() {
     clearTimeout(pollTimer);
     if (!hasTickets) return;
-    pollTimer = setTimeout(() => { if (!document.hidden) refresh(); schedulePoll(); }, shown("tickets") ? POLL_MS : IDLE_POLL_MS);
+    pollTimer = setTimeout(() => { if (!document.hidden) refreshTickets(); schedulePoll(); }, shown("tickets") ? POLL_MS : IDLE_POLL_MS);
   }
 
   // ---- terminal: a frame that exists only while the panel is shown, and "Live" only once it has answered ----
@@ -369,6 +378,9 @@
   function sync() {
     view = ["mode-chat", "view-tickets", "writer-full"].filter((c) => body.classList.contains(c)).join();
     renderTickets(); renderTerminal(); renderWide(); syncSwitches(); schedulePoll(); fitRows();
+    if (!hasTickets) return;
+    if (shown("tickets")) { if (Date.now() - lastFetch > 5000) refresh(); }
+    else if (openCount === null && Date.now() - lastCount > 5000) refreshCount();
   }
 
   document.addEventListener("click", (e) => {
@@ -388,9 +400,8 @@
     const b = switchFor(name);
     if (b) new MutationObserver(syncSwitches).observe(b, { attributes: true, attributeFilter: ["aria-pressed"] });
   }
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && hasTickets && Date.now() - lastFetch > 5000) refresh(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && hasTickets && Date.now() - Math.max(lastFetch, lastCount) > 5000) refreshTickets(); });
 
-  if (hasTickets) refresh();
   sync();
   window.vesselDock = { toggle, isOn: (name) => shown(name), allowed, refresh };
 })();

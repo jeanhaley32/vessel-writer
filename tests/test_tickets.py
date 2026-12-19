@@ -59,7 +59,9 @@ issue = {{"id": "tk-abc", "title": "First", "description": "d", "notes": "n", "s
          "issue_type": "task", "labels": ["goal:lab"], "created_at": "2026-12-01T10:00:00Z",
          "updated_at": "2026-12-01T11:00:00Z", "dependency_count": 0, "dependent_count": 0, "comment_count": 0}}
 cmd = sys.argv[1]
-if cmd == "list":
+if cmd == "list" and mode == "mixed":
+    print(json.dumps([issue, dict(issue, id="tk-old", status="closed", assignee="rodin")]))
+elif cmd == "list":
     print(json.dumps([issue] * (int(os.environ.get("FAKE_N", "1")))))
 elif cmd == "create":
     print(json.dumps({{"id": "tk-abc"}}))
@@ -227,6 +229,27 @@ class CallingBdTest(FakeBdCase):
         made = calls(self.bin)
         self.assertEqual([c["argv"] for c in made], [["list", "--all", "-n", "0", "--json"]])
         self.assertEqual(os.path.realpath(made[0]["cwd"]), os.path.realpath(self.project))
+
+    def test_a_summary_list_is_only_what_the_dock_shows(self):
+        set_mode(self.bin, "mixed")
+        status, body = self.call("GET", "/api/tickets?fields=summary")
+        self.assertEqual(status, 200)
+        self.assertEqual([t["id"] for t in body["tickets"]], ["tk-abc", "tk-old"])
+        self.assertEqual(sorted(body["tickets"][1]), sorted(("id", "title", "status", "priority", "assignee", "updated_at")))
+        self.assertEqual(body["tickets"][1]["assignee"], "rodin")
+        self.assertFalse(body["truncated"])
+        full = self.call("GET", "/api/tickets")[1]["tickets"][0]
+        self.assertLess(len(json.dumps(body["tickets"][0])), len(json.dumps(full)))
+        self.assertEqual([c["argv"] for c in calls(self.bin)][0], ["list", "--all", "-n", "0", "--json"])
+
+    def test_a_count_is_only_how_many_are_open(self):
+        set_mode(self.bin, "mixed")
+        self.assertEqual(self.call("GET", "/api/tickets?fields=count"), (200, {"open": 1, "total": 2, "truncated": False}))
+
+    def test_an_unknown_fields_value_is_refused(self):
+        for value in ("everything", "", "Summary"):
+            with self.subTest(value=value):
+                self.assertEqual(self.call("GET", f"/api/tickets?fields={value}")[0], 400)
 
     def test_bd_gets_a_small_environment_not_the_writers_settings(self):
         self.call("GET", "/api/tickets")
