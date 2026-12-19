@@ -1,0 +1,469 @@
+"""```blueprint figures: the plan language and its refusals, the geometry (walls, doors, rooms, sight), the
+exports (DXF, level JSON, map rows), the drawing through typst's sandbox and cache, and the endpoints.
+
+    .venv/bin/python -m unittest tests.test_blueprint_figures
+
+The drawing tests need the pinned typst and the platform's sandbox (python3 tools/typst_seed.py, bwrap or
+sandbox-exec) and skip without them; everything else is plain Python and runs anywhere.
+"""
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "backend"))
+sys.path.insert(0, str(REPO / "tests"))
+
+from test_auth import TOKEN, Server  # noqa: E402
+
+try:
+    import fastapi  # noqa: F401
+    HAVE_APP = True
+except ImportError:          # no fastapi on this interpreter
+    HAVE_APP = False
+bp = tf = None
+
+
+def setUpModule():
+    """The backend is imported when the tests run, not when they are collected: importing the extensions
+    package reads settings from the environment once, and the lesson tests set theirs at collection."""
+    global bp, tf
+    if HAVE_APP:
+        os.environ.setdefault("WRITER_STATE_DIR", tempfile.mkdtemp())
+        from extensions import blueprint, typst_figures
+        bp, tf = blueprint, typst_figures
+
+
+NEEDS_APP = unittest.skipIf(not HAVE_APP, "needs the app's dependencies (run with .venv/bin/python)")
+TYPST_MISSING = "needs the pinned typst and the sandbox (python3 tools/typst_seed.py; bwrap or sandbox-exec)"
+
+
+def need_typst(test):
+    if not HAVE_APP or tf.available() is not None:
+        test.skipTest(TYPST_MISSING)
+
+
+def doc_examples():
+    text = (REPO / "docs" / "blueprint-figures.md").read_text()
+    return re.findall(r"```blueprint\n(.*?)```", text, re.S)
+
+
+HALCYON = doc_examples()[-1]
+ROOM = "map\n#####\n#...#\n#...#\n#####\nend\n"
+
+
+def items(source, style=None):
+    out = bp.draw(bp.parse(source))["items"]
+    return [i for i in out if style is None or i["s"] == style]
+
+
+@NEEDS_APP
+class ParseTest(unittest.TestCase):
+    def refused(self, source, *needles):
+        with self.assertRaises(bp.PlanError) as ctx:
+            bp.parse(source)
+        self.assertEqual(ctx.exception.status, 422)
+        for n in needles:
+            self.assertIn(n, ctx.exception.message)
+        return ctx.exception.message
+
+    def test_a_bare_map_needs_nothing_else(self):
+        plan = bp.parse(ROOM)
+        self.assertEqual((plan.width, plan.height), (5, 4))
+        self.assertEqual(plan.kind(0, 0), "wall")
+        self.assertEqual(plan.kind(1, 1), "zone")
+        self.assertEqual(plan.kind(9, 9), "outside")
+
+    def test_halcyon_reads_as_the_game_has_it(self):
+        plan = bp.parse(HALCYON)
+        self.assertEqual((plan.width, plan.height), (30, 21))
+        self.assertEqual(plan.rows[6], "##############K###############")
+        self.assertEqual((plan.keys["K"].door, plan.keys["K"].lock, plan.keys["K"].label), ("slide", "keycard", "Keycard door"))
+        self.assertEqual((plan.keys["T"].mark, plan.keys["T"].solid), ("terminal", True))
+        self.assertEqual(plan.patrols, [([(11, 1), (26, 1), (26, 4), (11, 4)], True, "")])
+        self.assertEqual(plan.sights, [(22, 8, 270.0, 10.0, 110.0)])
+        self.assertEqual(plan.fields, {"drawn": "Rodin", "date": "2026-12-19", "rev": "A", "sheet": "L-01"})
+
+    def test_an_option_word_can_start_a_label(self):
+        plan = bp.parse(ROOM + "door D slide keycard Keycard door\nzone , hatch 2 Hatch room\n")
+        self.assertEqual(plan.keys["D"].label, "Keycard door")
+        self.assertEqual((plan.keys[","].pattern, plan.keys[","].colour, plan.keys[","].label), ("hatch", 2, "Hatch room"))
+
+    def test_points_may_have_spaces_and_brackets(self):
+        plan = bp.parse(ROOM + "room (2, 1) Hall\nlabel 3 ,2 note\n")
+        self.assertEqual(plan.rooms[0][:3], (2, 1, "Hall"))
+        self.assertEqual(plan.labels[0], (3, 2, "note"))
+
+    def test_an_unexplained_character_names_itself_its_tile_and_the_fix(self):
+        self.refused("title x\nmap\n####\n#.Q#\n#.Z#\nend\n", "line 4:", '"Q" at 2,1', "'Z'", "mark Q item Label")
+
+    def test_the_line_of_a_mistake_is_named(self):
+        self.refused(ROOM + "door D\n", "line 7:", "a door needs a label", "door K slide keycard")
+        self.refused(ROOM + "mark g wizard Gandalf\n", "line 7:", "spawn, exit")
+        self.refused(ROOM + "frobnicate\n", "line 7:", '"frobnicate"', "title, subtitle")
+        self.refused(ROOM + "room 0,0 Wall\n", "wall tile, not floor")
+        self.refused(ROOM + "room 9,9 Out\n", "off the map", "5 wide and 4 tall")
+        self.refused(ROOM + "room 1.5,1 Half\n", "not a tile")
+        self.refused(ROOM + "sight 1,1 w far\n", "the range is a number")
+        self.refused(ROOM + "patrol 1,1\n", "at least two points")
+        self.refused(ROOM + "zone , A\nzone , B\n", "already given a meaning on line 7")
+        self.refused("map\n#\t#\nend\n", "tab")
+
+    def test_a_blueprint_needs_a_map(self):
+        self.refused("title Nothing\n", "needs a map")
+        self.refused("map\nend\n", "no rows")
+        self.refused(ROOM + "map\n#\nend\n", "already a map")
+
+    def test_every_count_is_capped(self):
+        big = "map\n" + "\n".join(["." * (bp.MAX_SIDE + 1)] * 2) + "\nend\n"
+        self.refused(big, f"at most {bp.MAX_SIDE}")
+        many = ROOM + "".join(f"cover 1,1\n" for _ in range(bp.CAPS["cover"] + 1))
+        self.refused(many, f"at most {bp.CAPS['cover']} cover")
+        self.refused(ROOM + "label 1,1 " + "x" * (bp.MAX_TEXT + 1) + "\n", "over 80")
+        self.refused(ROOM + "sight 1,1 n 500\n", "between 0.5 and 40")
+
+    def test_size_and_emptiness(self):
+        with self.assertRaises(tf.FigureError) as ctx:
+            bp.check_source("x" * (bp.MAX_SOURCE + 1))
+        self.assertEqual(ctx.exception.status, 413)
+        with self.assertRaises(tf.FigureError) as ctx:
+            bp.check_source(" \n")
+        self.assertEqual(ctx.exception.status, 422)
+
+    def test_comments_are_not_read_but_map_rows_are_kept_whole(self):
+        plan = bp.parse("map\n#//#\nend\n// zone / Nothing\nzone / Slashes // a comment\n")
+        self.assertEqual(plan.rows, ["#//#"])
+        self.assertEqual(plan.keys["/"].label, "Slashes")
+
+
+@NEEDS_APP
+class GeometryTest(unittest.TestCase):
+    def test_rooms_are_measured_per_zone_and_split_by_walls_and_doors(self):
+        plan = bp.parse(HALCYON)
+        rid, areas = bp.regions(plan, bp.zones(plan))
+        area = lambda x, y: areas[rid[y][x]]
+        self.assertEqual(area(4, 2), 21)          # the vault, behind the PIN door
+        self.assertEqual(area(18, 3), 100)        # the restricted floor, patrol points included
+        self.assertEqual(area(6, 7), 58)          # the lobby with its two-tile gap
+        self.assertEqual(area(4, 13), 12)         # the noodle bar, behind its shop door
+        self.assertEqual(area(14, 11), 215)
+
+    def test_a_mark_stands_in_its_neighbours_zone(self):
+        plan = bp.parse(HALCYON)
+        zone = bp.zones(plan)
+        self.assertEqual(zone[8][22], "-")        # the desk guard is in the lobby
+        self.assertEqual(zone[1][11], ",")        # a patrol point is on the restricted floor
+        self.assertIsNone(zone[6][14])            # a door is in no zone
+
+    def test_a_full_wall_room_has_one_outline_square(self):
+        edges = items(ROOM, "wall-edge")
+        lengths = sorted(round(((e["a"][0] - e["b"][0]) ** 2 + (e["a"][1] - e["b"][1]) ** 2) ** .5, 3) for e in edges)
+        self.assertEqual(lengths, [2, 2, 3, 3, 4, 4, 5, 5])      # outside 5x4, inside 3x2, merged along each side
+
+    def test_thin_walls_are_their_thickness(self):
+        fills = items("walls 0.2\nmap\n###\nend\n", "wall")
+        self.assertEqual(len(fills), 1)
+        self.assertAlmostEqual(fills[0]["h"], 0.2)
+        self.assertAlmostEqual(fills[0]["y"], 0.4)
+
+    def test_a_swing_door_opens_into_the_smaller_room(self):
+        src = "map\n#####\n#.D.#\n#####\nend\ndoor D Door\n"
+        leaf = [i for i in items(src, "door-leaf") if i["k"] == "seg"][0]
+        arc = items(src, "door-arc")[0]
+        self.assertEqual(leaf["a"][1], leaf["b"][1])             # square to the wall, which runs north-south
+        self.assertAlmostEqual(abs(leaf["a"][0] - leaf["b"][0]), 1)
+        self.assertEqual(arc["arc"][2], 1)
+        big = "map\n######\n#.D..#\n######\nend\ndoor D Door\n"
+        leaf = [i for i in items(big, "door-leaf") if i["k"] == "seg"][0]
+        self.assertEqual(sorted((leaf["a"][0], leaf["b"][0])), [1.0, 2.0])   # hinged on the west face, into the 1-tile room
+
+    def test_door_kinds_draw_what_they_are(self):
+        base = "map\n#####\n#.D.#\n#####\nend\n"
+        self.assertEqual(len(items(base + "door D double Doors\n", "door-arc")), 2)
+        self.assertEqual(len(items(base + "door D slide Doors\n", "door-ghost")), 1)
+        self.assertEqual(len(items(base + "door D open Gap\n", "door-arc")) + len(items(base + "door D open Gap\n", "door-leaf")), 0)
+        tags = [i["t"] for i in items(base + "door D slide pin Vault\n", "lock")]
+        self.assertEqual(tags, ["PIN"])
+
+    def test_the_drawing_has_every_part_of_a_sheet(self):
+        d = bp.draw(bp.parse(HALCYON))
+        styles = {i["s"] for i in d["items"]}
+        for s in ("zone", "grid", "grid-major", "grid-label", "wall", "wall-edge", "door-leaf", "door-arc", "door-ghost",
+                  "fixture", "room", "dim", "dim-text", "cover", "sight", "patrol", "patrol-arrow", "mark", "lock"):
+            self.assertIn(s, styles)
+        self.assertEqual([f[0] for f in d["fields"]], ["GRID", "SIZE", "DRAWN", "DATE", "REV", "SHEET"])
+        kinds = [e["kind"] for e in d["legend"]]
+        self.assertEqual(kinds[:4], ["zone", "zone", "zone", "wall"])
+        self.assertEqual([e["n"] for e in d["legend"] if e["kind"] == "mark"], [1, 2, 3, 4, 5, 6, 7, 8, ""])
+        x0, y0, x1, y1 = d["view"]
+        self.assertTrue(x0 < -2 and y0 < -2 and x1 > 30 and y1 > 21)
+
+    def test_rooms_carry_their_area(self):
+        rooms = {i["t"]: i["sub"] for i in items(HALCYON, "room")}
+        self.assertEqual(rooms["VAULT"], "21 m²")
+        self.assertEqual(rooms["WASH 24"], "15 m²")
+
+
+@NEEDS_APP
+class SightTest(unittest.TestCase):
+    def test_a_ray_stops_at_the_first_wall(self):
+        plan = bp.parse("map\n#######\n#.....#\n#######\nend\n")
+        blocked = bp._blocked(plan, set())
+        self.assertAlmostEqual(bp._cast(1.5, 1.5, 1, 0, 20, blocked), 4.5)
+        self.assertAlmostEqual(bp._cast(1.5, 1.5, 1, 0, 2, blocked), 2)
+        self.assertAlmostEqual(bp._cast(1.5, 1.5, 0, -1, 20, blocked), 0.5)
+
+    def test_walls_cover_and_closed_doors_block_but_desks_and_marks_do_not(self):
+        row = "map\n#########\n#g.=.K..#\n#########\nend\nmark g guard G\nfixture = Desk\ndoor K slide Door\n"
+        plan = bp.parse(row)
+        self.assertAlmostEqual(bp._cast(1.5, 1.5, 1, 0, 20, bp._blocked(plan, set())), 3.5)      # through the desk, stopped by the door
+        self.assertAlmostEqual(bp._cast(1.5, 1.5, 1, 0, 20, bp._blocked(plan, {(2, 1)})), 0.5)   # cover right in front
+        swing = bp.parse(row.replace("door K slide Door", "door K Door"))
+        self.assertAlmostEqual(bp._cast(1.5, 1.5, 1, 0, 20, bp._blocked(swing, set())), 6.5)     # an open swing door does not
+
+    def test_a_cone_is_cut_by_a_pillar(self):
+        src = "map\n#########\n#.......#\n#...#...#\n#.......#\n#########\nend\n"
+        plan = bp.parse(src)
+        cone = bp.sight(plan, 1, 2, 90, 10, 60, bp._blocked(plan, set()))
+        reach = {round(p[1], 1): p[0] for p in cone[1:] if abs(p[1] - 2.5) < 0.01}
+        self.assertEqual(reach, {2.5: 4.0})                       # the ray straight east stops at the pillar's face
+        self.assertEqual(cone[0], (1.5, 2.5))                     # a cone starts at the eye
+        full = bp.sight(plan, 1, 2, 0, 3, 360, bp._blocked(plan, set()))
+        self.assertNotIn((1.5, 2.5), full)                        # all round: no eye vertex
+
+    def test_the_halcyon_desk_guard_sees_the_lobby(self):
+        cone = items(HALCYON, "sight")[0]["p"]
+        self.assertLess(min(p[0] for p in cone), 13)              # west along the lobby, past the desk
+        self.assertTrue(all(7 <= p[1] <= 9.01 or p[0] >= 13 for p in cone[1:]))   # walls hold it to the lobby, but the gap
+
+
+@NEEDS_APP
+class ExportTest(unittest.TestCase):
+    def pairs(self, text):
+        lines = text.split("\n")[:-1]
+        self.assertEqual(len(lines) % 2, 0)
+        return [(int(lines[i]), lines[i + 1]) for i in range(0, len(lines), 2)]
+
+    def test_dxf_is_well_formed_r12_with_layers(self):
+        text, media, name = bp.export(HALCYON, "dxf")
+        self.assertEqual((media, name), ("application/dxf", "halcyon-block.dxf"))
+        pairs = self.pairs(text)
+        self.assertEqual(pairs[-1], (0, "EOF"))
+        self.assertIn((1, "AC1009"), pairs)
+        sections = [v for c, v in pairs if c == 0 and v in ("SECTION", "ENDSEC")]
+        self.assertEqual(sections, ["SECTION", "ENDSEC"] * 3)
+        layers = {pairs[i + 1][1] for i, p in enumerate(pairs) if p == (0, "LAYER")}
+        for want in ("WALL", "DOOR", "GRID", "DIMS", "GAME-PATROL", "GAME-SIGHT", "ZONE-RESTRICTED-FLOOR", "TITLE"):
+            self.assertIn(want, layers)
+        used = {v for c, v in pairs if c == 8}
+        self.assertLessEqual(used, layers)
+        self.assertEqual(sum(1 for p in pairs if p == (0, "ARC")), 2)                 # the two shop doors
+        self.assertEqual(sum(1 for p in pairs if p == (0, "POLYLINE")), sum(1 for p in pairs if p == (0, "SEQEND")))
+        self.assertNotIn("²", text)
+        self.assertIn("\\U+00B2", text)
+
+    def test_dxf_is_the_right_way_up(self):
+        text, _, _ = bp.export("map\n###\n#.#\n###\nend\nroom 1,1 Up\n", "dxf")
+        pairs = self.pairs(text)
+        i = pairs.index((1, "UP"))
+        y = [v for c, v in pairs[pairs.index((0, "TEXT"), i - 12):i] if c == 20]
+        self.assertEqual(float(y[0]), 1.5)                         # tile row 1 of 3 is 1.5 m up from the bottom
+
+    def test_dxf_arcs_sweep_the_quarter_the_drawing_shows(self):
+        text, _, _ = bp.export("map\n#####\n#.D.#\n#####\nend\ndoor D Door\n", "dxf")
+        pairs = self.pairs(text)
+        i = pairs.index((0, "ARC"))
+        a0, a1 = (float(v) for c, v in pairs[i:i + 12] if c in (50, 51))
+        self.assertAlmostEqual((a1 - a0) % 360, 90)
+
+    def test_level_json_and_the_map_rows(self):
+        text, media, name = bp.export(HALCYON, "json")
+        level = json.loads(text)
+        self.assertEqual(name, "halcyon-block.json")
+        self.assertEqual((level["width"], level["height"], level["tile_m"]), (30, 21, 1))
+        self.assertEqual(level["rows"][9], "#############--###############")
+        self.assertEqual(level["legend"]["K"], {"kind": "door", "label": "Keycard door", "door": "slide", "lock": "keycard"})
+        self.assertEqual({r["name"]: r["area_m2"] for r in level["rooms"]}["Vault"], 21)
+        self.assertEqual(level["patrols"][0]["points"], [[11, 1], [26, 1], [26, 4], [11, 4]])
+        self.assertEqual(len([m for m in level["marks"] if m["char"] == "1"]), 4)
+        rows, _, _ = bp.export(HALCYON, "map")
+        self.assertEqual(rows.splitlines(), bp.parse(HALCYON).rows)
+        gd, _, _ = bp.export(HALCYON, "gd")
+        self.assertIn('const MAP := [\n\t"##############################",', gd)
+
+    def test_an_unknown_format_is_a_400(self):
+        with self.assertRaises(tf.FigureError) as ctx:
+            bp.export(HALCYON, "pdf")
+        self.assertEqual(ctx.exception.status, 400)
+
+
+class CacheDir(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.saved = {n: getattr(tf, n) for n in ("CACHE_DIR", "TIMEOUT")}
+        tf.CACHE_DIR = Path(self.tmp.name)
+        tf._errors.clear()
+
+    def tearDown(self):
+        for n, v in self.saved.items():
+            setattr(tf, n, v)
+        self.tmp.cleanup()
+
+
+@NEEDS_APP
+class SandboxPathTest(CacheDir):
+    """How a blueprint reaches typst: through typst_figures' sandboxed compile, as data, never as source."""
+    def test_the_author_text_reaches_typst_only_as_json(self):
+        hostile = ROOM + 'title #read("/etc/passwd") ]) #panic("x")\nlabel 1,1 #import "@preview/evil:1.0.0": *\n'
+        with mock.patch.object(tf, "compile_files", return_value="<svg/>") as compile_files:
+            bp.render(hostile, "light")
+        files = compile_files.call_args.args[0]
+        self.assertEqual(sorted(files), ["blueprint.typ", "main.typ", "plan.json"])
+        self.assertEqual(files["main.typ"], bp.MAIN)
+        self.assertEqual(files["blueprint.typ"], bp.LIB)
+        self.assertEqual(json.loads(files["plan.json"])["title"], '#read("/etc/passwd") ]) #panic("x")')
+
+    def test_a_plan_that_does_not_parse_never_compiles(self):
+        with mock.patch.object(tf, "_run") as run:
+            with self.assertRaises(tf.FigureError) as ctx:
+                bp.render("map\n#Q#\nend\n", "light")
+        self.assertEqual(ctx.exception.status, 422)
+        run.assert_not_called()
+
+    def test_without_a_sandbox_it_is_a_503_and_never_runs(self):
+        with mock.patch.object(tf, "available", lambda: "typst figures need bubblewrap (bwrap) on the server"), \
+                mock.patch.object(tf, "_run") as run:
+            with self.assertRaises(tf.FigureError) as ctx:
+                bp.render(ROOM, "light")
+        self.assertEqual(ctx.exception.status, 503)
+        run.assert_not_called()
+
+    def test_the_compile_goes_through_the_sandbox_command_line(self):
+        with mock.patch.object(tf, "available", lambda: None), mock.patch.object(tf, "_system", lambda: "Linux"), \
+                mock.patch.object(tf, "BWRAP", "/usr/bin/bwrap"), \
+                mock.patch.object(tf, "_run", return_value=(0, b"<svg xmlns='http://www.w3.org/2000/svg'/>", b"")) as run:
+            bp.render(ROOM, "light")
+        argv = run.call_args.args[0]
+        self.assertIn("/usr/bin/bwrap", argv)
+        self.assertIn("--unshare-all", argv)
+        self.assertEqual(run.call_args.args[1:], (tf.TIMEOUT, tf.MAX_SVG))
+
+    def test_the_cache_key_follows_every_input(self):
+        base = bp.cache_key("a", "light")
+        self.assertTrue(base.startswith("bp-"))
+        self.assertNotEqual(base, tf.cache_key("a", "light"), "never shared with a typst figure of the same text")
+        self.assertNotEqual(base, bp.cache_key("b", "light"))
+        self.assertNotEqual(base, bp.cache_key("a", "dark"))
+        self.assertNotEqual(base, bp.cache_key("a", "light", lib="other"))
+        self.assertNotEqual(base, bp.cache_key("a", "light", compiler="other"))
+        with self.assertRaises(tf.FigureError) as ctx:
+            bp.cache_key("a", "neon")
+        self.assertEqual(ctx.exception.status, 400)
+
+
+@NEEDS_APP
+class DrawTest(CacheDir):
+    def setUp(self):
+        need_typst(self)
+        super().setUp()
+
+    def test_halcyon_draws_then_comes_from_the_cache_and_the_theme_changes_it(self):
+        light, cached = bp.render(HALCYON, "light")
+        again, cached_again = bp.render(HALCYON, "light")
+        dark, cached_dark = bp.render(HALCYON, "dark")
+        self.assertEqual((cached, cached_again, cached_dark), (False, True, False))
+        self.assertEqual(light, again)
+        self.assertNotEqual(light, dark)
+        self.assertTrue(light.startswith("<svg "))
+        self.assertIn("<pattern", light)                          # the hatching survived the cleaner
+        self.assertNotIn("patternTransform", light)               # as self-relative tilings, which need no href
+
+    def test_every_example_in_the_docs_draws_in_every_theme(self):
+        examples = doc_examples()
+        self.assertGreaterEqual(len(examples), 4)
+        for source in examples:
+            for theme in ("light", "dark", "mac"):
+                svg, _ = bp.render(source, theme)
+                self.assertTrue(svg.startswith("<svg "), source[:40])
+                self.assertNotIn("<script", svg)
+
+    def test_typst_in_a_label_is_only_text(self):
+        svg, _ = bp.render(ROOM + 'title #panic("boom")\nlabel 1,1 #read("/etc/passwd")\n', "light")
+        self.assertTrue(svg.startswith("<svg "))
+        self.assertNotIn("root:", svg)
+
+    def test_a_compile_past_its_time_is_stopped(self):
+        tf.TIMEOUT = 0.001
+        with self.assertRaises(tf.FigureError) as ctx:
+            bp.render(HALCYON + "\n// a different key\n", "light")
+        self.assertIn(ctx.exception.status, (503, 504))
+        self.assertEqual(list(tf.CACHE_DIR.glob("*.svg")), [])
+
+    def test_the_largest_map_draws_in_time(self):
+        side = bp.MAX_SIDE
+        rows = ["#" * side] + ["#" + "".join("#" if (x % 7 == 3 and y % 5) else "." for x in range(side - 2)) + "#" for y in range(side - 2)] + ["#" * side]
+        source = "map\n" + "\n".join(rows) + "\nend\n" + "".join(f"sight {10 + i},{10 + i} {i * 22} 40 120\n" for i in range(16))
+        started = time.monotonic()
+        svg, _ = bp.render(source, "light")
+        self.assertTrue(svg.startswith("<svg "))
+        self.assertLess(time.monotonic() - started, tf.TIMEOUT + 3)
+
+
+class EndpointTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.cache = tempfile.TemporaryDirectory()
+        cls.server = Server(token=TOKEN, env_extra={"WRITER_TYPST_CACHE": cls.cache.name, "WRITER_BLUEPRINT_MAX_SOURCE": "4096"})
+        cls.auth = {"Authorization": f"Bearer {TOKEN}"}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.stop()
+        cls.cache.cleanup()
+
+    def post(self, path, body, headers=None):
+        status, raw, hdrs = self.server.request("POST", path, body, headers or self.auth)
+        return status, raw, hdrs
+
+    def test_both_need_the_owners_token(self):
+        for path in ("/api/blueprint/render", "/api/blueprint/export"):
+            status, _, _ = self.server.request("POST", path, {"source": ROOM})
+            self.assertEqual(status, 401, path)
+
+    def test_bad_requests(self):
+        self.assertEqual(self.post("/api/blueprint/render", {"theme": "light"})[0], 400)
+        self.assertEqual(self.post("/api/blueprint/render", {"source": ROOM, "theme": "neon"})[0], 400)
+        status, raw, _ = self.post("/api/blueprint/render", {"source": "x" * 4097})
+        self.assertEqual(status, 413)
+        status, raw, _ = self.post("/api/blueprint/render", {"source": ROOM + "door D\n"})
+        self.assertEqual(status, 422)
+        self.assertIn("line 7:", json.loads(raw)["detail"])
+        self.assertEqual(self.post("/api/blueprint/export", {"source": ROOM, "format": "pdf"})[0], 400)
+
+    def test_an_export_is_a_named_download(self):
+        status, raw, hdrs = self.post("/api/blueprint/export", {"source": "title Test Yard\n" + ROOM, "format": "dxf"})
+        self.assertEqual(status, 200)
+        self.assertEqual(hdrs["Content-Disposition"], 'attachment; filename="test-yard.dxf"')
+        self.assertTrue(raw.rstrip().endswith("EOF"))
+        status, raw, hdrs = self.post("/api/blueprint/export", {"source": ROOM, "format": "map"})
+        self.assertEqual(raw, "#####\n#...#\n#...#\n#####\n")
+
+    def test_a_blueprint_is_drawn_then_served_from_the_cache(self):
+        need_typst(self)
+        status, raw, _ = self.post("/api/blueprint/render", {"source": ROOM, "theme": "sepia"})
+        first = json.loads(raw)
+        self.assertEqual(status, 200, first)
+        self.assertTrue(first["svg"].startswith("<svg "))
+        self.assertFalse(first["cached"])
+        status, raw, _ = self.post("/api/blueprint/render", {"source": ROOM, "theme": "sepia"})
+        self.assertEqual((status, json.loads(raw)["cached"]), (200, True))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,11 +1,13 @@
-// ```typst fences, for the reading view (app.js, a module) and the chat pane (panel.js, a plain script).
-// A fence is drawn on the server (POST api/typst/render, see backend/extensions/typst_figures.py), which
-// compiles it in a sandbox and sends back a cleaned SVG. The page cleans it once more with diagrams.js's
+// ```typst and ```blueprint fences, for the reading view (app.js, a module) and the chat pane (panel.js, a
+// plain script). A fence is drawn on the server (POST api/typst/render, see backend/extensions/typst_figures.py;
+// POST api/blueprint/render, see backend/extensions/blueprint.py), which compiles it in a sandbox and sends
+// back a cleaned SVG. The page cleans it once more with diagrams.js's
 // SVG cleaner and shows it in a shadow root, the way a mermaid drawing is shown. A plain script that
 // reads window.vesselDiagrams, so it loads after diagrams.js and before app.js and panel.js.
 //
-//   vesselTypst.renderIn(root, { viewer })  replaces each pre > code.language-typst under root with a
-//     figure and starts drawing it; returns how many it found. viewer: a click opens the full-screen view.
+//   vesselTypst.renderIn(root, { viewer })  replaces each pre > code.language-typst (or language-blueprint)
+//     under root with a figure and starts drawing it; returns how many it found. viewer: a click opens the
+//     full-screen view. A blueprint also gets a bar that downloads it as DXF, level JSON or the ASCII map.
 //
 // A figure is drawn when it comes near the visible part of the page, one at a time. What was drawn is
 // remembered by source and theme, so the reading view, which rebuilds its HTML on every refresh, puts a
@@ -15,6 +17,15 @@
   const ready = () => !!(D() && D().cleanSvg && window.CSSStyleSheet && "adoptedStyleSheets" in Document.prototype);
   const themeName = () => document.documentElement.getAttribute("data-theme")
     || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+
+  // what each fence language is drawn by
+  const KINDS = {
+    typst: { url: "api/typst/render", noun: "Figure" },
+    blueprint: { url: "api/blueprint/render", noun: "Blueprint",
+      exports: [["dxf", "DXF", "CAD drawing, metres, one layer per kind of thing"], ["json", "Level JSON", "the tiles, rooms, doors, marks and routes as data"],
+        ["map", "ASCII map", "the map rows, as the game reads them"]] },
+  };
+  const SELECTOR = Object.keys(KINDS).map((k) => `pre > code.language-${k}`).join(", ");
 
   const CSS = `.typst-figure { margin: 0 0 1.2rem; }
     .typst-figure-view { display: block; text-align: center; }
@@ -26,7 +37,11 @@
     .typst-error-head { margin: 0 0 .35em; font-weight: 600; color: var(--bad, #a8321f); }
     .typst-error pre.typst-error-msg { margin: 0; padding: 0; border: 0; background: none; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-family: ui-monospace, monospace; font-size: .92em; }
     .typst-error summary { cursor: pointer; margin-top: .45em; opacity: .75; }
-    .typst-error details pre { margin: .35em 0 0; }`;
+    .typst-error details pre { margin: .35em 0 0; }
+    .blueprint-exports { display: flex; flex-wrap: wrap; gap: .4em; align-items: center; justify-content: flex-end; margin-top: .35em; font-size: .8em; }
+    .blueprint-exports span { opacity: .7; }
+    .blueprint-exports button { font: inherit; padding: .15em .6em; border: 1px solid var(--line, currentColor); border-radius: 3px; background: none; color: inherit; cursor: pointer; }
+    .blueprint-exports button:focus-visible { outline: 2px solid var(--chat-accent, var(--accent, currentColor)); outline-offset: 1px; }`;
   function addStyle() {
     if (document.getElementById("typst-figures-css")) return;
     const style = document.createElement("style");
@@ -38,18 +53,18 @@
   // --- asking the server ---
   // Answers that will not change (a drawing, or a source that does not compile) are kept; a busy or
   // stopped renderer, or a network failure, is asked again next time.
-  const done = new Map();       // theme + source -> { svg } | { error }
-  const asking = new Map();     // theme + source -> Promise of the same
-  const keyOf = (source, theme) => theme + "\0" + source;
+  const done = new Map();       // kind + theme + source -> { svg } | { error }
+  const asking = new Map();     // kind + theme + source -> Promise of the same
+  const keyOf = (kind, source, theme) => kind + "\0" + theme + "\0" + source;
 
-  function ask(source, theme) {
-    const key = keyOf(source, theme);
+  function ask(kind, source, theme) {
+    const key = keyOf(kind, source, theme);
     if (done.has(key)) return Promise.resolve(done.get(key));
     if (asking.has(key)) return asking.get(key);
     const p = (async () => {
       let result, keep = false;
       try {
-        const res = await fetch("api/typst/render", { method: "POST", credentials: "same-origin",
+        const res = await fetch(KINDS[kind].url, { method: "POST", credentials: "same-origin",
           headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source, theme }) });
         const body = await res.json().catch(() => ({}));
         if (res.ok && typeof body.svg === "string") { result = { svg: body.svg }; keep = true; }
@@ -69,7 +84,8 @@
   }
 
   // --- a figure on the page ---
-  const sources = new WeakMap();    // figure -> its typst source
+  const sources = new WeakMap();    // figure -> its source
+  const kinds = new WeakMap();      // figure -> "typst" | "blueprint"
   const drawnOf = new WeakMap();    // figure -> { svg, sheet } for the viewer
   const queue = [];
   let watcher = null, busy = false, themed = false;
@@ -81,9 +97,10 @@
     return n;
   }
 
-  function figure(source, viewer) {
-    const fig = el("div", { class: "typst-figure", "data-state": "pending" });
+  function figure(kind, source, viewer) {
+    const fig = el("div", { class: kind === "typst" ? "typst-figure" : `typst-figure ${kind}-figure`, "data-state": "pending" });
     sources.set(fig, source);
+    kinds.set(fig, kind);
     const view = el("div", { class: "typst-figure-view" });
     if (viewer) {
       const open = () => { const drawn = drawnOf.get(fig); if (drawn) D().openViewer(drawn, view); };
@@ -97,12 +114,13 @@
 
   // Typst's message, a few lines of it, and the source folded under it
   function fail(fig, message) {
-    const box = el("div", { class: "typst-error", role: "group", "aria-label": "Figure not drawn" });
-    box.append(el("p", { class: "typst-error-head" }, "Figure not drawn"));
+    const kind = kinds.get(fig), head = `${KINDS[kind].noun} not drawn`;
+    const box = el("div", { class: "typst-error", role: "group", "aria-label": head });
+    box.append(el("p", { class: "typst-error-head" }, head));
     box.append(el("pre", { class: "typst-error-msg" }, String(message).split("\n").slice(0, 8).join("\n").slice(0, 900)));
     const more = el("details");
     more.append(el("summary", {}, "Source"));
-    const pre = el("pre"), code = el("code", { class: "language-typst" }, sources.get(fig));
+    const pre = el("pre"), code = el("code", { class: "language-" + kind }, sources.get(fig));
     pre.append(code);
     more.append(pre);
     box.append(more);
@@ -121,12 +139,44 @@
     drawnOf.set(fig, drawn);
     fig.dataset.state = "done";
     fig.dataset.theme = theme;
+    const kind = kinds.get(fig);
+    if (KINDS[kind].exports && !fig.querySelector(".blueprint-exports")) fig.append(exportBar(fig));
     if (fig._viewer) {
       view.setAttribute("role", "button");
       view.setAttribute("tabindex", "0");
-      view.setAttribute("aria-label", "Figure. Open it full screen");
+      view.setAttribute("aria-label", `${KINDS[kind].noun}. Open it full screen`);
       view.title = "Open full screen";
     }
+  }
+
+  // Download the same source as CAD or level data (POST api/blueprint/export). The file comes back as a blob
+  // and is saved under the name the server gives it; nothing is opened in a new window.
+  function exportBar(fig) {
+    const bar = el("div", { class: "blueprint-exports", role: "group", "aria-label": "Download this blueprint" });
+    bar.append(el("span", {}, "Download"));
+    for (const [format, label, title] of KINDS.blueprint.exports) {
+      const b = el("button", { type: "button", title, "data-format": format }, label);
+      b.addEventListener("click", (e) => { e.stopPropagation(); download(sources.get(fig), format, b); });
+      bar.append(b);
+    }
+    return bar;
+  }
+  async function download(source, format, button) {
+    button.disabled = true;
+    try {
+      const res = await fetch("api/blueprint/export", { method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source, format }) });
+      if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.detail || res.status); }
+      const name = (/filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "") || [])[1] || "blueprint." + format;
+      const url = URL.createObjectURL(await res.blob());
+      const a = el("a", { href: url, download: name });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (e) {
+      button.title = "Download failed: " + (e && e.message || e);
+    } finally { button.disabled = false; }
   }
 
   function watch(fig) {
@@ -150,7 +200,7 @@
         const fig = queue.shift();
         const theme = themeName();
         if (!fig.isConnected || (fig.dataset.state !== "pending" && fig.dataset.theme === theme)) continue;
-        show(fig, await ask(sources.get(fig), theme), theme);
+        show(fig, await ask(kinds.get(fig), sources.get(fig), theme), theme);
         if (theme !== themeName()) enqueue(fig);     // the theme changed while it was being drawn
         await new Promise((ok) => setTimeout(ok));   // let input and paint in between drawings
       }
@@ -165,16 +215,17 @@
 
   function renderIn(root, opts) {
     if (!ready()) return 0;
-    const codes = root.querySelectorAll("pre > code.language-typst");
+    const codes = root.querySelectorAll(SELECTOR);
     if (!codes.length) return 0;
     addStyle();
     if (!themed) { themed = true; onThemeChange(); }
     const theme = themeName();
     for (const code of codes) {
       const source = code.textContent.replace(/\n$/, "");
-      const fig = figure(source, opts && opts.viewer);
+      const kind = /\blanguage-blueprint\b/.test(code.className) ? "blueprint" : "typst";
+      const fig = figure(kind, source, opts && opts.viewer);
       code.parentElement.replaceWith(fig);
-      const known = done.get(keyOf(source, theme));
+      const known = done.get(keyOf(kind, source, theme));
       if (known) show(fig, known, theme);    // seen before: no flash of the placeholder
       else watch(fig);
     }

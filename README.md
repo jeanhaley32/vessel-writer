@@ -58,6 +58,13 @@ optional and off unless configured.
   (`POST /api/typst/render`, `backend/extensions/typst_figures.py`). Install the pinned compiler
   and packages once with `python3 tools/typst_seed.py`; without them a figure shows an error
   that says so, and nothing else changes.
+- **Blueprints.** A ```` ```blueprint ```` block is a floor plan written as text (a tile map and a
+  line per fact) and drawn as an architectural sheet: walls, doors and swings, zones, rooms with
+  areas, dimensions, grid, scale bar, north arrow, key and title block, with a game layer of marks,
+  patrols, sight cones and cover. It is parsed in plain Python and drawn by a fixed Typst program in
+  the same sandbox as typst figures; the bar under it downloads the same plan as DXF, level JSON or
+  the ASCII map (`docs/blueprint-figures.md`, `backend/extensions/blueprint.py`, and the decision in
+  `docs/adr/0001-blueprint-figures.md`).
 - **Images.** Paste or drop a screenshot into a document or the chat. Images are
   stored once, named by the hash of their bytes. Only PNG, JPEG, GIF and WebP are
   accepted; SVG is refused because it can carry script.
