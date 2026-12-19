@@ -237,6 +237,7 @@ body.zen #bar:hover, body.zen #bar:focus-within { opacity: 1; }
 #editor[hidden] { display: none; }
 
 /* A document on its way: grey lines in the shape of text, from the theme's own ink so every theme has them. */
+#editor.doc-opening > .cm-editor { display: none; }   /* the document being left waits here, with its unsaved text, until the next one is in */
 .doc-loading { flex: 1; align-self: flex-start; box-sizing: border-box; width: 100%; max-width: 46rem; margin: 0 auto;
   padding: var(--s-6) var(--s-5); }
 .doc-loading-bar { height: .9rem; margin: 0 0 var(--s-3); border-radius: var(--r); background: var(--line);

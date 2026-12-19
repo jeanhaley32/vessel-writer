@@ -101,7 +101,6 @@
     if (!link) return;
     let count = $(".dk-count", link);
     if (!count) { count = mk("small", "dk-count"); count.dataset.ticketCount = ""; link.append(count); }
-    if (loaded && !listError) openCount = openOnes().length;   // the list is the fresher source once there is one
     count.hidden = openCount === null || !!listError;
     count.textContent = String(openCount);
     count.title = `${openCount} open tickets`;
@@ -112,6 +111,7 @@
     lastCount = Date.now();
     try { openCount = (await api("GET", "?fields=count")).open; renderCount(); } catch { /* the badge stays as it was */ }
   }
+  const recount = () => { openCount = openOnes().length; };   // the count follows the list whenever the list itself changes
   const refreshTickets = () => (shown("tickets") ? refresh() : refreshCount());
 
   async function refresh() {
@@ -121,6 +121,7 @@
       const next = data.tickets.map((t) => `${t.id}\u0000${t.status}\u0000${t.priority}\u0000${t.updated_at}\u0000${t.title}\u0000${t.assignee}`).join("\n");
       const changed = next !== signature || listError || !loaded;
       tickets = data.tickets; signature = next; loaded = true; listError = "";
+      recount();
       const row = selected && tickets.find((t) => t.id === selected);
       if (selected && !row) { selected = null; detail = null; confirmText = ""; }
       else if (row && detail && detail.id === row.id && row.updated_at !== detail.updated_at && !confirmText && !busy) loadDetail(row.id, true);
@@ -139,7 +140,7 @@
       if (selected !== id) return;
       detail = fresh; detailError = "";
       const row = tickets.find((t) => t.id === id);
-      if (row) { row.status = fresh.status; row.updated_at = fresh.updated_at; }
+      if (row) { row.status = fresh.status; row.updated_at = fresh.updated_at; recount(); }
     } catch (e) {
       if (selected !== id) return;
       detailError = e.message || String(e);
@@ -156,7 +157,7 @@
       detail = await api("POST", `/${encodeURIComponent(id)}/close`, force ? { force: true } : {});
       confirmText = "";
       const row = tickets.find((t) => t.id === id);
-      if (row) { row.status = detail.status; row.updated_at = detail.updated_at; }
+      if (row) { row.status = detail.status; row.updated_at = detail.updated_at; recount(); }
     } catch (e) {
       if (e.status === 409 && !force) confirmText = stillBlocked(id, e.message);
       else detailError = e.message || String(e);

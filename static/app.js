@@ -48,6 +48,7 @@ let previewing = null;       // {hash, at} while viewing (read-only) an earlier 
 let currentHash = null;      // hash of the open doc's current version (to detect external changes)
 let ydoc = null, ytext = null;  // the open doc's CRDT (bound to CodeMirror via yCollab)
 let ySession = null;         // id of the server's live session this tab joined
+let ySyncLost = false;       // an update of this tab's text never reached the server's copy, so a collab save would not carry it
 let yWriter = null;          // the session's own Yjs client id: text it created is the assistant's
 let structure = null;        // the last /api/structure, as drawn in the tree
 let structureTag = null;     // its ETag: sent back so an unchanged list costs a 304, not the whole list
@@ -275,18 +276,21 @@ async function fetchStructure() {
   const r = await fetch("api/structure", { headers: structureTag ? { "If-None-Match": structureTag } : {} });
   if (r.status === 304) return null;
   if (!r.ok) throw new Error("api/structure " + r.status);
-  structureTag = r.headers.get("ETag");
-  return r.json();
+  const tag = r.headers.get("ETag"), list = await r.json();
+  return { tag, list };
 }
 
 // Bring the tree up to date. It is redrawn only when the list changed, and every new list is also checked for a
 // new version of the open document.
+let structureSeq = 0, structureApplied = 0;
 async function syncStructure() {
+  const mine = ++structureSeq;
   const fresh = await fetchStructure();
-  if (!fresh) return;
-  structure = fresh;
-  drawTree(fresh);
-  checkOpenDocument(fresh);
+  if (!fresh || mine < structureApplied) return;   // unchanged, or an answer that was overtaken by a later one
+  structureApplied = mine;
+  structureTag = fresh.tag; structure = fresh.list;
+  drawTree(structure);
+  checkOpenDocument(structure);
 }
 
 // Redraw at once from the list we have (a folder that opens or an inline row that appears must not wait on the
@@ -337,10 +341,18 @@ async function deleteNode(child) {
 // --- opening a document ---
 // A tap is answered before anything is asked of the network: the row lights, the header names the document and the
 // pane shows a skeleton. The load then runs in the background, and the latest tap wins (latest.js).
+//
+// The document being left stays alive, hidden behind the skeleton, until the new one has arrived and the old one is
+// safely on the server. Nothing is torn down early, so a switch that fails (no network, a refused save) puts the old
+// document back exactly as it was, unsaved text and all, and retries its save; no copy of the text exists anywhere
+// else that could be lost.
 const navigation = latestWins();
 let navPath = null;          // the row to light: the document being opened (or one that failed to open), else the open one
-let navBusy = false;         // an open is in flight
+let navBusy = false;         // an open is in flight; the page's document state still belongs to the one being left
+let heldPath = null;         // the path the document being left is saved under (the path field already names the next one)
+let leavingSave = null;      // the save of the document being left, shared by taps that follow each other
 let slowTimer = null;
+let previewSeq = 0;          // a version for the history view that was asked for before the page moved on is dropped
 const SLOW_LOAD_MS = 10000;
 const docOpeningHandlers = [];
 const docOpenedHandlers = [];
@@ -353,19 +365,30 @@ function el(tag, cls, text) {
 }
 
 function markActive(path) {
-  for (const row of treeEl.querySelectorAll(".node.file")) row.classList.toggle("active", row.dataset.path === path);
+  for (const row of treeEl.querySelectorAll(".node.file")) {
+    const on = row.dataset.path === path;
+    row.classList.toggle("active", on);
+    if (on) row.setAttribute("aria-current", "page"); else row.removeAttribute("aria-current");
+  }
 }
 
 // The skeleton goes where the document will appear: the editor, or the reading view when that is showing.
 const loadingPane = () => (viewMode ? preview : editor);
 
+function clearLoading() {
+  for (const skeleton of document.querySelectorAll(".doc-loading")) skeleton.remove();
+  editor.classList.remove("doc-opening");
+}
+
 function showLoading(path) {
+  clearLoading();
   const skeleton = el("div", "doc-loading");
   skeleton.setAttribute("aria-busy", "true");
   skeleton.setAttribute("aria-label", "Opening " + nameOf(path));
   for (let i = 0; i < 7; i++) skeleton.append(el("div", "doc-loading-bar"));
   skeleton.append(el("p", "doc-loading-note"));
-  loadingPane().replaceChildren(skeleton);
+  if (viewMode) preview.replaceChildren(skeleton);
+  else { editor.classList.add("doc-opening"); editor.append(skeleton); }   // the editor is hidden by CSS, not removed
 }
 
 function showLoadingNote(path, text) {
@@ -377,32 +400,68 @@ function showLoadingNote(path, text) {
   note.replaceChildren(text + " ", retry);
 }
 
-// The document being left is saved without holding the switch up. What is written is what was captured here, the
-// path and the text of the document being left: the page's own state already belongs to the next one.
-function saveLeaving() {
+// A single write of a document. A live session that has moved on (the server restarted, say) refuses the write with a
+// 409; the text then goes in as an ordinary external write, which the server merges.
+async function writeDoc(path, content, session) {
+  const external = () => api("PUT", "api/doc", { path, content, external: true });
+  if (!session) return api("PUT", "api/doc", { path, content });
+  if (ySyncLost) return external();   // the server's copy lacks some of the text, and a collab save would write the server's copy
+  try { return await api("PUT", "api/doc", { path, content, collab: true, session }); }
+  catch (e) {
+    if (String(e.message).includes("live session")) return external();
+    throw e;
+  }
+}
+
+// Whether the document being left is on the server: true when there was nothing to write or the write went through.
+// The text stays in its editor until this is true, so false means the switch must not go ahead.
+function saveBeforeLeaving() {
   clearTimeout(saveTimer);
-  if (!dirty || !view) return null;
-  const path = pathInput.value.trim(), content = getContent();
-  const session = ySession && path === yPath ? ySession : null;
-  dirty = false;
-  if (!path || content === lastSaved) return null;
+  if (!view || !dirty) return Promise.resolve(true);
+  if (leavingSave) return leavingSave;
+  const path = heldPath, content = getContent(), session = ySession && path === yPath ? ySession : null;
+  if (!path || (content === lastSaved && path === current)) { dirty = false; return Promise.resolve(true); }
   if (content.trim() === "" && lastSaved && lastSaved.trim() !== "") {
     clog("warn", "BLOCKED empty-overwrite save of " + path + " (lastSaved had " + lastSaved.length + " chars)");
-    return null;
+    dirty = false;
+    return Promise.resolve(true);
   }
-  const done = api("PUT", "api/doc", session ? { path, content, collab: true, session } : { path, content })
-    .catch((e) => { setStatus("save failed"); toast(`“${nameOf(path)}” could not be saved`); console.error(e); });
-  return { path, done };
+  leavingSave = writeDoc(path, content, session)
+    .then((res) => {
+      current = res.path; lastSaved = content; currentHash = res.hash;
+      if (getContent() === content) dirty = false;
+      return true;
+    })
+    .catch((e) => { clog("warn", `save of ${path} before leaving failed: ${e.message}`); return false; })
+    .finally(() => { leavingSave = null; });
+  return leavingSave;
+}
+
+// The switch did not happen: the document that was open is put back, unsaved text and all, and its save is retried.
+function restoreHeld(why) {
+  clearTimeout(slowTimer);
+  navBusy = false; navPath = null;
+  clearLoading();
+  pathInput.value = heldPath;
+  markActive(current ?? heldPath);
+  heldPath = null;
+  if (viewMode) renderPreview();
+  try { view.requestMeasure(); } catch (_) {}
+  for (const fn of docOpeningHandlers) {
+    try { fn(pathInput.value); } catch (e) { console.error("onDocOpening listener failed", e); }
+  }
+  toast(why);
+  if (dirty) { setStatus("save failed"); retrySaveSoon(); } else setStatus("could not open");
 }
 
 async function openDoc(path) {
+  if (typeof path !== "string" || !path) return;
   const ticket = navigation.begin();
   clearTimeout(slowTimer);
+  previewSeq++;
   if (previewing) exitPreview(true);   // leave preview before switching files
-  const leaving = saveLeaving();
   closePreviewThread();
-  teardownEditor();
-  current = null; lastSaved = ""; rejoinRefused = null;
+  if (!navBusy) heldPath = view ? pathInput.value.trim() : null;
   navPath = path; navBusy = true;
   pathInput.value = path;
   markActive(path);
@@ -413,14 +472,20 @@ async function openDoc(path) {
   }
   slowTimer = setTimeout(() => showLoadingNote(path, "Still loading on a slow connection."), SLOW_LOAD_MS);
   try {
-    if (leaving && leaving.path === path) await leaving.done;   // the same document again: read it back only once it is written
-    const doc = await api("GET", "api/doc?collab=1&path=" + encodeURIComponent(path), null, ticket.signal);
+    // Both go out together, so the switch waits for the slower of the two and not for the sum. The same document again
+    // is read back only once it is written.
+    const saving = saveBeforeLeaving();
+    if (path === heldPath) await saving;
+    const [doc, saved] = await Promise.all([api("GET", "api/doc?collab=1&path=" + encodeURIComponent(path), null, ticket.signal), saving]);
     if (!ticket.isLatest()) return;
+    if (!saved) { restoreHeld(`“${nameOf(heldPath)}” could not be saved, so it stays open. Retrying.`); return; }
     clearTimeout(slowTimer);
-    navPath = null; navBusy = false;
-    current = doc.path; pathInput.value = doc.path;
-    lastSaved = doc.content; currentHash = doc.hash; dirty = false; setStatus("opened");
+    teardownEditor();
+    clearLoading();
     editor.replaceChildren();
+    navPath = null; navBusy = false; heldPath = null;
+    current = doc.path; pathInput.value = doc.path; rejoinRefused = null;
+    lastSaved = doc.content; currentHash = doc.hash; dirty = false; setStatus("opened");
     await buildEditor(doc.path, doc.content, doc.yseed, doc.ysession, doc.ywriter);   // CodeMirror + live CRDT for this document
     if (!ticket.isLatest()) return;
     selectedFolder = parentOf(path); markActive(current);
@@ -431,17 +496,21 @@ async function openDoc(path) {
     }
   } catch (e) {
     if (wasAborted(e) || !ticket.isLatest()) return;
+    console.warn("open failed:", e);
+    if (navBusy && heldPath !== null) { restoreHeld(`Could not open “${nameOf(path)}”.`); return; }
     clearTimeout(slowTimer);
     navBusy = false;
     setStatus("could not open");
-    console.error(e);
     showLoadingNote(path, "Could not open " + nameOf(path) + ".");
     loadingPane().querySelector(".doc-loading")?.setAttribute("aria-busy", "false");
   }
 }
 
 async function save(immediate) {
-  if (previewing) return;              // never write while viewing history
+  // Never write while viewing history, while a switch is under way (the path field already names the next document and
+  // the old one is saved by the switch itself), or with no editor to take the text from: an empty text under a path
+  // that was only named, never loaded, would replace that document.
+  if (previewing || navBusy || !view) return;
   const path = pathInput.value.trim(), content = getContent();
   if (!path) { setStatus("Name this document to save it"); return; }
   // SAFETY GUARD: never let autosave write an empty document over one that had
@@ -455,14 +524,34 @@ async function save(immediate) {
   setStatus("saving…");
   try {
     const live = ySession && path === yPath;
+    if (live && ySyncLost) {
+      // Some of this tab's updates never reached the server, which would save its own copy and call it done. The text
+      // is handed over whole and the session joined again instead.
+      await rejoinSession();
+      if (dirty && view) { setStatus("save failed"); retrySaveSoon(); }
+      return;
+    }
     const res = await api("PUT", "api/doc", live ? { path, content, collab: true, session: ySession } : { path, content });
     current = res.path; lastSaved = content; currentHash = res.hash; dirty = false;
+    saveRetryDelay = 0; clearTimeout(saveRetryTimer);
     setStatus(res.changed ? "saved ✓" : "saved"); syncStructure().catch(() => {});
   } catch (e) {
     if (String(e.message).includes("live session")) { rejoinSession(); return; }
     setStatus("save failed"); console.error(e);
+    retrySaveSoon();
   }
 }
+
+// A save that failed is tried again, a little later each time, and at once when the connection or the tab comes back.
+let saveRetryTimer = null, saveRetryDelay = 0;
+function retrySaveSoon() {
+  clearTimeout(saveRetryTimer);
+  saveRetryDelay = Math.min(saveRetryDelay ? saveRetryDelay * 2 : 2000, 30000);
+  saveRetryTimer = setTimeout(() => { if (dirty) save(true); }, saveRetryDelay);
+}
+const retrySaveNow = () => { if (dirty && view && !navBusy && !document.hidden) save(true); };
+window.addEventListener("online", retrySaveNow);
+document.addEventListener("visibilitychange", retrySaveNow);
 
 function scheduleSave() { if (previewing) return; dirty = true; setStatus("editing…"); clearTimeout(saveTimer); saveTimer = setTimeout(() => save(false), 1200); }
 
@@ -525,7 +614,7 @@ function updateRefused(status) {
 // Other refusals can pass (an expired login is a 401), so those are retried.
 let rejoinRefused = null;
 async function rejoinSession() {
-  if (rejoining || !current) return;
+  if (rejoining || !current || navBusy) return;
   if (rejoinRefused === current || Date.now() < rejoinBackoffUntil) { setStatus("save failed"); return; }
   rejoining = true;
   try {
@@ -549,6 +638,7 @@ async function rejoinSession() {
       }
     }
     dirty = false;
+    if (current !== path || navBusy) return;   // the writer has moved on; the text is on the server, which is all that was needed
     await openDoc(path);
     clog("info", `rejoined live session for ${path}`);
   } finally { rejoining = false; }
@@ -557,6 +647,7 @@ async function rejoinSession() {
 async function buildEditor(path, content, yseed, session, writer) {
   teardownEditor();
   yPath = path;
+  ySyncLost = false;
   ySession = session || null;
   yWriter = writer ?? null;
   ydoc = new Y.Doc();
@@ -579,7 +670,7 @@ async function buildEditor(path, content, yseed, session, writer) {
     fetch("api/yupdate", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path, update: _b64(update), v: 2 }) })
       .then((r) => { if (!r.ok) updateRefused(r.status); })
-      .catch(() => {});
+      .catch(() => { ySyncLost = true; });   // no connection: the text is ahead of the server's until it is handed over whole
   });
   // local awareness (cursor) → peers
   awareness.on("update", ({ added, updated, removed }, origin) => {
@@ -629,7 +720,10 @@ async function buildEditor(path, content, yseed, session, writer) {
   focusEditor();
 }
 
-pathInput.addEventListener("change", () => { current = null; scheduleSave(); });
+pathInput.addEventListener("change", () => {
+  if (navBusy || !view) return;   // the field names the document being opened, not a new name for one that is open
+  current = null; scheduleSave();
+});
 $("#new-doc").onclick = () => { selectedFolder = ""; newDoc(); };
 $("#new-folder").onclick = () => { selectedFolder = ""; newFolder(); };
 $("#download-all")?.addEventListener("click", () => download("all=1"));      // the classic list's own button; Wren puts it in its list menu
@@ -706,7 +800,7 @@ document.addEventListener("keydown", (e) => {
 });
 // The activity rail lives in static/rail.js.
 
-window.addEventListener("beforeunload", () => { if (dirty) save(true); });
+window.addEventListener("beforeunload", () => { if (dirty && view) { if (navBusy) saveBeforeLeaving(); else save(true); } });
 
 // --- appearance (theme + typeface), persisted locally ---
 const appearanceBtn = $("#appearance-btn"), appearancePop = $("#appearance");
@@ -895,7 +989,9 @@ async function openHistory() {
 function closeHistory() { historyPop.hidden = true; historyBtn.setAttribute("aria-expanded", "false"); }
 
 async function previewVersion(v) {
-  const res = await api("GET", `api/version?path=${encodeURIComponent(current)}&hash=${v.hash}`);
+  const path = current, asked = ++previewSeq;
+  const res = await api("GET", `api/version?path=${encodeURIComponent(path)}&hash=${v.hash}`);
+  if (asked !== previewSeq || path !== current || navBusy) return;   // the page moved on to another document meanwhile
   previewing = { ...v, content: res.content };
   document.body.classList.add("previewing");
   editor.hidden = true;                 // hide the live editor

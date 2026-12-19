@@ -1148,9 +1148,10 @@ def index(request: Request):
 class VersionedStatic(StaticFiles):
     """StaticFiles that lets the browser keep a file for good when it was asked for with a ?v= version. The
     pages change the version whenever the file changes, so that URL never names different bytes. Files asked
-    for without one keep the plain ETag revalidation."""
+    for without one keep the plain ETag revalidation. Private: the pages sit behind a login, and a shared cache has
+    no business keeping them."""
 
-    IMMUTABLE = "public, max-age=31536000, immutable"
+    IMMUTABLE = "private, max-age=31536000, immutable"
 
     async def get_response(self, path: str, scope):
         response = await super().get_response(path, scope)
