@@ -9,6 +9,7 @@
 //       document's failing;
 //   N2  while a switch is under way nothing can be inserted into, typed into or read as the document being left, and
 //       the page does not name it as the open one;
+//   busy   a collaborator writing into the document being left does not keep the switch from happening;
 //   lossy  a collaborator's edit is not deleted by this tab's saves when its own live updates are not getting through;
 //   a quick tap on A then on B ends on B, with no error and nothing from A shown late, whichever answers first;
 //   the Retry that a failed open and a slow one offer opens the document.
@@ -276,6 +277,33 @@ async function suite(ui) {
       await sleep(1000);
       truthy(L("lossy: the collaborator's edit is still on the server"), (await serverText(srv.base, a)).includes("RODIN LINE"));
       expect(L("lossy: and this tab did not hand its whole text over as an external write"), page.puts.filter((p) => p.external), []);
+      await page.context().close();
+    }
+
+    // ---- a collaborator keeps writing into the document being left, on a slow link ----
+    {
+      const page = await scenario(srv, "busy");
+      const { a, b } = page.names;
+      await page.route(/\/api\/doc$/, async (r) => { if (r.request().method() === "PUT") await sleep(1500); await r.continue().catch(() => {}); });   // each save takes 1.5 s
+      await page.click(".cm-content"); await page.keyboard.press("Control+End"); await page.keyboard.type("mine\n");
+      let stop = false, wrote = 0;
+      const collaborator = (async () => {
+        for (let i = 0; !stop; i++) {
+          const text = (await (await fetch(`${srv.base}/api/doc?collab=1&path=${a}`)).json()).content + `rodin ${i}\n`;
+          await fetch(`${srv.base}/api/doc`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: a, content: text, external: true }) });
+          wrote++; await sleep(400);
+        }
+      })();
+      await sleep(300);
+      await row(page, b).click();
+      await page.waitForFunction((p) => document.querySelector("#path").value === p && !document.querySelector(".doc-loading") && document.querySelector("#editor .cm-content"), b, { timeout: 20000 });
+      stop = true; await collaborator;
+      expect(L("a collaborator's writing does not hold the switch: it ends on the next document"), [await pathField(page), await editorText(page)], [b, "BRAVO important content\n"]);
+      expect(L("and no toast says the document could not be saved"), [await page.textContent("#toast"), await status(page)], ["", "opened"]);
+      const left = await serverText(srv.base, a);
+      truthy(L("the tab's own text is on the server"), left.includes("mine\n"));
+      truthy(L("and so is the collaborator's"), left.includes("rodin 0\n") && wrote > 1);
+      expect(L("with one save of its own, not a retry per edit"), writesTo(page, a).length, 1);
       await page.context().close();
     }
 

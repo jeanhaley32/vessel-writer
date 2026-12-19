@@ -41,6 +41,7 @@ let current = null;          // open document path
 let lastSaved = "";
 let saveTimer = null;
 let dirty = false;
+let localEdits = 0;          // how many times this tab's own writing changed the open document; a collaborator's edits are not counted
 let selectedFolder = "";     // where "new" actions land; "" = root
 let pending = null;          // inline edit: {mode:'newfolder'|'newfile'|'rename', parent, oldPath, isDir}
 let dragPath = null;
@@ -425,7 +426,7 @@ function saveBeforeLeaving() {
   clearTimeout(saveTimer);
   if (!view || !dirty) return Promise.resolve(true);
   if (leavingSave) return leavingSave;
-  const path = heldPath, content = getContent(), session = ySession && path === yPath ? ySession : null;
+  const path = heldPath, content = getContent(), session = ySession && path === yPath ? ySession : null, edits = localEdits;
   if (!path || (content === lastSaved && path === current)) { dirty = false; return Promise.resolve(true); }
   if (content.trim() === "" && lastSaved && lastSaved.trim() !== "") {
     clog("warn", "BLOCKED empty-overwrite save of " + path + " (lastSaved had " + lastSaved.length + " chars)");
@@ -435,7 +436,7 @@ function saveBeforeLeaving() {
   leavingSave = writeDoc(path, content, session)
     .then((res) => {
       current = res.path; lastSaved = content; currentHash = res.hash;
-      if (getContent() === content) dirty = false;
+      if (localEdits === edits) dirty = false;   // clean unless this tab typed since the snapshot; a collaborator's text is the server's already
       return true;
     })
     .catch((e) => { clog("warn", `save of ${path} before leaving failed: ${e.message}`); return false; })
@@ -557,7 +558,7 @@ const retrySaveNow = () => { if (dirty && view && !navBusy && !document.hidden) 
 window.addEventListener("online", retrySaveNow);
 document.addEventListener("visibilitychange", retrySaveNow);
 
-function scheduleSave() { if (previewing) return; dirty = true; setStatus("editing…"); clearTimeout(saveTimer); saveTimer = setTimeout(() => save(false), 1200); }
+function scheduleSave() { if (previewing) return; localEdits++; dirty = true; setStatus("editing…"); clearTimeout(saveTimer); saveTimer = setTimeout(() => save(false), 1200); }
 
 // --- CodeMirror editor + live CRDT sync (y-codemirror.next) ---
 // The open document is a Y.Text bound to a CodeMirror EditorView via yCollab,
