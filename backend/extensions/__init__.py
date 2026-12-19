@@ -67,3 +67,4 @@ from . import lessons  # noqa: E402,F401
 from . import hidden  # noqa: E402,F401
 from . import tickets  # noqa: E402,F401
 from . import typst_figures  # noqa: E402,F401
+from . import blueprint  # noqa: E402,F401

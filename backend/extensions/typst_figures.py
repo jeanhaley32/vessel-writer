@@ -11,7 +11,8 @@ the strongest is the last:
      anything else is refused before it compiles, with a message that says what is available.
   2. The compile runs in an OS sandbox: bubblewrap on Linux, sandbox-exec on macOS (never unsandboxed;
      a machine with neither refuses with a 503). Either way there is no network, the typst binary, the
-     package cache and a root holding only main.typ and house.typ are readable, nothing is writable,
+     package cache and a root holding only main.typ and house.typ (for a blueprint figure: main.typ,
+     blueprint.typ and plan.json, see blueprint.py) are readable, nothing is writable,
      and there is a wall-clock limit and a memory limit. A package the source builds the name of at
      run time ("@preview/" + ...) meets the read-only cache, which holds only the pinned packages, and
      has no network to fetch more.
@@ -522,8 +523,10 @@ def _explain(stderr: str) -> str:
 _slots = threading.BoundedSemaphore(PARALLEL)
 
 
-def compile_svg(source: str, theme: str) -> str:
-    """The cleaned SVG for a source, drawn now. Raises FigureError."""
+def compile_files(files: dict[str, str], theme: str, explain=None) -> str:
+    """The cleaned SVG of main.typ in files (name -> text, the whole sandbox root), drawn now. explain turns
+    Typst's stderr into the message of the 422. Raises FigureError. Blueprint figures (blueprint.py) draw
+    through this too, with their own files."""
     why = available()
     if why:
         raise FigureError(503, why)
@@ -532,14 +535,19 @@ def compile_svg(source: str, theme: str) -> str:
         raise FigureError(503, "the figure renderer is busy, try again in a moment")
     try:
         with tempfile.TemporaryDirectory(prefix="typst-fig-") as work:
-            Path(work, "main.typ").write_text(PREFIX + source)
-            Path(work, "house.typ").write_text(HOUSE)
+            for name, text in files.items():
+                Path(work, name).write_text(text)
             code, out, err = _run(_argv(work, inputs), TIMEOUT, MAX_SVG, **_launch(work))
     finally:
         _slots.release()
     if code != 0 or not out:
-        raise FigureError(422, _explain(err.decode("utf-8", "replace")))
+        raise FigureError(422, (explain or _explain)(err.decode("utf-8", "replace")))
     return sanitize_svg(out.decode("utf-8", "replace"))
+
+
+def compile_svg(source: str, theme: str) -> str:
+    """The cleaned SVG for a source, drawn now. Raises FigureError."""
+    return compile_files({"main.typ": PREFIX + source, "house.typ": HOUSE}, theme)
 
 
 def render(source: str, theme: str) -> tuple[str, bool]:
