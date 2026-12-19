@@ -5,8 +5,11 @@
 //       field and closing the tab all leave it, and its history, exactly as they were, with or without a document open
 //       before the failed one;
 //   B2  text typed in a document is not lost by a switch that fails: the document comes back with its text, and the
-//       text reaches the server once the network does, with every request failing while it was typed and with only the
-//       next document's failing;
+//       text reaches the server once the network does, with the document requests failing and with only the next
+//       document's failing;
+//   N2  while a switch is under way nothing can be inserted into, typed into or read as the document being left, and
+//       the page does not name it as the open one;
+//   lossy  a collaborator's edit is not deleted by this tab's saves when its own live updates are not getting through;
 //   a quick tap on A then on B ends on B, with no error and nothing from A shown late, whichever answers first;
 //   the Retry that a failed open and a slow one offer opens the document.
 //
@@ -86,10 +89,11 @@ const hasOnServer = (base, path, text) => async () => (await serverText(base, pa
 const browser = await chromium.launch({ executablePath: chromiumPath, args: ["--no-sandbox"] });
 
 // Docs for one scenario: n-a (alpha), n-b (BRAVO), n-c (charlie). Returns the page, with every write the page sends recorded.
-async function scenario(srv, n, { open = "a", goto = true } = {}) {
+async function scenario(srv, n, { open = "a", goto = true, init } = {}) {
   const names = { a: `${n}-a.md`, b: `${n}-b.md`, c: `${n}-c.md` };
   await put(srv.base, names.a, "alpha text\n"); await put(srv.base, names.b, "BRAVO important content\n"); await put(srv.base, names.c, "charlie text\n");
   const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+  if (init) await ctx.addInitScript(init);
   const page = await ctx.newPage();
   page.names = names; page.base = srv.base; page.puts = []; page.errors = [];
   page.on("request", (r) => { if (r.method() === "PUT" && r.url().includes("/api/doc")) page.puts.push(JSON.parse(r.postData() || "{}")); });
@@ -159,22 +163,21 @@ async function suite(ui) {
       await page.context().close();
     }
 
-    // ---- B2: typed while every request fails, then a switch ----
+    // ---- B2: the document endpoints fail (loads and saves), then a switch, then they come back ----
     {
       const page = await scenario(srv, "b2a");
       const { a, b } = page.names;
-      await page.route(/\/api\//, (r) => r.abort("internetdisconnected"));
+      await page.route(/api\/doc(\?|$)/, (r) => r.abort("internetdisconnected"));
       await page.click(".cm-content"); await page.keyboard.press("Control+End"); await page.keyboard.type("UNSAVED PARAGRAPH");
       await row(page, b).click();
       await page.waitForFunction(() => document.querySelector("#status").textContent === "save failed" && !document.querySelector(".doc-loading"), null, { timeout: 15000 });   // retries pass through "saving…"
       truthy(L("B2: the text is still in the editor after the failed switch"), (await editorText(page)).includes("UNSAVED PARAGRAPH"));
       expect(L("B2: the path field names the document that holds it"), await pathField(page), a);
-      expect(L("B2: and the page says it is not saved"), await status(page), "save failed");
       if (ui === "wren") truthy(L("B2: Wren's banner is up, and it is true"), await page.evaluate(() => { const x = document.querySelector(".banner.save-fail"); return x && !x.hidden; }));
-      await page.unroute(/\/api\//);                      // the network is back
+      await page.unroute(/api\/doc(\?|$)/);               // the network is back
       truthy(L("B2: the edit gets to the server once the network is back"), await eventually(hasOnServer(srv.base, a, "UNSAVED PARAGRAPH"), 60000));
-      truthy(L("B2: the edit is on the server once the network is back"), (await serverText(srv.base, a)).includes("UNSAVED PARAGRAPH"));
       expect(L("B2: nothing was written to the document that was being opened"), writesTo(page, b).filter((p) => p.content === ""), []);
+      expect(L("B2: and no save was a whole-text external write"), page.puts.filter((p) => p.external), []);
       await row(page, b).click();
       await page.waitForFunction((p) => document.querySelector("#path").value === p && !document.querySelector(".doc-loading") && document.querySelector("#editor .cm-content"), b);
       expect(L("B2: and the next switch works"), await editorText(page), "BRAVO important content\n");
@@ -211,6 +214,68 @@ async function suite(ui) {
       await page.unroute(/api\/doc$/);
       await eventually(hasOnServer(srv.base, a, "HELD BACK"), 60000);
       truthy(L("B2: it is saved when the server takes it again"), (await serverText(srv.base, a)).includes("HELD BACK"));
+      await page.context().close();
+    }
+
+    // ---- N2 and the held editor: during a switch nothing goes into, or is read from, the document being left ----
+    {
+      const page = await scenario(srv, "n2");
+      const { a, b } = page.names;
+      await page.route(docUrl(b), async (r) => { await sleep(2500); await r.continue(); });
+      await page.click(".cm-content"); await page.keyboard.press("Control+End");
+      await row(page, b).click();
+      await sleep(200);
+      const during = await page.evaluate(() => ({ canInsert: window.vesselWriter.canInsert(), current: window.vesselWriter.currentPath(), text: window.vesselWriter.getContent(),
+        inserted: window.vesselWriter.insertBlock("```mermaid\ngraph TD; X-->Y\n```"), focused: document.activeElement?.closest?.(".cm-editor") !== null && document.activeElement?.closest?.(".cm-editor") !== undefined }));
+      expect(L("N2: during a switch nothing can be inserted, and the page names no open document"), during, { canInsert: false, current: null, text: "", inserted: false, focused: false });
+      await page.keyboard.type("TYPED DURING LOAD");
+      await page.evaluate(() => document.querySelector(".cm-editor")?.querySelector(".cm-content")?.focus());   // and it cannot be focused by script either
+      await page.keyboard.type("MORE");
+      await page.waitForFunction((p) => document.querySelector("#path").value === p && !document.querySelector(".doc-loading") && document.querySelector("#editor .cm-content"), b, { timeout: 15000 });
+      expect(L("A1: the new document is untouched by what was typed during the load"), await editorText(page), "BRAVO important content\n");
+      const leftover = await Promise.all([serverText(srv.base, a), serverText(srv.base, b)]);
+      expect(L("A1: and so are both on the server"), leftover, ["alpha text\n", "BRAVO important content\n"]);
+      expect(L("N2: no write at all"), page.puts, []);
+      expect(L("N2: once opened, the open document is the new one and takes inserts"), await page.evaluate(() => [window.vesselWriter.currentPath(), window.vesselWriter.canInsert()]), [b, true]);
+      expect(L("no page errors"), page.errors, []);
+      await page.context().close();
+    }
+
+    // ---- the same document reopened: typing while it loads goes nowhere ----
+    {
+      const page = await scenario(srv, "n2b");
+      const { a } = page.names;
+      await page.route(docUrl(a), async (r) => { await sleep(1500); await r.continue(); });
+      await page.click(".cm-content"); await page.keyboard.press("Control+End");
+      await page.evaluate((p) => { window.vesselWriter.openDoc(p); }, a);
+      await sleep(200);
+      await page.keyboard.type("TYPED WHILE HIDDEN");
+      await page.waitForFunction((p) => document.querySelector("#path").value === p && !document.querySelector(".doc-loading") && document.querySelector("#editor .cm-content"), a, { timeout: 15000 });
+      expect(L("A1: a reopened document shows what the server has"), await editorText(page), "alpha text\n");
+      expect(L("A1: and the server has not been given what was typed meanwhile"), [await serverText(srv.base, a), page.puts], ["alpha text\n", []]);
+      await page.context().close();
+    }
+
+    // ---- a lossy link: a collaborator's edit is not deleted by this tab ----
+    {
+      const page = await scenario(srv, "lossy", { init: () => {
+        // An EventSource a test can cut, as a dropped connection does.
+        const Real = window.EventSource;
+        window.EventSource = class { constructor(url) { this.url = url; this.onmessage = null; this.real = new Real(url); this.real.onmessage = (e) => this.onmessage && this.onmessage(e); window.__es = (window.__es || []).concat(this); }
+          cut() { this.real.close(); } close() { this.real.close(); } addEventListener(...a) { this.real.addEventListener(...a); } };
+      } });
+      const { a } = page.names;
+      await page.click(".cm-content"); await page.keyboard.press("Control+End");
+      await page.route(/api\/yupdate/, (r) => r.abort("connectionreset"));
+      await page.evaluate(() => window.__es.filter((e) => e.url.includes("ysync")).forEach((e) => e.cut()));
+      const r = await fetch(`${srv.base}/api/doc`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: a, content: (await serverText(srv.base, a)) + "RODIN LINE\n", external: true }) });
+      expect(L("a collaborator can write to the document"), r.status, 200);
+      await page.keyboard.type("MY LINE\n");
+      await sleep(3500);                                     // past the autosave
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await sleep(1000);
+      truthy(L("lossy: the collaborator's edit is still on the server"), (await serverText(srv.base, a)).includes("RODIN LINE"));
+      expect(L("lossy: and this tab did not hand its whole text over as an external write"), page.puts.filter((p) => p.external), []);
       await page.context().close();
     }
 

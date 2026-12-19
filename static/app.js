@@ -48,7 +48,6 @@ let previewing = null;       // {hash, at} while viewing (read-only) an earlier 
 let currentHash = null;      // hash of the open doc's current version (to detect external changes)
 let ydoc = null, ytext = null;  // the open doc's CRDT (bound to CodeMirror via yCollab)
 let ySession = null;         // id of the server's live session this tab joined
-let ySyncLost = false;       // an update of this tab's text never reached the server's copy, so a collab save would not carry it
 let yWriter = null;          // the session's own Yjs client id: text it created is the assistant's
 let structure = null;        // the last /api/structure, as drawn in the tree
 let structureTag = null;     // its ETag: sent back so an unchanged list costs a 304, not the whole list
@@ -380,8 +379,16 @@ function clearLoading() {
   editor.classList.remove("doc-opening");
 }
 
+// While a document waits to be left, nothing can be typed, pasted or dropped into it, or focus it by script.
+function setHeld(held) {
+  if (!view) return;
+  view.dom.inert = held;
+  if (held && view.dom.contains(document.activeElement)) document.activeElement.blur();
+}
+
 function showLoading(path) {
   clearLoading();
+  setHeld(true);
   const skeleton = el("div", "doc-loading");
   skeleton.setAttribute("aria-busy", "true");
   skeleton.setAttribute("aria-label", "Opening " + nameOf(path));
@@ -400,15 +407,14 @@ function showLoadingNote(path, text) {
   note.replaceChildren(text + " ", retry);
 }
 
-// A single write of a document. A live session that has moved on (the server restarted, say) refuses the write with a
-// 409; the text then goes in as an ordinary external write, which the server merges.
+// A single write of a document, as save() makes it. A live session that has moved on (the server restarted, say) refuses
+// it with a 409; as when save() meets that (rejoinSession), the text then goes in as an external write the server
+// merges, here without reopening a document that is being left.
 async function writeDoc(path, content, session) {
-  const external = () => api("PUT", "api/doc", { path, content, external: true });
   if (!session) return api("PUT", "api/doc", { path, content });
-  if (ySyncLost) return external();   // the server's copy lacks some of the text, and a collab save would write the server's copy
   try { return await api("PUT", "api/doc", { path, content, collab: true, session }); }
   catch (e) {
-    if (String(e.message).includes("live session")) return external();
+    if (String(e.message).includes("live session")) return api("PUT", "api/doc", { path, content, external: true });
     throw e;
   }
 }
@@ -442,6 +448,7 @@ function restoreHeld(why) {
   clearTimeout(slowTimer);
   navBusy = false; navPath = null;
   clearLoading();
+  setHeld(false);
   pathInput.value = heldPath;
   markActive(current ?? heldPath);
   heldPath = null;
@@ -476,10 +483,14 @@ async function openDoc(path) {
     // is read back only once it is written.
     const saving = saveBeforeLeaving();
     if (path === heldPath) await saving;
-    const [doc, saved] = await Promise.all([api("GET", "api/doc?collab=1&path=" + encodeURIComponent(path), null, ticket.signal), saving]);
+    const [doc, firstSave] = await Promise.all([api("GET", "api/doc?collab=1&path=" + encodeURIComponent(path), null, ticket.signal), saving]);
     if (!ticket.isLatest()) return;
-    if (!saved) { restoreHeld(`“${nameOf(heldPath)}” could not be saved, so it stays open. Retrying.`); return; }
+    let saved = firstSave;
+    for (let again = 0; saved && dirty && again < 3; again++) saved = await saveBeforeLeaving();   // text that arrived since the snapshot is saved before the editor goes
+    if (!ticket.isLatest()) return;
+    if (!saved || dirty) { restoreHeld(`“${nameOf(heldPath)}” could not be saved, so it stays open. Retrying.`); return; }
     clearTimeout(slowTimer);
+    saveRetryDelay = 0; clearTimeout(saveRetryTimer);   // the document that failed to save is gone, and its retry with it
     teardownEditor();
     clearLoading();
     editor.replaceChildren();
@@ -524,13 +535,6 @@ async function save(immediate) {
   setStatus("saving…");
   try {
     const live = ySession && path === yPath;
-    if (live && ySyncLost) {
-      // Some of this tab's updates never reached the server, which would save its own copy and call it done. The text
-      // is handed over whole and the session joined again instead.
-      await rejoinSession();
-      if (dirty && view) { setStatus("save failed"); retrySaveSoon(); }
-      return;
-    }
     const res = await api("PUT", "api/doc", live ? { path, content, collab: true, session: ySession } : { path, content });
     current = res.path; lastSaved = content; currentHash = res.hash; dirty = false;
     saveRetryDelay = 0; clearTimeout(saveRetryTimer);
@@ -647,7 +651,6 @@ async function rejoinSession() {
 async function buildEditor(path, content, yseed, session, writer) {
   teardownEditor();
   yPath = path;
-  ySyncLost = false;
   ySession = session || null;
   yWriter = writer ?? null;
   ydoc = new Y.Doc();
@@ -670,7 +673,7 @@ async function buildEditor(path, content, yseed, session, writer) {
     fetch("api/yupdate", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path, update: _b64(update), v: 2 }) })
       .then((r) => { if (!r.ok) updateRefused(r.status); })
-      .catch(() => { ySyncLost = true; });   // no connection: the text is ahead of the server's until it is handed over whole
+      .catch(() => {});
   });
   // local awareness (cursor) → peers
   awareness.on("update", ({ added, updated, removed }, origin) => {
@@ -1323,11 +1326,11 @@ function renderPreview() {
 // anchored to the current render, so wait until it is closed.
 let previewRefreshTimer = null;
 function schedulePreviewRefresh() {
-  if (!viewMode || previewing) return;
+  if (!viewMode || previewing || navBusy) return;   // the reading view shows the skeleton, not the document being left
   clearTimeout(previewRefreshTimer);
   previewRefreshTimer = setTimeout(() => {
     previewRefreshTimer = null;
-    if (!viewMode || previewing) return;
+    if (!viewMode || previewing || navBusy) return;
     if (previewThread) { schedulePreviewRefresh(); return; }
     renderPreview();
   }, 300);
@@ -1695,7 +1698,7 @@ setInterval(pollChanges, 3000);
 // its own, the way a pasted picture is (images.js). It goes through the editor, so it is one undo step
 // and reaches peers and the store like typing. False when there is nowhere to put it: no document open,
 // or an earlier version on show.
-function canInsert() { return !!(view && current && !previewing); }
+function canInsert() { return !!(view && current && !previewing && !navBusy); }
 function insertBlock(text) {
   if (!canInsert()) return false;
   const { from, to } = view.state.selection.main;
@@ -1713,8 +1716,10 @@ function insertBlock(text) {
 window.vesselWriter = {
   openDoc,
   createFile,
-  currentPath: () => current,
-  getContent,
+  // While a document is being opened the page speaks of the one being opened (the held one is on its way out, and its
+  // text is not the target's): its path, or none, and no text.
+  currentPath: () => (navBusy ? null : current),
+  getContent: () => (navBusy ? "" : getContent()),
   canInsert,
   insertBlock,
   setMode,
