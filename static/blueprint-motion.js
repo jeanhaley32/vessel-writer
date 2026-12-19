@@ -46,8 +46,11 @@
     return [x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, lerpAngle(h0, h1, f)];
   }
   function doorOpen(door, t) { let open = !door.closed; for (const [when, state] of door.changes) if (when <= t) open = state; return open; }
+  // which doors are shut at t; doors that share a list of changes (one door of many tiles) are worked out once
   function blockedAt(grid, doors, t) {
-    const closed = new Set(doors.filter((d) => !doorOpen(d, t)).map((d) => d.x + "," + d.y));
+    const memo = new Map();
+    const shut = (d) => { const k = (d.closed ? "c" : "o") + (d.c ?? ""); if (!memo.has(k) || d.c == null) memo.set(k, !doorOpen(d, t)); return memo.get(k); };
+    const closed = new Set(doors.filter(shut).map((d) => d.x + "," + d.y));
     return (x, y) => x < 0 || y < 0 || y >= grid.length || x >= grid[0].length || grid[y][x] === "#" || closed.has(x + "," + y);
   }
   function cast(ox, oy, dx, dy, reach, blocked) {
@@ -83,6 +86,7 @@
     const root = view.shadowRoot, base = root && root.querySelector("svg");
     if (!base) return () => {};
     const m = motion, u = m.unit, [vx, vy] = m.view, [ox, oy] = m.origin;
+    for (const d of m.doors) d.changes = (m.changes && m.changes[d.c]) || d.changes || [];
     const P = (x, y) => [ox + (x - vx) * u, oy + (y - vy) * u];
     const pts = (list) => list.map(([x, y]) => P(x, y).map((v) => v.toFixed(2)).join(",")).join(" ");
 

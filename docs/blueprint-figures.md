@@ -102,7 +102,7 @@ event 19 desk route 22,7 16,7 wait 3 22,8 turn w
 | route steps | points walked in straight lines between tile centres at the actor's speed; `wait S` stands still; `turn DIR` turns to face a direction (a compass word or degrees). Walking turns the actor to face the way it goes, at 270° a second. `loop` at the end walks back to the first point and starts again |
 | `event T door X open` (or `close`) | at T seconds the door with map character X (every tile of it), or the door at x,y, opens or closes. A sliding or locked door starts closed, any other open |
 | `event T NAME route ...` | at T seconds the actor leaves what it was doing and takes this route from wherever it is |
-| `timeline S` | the loop's length in seconds; unsaid, long enough for every route to finish once (and every loop to come round) |
+| `timeline S` | the loop's length in seconds. Unsaid, it is the shortest length, long enough for every route to finish once, at which every loop comes round exactly as the scene starts again, so the wrap has no jump (an actor on a loop may stand up to 5% plus a quarter of a second longer at its first point to line up). If no length up to 600 s does that, or the one you give does not, the loops are drawn as they are and jump at the wrap |
 
 A route that walks through a wall is an error naming the tile, which catches a typo in a point before it
 becomes a ghost walking through the vault.
@@ -114,17 +114,22 @@ is on screen. The full-screen view shows the still drawing.
 
 On the still drawing, and in the DXF, each actor's route is drawn in its colour (dash-dot; dotted for a route an
 event gives it later) with its number where it starts, and the key lists the actors and the events in order.
-The level JSON has `actors`, `events` and `timeline` (`period`, the `seen` moments and every actor's
+The level JSON has `actors`, `events` and `timeline` (`period`, `seamless`, the `seen` moments and every actor's
 keyframes).
 
 How it is worked out, so it can be trusted: the server turns each actor into keyframes, (time, x, y, heading)
 with straight lines between them, over the whole loop. The same source always gives the same motion. Who sees
-whom is decided on the server too, every 0.1 s: the player is seen when within the cone's range and angle with
+whom is decided on the server too, every 0.1 s (3,000 looks at most, so every 0.2 s in a 600 s scene): the player is seen when within the cone's range and angle with
 no wall, cover or closed door on the straight line between them (the game's own `clear_line` rule). The page
 interpolates the keyframes and casts the cones it draws with the same tile stepping. Nothing moves in the SVG
 itself: the drawing stays a still, cleaned SVG, and the motion is data drawn over it.
 
-Caps: 16 actors, 200 steps a route, 100 events, a loop of at most 600 s.
+An event after the end of the timeline is refused, not dropped.
+
+Caps: 16 actors, 200 steps a route, 100 events, a loop of at most 600 s. Working out who sees whom is bounded
+too, since it runs on the server for every new plan: at most 16 guard-and-player pairs (16 guards and a
+player, or 4 and 4), at most 1.5 million ray steps in all, at most 20,000 keyframes across every actor, and
+3 seconds for the whole of a plan's parsing, geometry and timeline. Going past one says which.
 
 ## Errors
 
@@ -136,8 +141,8 @@ mark Q item Label, or zone Q Label`.
 
 | Button | File | Holds |
 |---|---|---|
-| DXF | `halcyon-block.dxf` | DXF R12 in metres, y up, the map's bottom-left at 0,0. Layers: `WALL`, `DOOR` (leaves as lines, swings as arcs), `ZONE-<name>` (closed outlines: R12 has no hatch), `FIXTURE`, `GRID`, `TEXT`, `DIMS`, `GAME-MARK`, `GAME-PATROL`, `GAME-SIGHT`, `GAME-COVER`, `TITLE` |
-| Level JSON | `halcyon-block.json` | `rows`, `legend` (each character's kind, label and options), `doors`, `marks`, `rooms` (with areas), `patrols`, `sight`, `cover` |
+| DXF | `halcyon-block.dxf` | DXF R12 in metres, y up, the map's bottom-left at 0,0. Layers: `WALL`, `DOOR` (leaves as lines, swings as arcs), `ZONE-<name>` (closed outlines: R12 has no hatch), `FIXTURE`, `GRID`, `TEXT`, `DIMS`, `GAME-MARK`, `GAME-PATROL`, `GAME-SIGHT`, `GAME-COVER`, `GAME-ACTOR` (actors' routes and starts), `TITLE` |
+| Level JSON | `halcyon-block.json` | `rows`, `legend` (each character's kind, label and options), `doors`, `marks`, `rooms` (with areas), `patrols`, `sight`, `cover`, and with actions `actors` (kind, speed, sight, steps), `events` and `timeline` (`period`, `seamless`, `seen`, every actor's `keys`: time, x, y, heading) |
 | ASCII map | `halcyon-block.txt` | the rows, nothing else |
 
 `POST api/blueprint/export {"source": ..., "format": "dxf" | "json" | "map" | "gd"}` is the same thing for a
@@ -267,7 +272,9 @@ dim 13,9 15,9 0.6
 ```
 
 The same block with the heist planned on it: two guards, the cook, and the player's way in and out. Play it and
-the scrubber shows the plan failing three times: at the keycard door, and twice on the way out.
+the scrubber shows the plan failing three times: at the keycard door, and twice on the way out. The scene loops
+every 88.4 s, the first length at which the patrol and the cook both come round exactly; the run itself is over
+at the van by 37 s.
 
 ```blueprint
 title Halcyon Block · the heist
@@ -348,5 +355,9 @@ event 19 desk route 22,7 16,7 wait 3 22,8 turn w
 Blueprints draw with the Typst install the `typst` fence uses (`tools/typst_seed.py`) and inside the same
 sandbox, with the same time and memory limits, SVG cleaner and cache (see docs/typst-figures.md). The parser
 and the geometry are `backend/extensions/blueprint.py`; the sheet's look is `backend/extensions/typst/blueprint.typ`.
-A change to either changes the cache key, so old drawings are not reused. `WRITER_BLUEPRINT_MAX_SOURCE` (20480)
-sets the source cap. Like typst figures, the routes are not on the guest allowlist.
+A change to either changes the cache key, so old drawings are not reused. The parse, the geometry and the
+timeline run in the server's own process (only the drawing is sandboxed), so they have their own limits: a wall
+clock for a plan's whole working out (a 504 past it), two plans at a time (a 503 when busy), the caps above (a
+422 naming the one), at most 2 MB of plan handed to Typst and 1 MB of motion sent to the page. Downloads are
+cached like drawings. Settings: `WRITER_BLUEPRINT_MAX_SOURCE` (20480), `WRITER_BLUEPRINT_TIMEOUT` (3 seconds),
+`WRITER_BLUEPRINT_PARALLEL` (2). Like typst figures, the routes are not on the guest allowlist.

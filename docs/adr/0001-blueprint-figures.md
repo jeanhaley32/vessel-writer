@@ -90,5 +90,13 @@ movements on the page?" The language took this the way it takes everything else,
 - **The still drawing still documents the plan.** Routes are drawn in each actor's colour, starts numbered,
   events listed in the key, and the DXF and level JSON carry all of it.
 
+The timeline runs in the server's process, outside the typst sandbox, so after review it got its own bounds:
+a wall clock for the whole of a plan's parse, geometry and timeline, a two-at-a-time semaphore, at most 16
+guard-and-player pairs, a ray-step budget for who sees whom (door states precomputed as one flat grid per
+stretch between door events), a total keyframe cap, and size caps on plan.json and the motion. The worst case
+the caps allow finishes or is refused in about a second. Loops are made seamless by choosing the period: the
+shortest length at which every loop fits a whole number of rounds, each allowed to stand up to 5% longer at its
+first point.
+
 What it does not do: pathfinding (routes are straight legs between the points given, and a leg through a wall
 is an error), actors blocking each other's sight, or the full-screen viewer playing the motion.

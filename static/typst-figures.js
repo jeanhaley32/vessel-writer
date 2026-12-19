@@ -165,7 +165,7 @@
     if (window.vesselBlueprintMotion) return Promise.resolve(window.vesselBlueprintMotion);
     if (!motionScript) {
       motionScript = new Promise((ok) => {
-        const s = el("script", { src: "static/blueprint-motion.js?v=bm1" });
+        const s = el("script", { src: "static/blueprint-motion.js?v=bm2" });
         s.onload = () => ok(window.vesselBlueprintMotion || null);
         s.onerror = () => { motionScript = null; ok(null); };
         document.head.append(s);

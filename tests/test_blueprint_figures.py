@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -139,9 +140,10 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(ctx.exception.status, 422)
 
     def test_comments_are_not_read_but_map_rows_are_kept_whole(self):
-        plan = bp.parse("map\n#//#\nend\n// zone / Nothing\nzone / Slashes // a comment\n")
+        plan = bp.parse("title Yard // draft\nsubtitle B // c\nmap\n#//#\nend\n// zone / Nothing\nzone / Slashes // a comment\n")
         self.assertEqual(plan.rows, ["#//#"])
         self.assertEqual(plan.keys["/"].label, "Slashes")
+        self.assertEqual((plan.title, plan.subtitle), ("Yard", "B"))
 
 
 @NEEDS_APP
@@ -345,15 +347,20 @@ class TimelineTest(unittest.TestCase):
         self.assertAlmostEqual(bp.position(keys, 0.25)[2], 5)
 
     def test_a_loop_wraps_and_repeats_exactly(self):
-        plan = bp.parse(HALL + "actor g guard speed 1 route 1,1 3,1 loop\nactor player speed 1 path 1,3 2,3\n")
+        # a 5.33 s round, and a player whose walk needs 13 s: three rounds, each standing a moment longer, make 16 s
+        plan = bp.parse(HALL + "actor g guard speed 1 route 1,1 3,1 loop\nactor player speed 0.5 path 1,3 7,3\n")
         tl = bp.timeline(plan)
         cycle = 2 + 180 / bp.TURN_RATE + 2 + 180 / bp.TURN_RATE
-        self.assertAlmostEqual(tl["period"], math.ceil(cycle * 10) / 10)
+        self.assertEqual(tl["period"], 16.0)
+        round_ = tl["period"] / 3
+        self.assertLess(round_ - cycle, 0.01)
         keys = tl["actors"]["g"]
-        self.assertGreaterEqual(keys[-1][0], tl["period"])  # the keyframes run the whole loop
-        for t in (0.3, 1.0, 2.2, 3.9):
-            self.assertAt(keys, t, bp.position(keys, t + cycle)) if t + cycle <= keys[-1][0] else None
+        self.assertGreaterEqual(keys[-1][0], tl["period"])  # the keyframes run the whole scene
+        for t in (0.3, 1.0, 2.2, 3.9, 5.0):
+            self.assertAt(keys, t, bp.position(keys, t + round_))
+            self.assertAt(keys, t, bp.position(keys, t + 2 * round_))
         self.assertAt(keys, 2 + 180 / bp.TURN_RATE + 1, (2.5, 1.5, 270))   # on the way back
+        self.assertAt(keys, tl["period"], bp.position(keys, 0))            # and the wrap does not jump
 
     def test_a_still_loop_does_not_spin_forever(self):
         keys = self.keys(HALL + "actor c camera route 3,2 loop\nactor player path 1,1 2,1\n", "c")
@@ -427,15 +434,163 @@ class TimelineTest(unittest.TestCase):
         refused(self, HALL + "actor g route 1,1\n" + "event 1 g route 2,2\n" * (bp.CAPS["event"] + 1), "at most 100 events")
         refused(self, HALL + "actor g route " + " ".join(["1,1"] * (bp.CAPS["point"] + 1)) + "\n", "at most 200 steps")
 
-    def test_the_busiest_timeline_the_caps_allow_is_bounded(self):
-        guards = "".join(f"actor g{i} guard speed 12 fov 360 range 40 route {1 + i % 7},1 {1 + i % 7},3 loop\n" for i in range(bp.CAPS["actor"] - 1))
-        src = HALL + "timeline 600\n" + guards + "actor player speed 0.1 path 1,2 7,2\n"
-        started = time.monotonic()
+    def test_loops_line_up_with_the_scene(self):
+        # the camera's round is 3.33 s; the scene is the first length past 4 s that fits whole rounds
+        src = "map\n#####\n#...#\n#####\nend\nactor cam camera route 2,1 turn w wait 1 turn e wait 1 loop\nactor player route 1,1\n"
         tl = bp.timeline(bp.parse(src))
-        self.assertLess(time.monotonic() - started, 15)
-        self.assertEqual(tl["period"], 600)
-        self.assertTrue(all(len(k) <= bp.MAX_KEYS for k in tl["actors"].values()))
+        self.assertTrue(tl["seamless"])
+        self.assertEqual(tl["period"], 6.7)
+        cam = tl["actors"]["cam"]
+        for a, b in zip(bp.position(cam, 0), bp.position(cam, tl["period"])):
+            self.assertAlmostEqual(a, b, 3)
+        heist = bp.timeline(bp.parse(HEIST))
+        self.assertTrue(heist["seamless"])
+        for name in ("patrol", "cook"):                     # the loops that run to the end (the desk guard is sent off)
+            for a, b in zip(bp.position(heist["actors"][name], 0), bp.position(heist["actors"][name], heist["period"])):
+                self.assertAlmostEqual(a, b, 3, name)
 
+    def test_a_loop_stands_at_most_a_little_longer_to_line_up(self):
+        src = HALL + "actor g guard speed 1 route 1,1 3,1 loop\nactor player path 1,3 2,3\n"
+        tl = bp.timeline(bp.parse(src))
+        cycle = 4 + 2 * 180 / bp.TURN_RATE
+        rounds = round(tl["period"] / cycle)
+        self.assertLessEqual(tl["period"] / rounds, cycle * bp.LOOP_STRETCH + bp.LOOP_SLACK)
+        self.assertGreaterEqual(tl["period"] / rounds, cycle - 1e-6)
+
+    def test_a_timeline_said_is_kept_and_says_when_loops_jump(self):
+        src = HALL + "timeline 10\nactor g guard speed 1 route 1,1 3,1 loop\nactor player path 1,3 2,3\n"
+        tl = bp.timeline(bp.parse(src))
+        self.assertEqual((tl["period"], tl["seamless"]), (10, False))      # 5.33 s rounds: 10 s fits neither 1 nor 2
+        tl = bp.timeline(bp.parse(src.replace("timeline 10", "timeline 10.7")))
+        self.assertEqual((tl["period"], tl["seamless"]), (10.7, True))     # 2 rounds, each standing 0.02 s longer
+
+    def test_an_event_after_the_timeline_is_refused(self):
+        with self.assertRaises(bp.PlanError) as ctx:
+            bp.timeline(bp.parse(HALL + "timeline 10\nactor g route 1,1 3,1\nevent 12 g route 1,1\n"))
+        self.assertIn("line 10: this event is at 12 s, after the timeline ends at 10 s", ctx.exception.message)
+
+    def test_watcher_and_player_pairs_are_capped(self):
+        many = HALL + "".join(f"actor g{i} route 1,1\n" for i in range(5)) + "".join(f"actor player{i} path 2,2\n" for i in range(4))
+        ParseTest.refused(self, many, "5 guards and cameras watching 4 players is 20 pairs", f"at most {bp.MAX_PAIRS}")
+        bp.parse(HALL + "".join(f"actor g{i} route 1,1\n" for i in range(4)) + "".join(f"actor player{i} path 2,2\n" for i in range(4)))
+        bp.parse(HALL + "".join(f"actor g{i} route 1,1\n" for i in range(15)) + "actor player path 2,2\n")
+
+    def test_keyframes_are_capped_across_all_actors(self):
+        src = HALL + "timeline 600\n" + "".join(f"actor c{i} camera route {1 + i % 7},1 wait 0.031 loop\n" for i in range(16))
+        with self.assertRaises(bp.PlanError) as ctx:
+            bp.timeline(bp.parse(src))
+        self.assertIn(f"over {bp.MAX_KEYS} moves between them", ctx.exception.message)
+
+
+def worst_case(doors: bool) -> str:
+    """The most who-sees-whom work the caps allow: 16 pairs (4 guards, 4 players), everyone moving for
+    600 s, cones all round to 40 m, on a 60 x 40 map that is either open (nothing stops a ray) or all door
+    tiles that 100 events open and shut."""
+    rows = ["D" * 60 if doors else "." * 60 for _ in range(40)]
+    src = "timeline 600\ndoor D open Gap\nmap\n" + "\n".join(rows) + "\nend\n"
+    src += "".join(f"actor g{i} guard speed 3 fov 360 range 40 route {i * 9},{i} {i * 9 + 30},{i + 30} loop\n" for i in range(4))
+    src += "".join(f"actor player{i} player speed 3 route {59 - i * 9},39 {29 - i * 9},{9 + i} loop\n" for i in range(4))
+    if doors:
+        src += "".join(f"event {i * 5.9 + 0.05:.2f} door D {'open' if i % 2 else 'close'}\n" for i in range(100))
+    return src
+
+
+@NEEDS_APP
+class WorkLimitTest(unittest.TestCase):
+    """The parse, geometry and timeline run outside typst's sandbox, so they are bounded here: the worst
+    case the caps allow ends (or is refused) quickly, through the same path a render takes."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        p = mock.patch.object(tf, "CACHE_DIR", Path(self.tmp.name))
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(self.tmp.cleanup)
+
+    def timed(self, fn):
+        """(result or the FigureError, CPU seconds). CPU time is the work done, whatever else the machine is
+        doing; wall time is held by the deadline, which test_past_the_deadline_is_a_504 checks."""
+        started, wall = time.process_time(), time.monotonic()
+        try:
+            out = fn()
+        except tf.FigureError as exc:
+            out = exc
+        self.assertLess(time.monotonic() - wall, bp.WORK_SECONDS * 2 + 2)
+        return out, time.process_time() - started
+
+    def test_the_worst_case_with_doors_finishes_in_about_a_second(self):
+        out, took = self.timed(lambda: bp.motion(worst_case(doors=True), "light"))
+        self.assertLess(took, 2.0)
+        self.assertIsInstance(out, dict, getattr(out, "message", ""))
+        self.assertTrue(out["seen"])
+        self.assertLess(len(json.dumps(out)), bp.MAX_MOTION)
+        self.assertEqual(len(out["changes"]), 1)                # 2,400 door tiles share one list of 100 changes
+
+    def test_the_worst_case_in_the_open_finishes_too(self):
+        out, took = self.timed(lambda: bp.motion(worst_case(doors=False), "light"))
+        self.assertLess(took, 2.0)
+        self.assertIsInstance(out, dict, getattr(out, "message", ""))
+
+    def test_past_the_ray_step_budget_is_a_422_that_says_so(self):
+        with mock.patch.object(bp, "SEEN_BUDGET", 20000):
+            out, took = self.timed(lambda: bp.motion(worst_case(doors=False), "light"))
+        self.assertIsInstance(out, tf.FigureError)
+        self.assertEqual(out.status, 422)
+        self.assertIn("more than 20,000 ray steps", out.message)
+
+    def test_the_json_export_is_bounded_and_cached(self):
+        out, took = self.timed(lambda: bp.export(worst_case(doors=True), "json"))
+        self.assertLess(took, 2.5)
+        self.assertIsInstance(out, tuple)
+        with mock.patch.object(bp, "level", side_effect=AssertionError("worked out again")):
+            again, took = self.timed(lambda: bp.export(worst_case(doors=True), "json"))
+        self.assertEqual(again, out)
+        self.assertLess(took, 0.5)
+
+    def test_past_the_deadline_is_a_504(self):
+        marks = "mark m item Thing\nmap\n" + "\n".join(["m" * 120] * 119 + ["m" * 119 + "."]) + "\nend\n"
+        with mock.patch.object(bp, "WORK_SECONDS", 0.05):
+            out, took = self.timed(lambda: bp.render(marks, "light"))
+        self.assertIsInstance(out, tf.FigureError)
+        self.assertEqual(out.status, 504)
+        self.assertLess(took, 1.0)
+
+    def test_the_largest_map_of_marks_is_cheap_to_zone(self):
+        plan = bp.parse("mark m item Thing\nmap\n" + "\n".join(["m" * 120] * 119 + ["m" * 119 + "."]) + "\nend\n")
+        out, took = self.timed(lambda: bp.zones(plan))
+        self.assertLess(took, 1.0)
+        self.assertTrue(all(z == "." for row in out for z in row))
+
+    def test_busy_is_a_503(self):
+        held = threading.BoundedSemaphore(1)
+        held.acquire()
+        with mock.patch.object(bp, "_work_slots", held), mock.patch.object(bp, "WORK_SECONDS", 0.05):
+            out, _ = self.timed(lambda: bp.export(ROOM, "dxf"))
+        self.assertEqual(out.status, 503)
+
+    def test_the_output_caps(self):
+        with mock.patch.object(bp, "MAX_MOTION", 1000):
+            out, _ = self.timed(lambda: bp.motion(HEIST, "light"))
+        self.assertEqual(out.status, 422)
+        self.assertIn("motion is too large", out.message)
+        self.assertEqual(list(Path(self.tmp.name).glob("*-motion.svg")), [], "refused motion is not cached")
+        with mock.patch.object(bp, "MAX_PLAN_JSON", 1000), mock.patch.object(tf, "compile_files") as compile_files:
+            out, _ = self.timed(lambda: bp.render(HEIST, "light"))
+        self.assertEqual(out.status, 422)
+        self.assertIn("too many parts", out.message)
+        compile_files.assert_not_called()
+
+    def test_remembered_errors_are_trimmed(self):
+        tf._errors.clear()
+        with mock.patch.object(tf, "compile_files", side_effect=tf.FigureError(422, "no")):
+            for i in range(tf.ERROR_ENTRIES + 20):
+                with self.assertRaises(tf.FigureError):
+                    bp.render(ROOM + f"label 1,1 n{i}\n", "light")
+        self.assertEqual(len(tf._errors), tf.ERROR_ENTRIES)
+        tf._errors.clear()
+
+
+@NEEDS_APP
+class TimelineMoreTest(unittest.TestCase):
     def test_actors_are_on_the_still_drawing_and_in_the_exports(self):
         d = bp.draw(bp.parse(HEIST))
         routes = [i for i in d["items"] if i["s"] == "route"]
@@ -462,7 +617,8 @@ class TimelineTest(unittest.TestCase):
         self.assertEqual(m["grid"][19][26:28], "##")         # the dumpster is cover
         self.assertEqual(m["colours"]["6"], tf.themes()["dark"]["dia-6"][:7])
         k = next(d for d in m["doors"] if (d["x"], d["y"]) == (14, 6))
-        self.assertEqual((k["closed"], k["changes"]), (True, [[8.0, True], [12.0, False], [21.0, True]]))
+        self.assertEqual((k["closed"], m["changes"][k["c"]]), (True, [[8.0, True], [12.0, False], [21.0, True]]))
+        self.assertTrue(m["seamless"])
         self.assertEqual({a["name"]: a["fov"] for a in m["actors"]}, {"patrol": 90, "desk": 110, "cook": 0, "player": 0})
 
 

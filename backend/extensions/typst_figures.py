@@ -11,7 +11,8 @@ the strongest is the last:
      anything else is refused before it compiles, with a message that says what is available.
   2. The compile runs in an OS sandbox: bubblewrap on Linux, sandbox-exec on macOS (never unsandboxed;
      a machine with neither refuses with a 503). Either way there is no network, the typst binary, the
-     package cache and a root holding only main.typ and house.typ are readable, nothing is writable,
+     package cache and a root holding only main.typ and house.typ (for a blueprint figure: main.typ,
+     blueprint.typ and plan.json, see blueprint.py) are readable, nothing is writable,
      and there is a wall-clock limit and a memory limit. A package the source builds the name of at
      run time ("@preview/" + ...) meets the read-only cache, which holds only the pinned packages, and
      has no network to fetch more.
