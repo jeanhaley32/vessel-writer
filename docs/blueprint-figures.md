@@ -78,7 +78,7 @@ A swing door opens into the smaller of the two spaces it joins.
 | `at 15,19 exit Manhole` | a mark that is not on the map |
 
 Caps: 20 KB of source; 200 rooms, labels and marks by point; 32 patrols of up to 200 points; 16 sight cones of
-up to 40 m; 400 cover lines; 100 dimensions; 60 map characters; labels up to 80 characters. Actions have their
+up to 40 m; 400 cover lines naming at most 2,000 tiles in all; 100 dimensions; 60 map characters; labels up to 80 characters. Actions have their
 own, below.
 
 ## Actions: a plan that moves
@@ -358,6 +358,7 @@ and the geometry are `backend/extensions/blueprint.py`; the sheet's look is `bac
 A change to either changes the cache key, so old drawings are not reused. The parse, the geometry and the
 timeline run in the server's own process (only the drawing is sandboxed), so they have their own limits: a wall
 clock for a plan's whole working out (a 504 past it), two plans at a time (a 503 when busy), the caps above (a
-422 naming the one), at most 2 MB of plan handed to Typst and 1 MB of motion sent to the page. Downloads are
-cached like drawings. Settings: `WRITER_BLUEPRINT_MAX_SOURCE` (20480), `WRITER_BLUEPRINT_TIMEOUT` (3 seconds),
+422 naming the one), at most 2 MB of plan handed to Typst, 1 MB of motion sent to the page and 4 MB in one download (a 120 x 120
+checkerboard of walls is past it as DXF). Downloads are cached like drawings, and a cached one is served
+without reading the plan again. Settings: `WRITER_BLUEPRINT_MAX_SOURCE` (20480), `WRITER_BLUEPRINT_TIMEOUT` (3 seconds),
 `WRITER_BLUEPRINT_PARALLEL` (2). Like typst figures, the routes are not on the guest allowlist.

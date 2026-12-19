@@ -579,6 +579,51 @@ class WorkLimitTest(unittest.TestCase):
         self.assertIn("too many parts", out.message)
         compile_files.assert_not_called()
 
+    def test_the_most_cover_lines_are_refused_before_they_cost_anything(self):
+        import tracemalloc
+        whole = "map\n" + "\n".join(["." * 120] + ["."] * 119) + "\nend\n"      # 120 x 120, short rows padded
+        tracemalloc.start()
+        out, took = self.timed(lambda: bp.render(whole + "cover 0,0 119,119\n" * bp.CAPS["cover"], "light"))
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        self.assertIsInstance(out, tf.FigureError)
+        self.assertIn("line 123: this cover is 14400 tiles", out.message)
+        self.assertLess(took, 0.5)
+        self.assertLess(peak, 20 * 1024 * 1024)
+
+    def test_overlapping_cover_is_counted_once_and_drawn_as_blocks(self):
+        import tracemalloc
+        whole = "map\n" + "\n".join(["." * 120] + ["."] * 119) + "\nend\n"
+        # 400 lines, each a slightly different block of about 1,900 tiles over the same ground: the most
+        # listing the cap allows, since a line repeated exactly is skipped
+        src = whole + "".join(f"cover {i % 3},{i % 4} {43 - i % 2},{43 - i % 5}\n" for i in range(bp.CAPS["cover"]))
+        out, took = self.timed(lambda: bp.draw(bp.parse(src)))
+        self.assertLess(took, 2.0)
+        tracemalloc.start()
+        bp.draw(bp.parse(src))
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        self.assertLess(peak, 60 * 1024 * 1024)
+        self.assertLessEqual(len([i for i in out["items"] if i["s"] == "cover"]), 4)
+        self.assertEqual(len(bp.parse(whole + "cover 0,0 43,44\n" * 400).cover_tiles), 1980)
+        out, _ = self.timed(lambda: bp.parse(whole + "cover 0,0 39,39\ncover 50,50 89,89\n"))
+        self.assertIsInstance(out, tf.FigureError)
+        self.assertIn("line 124: the cover lines so far name 3200 tiles; at most 2000", out.message)
+
+    def test_a_download_past_its_cap_is_refused(self):
+        checker = "map\n" + "\n".join("".join("#" if (x + y) % 2 else "." for x in range(120)) for y in range(120)) + "\nend\n"
+        out, _ = self.timed(lambda: bp.export(checker, "dxf"))
+        self.assertIsInstance(out, tf.FigureError)
+        self.assertEqual(out.status, 422)
+        self.assertIn("at most 4 MB", out.message)
+        self.assertEqual(list(Path(self.tmp.name).glob("bpx-*")), [], "a refused download is not cached")
+
+    def test_a_cached_download_is_served_without_reading_the_plan(self):
+        first = bp.export(HEIST, "dxf")
+        with mock.patch.object(bp, "parse", side_effect=AssertionError("read again")):
+            self.assertEqual(bp.export(HEIST, "dxf"), first)
+        self.assertEqual(first[2], "halcyon-block-the-heist.dxf")
+
     def test_remembered_errors_are_trimmed(self):
         tf._errors.clear()
         with mock.patch.object(tf, "compile_files", side_effect=tf.FigureError(422, "no")):

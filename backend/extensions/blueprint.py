@@ -62,6 +62,8 @@ SEEN_BUDGET = 1_500_000         # ray steps spent deciding who sees whom
 MAX_KEYS = 20000                # keyframes in one plan, every actor together
 MAX_MOTION = 1024 * 1024        # bytes of motion sent to the page
 MAX_PLAN_JSON = 2 * 1024 * 1024  # bytes of plan.json handed to typst
+MAX_COVER = 2000                # cover tiles in one plan, however many cover lines name them
+MAX_EXPORT = 4 * 1024 * 1024    # bytes of one download
 
 _compiler_digest = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 _lib_digest = hashlib.sha256((MAIN + LIB).encode()).hexdigest()
@@ -145,7 +147,8 @@ class Plan:
     labels: list = field(default_factory=list)      # (x, y, text)
     patrols: list = field(default_factory=list)     # ([(x, y)], loop, name)
     sights: list = field(default_factory=list)      # (x, y, compass degrees, range, fov)
-    cover: list = field(default_factory=list)       # (x0, y0, x1, y1), inclusive tiles
+    cover: list = field(default_factory=list)       # (x0, y0, x1, y1), inclusive tiles, as written
+    cover_tiles: set = field(default_factory=set)   # every tile those name, once (MAX_COVER at most)
     dimlines: list = field(default_factory=list)    # ((x, y), (x, y), offset)
     ats: list = field(default_factory=list)         # (x, y, kind, label)
     actors: list = field(default_factory=list)      # Actor
@@ -395,7 +398,18 @@ def _annotation(n: int, word: str, rest: list[str], plan: Plan) -> None:
         _cap(n, plan.cover, "cover")
         a = _point(n, rest[0], plan)
         b = _point(n, rest[1], plan) if len(rest) > 1 else a
-        plan.cover.append((min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])))
+        x0, y0, x1, y1 = min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])
+        area = (x1 - x0 + 1) * (y1 - y0 + 1)
+        if area > MAX_COVER:            # refused before a tile of it is listed
+            raise PlanError(n, f"this cover is {area} tiles; a blueprint has at most {MAX_COVER} tiles of cover in all")
+        if (x0, y0, x1, y1) not in plan.cover:      # the same block again counts as a line and lists nothing
+            for y in range(y0, y1 + 1):
+                for x in range(x0, x1 + 1):
+                    _tick()
+                    plan.cover_tiles.add((x, y))
+            if len(plan.cover_tiles) > MAX_COVER:
+                raise PlanError(n, f"the cover lines so far name {len(plan.cover_tiles)} tiles; at most {MAX_COVER} in all")
+        plan.cover.append((x0, y0, x1, y1))
     elif word == "dim":
         _cap(n, plan.dimlines, "dim")
         if len(rest) < 2:
@@ -888,6 +902,10 @@ def _through_wall(plan: Plan, a, b):
     d = math.hypot(dx, dy)
     if d < 1e-9:
         return None
+    W, H = plan.width, plan.height
+    walls = plan.__dict__.get("_walls")
+    if walls is None:               # the walls as one flat grid, made once per plan
+        walls = plan.__dict__["_walls"] = bytes(1 if plan.kind(x, y) == "wall" else 0 for y in range(H) for x in range(W))
     dx, dy = dx / d, dy / d
     tx, ty = a
     sx, sy = (1 if dx > 0 else -1), (1 if dy > 0 else -1)
@@ -902,7 +920,7 @@ def _through_wall(plan: Plan, a, b):
             t, ny, ty = ny, ny + ddy, ty + sy
         if t >= d - 1e-9:
             return None
-        if plan.kind(tx, ty) == "wall":
+        if 0 <= tx < W and 0 <= ty < H and walls[ty * W + tx]:
             return tx, ty
 
 
@@ -1171,7 +1189,7 @@ def seen(plan: Plan, actors: dict, doors: dict, period: float) -> list:
     players = [a for a in plan.actors if a.kind == "player"]
     if not watchers or not players:
         return []
-    cover = {(x, y) for x0, y0, x1, y1 in plan.cover for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)}
+    cover = plan.cover_tiles
     grids = _sight_grids(plan, doors, cover)
     step = max(SAMPLE, period / MAX_SAMPLES)
     n = int(round(period / step))
@@ -1296,12 +1314,9 @@ def draw(plan: Plan) -> dict:
         out.text("TEXT", "note", x + 0.5, y + 0.5, text)
 
     # the game layer: cover, sight, routes, marks
-    covered = set()
-    for x0, y0, x1, y1 in plan.cover:
-        for cy in range(y0, y1 + 1):
-            for cx in range(x0, x1 + 1):
-                covered.add((cx, cy))
-                out.rect("GAME-COVER", "cover", cx + 0.14, cy + 0.14, cx + 0.86, cy + 0.86)
+    covered = plan.cover_tiles
+    for x0, y0, x1, y1, _ in _runs(plan, lambda x, y: (x, y) in covered):     # a block of cover is one box
+        out.rect("GAME-COVER", "cover", x0 + 0.14, y0 + 0.14, x1 - 0.14, y1 - 0.14)
     blocked = _blocked(plan, covered)
     for x, y, facing, reach, fov in plan.sights:
         out.poly("GAME-SIGHT", "sight", sight(plan, x, y, facing, reach, fov, blocked), True)
@@ -1544,11 +1559,18 @@ def level(plan: Plan) -> dict:
         "cover": [{"x0": a, "y0": b, "x1": c, "y1": d} for a, b, c, d in plan.cover],
         "actors": [{"name": a.name, "kind": a.kind, "speed": a.speed, "fov": a.fov, "range": a.reach, "start": a.start,
                     "loop": a.loop, "steps": [[k, list(v) if k == "go" else v] for k, v in a.steps]} for a in plan.actors],
-        "events": [{"t": t, "door": [list(p) for p in what], "open": value} if k == "door"
+        "events": [{"t": t, "door": _door_name(plan, what), "open": value} if k == "door"
                    else {"t": t, "actor": what, "steps": [[sk, list(sv) if sk == "go" else sv] for sk, sv in value[0]], "loop": value[1]}
                    for t, k, what, value, _ in sorted(plan.events, key=lambda e: (e[0], e[4]))],
         "timeline": _timeline_json(plan),
     }
+
+
+def _door_name(plan: Plan, tiles: list):
+    """A door event's door as written: its map character when it moves every tile of that door, else x,y."""
+    if len(tiles) > 1 or plan.__dict__.get("_door_tiles", {}).get(plan.char(*tiles[0])) == tiles:
+        return plan.char(*tiles[0])
+    return list(tiles[0])
 
 
 def _timeline_json(plan: Plan) -> dict | None:
@@ -1635,30 +1657,30 @@ def motion(source: str, theme: str) -> dict | None:
         plan = parse(source)
         tl = timeline(plan)
         drawing = draw(plan) if tl else None
-    if tl is None:
-        out = None
-    else:
-        inputs = tf._inputs(theme)
-        cover = {(x, y) for x0, y0, x1, y1 in plan.cover for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)}
-        lists, index, doors_out = [], {}, []
-        for (x, y), (closed, changes) in sorted(tl["doors"].items()):
-            ch = tuple((t, v) for t, v in changes)
-            if ch not in index:
-                index[ch] = len(lists)
-                lists.append([[t, v] for t, v in ch])
-            doors_out.append({"x": x, "y": y, "closed": closed, "c": index[ch]})
-        out = {
-            "period": tl["period"], "unit": drawing["unit"], "view": drawing["view"][:2], "origin": [SHEET_ORIGIN, SHEET_ORIGIN],
-            "colours": {**{str(i): inputs[f"dia-{i}"][:7] for i in range(1, 7)}, "paper": inputs["paper"][:7], "ink": inputs["ink"][:7]},
-            "grid": ["".join("#" if plan.kind(x, y) == "wall" or (x, y) in cover else "." for x in range(plan.width)) for y in range(plan.height)],
-            # each distinct list of door changes once; a door names its list by index (a door event moves every
-            # tile of that door at once, so a map of many door tiles shares a few lists)
-            "changes": lists, "doors": doors_out,
-            "actors": [{"name": a.name, "kind": a.kind, "c": ACTOR_KINDS[a.kind][3],
-                        "fov": a.fov if a.kind in ("guard", "camera") else 0, "range": a.reach,
-                        "keys": [[round(v, 3) for v in k] for k in tl["actors"][a.name]]} for a in plan.actors],
-            "seen": tl["seen"], "seamless": tl["seamless"],
-        }
+        if tl is None:
+            out = None
+        else:
+            inputs = tf._inputs(theme)
+            cover = plan.cover_tiles
+            lists, index, doors_out = [], {}, []
+            for (x, y), (closed, changes) in sorted(tl["doors"].items()):
+                ch = tuple((t, v) for t, v in changes)
+                if ch not in index:
+                    index[ch] = len(lists)
+                    lists.append([[t, v] for t, v in ch])
+                doors_out.append({"x": x, "y": y, "closed": closed, "c": index[ch]})
+            out = {
+                "period": tl["period"], "unit": drawing["unit"], "view": drawing["view"][:2], "origin": [SHEET_ORIGIN, SHEET_ORIGIN],
+                "colours": {**{str(i): inputs[f"dia-{i}"][:7] for i in range(1, 7)}, "paper": inputs["paper"][:7], "ink": inputs["ink"][:7]},
+                "grid": ["".join("#" if plan.kind(x, y) == "wall" or (x, y) in cover else "." for x in range(plan.width)) for y in range(plan.height)],
+                # each distinct list of door changes once; a door names its list by index (a door event moves every
+                # tile of that door at once, so a map of many door tiles shares a few lists)
+                "changes": lists, "doors": doors_out,
+                "actors": [{"name": a.name, "kind": a.kind, "c": ACTOR_KINDS[a.kind][3],
+                            "fov": a.fov if a.kind in ("guard", "camera") else 0, "range": a.reach,
+                            "keys": [[round(v, 3) for v in k] for k in tl["actors"][a.name]]} for a in plan.actors],
+                "seen": tl["seen"], "seamless": tl["seamless"],
+            }
     text = json.dumps(out)
     if len(text) > MAX_MOTION:
         raise FigureError(422, f"the plan's motion is too large to send ({len(text) // 1024} KB; at most {MAX_MOTION // 1024} KB): "
@@ -1672,18 +1694,23 @@ def export(source: str, fmt: str) -> tuple[str, str, str]:
     if fmt not in EXPORTS:
         raise FigureError(400, f"format is one of {', '.join(EXPORTS)}")
     check_source(source)
-    with _limits():
-        plan = parse(source)
     media, ext, write = EXPORTS[fmt]
-    name = re.sub(r"[^a-z0-9]+", "-", plan.title.lower()).strip("-")[:60] or "blueprint"
-    # cached like the drawing: the json export works out the whole timeline
+    # cached like the drawing (the json export works out the whole timeline), and looked up before anything
+    # is parsed; the entry is the file's name, a newline, then the file
     key = "bpx-" + hashlib.sha256("\0".join(["export", fmt, source, _lib_digest, _compiler_digest]).encode()).hexdigest()
-    text = tf.cache_get(key)
-    if text is None:
-        with _limits():
-            text = write(plan)
-        tf.cache_put(key, text)
-    return text, media, f"{name}.{ext}"
+    hit = tf.cache_get(key)
+    if hit is not None:
+        name, _, text = hit.partition("\n")
+        return text, media, name
+    with _limits():                 # one deadline for the parse and the writing
+        plan = parse(source)
+        text = write(plan)
+    if len(text.encode()) > MAX_EXPORT:
+        raise FigureError(422, f"the {fmt.upper()} file would be {len(text.encode()) // 1024} KB; at most "
+                               f"{MAX_EXPORT // 1024 // 1024} MB")
+    name = (re.sub(r"[^a-z0-9]+", "-", plan.title.lower()).strip("-")[:60] or "blueprint") + "." + ext
+    tf.cache_put(key, name + "\n" + text)
+    return text, media, name
 
 
 # --- the endpoints --------------------------------------------------------------------------------
