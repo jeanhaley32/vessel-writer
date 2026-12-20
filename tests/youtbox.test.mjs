@@ -188,11 +188,14 @@ function manualLink() {
 }
 {
   const l = manualLink();
-  const { box, events, clk } = outboxOver(l);
-  box.push("a"); box.push("b"); await settle();
+  const { box, events } = outboxOver(l);
+  box.push("a"); await settle();
   box.pause();
   l.answer(413); await settle();
-  expect("a refusal while paused is dropped quietly", [box.pending(), events], [true, []]);
+  expect("a refusal while paused is not called back, and the update stays held", [box.pending(), events], [true, []]);
+  box.resume(); await settle();
+  l.answer(413); await settle();
+  expect("resumed, it is refused again, and then reported and dropped", [box.pending(), events], [false, ["refused 413"]]);
 }
 {
   const l = manualLink();

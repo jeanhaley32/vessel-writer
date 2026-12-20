@@ -16,6 +16,8 @@
 //          and closing the tab with updates still unsent asks first;
 //   flight  a switch with a live update in flight waits for it, whether it fails or gets through, and the typing is on the
 //          server once; a switch that fails with updates held back does not put the tab's text in twice;
+//   lostanswer  the external write for a switch reaches the server and its answer is lost: the held updates are not sent
+//          after it, and the text is there once; full  a full guest's refused rejoin is not asked again until the writer edits;
 //   paused  a session change with updates held and a rejoin that cannot save does not leave saves refused for good;
 //   a quick tap on A then on B ends on B, with no error and nothing from A shown late, whichever answers first;
 //   the Retry that a failed open and a slow one offer opens the document.
@@ -376,6 +378,53 @@ async function suite(ui) {
       await page.unroute(/api\/yupdate/);
       truthy(L("paused: the typing reaches the server once the link is back, without a keystroke or a reload"), await eventually(hasOnServer(srv.base, a, "PAUSED9"), 45000));
       expect(L("paused: once"), (await serverText(srv.base, a)).split("PAUSED9").length - 1, 1);
+      await page.context().close();
+    }
+
+    // ---- the external write for a switch reaches the server and its answer is lost: the held updates are not sent after it ----
+    {
+      const page = await scenario(srv, "lostanswer");
+      const { a, b } = page.names;
+      const posted = [];
+      page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/api/yupdate")) posted.push(Date.now()); });
+      await page.route(/api\/yupdate/, (r) => r.abort("connectionreset"));
+      await page.click(".cm-content"); await page.keyboard.press("Control+End"); await page.keyboard.type("LOSTANSWER4\n");
+      let lost = 0;
+      await page.route(/\/api\/doc$/, async (r) => {
+        if (r.request().method() === "PUT" && JSON.parse(r.request().postData()).external && lost++ === 0) { await r.fetch(); await r.abort("connectionreset"); }   // the server applies it; the tab is not told
+        else await r.continue();
+      });
+      await row(page, b).click();
+      await sleep(1500);
+      expect(L("lostanswer: the write reached the server once, and the tab saw it fail"), [lost > 0, (await serverText(srv.base, a)).split("LOSTANSWER4").length - 1], [true, 1]);
+      await page.unroute(/api\/yupdate/);                   // the link is back: held updates, if they were resumed, would go now
+      const sentBefore = posted.length;
+      await sleep(7000);                                     // past the save retry
+      expect(L("lostanswer: the held updates are not sent after the external write"), posted.length, sentBefore);
+      expect(L("lostanswer: the server still has the typing once"), (await serverText(srv.base, a)).split("LOSTANSWER4").length - 1, 1);
+      expect(L("lostanswer: and so has the tab, which was reopened from the server"), [(await editorText(page)).split("LOSTANSWER4").length - 1, await pathField(page)], [1, a]);
+      expect(L("lostanswer: with no page error"), page.errors, []);
+      await page.context().close();
+    }
+
+    // ---- a full guest: a rejoin the server refuses (507) is not asked again until the writer edits ----
+    {
+      const page = await scenario(srv, "full");
+      const { a } = page.names;
+      await page.click(".cm-content"); await page.keyboard.press("Control+End"); await page.keyboard.type("FULL1");
+      await page.route(/\/api\/doc$/, (r) => {
+        const body = r.request().method() === "PUT" ? JSON.parse(r.request().postData()) : {};
+        if (body.external) r.fulfill({ status: 507, contentType: "application/json", body: JSON.stringify({ detail: "Deleting documents makes room" }) });
+        else r.continue();
+      });
+      await page.route(/api\/yupdate/, (r) => r.fulfill({ status: 507, contentType: "application/json", body: "{}" }));
+      await page.keyboard.type("MORE");                      // refused: the rejoin runs
+      await sleep(16000);                                    // past the backoff and the save retries
+      const asked = page.puts.filter((p) => p.external).length;
+      expect(L("full: the rejoin asks once, and then stops"), asked, 1);
+      await page.keyboard.type("!");
+      await sleep(3000);
+      truthy(L("full: it asks again after the writer edits"), page.puts.filter((p) => p.external).length > asked || (await status(page)) !== "save failed");
       await page.context().close();
     }
 

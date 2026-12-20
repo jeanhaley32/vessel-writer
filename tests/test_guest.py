@@ -1012,7 +1012,7 @@ console.log(JSON.stringify({{ events, timers, pending: box.pending(), waiting: b
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(json.loads(out.stdout), {"events": ["refused 507"], "timers": [], "pending": False, "waiting": False})
         script = (Path(__file__).resolve().parent.parent / "static" / "app.js").read_text()
-        self.assertIn("onRefused: updateRefused", script)
+        self.assertIn("updateRefused(status)", script)
         self.assertIn('setStatus("save failed");\n  clog("warn", `a live update was refused', script)
         index = (Path(__file__).resolve().parent.parent / "static" / "index.html").read_text()
         self.assertNotIn("app.js?v=vrs1", index)

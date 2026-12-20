@@ -36,11 +36,13 @@ export function updateOutbox({ post, merge, onRefused, onWaiting, onDelivered, f
     releaseIdle();
     if (mine !== epoch) return;
     if (status !== null && !transient(status)) {
+      const delivered = status >= 200 && status < 300;
+      if (paused && !delivered) return;   // a refusal is not an update the server has: it stays held, for whoever hands the text over
       queue.splice(0, sent);
       const wasFailing = failing;
       failing = false;
       if (paused) return;
-      if (status >= 200 && status < 300) {
+      if (delivered) {
         delay = 0;
         if (wasFailing) onDelivered();
       } else onRefused(status);

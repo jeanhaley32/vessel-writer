@@ -9,7 +9,7 @@ import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js
 import { imageExtensions } from "./images.js?v=brd9";
 import { authorshipExtension } from "./authorship.js?v=brd9";
 import { latestWins, wasAborted } from "./latest.js?v=slow1";
-import { updateOutbox } from "./youtbox.js?v=yob3";
+import { updateOutbox } from "./youtbox.js?v=yob4";
 
 const $ = (s) => document.querySelector(s);
 
@@ -352,6 +352,7 @@ let navPath = null;          // the row to light: the document being opened (or 
 let navBusy = false;         // an open is in flight; the page's document state still belongs to the one being left
 let heldPath = null;         // the path the document being left is saved under (the path field already names the next one)
 let leavingSave = null;      // the save of the document being left, shared by taps that follow each other
+let heldHandover = null;     // { path, content }: text an external write was started for, in place of live updates that did not get through
 let leftByExternalWrite = false;   // the document being left was saved as an external write, which the server also sends back to this tab
 let resaveNeeded = false;    // the stored text may be behind the tab's, whatever the last save said: a save or a rejoin must write it again
 let sendNote = "";           // what the status says while live updates are held back
@@ -414,10 +415,8 @@ function showLoadingNote(path, text) {
 
 // A single write of a document, as save() makes it. A live session that has moved on (the server restarted, say) refuses
 // it with a 409; as when save() meets that (rejoinSession), the text then goes in as an external write the server
-// merges, here without reopening a document that is being left. So does text whose live updates have not got through:
-// the session's own copy is behind the tab's, and saving that would drop what was typed.
-async function writeDoc(path, content, session, unsent) {
-  if (unsent) return api("PUT", "api/doc", { path, content, external: true });
+// merges, here without reopening a document that is being left.
+async function writeDoc(path, content, session) {
   if (!session) return api("PUT", "api/doc", { path, content });
   try { return await api("PUT", "api/doc", { path, content, collab: true, session }); }
   catch (e) {
@@ -432,7 +431,9 @@ async function writeDoc(path, content, session, unsent) {
 // First the document's outbox of live updates is stopped and the request it has out is let finish, so that what is
 // held back is known. When nothing is held, everything the tab typed is in the session and the session's own text is
 // what gets saved. When something is held, the tab's text goes in as an external write, which the server merges, and the
-// held updates are thrown away: sent after that merge they would put the same text in twice.
+// held updates are thrown away: sent after that merge they would put the same text in twice. Held updates and an
+// external write are never both sent. Once the write has been started, whatever the answer was (it may have got through
+// and the answer been lost), the outbox is not resumed: the same text is written again, as often as it takes.
 function saveBeforeLeaving() {
   clearTimeout(saveTimer);
   if (!view || (!dirty && !yOutbox?.pending())) return Promise.resolve(true);
@@ -445,7 +446,7 @@ async function leaveWithSave() {
   const live = !!ySession && heldPath === yPath;
   if (live && yOutbox) { yOutbox.pause(); await yOutbox.idle(); }
   const path = heldPath, content = getContent(), session = live ? ySession : null, edits = localEdits;
-  const unsent = live && !!yOutbox?.pending();
+  const unsent = live && (!!heldHandover || !!yOutbox?.pending());
   if (!path || (!unsent && content === lastSaved && path === current && !resaveNeeded)) { dirty = false; return true; }
   if (content.trim() === "" && lastSaved && lastSaved.trim() !== "") {
     clog("warn", "BLOCKED empty-overwrite save of " + path + " (lastSaved had " + lastSaved.length + " chars)");
@@ -453,23 +454,55 @@ async function leaveWithSave() {
     return true;
   }
   try {
-    const res = await writeDoc(path, content, session, unsent);
-    current = res.path; lastSaved = content; currentHash = res.hash; resaveNeeded = false;
-    if (unsent) { yOutbox?.discard(); leftByExternalWrite = true; }
+    if (unsent) {
+      heldHandover ||= { path, content };
+      await handOverHeld();
+      leftByExternalWrite = true;
+    } else {
+      const res = await writeDoc(path, content, session);
+      current = res.path; lastSaved = content; currentHash = res.hash; resaveNeeded = false;
+    }
     if (localEdits === edits) dirty = false;   // clean unless this tab typed since the snapshot; a collaborator's text is the server's already
     return true;
   } catch (e) {
     clog("warn", `save of ${path} before leaving failed: ${e.message}`);
+    if (unsent) dirty = true;   // the write is tried again by save()
     return false;
   }
 }
 
-// The switch did not happen: the document that was open is put back, unsaved text and all, and its save is retried.
-// A switch that did not happen puts the document back, and what was held back starts again once the save for that switch
-// is over. That save may have handed the held text to the server as an external write, which the server also sends
-// back to this tab, so the tab has its text twice: it is reopened from the server instead.
+// Writes the text held back as an external write, from the snapshot taken when the first write was started: the tab's own
+// text may have changed since, by the server sending the first write back to it. Writes of one snapshot are safe to repeat.
+async function handOverHeld() {
+  const { path, content } = heldHandover;
+  const res = await api("PUT", "api/doc", { path, content, external: true });
+  yOutbox?.discard();
+  heldHandover = null;
+  current = res.path; lastSaved = content; currentHash = res.hash; resaveNeeded = false;
+  return res;
+}
+
+// save() with a handover started and not finished: the write is tried again, and then the document is reopened from the
+// server, which has the tab's text as an edit of its own and sends it back, so the tab would have it twice.
+async function finishHandover() {
+  setStatus("saving…");
+  try {
+    await handOverHeld();
+    dirty = false;
+    openDoc(current);
+  } catch (e) {
+    setStatus("save failed"); console.error(e);
+    retrySaveSoon();
+  }
+}
+
+// What was held back by a switch that did not happen starts again once the save for that switch is over. That save may have
+// handed the held text to the server as an external write, which the server also sends back to this tab, so the tab has
+// its text twice: it is reopened from the server instead. A write that was started and did not finish is tried again by
+// save(), and the held updates are not resumed.
 async function resumeAfterLeaving() {
   await leavingSave;
+  if (heldHandover) return;   // restoreHeld has its save retried
   if (leftByExternalWrite) {
     leftByExternalWrite = false;
     if (current && !navBusy) openDoc(current);
@@ -478,6 +511,7 @@ async function resumeAfterLeaving() {
   yOutbox?.resume();
 }
 
+// The switch did not happen: the document that was open is put back, unsaved text and all, and its save is retried.
 function restoreHeld(why) {
   resumeAfterLeaving();
   clearTimeout(slowTimer);
@@ -530,7 +564,7 @@ async function openDoc(path) {
     clearLoading();
     editor.replaceChildren();
     navPath = null; navBusy = false; heldPath = null;
-    current = doc.path; pathInput.value = doc.path; rejoinRefused = null; resaveNeeded = false; leftByExternalWrite = false;
+    current = doc.path; pathInput.value = doc.path; rejoinRefused = null; rejoinRefusedFull = false; resaveNeeded = false; leftByExternalWrite = false; heldHandover = null;
     lastSaved = doc.content; currentHash = doc.hash; dirty = false; setStatus("opened");
     await buildEditor(doc.path, doc.content, doc.yseed, doc.ysession, doc.ywriter);   // CodeMirror + live CRDT for this document
     if (!ticket.isLatest()) return;
@@ -557,6 +591,7 @@ async function save(immediate) {
   // the old one is saved by the switch itself), or with no editor to take the text from: an empty text under a path
   // that was only named, never loaded, would replace that document.
   if (previewing || navBusy || !view) return;
+  if (heldHandover) return finishHandover();
   const path = pathInput.value.trim(), content = getContent();
   if (!path) { setStatus("Name this document to save it"); return; }
   // SAFETY GUARD: never let autosave write an empty document over one that had
@@ -596,7 +631,11 @@ const retrySaveNow = () => { if (dirty && view && !navBusy && !document.hidden) 
 window.addEventListener("online", retrySaveNow);
 document.addEventListener("visibilitychange", retrySaveNow);
 
-function scheduleSave() { if (previewing) return; localEdits++; dirty = true; setStatus("editing…"); clearTimeout(saveTimer); saveTimer = setTimeout(() => save(false), 1200); }
+function scheduleSave() {
+  if (previewing) return;
+  if (rejoinRefusedFull && rejoinRefused === current) { rejoinRefused = null; rejoinRefusedFull = false; }
+  localEdits++; dirty = true; setStatus("editing…"); clearTimeout(saveTimer); saveTimer = setTimeout(() => save(false), 1200);
+}
 
 // --- CodeMirror editor + live CRDT sync (y-codemirror.next) ---
 // The open document is a Y.Text bound to a CodeMirror EditorView via yCollab,
@@ -660,9 +699,11 @@ function updateRefused(status) {
 // tab tried to rejoin. Every autosave would ask again and fail the same way,
 // toast and all, so it is not asked again until the document is opened again.
 // Other refusals can pass (an expired login is a 401), so those are retried.
-let rejoinRefused = null;
+// A full guest (507) is asked again when the writer edits, which may have made room, and not before.
+let rejoinRefused = null, rejoinRefusedFull = false;
 async function rejoinSession() {
   if (rejoining || !current || navBusy) return;
+  if (heldHandover) { finishHandover(); return; }
   if (rejoinRefused === current || Date.now() < rejoinBackoffUntil) {
     setStatus("save failed");
     if (rejoinRefused !== current) retrySaveSoon();   // the text is still unsaved; ask again once the backoff is over
@@ -678,13 +719,14 @@ async function rejoinSession() {
         try { await api("PUT", "api/doc", { path, content, external: true }); saved = true; }
         catch (e) {
           clog("error", `rejoin save of ${path} failed (attempt ${attempt}): ${e.message}`);
-          refused = e.status === 413;
+          refused = e.status === 413 || e.status === 507;
+          rejoinRefusedFull = e.status === 507;
         }
       }
       if (!saved) {
         if (refused) rejoinRefused = path;
         rejoinBackoffUntil = Date.now() + 10000;     // every keystroke would otherwise ask again, and toast again
-        retrySaveSoon();
+        if (!refused) retrySaveSoon();
         toast("Your changes could not be saved to the server. They are still in this editor; copy them out before reloading.");
         setStatus("save failed");
         return;
@@ -723,7 +765,7 @@ async function buildEditor(path, content, yseed, session, writer) {
     post: (update) => fetch("api/yupdate", { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(YUPDATE_TIMEOUT_MS),
       body: JSON.stringify({ path, update: _b64(update), v: 2, session: session || null }) }).then((r) => r.status),
     merge: Y.mergeUpdates,
-    onRefused: updateRefused,
+    onRefused: (status) => { if (status === 409) outbox.pause(); updateRefused(status); },   // a 409 is a session that is over: the rest would be refused one by one
     onWaiting: (status) => { sendNote = status === null ? "offline, will resend…" : "server busy, will resend…"; setStatus(sendNote); },
     onDelivered: () => { resaveNeeded = true; scheduleSave(); },   // the stored text is behind the session's by what was held back
   });
