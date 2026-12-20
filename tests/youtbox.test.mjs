@@ -51,7 +51,8 @@ function outboxOver(l, extra = {}) {
   const clk = extra.clock || clock();
   const box = updateOutbox({
     post: l.post, merge: extra.merge || concat, schedule: clk.schedule, cancel: clk.cancel,
-    onRefused: (s) => events.push("refused " + s), onWaiting: () => events.push("waiting"), onDelivered: () => events.push("delivered"),
+    maxBatchBytes: extra.maxBatchBytes,
+    onRefused: (s) => events.push("refused " + s), onWaiting: (s) => events.push(s === null ? "waiting" : "waiting " + s), onDelivered: () => events.push("delivered"),
   });
   return { box, events, clk };
 }
@@ -115,18 +116,21 @@ function outboxOver(l, extra = {}) {
 
 // ---- server trouble is retried; a refusal is not ----
 {
-  for (const status of [500, 502, 503, 408, 429]) {
+  for (const status of [502, 503, 504, 408, 429]) {
     const l = link([status]);
     const { box, events, clk } = outboxOver(l);
     box.push("a"); await settle();
-    expect(`${status} is waited out`, [box.pending(), clk.waits(), events], [true, [500], ["waiting"]]);
+    expect(`${status} is waited out, and the tab is told which kind of wait it is`, [box.pending(), clk.waits(), events], [true, [500], ["waiting " + status]]);
   }
-  const l = link([413]);
-  const { box, events, clk } = outboxOver(l);
-  box.push("a"); await settle();
-  expect("a refusal is reported and the update dropped, not retried", [box.pending(), clk.waits(), events], [false, [], ["refused 413"]]);
-  box.push("b"); await settle();
-  expect("updates after a refusal are still sent", l.sent, ["a", "b"]);
+  // 507 is a full guest, which only a rejoin settles; the rest are the server saying no to this update
+  for (const status of [400, 401, 409, 413, 500, 507]) {
+    const l = link([status]);
+    const { box, events, clk } = outboxOver(l);
+    box.push("a"); await settle();
+    expect(`${status} is reported and the update dropped, not retried`, [box.pending(), box.waiting(), clk.waits(), events], [false, false, [], ["refused " + status]]);
+    box.push("b"); await settle();
+    expect(`${status}: updates after a refusal are still sent`, l.sent, ["a", "b"]);
+  }
 }
 
 // ---- a session that is over: nothing more goes to it ----
@@ -136,12 +140,88 @@ function outboxOver(l, extra = {}) {
   box.push("a"); await settle();
   box.pause();
   expect("pausing stops the retry timer and holds the update for the caller", [clk.waits(), box.pending()], [[], true]);
+  expect("a paused outbox is not waiting on the network, so a save may go ahead", [box.waiting(), box.isPaused()], [false, true]);
   box.push("b"); box.retryNow(); await settle();
   expect("a paused outbox sends nothing", l.sent, ["a"]);
   for (let i = 0; i < 40; i++) box.push("x");
   expect("and does not grow without bound", box.pending(), true);
   box.close();
   expect("closing drops what was held", box.pending(), false);
+}
+
+// A link whose requests a test answers by hand, one at a time.
+function manualLink() {
+  const sent = [], pendingAnswers = [];
+  return { sent, answer: (status) => pendingAnswers.shift()(status), fail: () => pendingAnswers.shift()(null),
+    post: (update) => new Promise((ok, no) => { sent.push(update); pendingAnswers.push((status) => (status === null ? no(new TypeError("Failed to fetch")) : ok(status))); }) };
+}
+
+// ---- paused with a request out: it is waited for, and what it answers is not acted on ----
+{
+  const l = manualLink();
+  const { box, events, clk } = outboxOver(l);
+  box.push("a"); box.push("b"); await settle();
+  box.pause();
+  let idle = false;
+  box.idle().then(() => { idle = true; });
+  await settle();
+  expect("idle waits for the request that is out", idle, false);
+  l.fail(); await settle();
+  expect("and is released when it answers", idle, true);
+  expect("a failure while paused is kept, with no retry and no event", [box.pending(), clk.waits(), events, box.waiting()], [true, [], [], false]);
+  box.retryNow(); await settle();
+  expect("a paused outbox does not send on a retry", l.sent, ["a"]);
+  box.resume(); await settle();
+  expect("resuming sends what was held, all of it", l.sent, ["a", "a+b"]);
+  l.answer(200); await settle();
+  expect("and an answer after that is acted on", [box.pending(), events], [false, ["delivered"]]);
+}
+{
+  const l = manualLink();
+  const { box, events } = outboxOver(l);
+  box.push("a"); box.push("b"); await settle();
+  box.pause();
+  l.answer(200); await settle();
+  expect("a success while paused takes that update off the queue, and tells nobody", [box.pending(), events], [true, []]);
+  box.resume(); await settle();
+  expect("what was behind it goes on resuming", l.sent, ["a", "b"]);
+}
+{
+  const l = manualLink();
+  const { box, events, clk } = outboxOver(l);
+  box.push("a"); box.push("b"); await settle();
+  box.pause();
+  l.answer(413); await settle();
+  expect("a refusal while paused is dropped quietly", [box.pending(), events], [true, []]);
+}
+{
+  const l = manualLink();
+  const { box, clk } = outboxOver(l);
+  box.push("a"); box.push("b"); await settle();
+  box.pause();
+  box.discard();
+  l.fail(); await settle();
+  expect("what was discarded does not come back when the request that was out fails", [box.pending(), clk.waits()], [false, []]);
+  box.resume(); await settle();
+  expect("and is never sent", l.sent, ["a"]);
+}
+{
+  const l = manualLink();
+  const { box } = outboxOver(l);
+  box.push("a"); await settle();
+  let idle = false;
+  box.idle().then(() => { idle = true; });
+  box.close(); await settle();
+  expect("closing releases anyone waiting for the request", idle, true);
+}
+
+// ---- a batch stays under the size a request may have ----
+{
+  const l = link([]);
+  const { box } = outboxOver(l, { maxBatchBytes: 10 });
+  for (const part of ["first", "aaaa", "bbbb", "cccc", "dddddddddddd"]) box.push(part);
+  await settle();
+  expect("a merged request is kept under the limit, and one update over it goes alone", l.sent, ["first", "aaaa+bbbb", "cccc", "dddddddddddd"]);
 }
 
 // ---- closed: no timers left and nothing sent, even by a request that was out ----

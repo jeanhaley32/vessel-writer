@@ -9,7 +9,7 @@ import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js
 import { imageExtensions } from "./images.js?v=brd9";
 import { authorshipExtension } from "./authorship.js?v=brd9";
 import { latestWins, wasAborted } from "./latest.js?v=slow1";
-import { updateOutbox } from "./youtbox.js?v=yob2";
+import { updateOutbox } from "./youtbox.js?v=yob3";
 
 const $ = (s) => document.querySelector(s);
 
@@ -352,6 +352,9 @@ let navPath = null;          // the row to light: the document being opened (or 
 let navBusy = false;         // an open is in flight; the page's document state still belongs to the one being left
 let heldPath = null;         // the path the document being left is saved under (the path field already names the next one)
 let leavingSave = null;      // the save of the document being left, shared by taps that follow each other
+let leftByExternalWrite = false;   // the document being left was saved as an external write, which the server also sends back to this tab
+let resaveNeeded = false;    // the stored text may be behind the tab's, whatever the last save said: a save or a rejoin must write it again
+let sendNote = "";           // what the status says while live updates are held back
 let slowTimer = null;
 let previewSeq = 0;          // a version for the history view that was asked for before the page moved on is dropped
 const SLOW_LOAD_MS = 10000;
@@ -425,31 +428,58 @@ async function writeDoc(path, content, session, unsent) {
 
 // Whether the document being left is on the server: true when there was nothing to write or the write went through.
 // The text stays in its editor until this is true, so false means the switch must not go ahead.
+//
+// First the document's outbox of live updates is stopped and the request it has out is let finish, so that what is
+// held back is known. When nothing is held, everything the tab typed is in the session and the session's own text is
+// what gets saved. When something is held, the tab's text goes in as an external write, which the server merges, and the
+// held updates are thrown away: sent after that merge they would put the same text in twice.
 function saveBeforeLeaving() {
   clearTimeout(saveTimer);
-  if (!view || !dirty) return Promise.resolve(true);
+  if (!view || (!dirty && !yOutbox?.pending())) return Promise.resolve(true);
   if (leavingSave) return leavingSave;
-  const path = heldPath, content = getContent(), session = ySession && path === yPath ? ySession : null, edits = localEdits;
-  const unsent = !!session && !!yOutbox?.waiting();
-  if (!path || (content === lastSaved && path === current)) { dirty = false; return Promise.resolve(true); }
-  if (content.trim() === "" && lastSaved && lastSaved.trim() !== "") {
-    clog("warn", "BLOCKED empty-overwrite save of " + path + " (lastSaved had " + lastSaved.length + " chars)");
-    dirty = false;
-    return Promise.resolve(true);
-  }
-  leavingSave = writeDoc(path, content, session, unsent)
-    .then((res) => {
-      current = res.path; lastSaved = content; currentHash = res.hash;
-      if (localEdits === edits) dirty = false;   // clean unless this tab typed since the snapshot; a collaborator's text is the server's already
-      return true;
-    })
-    .catch((e) => { clog("warn", `save of ${path} before leaving failed: ${e.message}`); return false; })
-    .finally(() => { leavingSave = null; });
+  leavingSave = leaveWithSave().finally(() => { leavingSave = null; });
   return leavingSave;
 }
 
+async function leaveWithSave() {
+  const live = !!ySession && heldPath === yPath;
+  if (live && yOutbox) { yOutbox.pause(); await yOutbox.idle(); }
+  const path = heldPath, content = getContent(), session = live ? ySession : null, edits = localEdits;
+  const unsent = live && !!yOutbox?.pending();
+  if (!path || (!unsent && content === lastSaved && path === current && !resaveNeeded)) { dirty = false; return true; }
+  if (content.trim() === "" && lastSaved && lastSaved.trim() !== "") {
+    clog("warn", "BLOCKED empty-overwrite save of " + path + " (lastSaved had " + lastSaved.length + " chars)");
+    dirty = false;
+    return true;
+  }
+  try {
+    const res = await writeDoc(path, content, session, unsent);
+    current = res.path; lastSaved = content; currentHash = res.hash; resaveNeeded = false;
+    if (unsent) { yOutbox?.discard(); leftByExternalWrite = true; }
+    if (localEdits === edits) dirty = false;   // clean unless this tab typed since the snapshot; a collaborator's text is the server's already
+    return true;
+  } catch (e) {
+    clog("warn", `save of ${path} before leaving failed: ${e.message}`);
+    return false;
+  }
+}
+
 // The switch did not happen: the document that was open is put back, unsaved text and all, and its save is retried.
+// A switch that did not happen puts the document back, and what was held back starts again once the save for that switch
+// is over. That save may have handed the held text to the server as an external write, which the server also sends
+// back to this tab, so the tab has its text twice: it is reopened from the server instead.
+async function resumeAfterLeaving() {
+  await leavingSave;
+  if (leftByExternalWrite) {
+    leftByExternalWrite = false;
+    if (current && !navBusy) openDoc(current);
+    return;
+  }
+  yOutbox?.resume();
+}
+
 function restoreHeld(why) {
+  resumeAfterLeaving();
   clearTimeout(slowTimer);
   navBusy = false; navPath = null;
   clearLoading();
@@ -500,7 +530,7 @@ async function openDoc(path) {
     clearLoading();
     editor.replaceChildren();
     navPath = null; navBusy = false; heldPath = null;
-    current = doc.path; pathInput.value = doc.path; rejoinRefused = null;
+    current = doc.path; pathInput.value = doc.path; rejoinRefused = null; resaveNeeded = false; leftByExternalWrite = false;
     lastSaved = doc.content; currentHash = doc.hash; dirty = false; setStatus("opened");
     await buildEditor(doc.path, doc.content, doc.yseed, doc.ysession, doc.ywriter);   // CodeMirror + live CRDT for this document
     if (!ticket.isLatest()) return;
@@ -535,14 +565,14 @@ async function save(immediate) {
     clog("warn", "BLOCKED empty-overwrite save of " + path + " (lastSaved had " + lastSaved.length + " chars)");
     setStatus("Not saved: the document is empty"); dirty = false; return;
   }
-  if (content === lastSaved && path === current) { dirty = false; setStatus("saved"); return; }
+  if (content === lastSaved && path === current && !resaveNeeded) { dirty = false; setStatus("saved"); return; }
   if (rejoinRefused === path) { setStatus("save failed"); return; }
   const live = ySession && path === yPath;
-  if (live && yOutbox?.waiting()) { setStatus("offline, will resend…"); return; }   // a save now would store the session's text, without what is held back; the resend saves again
+  if (live && yOutbox?.waiting()) { setStatus(sendNote); return; }   // a save now would store the session's text, without what is held back; the resend saves again
   setStatus("saving…");
   try {
     const res = await api("PUT", "api/doc", live ? { path, content, collab: true, session: ySession } : { path, content });
-    current = res.path; lastSaved = content; currentHash = res.hash; dirty = false;
+    current = res.path; lastSaved = content; currentHash = res.hash; dirty = false; resaveNeeded = false;
     saveRetryDelay = 0; clearTimeout(saveRetryTimer);
     setStatus(res.changed ? "saved ✓" : "saved"); syncStructure().catch(() => {});
   } catch (e) {
@@ -580,6 +610,8 @@ let awareness = null;
 let yPath = null;
 let yOutbox = null;         // the open document's local updates the server has not confirmed (static/youtbox.js)
 let applyingRemote = false; // true while applying a peer's doc update (so we don't re-save it)
+
+const YUPDATE_TIMEOUT_MS = 10000;   // a request that hangs would hold every update behind it
 
 const _b64 = (u8) => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
 const _unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -621,6 +653,7 @@ let rejoinBackoffUntil = 0;
 function updateRefused(status) {
   setStatus("save failed");
   clog("warn", `a live update was refused (${status}) for ${current}`);
+  resaveNeeded = true;
   rejoinSession();
 }
 // A document whose text the server refused as too large to merge (413) when this
@@ -630,11 +663,15 @@ function updateRefused(status) {
 let rejoinRefused = null;
 async function rejoinSession() {
   if (rejoining || !current || navBusy) return;
-  if (rejoinRefused === current || Date.now() < rejoinBackoffUntil) { setStatus("save failed"); return; }
+  if (rejoinRefused === current || Date.now() < rejoinBackoffUntil) {
+    setStatus("save failed");
+    if (rejoinRefused !== current) retrySaveSoon();   // the text is still unsaved; ask again once the backoff is over
+    return;
+  }
   rejoining = true;
   try {
     const path = current, content = getContent();
-    if ((content !== lastSaved || yOutbox?.pending()) && content.trim() !== "") {
+    if ((content !== lastSaved || resaveNeeded || yOutbox?.pending()) && content.trim() !== "") {
       // Reopening replaces this tab's text, so it is only safe once the server has it.
       let saved = false, refused = false;
       for (let attempt = 1; attempt <= 2 && !saved && !refused; attempt++) {
@@ -647,6 +684,7 @@ async function rejoinSession() {
       if (!saved) {
         if (refused) rejoinRefused = path;
         rejoinBackoffUntil = Date.now() + 10000;     // every keystroke would otherwise ask again, and toast again
+        retrySaveSoon();
         toast("Your changes could not be saved to the server. They are still in this editor; copy them out before reloading.");
         setStatus("save failed");
         return;
@@ -679,14 +717,15 @@ async function buildEditor(path, content, yseed, session, writer) {
   clog("info", `open ${path}: blobLen=${(content || "").length} ytextLen=${ytext.length}`);
 
   // local doc updates → peers (remote-origin updates don't echo back)
-  // An update the network drops is sent again, not lost: the outbox holds it for this document and this path only.
+  // An update the network drops is sent again, not lost: the outbox holds it for this document, this path and this
+  // session only (the server refuses one for another session).
   const outbox = yOutbox = updateOutbox({
-    post: (update) => fetch("api/yupdate", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path, update: _b64(update), v: 2 }) }).then((r) => r.status),
+    post: (update) => fetch("api/yupdate", { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(YUPDATE_TIMEOUT_MS),
+      body: JSON.stringify({ path, update: _b64(update), v: 2, session: session || null }) }).then((r) => r.status),
     merge: Y.mergeUpdates,
     onRefused: updateRefused,
-    onWaiting: () => setStatus("offline, will resend…"),
-    onDelivered: () => { lastSaved = null; scheduleSave(); },   // the stored text is behind the session's by what was held back
+    onWaiting: (status) => { sendNote = status === null ? "offline, will resend…" : "server busy, will resend…"; setStatus(sendNote); },
+    onDelivered: () => { resaveNeeded = true; scheduleSave(); },   // the stored text is behind the session's by what was held back
   });
   ydoc.on("update", (update, origin) => {
     if (origin === "remote" || origin === "seed") return;   // don't echo remote or re-post the local seed

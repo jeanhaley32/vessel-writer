@@ -990,11 +990,29 @@ class GuestFullTest(GuestLockdownBase):
         self.assertIn("live session", body)       # the page's cue to rejoin
         self.assertEqual(json.loads(self.guest("GET", "/api/doc?path=a.md")[1])["content"], "keep this line\n")
 
-    def test_the_page_treats_a_refused_update_as_a_failed_save(self):
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_the_page_treats_a_refused_update_as_a_failed_save_and_does_not_retry_it(self):
+        """The 507 a full guest is answered with goes to the page's refusal path once. It is not waited out as a
+        network trouble, which would hold the guest's saves back for good, and the rejoin never come."""
+        import subprocess
+        outbox = (Path(__file__).resolve().parent.parent / "static" / "youtbox.js").as_uri()
+        script = f"""
+import {{ updateOutbox }} from {outbox!r};
+const events = [], timers = [];
+const box = updateOutbox({{
+  post: async () => 507, merge: (l) => l.join(),
+  onRefused: (s) => events.push("refused " + s), onWaiting: () => events.push("waiting"), onDelivered: () => events.push("delivered"),
+  schedule: (fn, ms) => {{ timers.push(ms); return timers.length; }}, cancel() {{}},
+}});
+box.push("update");
+await new Promise((ok) => setImmediate(ok));
+console.log(JSON.stringify({{ events, timers, pending: box.pending(), waiting: box.waiting() }}));
+"""
+        out = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), {"events": ["refused 507"], "timers": [], "pending": False, "waiting": False})
         script = (Path(__file__).resolve().parent.parent / "static" / "app.js").read_text()
         self.assertIn("onRefused: updateRefused", script)
-        outbox = (Path(__file__).resolve().parent.parent / "static" / "youtbox.js").read_text()
-        self.assertIn("failing = false; onRefused(status)", outbox)
         self.assertIn('setStatus("save failed");\n  clog("warn", `a live update was refused', script)
         index = (Path(__file__).resolve().parent.parent / "static" / "index.html").read_text()
         self.assertNotIn("app.js?v=vrs1", index)

@@ -332,6 +332,27 @@ class EditTest(unittest.TestCase):
             post(both)
         self.assertEqual(self.text("resend.md", live=True), "Start.\none two three ")
 
+    def test_an_update_for_another_session_is_refused(self):
+        """A tab that sends an update again after the server restarted must not put it into the new session."""
+        self.put("sess.md", "Start.\n")
+        _, body, _ = self.server.request("GET", "/api/doc?collab=1&path=sess.md")
+        opened = json.loads(body)
+        tab = Doc()
+        tab.apply_update(base64.b64decode(opened["yseed"]))
+        text = tab.get("content", type=Text)
+        before = tab.get_state()
+        text.insert(len(str(text).encode()), "typed ")
+        update = base64.b64encode(tab.get_update(before)).decode()
+
+        def post(session):
+            status, _, _ = self.server.request("POST", "/api/yupdate", {"path": "sess.md", "update": update, "v": 2, "session": session})
+            return status
+
+        self.assertEqual(post("another"), 409)
+        self.assertEqual(self.text("sess.md", live=True), "Start.\n")
+        self.assertEqual(post(opened["ysession"]), 200)
+        self.assertEqual(self.text("sess.md", live=True), "Start.\ntyped ")
+
 
 class _Sink:
     """A stand-in for the relay's inject webhook that records what listening sends."""

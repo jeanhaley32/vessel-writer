@@ -14,6 +14,9 @@
 //          and the tab's own typing reaches the server, once, when they do again;
 //   resend typing whose live updates fail is not lost by a switch to another document, nothing is sent to the next one,
 //          and closing the tab with updates still unsent asks first;
+//   flight  a switch with a live update in flight waits for it, whether it fails or gets through, and the typing is on the
+//          server once; a switch that fails with updates held back does not put the tab's text in twice;
+//   paused  a session change with updates held and a rejoin that cannot save does not leave saves refused for good;
 //   a quick tap on A then on B ends on B, with no error and nothing from A shown late, whichever answers first;
 //   the Retry that a failed open and a slow one offer opens the document.
 //
@@ -318,6 +321,62 @@ async function suite(ui) {
       expect(L("resend: the next document is as it was"), await serverText(srv.base, names.b), "BRAVO important content\n");
       await second.context().close();
       await page.context().close().catch(() => {});
+    }
+
+    // ---- a switch with a live update in flight: the request is waited for, and the typing is on the server once ----
+    for (const [label, ends] of [["the request fails", (r) => r.abort("connectionreset")], ["the request gets through", (r) => r.continue()]]) {
+      const page = await scenario(srv, "flight" + (label.includes("fails") ? "f" : "s"));
+      const { a, b } = page.names;
+      const seen = [];
+      page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/api/yupdate")) seen.push(JSON.parse(r.postData()).path); });
+      let first = true;
+      await page.route(/api\/yupdate/, async (r) => { if (first) { first = false; await sleep(900); await ends(r); } else await r.continue(); });
+      await page.click(".cm-content"); await page.keyboard.press("Control+End"); await page.keyboard.type("INFLIGHT7\n");
+      await row(page, b).click();
+      await page.waitForFunction((p) => document.querySelector("#path").value === p && !document.querySelector(".doc-loading") && document.querySelector("#editor .cm-content"), b, { timeout: 20000 });
+      expect(L(`flight, ${label}: the typing is on the server once`), (await serverText(srv.base, a)).split("INFLIGHT7").length - 1, 1);
+      seen.length = 0;
+      await sleep(3000);
+      expect(L(`flight, ${label}: nothing is sent for the document that was left afterwards`), seen, []);
+      expect(L(`flight, ${label}: the next document is as it was`), [await serverText(srv.base, b), page.errors], ["BRAVO important content\n", []]);
+      await page.context().close();
+    }
+
+    // ---- a switch that fails with updates held back: the tab's text is not put in twice ----
+    {
+      const page = await scenario(srv, "heldback", { init: () => {
+        const Real = window.EventSource;
+        window.EventSource = class { constructor(url) { this.url = url; this.onmessage = null; this.real = new Real(url); this.real.onmessage = (e) => this.onmessage && this.onmessage(e); }
+          set onopen(f) { this.real.onopen = f; } close() { this.real.close(); } addEventListener(...a) { this.real.addEventListener(...a); } };
+      } });
+      const { a, b } = page.names;
+      await page.route(/api\/yupdate/, (r) => r.abort("connectionreset"));
+      await page.click(".cm-content"); await page.keyboard.press("Control+End"); await page.keyboard.type("HELDBACK5\n");
+      await page.route(docUrl(b), (r) => r.abort("internetdisconnected"));
+      await row(page, b).click();
+      await sleep(2500);                                     // the switch fails, and the tab reopens the document it put back
+      await page.unroute(/api\/yupdate/);
+      await sleep(3000);
+      expect(L("heldback: the server has the typing once"), (await serverText(srv.base, a)).split("HELDBACK5").length - 1, 1);
+      expect(L("heldback: and so has the tab, which was not sent the same text again"), (await editorText(page)).split("HELDBACK5").length - 1, 1);
+      await page.context().close();
+    }
+
+    // ---- the session ends while updates are held back, and the rejoin cannot save: saves keep trying ----
+    {
+      const page = await scenario(srv, "paused");
+      const { a } = page.names;
+      await page.route(/api\/yupdate/, (r) => r.abort("connectionreset"));
+      await page.click(".cm-content"); await page.keyboard.press("Control+End"); await page.keyboard.type("PAUSED9\n");
+      await page.route(/\/api\/doc$/, (r) => (r.request().method() === "PUT" ? r.abort("connectionreset") : r.continue()));
+      await fetch(`${srv.base}/api/delete`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: a }) });   // ends the session
+      await sleep(2500);
+      expect(L("paused: the tab does not claim to be offline, it says the save failed"), await status(page), "save failed");
+      await page.unroute(/\/api\/doc$/);
+      await page.unroute(/api\/yupdate/);
+      truthy(L("paused: the typing reaches the server once the link is back, without a keystroke or a reload"), await eventually(hasOnServer(srv.base, a, "PAUSED9"), 45000));
+      expect(L("paused: once"), (await serverText(srv.base, a)).split("PAUSED9").length - 1, 1);
+      await page.context().close();
     }
 
     // ---- a collaborator keeps writing into the document being left, on a slow link ----
