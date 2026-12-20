@@ -992,7 +992,9 @@ class GuestFullTest(GuestLockdownBase):
 
     def test_the_page_treats_a_refused_update_as_a_failed_save(self):
         script = (Path(__file__).resolve().parent.parent / "static" / "app.js").read_text()
-        self.assertIn("if (!r.ok) updateRefused(r.status)", script)
+        self.assertIn("onRefused: updateRefused", script)
+        outbox = (Path(__file__).resolve().parent.parent / "static" / "youtbox.js").read_text()
+        self.assertIn("failing = false; onRefused(status)", outbox)
         self.assertIn('setStatus("save failed");\n  clog("warn", `a live update was refused', script)
         index = (Path(__file__).resolve().parent.parent / "static" / "index.html").read_text()
         self.assertNotIn("app.js?v=vrs1", index)

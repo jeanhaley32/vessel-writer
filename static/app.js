@@ -9,6 +9,7 @@ import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js
 import { imageExtensions } from "./images.js?v=brd9";
 import { authorshipExtension } from "./authorship.js?v=brd9";
 import { latestWins, wasAborted } from "./latest.js?v=slow1";
+import { updateOutbox } from "./youtbox.js?v=yob2";
 
 const $ = (s) => document.querySelector(s);
 
@@ -410,8 +411,10 @@ function showLoadingNote(path, text) {
 
 // A single write of a document, as save() makes it. A live session that has moved on (the server restarted, say) refuses
 // it with a 409; as when save() meets that (rejoinSession), the text then goes in as an external write the server
-// merges, here without reopening a document that is being left.
-async function writeDoc(path, content, session) {
+// merges, here without reopening a document that is being left. So does text whose live updates have not got through:
+// the session's own copy is behind the tab's, and saving that would drop what was typed.
+async function writeDoc(path, content, session, unsent) {
+  if (unsent) return api("PUT", "api/doc", { path, content, external: true });
   if (!session) return api("PUT", "api/doc", { path, content });
   try { return await api("PUT", "api/doc", { path, content, collab: true, session }); }
   catch (e) {
@@ -427,13 +430,14 @@ function saveBeforeLeaving() {
   if (!view || !dirty) return Promise.resolve(true);
   if (leavingSave) return leavingSave;
   const path = heldPath, content = getContent(), session = ySession && path === yPath ? ySession : null, edits = localEdits;
+  const unsent = !!session && !!yOutbox?.waiting();
   if (!path || (content === lastSaved && path === current)) { dirty = false; return Promise.resolve(true); }
   if (content.trim() === "" && lastSaved && lastSaved.trim() !== "") {
     clog("warn", "BLOCKED empty-overwrite save of " + path + " (lastSaved had " + lastSaved.length + " chars)");
     dirty = false;
     return Promise.resolve(true);
   }
-  leavingSave = writeDoc(path, content, session)
+  leavingSave = writeDoc(path, content, session, unsent)
     .then((res) => {
       current = res.path; lastSaved = content; currentHash = res.hash;
       if (localEdits === edits) dirty = false;   // clean unless this tab typed since the snapshot; a collaborator's text is the server's already
@@ -533,9 +537,10 @@ async function save(immediate) {
   }
   if (content === lastSaved && path === current) { dirty = false; setStatus("saved"); return; }
   if (rejoinRefused === path) { setStatus("save failed"); return; }
+  const live = ySession && path === yPath;
+  if (live && yOutbox?.waiting()) { setStatus("offline, will resend…"); return; }   // a save now would store the session's text, without what is held back; the resend saves again
   setStatus("saving…");
   try {
-    const live = ySession && path === yPath;
     const res = await api("PUT", "api/doc", live ? { path, content, collab: true, session: ySession } : { path, content });
     current = res.path; lastSaved = content; currentHash = res.hash; dirty = false;
     saveRetryDelay = 0; clearTimeout(saveRetryTimer);
@@ -554,6 +559,9 @@ function retrySaveSoon() {
   saveRetryDelay = Math.min(saveRetryDelay ? saveRetryDelay * 2 : 2000, 30000);
   saveRetryTimer = setTimeout(() => { if (dirty) save(true); }, saveRetryDelay);
 }
+const resendNow = () => { if (!document.hidden) yOutbox?.retryNow(); };
+window.addEventListener("online", () => yOutbox?.retryNow());
+document.addEventListener("visibilitychange", resendNow);
 const retrySaveNow = () => { if (dirty && view && !navBusy && !document.hidden) save(true); };
 window.addEventListener("online", retrySaveNow);
 document.addEventListener("visibilitychange", retrySaveNow);
@@ -570,6 +578,7 @@ let yes = null;             // EventSource (doc updates + awareness) for the ope
 let view = null;            // the CodeMirror EditorView
 let awareness = null;
 let yPath = null;
+let yOutbox = null;         // the open document's local updates the server has not confirmed (static/youtbox.js)
 let applyingRemote = false; // true while applying a peer's doc update (so we don't re-save it)
 
 const _b64 = (u8) => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
@@ -596,9 +605,10 @@ function focusEditor() { try { view && view.focus(); } catch (_) {} }
 function teardownEditor() {
   try { commentsDetach(); } catch (e) { console.error("comment layer detach failed", e); }
   try { if (yes) yes.close(); } catch (_) {}
+  try { if (yOutbox) yOutbox.close(); } catch (_) {}
   try { if (view) view.destroy(); } catch (_) {}
   try { if (ydoc) ydoc.destroy(); } catch (_) {}
-  yes = null; view = null; ydoc = null; ytext = null; awareness = null; yPath = null; ySession = null; yWriter = null;
+  yes = null; yOutbox = null; view = null; ydoc = null; ytext = null; awareness = null; yPath = null; ySession = null; yWriter = null;
 }
 
 // The server's session ended or was replaced (restart, move, delete). This tab's
@@ -624,7 +634,7 @@ async function rejoinSession() {
   rejoining = true;
   try {
     const path = current, content = getContent();
-    if (content !== lastSaved && content.trim() !== "") {
+    if ((content !== lastSaved || yOutbox?.pending()) && content.trim() !== "") {
       // Reopening replaces this tab's text, so it is only safe once the server has it.
       let saved = false, refused = false;
       for (let attempt = 1; attempt <= 2 && !saved && !refused; attempt++) {
@@ -669,12 +679,18 @@ async function buildEditor(path, content, yseed, session, writer) {
   clog("info", `open ${path}: blobLen=${(content || "").length} ytextLen=${ytext.length}`);
 
   // local doc updates → peers (remote-origin updates don't echo back)
+  // An update the network drops is sent again, not lost: the outbox holds it for this document and this path only.
+  const outbox = yOutbox = updateOutbox({
+    post: (update) => fetch("api/yupdate", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path, update: _b64(update), v: 2 }) }).then((r) => r.status),
+    merge: Y.mergeUpdates,
+    onRefused: updateRefused,
+    onWaiting: () => setStatus("offline, will resend…"),
+    onDelivered: () => { lastSaved = null; scheduleSave(); },   // the stored text is behind the session's by what was held back
+  });
   ydoc.on("update", (update, origin) => {
     if (origin === "remote" || origin === "seed") return;   // don't echo remote or re-post the local seed
-    fetch("api/yupdate", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path, update: _b64(update), v: 2 }) })
-      .then((r) => { if (!r.ok) updateRefused(r.status); })
-      .catch(() => {});
+    outbox.push(update);
   });
   // local awareness (cursor) → peers
   awareness.on("update", ({ added, updated, removed }, origin) => {
@@ -708,10 +724,11 @@ async function buildEditor(path, content, yseed, session, writer) {
 
   // peers: doc updates (untagged) + awareness ("a:"-tagged) on the same stream
   yes = new EventSource("api/ysync?v=2&path=" + encodeURIComponent(path));
+  yes.onopen = () => outbox.retryNow();   // the stream is back, so the link is
   yes.onmessage = (e) => {
     try {
       if (e.data.startsWith("s:")) {
-        if (e.data.slice(2) !== ySession) rejoinSession();
+        if (e.data.slice(2) !== ySession) { outbox.pause(); rejoinSession(); }   // what is held belongs to a session that is over
       } else if (e.data.startsWith("a:")) {
         applyAwarenessUpdate(awareness, _unb64(e.data.slice(2)), "remote");
       } else {
@@ -804,7 +821,10 @@ document.addEventListener("keydown", (e) => {
 });
 // The activity rail lives in static/rail.js.
 
-window.addEventListener("beforeunload", () => { if (dirty && view) { if (navBusy) saveBeforeLeaving(); else save(true); } });
+window.addEventListener("beforeunload", (e) => {
+  if (dirty && view) { if (navBusy) saveBeforeLeaving(); else save(true); }
+  if (yOutbox?.pending()) { e.preventDefault(); e.returnValue = ""; }   // typing the server has not got yet would go with the tab
+});
 
 // --- appearance (theme + typeface), persisted locally ---
 const appearanceBtn = $("#appearance-btn"), appearancePop = $("#appearance");

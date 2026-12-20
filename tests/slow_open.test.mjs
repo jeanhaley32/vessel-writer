@@ -10,7 +10,10 @@
 //   N2  while a switch is under way nothing can be inserted into, typed into or read as the document being left, and
 //       the page does not name it as the open one;
 //   busy   a collaborator writing into the document being left does not keep the switch from happening;
-//   lossy  a collaborator's edit is not deleted by this tab's saves when its own live updates are not getting through;
+//   lossy  a collaborator's edit is not deleted by this tab's saves when its own live updates are not getting through,
+//          and the tab's own typing reaches the server, once, when they do again;
+//   resend typing whose live updates fail is not lost by a switch to another document, nothing is sent to the next one,
+//          and closing the tab with updates still unsent asks first;
 //   a quick tap on A then on B ends on B, with no error and nothing from A shown late, whichever answers first;
 //   the Retry that a failed open and a slow one offer opens the document.
 //
@@ -263,7 +266,7 @@ async function suite(ui) {
         // An EventSource a test can cut, as a dropped connection does.
         const Real = window.EventSource;
         window.EventSource = class { constructor(url) { this.url = url; this.onmessage = null; this.real = new Real(url); this.real.onmessage = (e) => this.onmessage && this.onmessage(e); window.__es = (window.__es || []).concat(this); }
-          cut() { this.real.close(); } close() { this.real.close(); } addEventListener(...a) { this.real.addEventListener(...a); } };
+          set onopen(f) { this.real.onopen = f; } cut() { this.real.close(); } close() { this.real.close(); } addEventListener(...a) { this.real.addEventListener(...a); } };
       } });
       const { a } = page.names;
       await page.click(".cm-content"); await page.keyboard.press("Control+End");
@@ -273,11 +276,48 @@ async function suite(ui) {
       expect(L("a collaborator can write to the document"), r.status, 200);
       await page.keyboard.type("MY LINE\n");
       await sleep(3500);                                     // past the autosave
+      truthy(L("lossy: the tab says its typing is not sent yet"), /offline/.test(await status(page)));
+      await page.unroute(/api\/yupdate/);                   // the link is back
       await page.evaluate(() => window.dispatchEvent(new Event("online")));
-      await sleep(1000);
-      truthy(L("lossy: the collaborator's edit is still on the server"), (await serverText(srv.base, a)).includes("RODIN LINE"));
+      await sleep(1500);
+      const healed = await serverText(srv.base, a);
+      truthy(L("lossy: the collaborator's edit is still on the server"), healed.includes("RODIN LINE"));
+      expect(L("lossy: so is the tab's own, once"), [healed.split("MY LINE").length - 1, healed.split("RODIN LINE").length - 1], [1, 1]);
+      expect(L("lossy: the page shows what the server holds"), (await editorText(page)).split("MY LINE").length - 1, 1);
       expect(L("lossy: and this tab did not hand its whole text over as an external write"), page.puts.filter((p) => p.external), []);
       await page.context().close();
+    }
+
+    // ---- live updates that fail, then a switch: the typing is saved, and nothing goes to the other document ----
+    {
+      const page = await scenario(srv, "resend");
+      const { a, b } = page.names;
+      const posted = [];
+      page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/api/yupdate")) posted.push(JSON.parse(r.postData()).path); });
+      await page.route(/api\/yupdate/, (r) => r.abort("connectionreset"));
+      await page.click(".cm-content"); await page.keyboard.press("Control+End"); await page.keyboard.type("TYPED OFFLINE\n");
+      await sleep(2500);
+      truthy(L("resend: the failed updates are tried again"), posted.length > 2);
+      let closing = null;
+      page.on("dialog", (d) => { closing = d.type(); d.dismiss(); });
+      await page.close({ runBeforeUnload: true });
+      await sleep(300);
+      expect(L("resend: closing the tab with typing unsent asks first"), closing, "beforeunload");
+      const second = await scenario(srv, "resend2");
+      const names = second.names;
+      const seen = [];
+      second.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/api/yupdate")) seen.push(JSON.parse(r.postData()).path); });
+      await second.route(/api\/yupdate/, (r) => r.abort("connectionreset"));
+      await second.click(".cm-content"); await second.keyboard.press("Control+End"); await second.keyboard.type("TYPED OFFLINE\n");
+      await row(second, names.b).click();
+      await second.waitForFunction((p) => document.querySelector("#path").value === p && !document.querySelector(".doc-loading") && document.querySelector("#editor .cm-content"), names.b);
+      truthy(L("resend: the typing is on the server after the switch"), (await serverText(srv.base, names.a)).includes("TYPED OFFLINE"));
+      seen.length = 0;
+      await sleep(4500);                                     // longer than every retry delay up to the fourth
+      expect(L("resend: nothing is sent for the document that was left, or to the next one"), seen, []);
+      expect(L("resend: the next document is as it was"), await serverText(srv.base, names.b), "BRAVO important content\n");
+      await second.context().close();
+      await page.context().close().catch(() => {});
     }
 
     // ---- a collaborator keeps writing into the document being left, on a slow link ----
@@ -286,6 +326,10 @@ async function suite(ui) {
       const { a, b } = page.names;
       await page.route(/\/api\/doc$/, async (r) => { if (r.request().method() === "PUT") await sleep(1500); await r.continue().catch(() => {}); });   // each save takes 1.5 s
       await page.click(".cm-content"); await page.keyboard.press("Control+End"); await page.keyboard.type("mine\n");
+      // The collaborator reads the session's text and writes it back with a line added, as a whole-text write, so
+      // it starts once the typing has reached the session; typing that lands between its read and its write is
+      // overwritten by it, with or without batching.
+      truthy(L("the typing reaches the session"), await eventually(async () => (await (await fetch(`${srv.base}/api/doc?collab=1&path=${a}`)).json()).content.includes("mine\n"), 5000));
       let stop = false, wrote = 0;
       const collaborator = (async () => {
         for (let i = 0; !stop; i++) {
