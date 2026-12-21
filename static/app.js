@@ -427,7 +427,11 @@ async function writeDoc(path, content, session, over = false) {
 
 // The text of a tab whose session ended, as a write. The new session may hold what others wrote since the tab last
 // synced, so the write names that text as its base, and the server then makes only this tab's changes from it.
-const externalWrite = (path, content) => ({ path, content, external: true, base: path === current ? lastSaved : undefined });
+// The write is named, and keeps its name until it is known to have been made, so that a write sent again because its
+// answer was lost is recognised by the server and not merged a second time.
+let writeId = null;
+const externalWrite = (path, content) => ({ path, content, external: true, base: path === current ? lastSaved : undefined,
+  write_id: writeId ??= Math.random().toString(36).slice(2) + Date.now().toString(36) });
 
 // Whether the document being left is on the server: true when there was nothing to write or the write went through.
 // The text stays in its editor until this is true, so false means the switch must not go ahead.
@@ -469,6 +473,7 @@ async function leaveWithSave() {
   }
   try {
     const res = await writeDoc(path, content, session, over);
+    writeId = null;
     current = res.path; lastSaved = content; currentHash = res.hash; resaveNeeded = false;
     if (localEdits === edits) dirty = false;   // clean unless this tab typed since the snapshot; a collaborator's text is the server's already
     return true;
@@ -531,7 +536,7 @@ async function openDoc(path) {
     editor.replaceChildren();
     navPath = null; navBusy = false; heldPath = null;
     current = doc.path; pathInput.value = doc.path; rejoinRefused = null; rejoinRefusedFull = false; resaveNeeded = false;
-    lastSaved = doc.content; currentHash = doc.hash; dirty = false; setStatus("opened");
+    lastSaved = doc.content; currentHash = doc.hash; dirty = false; writeId = null; setStatus("opened");
     await buildEditor(doc.path, doc.content, doc.yseed, doc.ysession, doc.ywriter);   // CodeMirror + live CRDT for this document
     if (!ticket.isLatest()) return;
     selectedFolder = parentOf(path); markActive(current);
@@ -572,7 +577,8 @@ async function save(immediate) {
   setStatus("saving…");
   try {
     const res = await api("PUT", "api/doc", live ? { path, content, collab: true, session: ySession } : { path, content });
-    current = res.path; lastSaved = content; currentHash = res.hash; dirty = false; resaveNeeded = false;
+    current = res.path; currentHash = res.hash; dirty = false; resaveNeeded = false;
+    if (!(live && yOutbox?.pending())) lastSaved = content;   // a save stores the session's text: this tab's own, while updates are out, may have more
     saveRetryDelay = 0; clearTimeout(saveRetryTimer);
     setStatus(res.changed ? "saved ✓" : "saved"); syncStructure().catch(() => {});
   } catch (e) {
@@ -695,7 +701,7 @@ async function rejoinSession() {
         setStatus("save failed");
         return;
       }
-      lastSaved = content; resaveNeeded = false;   // what the server has taken is not written again by the reopen's own save
+      lastSaved = content; resaveNeeded = false; writeId = null;   // what the server has taken is not written again by the reopen's own save
     }
     dirty = false;
     if (current !== path || navBusy) return;   // the writer has moved on; the text is on the server, which is all that was needed

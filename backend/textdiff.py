@@ -297,37 +297,82 @@ def minimal_splices(old: str, new: str, max_chars: int | None = MAX_CHARS) -> li
     return splices
 
 
+_SLIDE_LIMIT = 4096        # how far a change is moved to where an equal change would be put (a run of one character)
+
+
 def _hunks(base: str, new: str, max_chars: int | None) -> list[tuple[int, int, str]]:
-    """(start, end, text) of each change from `base` to `new`, ascending, offsets into `base`."""
-    return [(at, at + delete, insert) for at, delete, insert in reversed(minimal_splices(base, new, max_chars))]
+    """(start, end, text) of each change from `base` to `new`, ascending, offsets into `base`.
+
+    A pure insertion or deletion of text that repeats the text before it can be put at several places that give
+    the same result (a space before a word or after the one before). A diff picks any of them, so the same edit,
+    found in two texts, can sit at places one character apart. They are all moved as far left as they will go,
+    which makes the same edit the same hunk."""
+    out, floor = [], 0
+    for at, delete, insert in reversed(minimal_splices(base, new, max_chars)):
+        start, end = at, at + delete
+        if insert and not delete:
+            size, steps = len(insert), 0
+            while start - steps > floor and steps < _SLIDE_LIMIT and base[start - steps - 1] == insert[-1 - steps % size]:
+                steps += 1
+            start -= steps
+            end = start
+            if steps % size:
+                insert = insert[-(steps % size):] + insert[:-(steps % size)]
+        elif delete and not insert:
+            steps = 0
+            while start - steps > floor and steps < _SLIDE_LIMIT and base[start - steps - 1] == base[end - steps - 1]:
+                steps += 1
+            start, end = start - steps, end - steps
+        out.append((start, end, insert))
+        floor = end
+    return out
 
 
 _SPACE = re.compile(r"\s")
+_OURS, _THEIRS = 1, 2
 
 
 class _Cluster:
-    """A stretch of the base that changes on one side, the other, or both."""
+    """A stretch of the base that changes on one side, the other, or both. Its changes are in order of start."""
 
-    def __init__(self, hunk: tuple[int, int, str, bool]):
+    __slots__ = ("start", "end", "hunks", "sides", "clash")
+
+    def __init__(self, hunk: tuple[int, int, str, int]):
         self.start, self.end = hunk[0], hunk[1]
         self.hunks = [hunk]
+        self.sides = hunk[3]
+        self.clash = False
 
-    def takes(self, hunk: tuple[int, int, str, bool], base: str) -> bool:
+    def takes(self, hunk: tuple[int, int, str, int], base: str) -> bool:
         """Whether a change, met in order of start, belongs with this stretch: it begins inside it, or no space
         lies between them. Edits to one word, or to words with nothing between, are one place, so that a
         diff which pairs up the characters two rewrites happen to share cannot interleave them."""
         return hunk[0] < self.end or _SPACE.search(base, self.end, hunk[0]) is None
 
-    def absorb(self, other: "_Cluster") -> None:
-        self.start, self.end = min(self.start, other.start), max(self.end, other.end)
-        self.hunks = sorted(self.hunks + other.hunks, key=lambda h: (h[0], h[1]))
+    def add(self, hunk: tuple[int, int, str, int]) -> None:
+        self.hunks.append(hunk)
+        self.end = max(self.end, hunk[1])
+        self.sides |= hunk[3]
+
+    def join(self, earlier: "_Cluster | None", later: "_Cluster | None") -> None:
+        """Take the stretch before this one and the one after, which it now reaches."""
+        if earlier is not None:
+            self.hunks = earlier.hunks + self.hunks
+            self.start = min(self.start, earlier.start)
+            self.end = max(self.end, earlier.end)
+            self.sides |= earlier.sides
+        if later is not None:
+            self.hunks += later.hunks
+            self.end = max(self.end, later.end)
+            self.sides |= later.sides
+        self.clash = True
 
 
-def _apply_side(base: str, cluster: _Cluster, ours: bool) -> str:
+def _apply_side(base: str, cluster: _Cluster, side: int) -> str:
     """The cluster's stretch of the base as one side's changes in it leave it."""
     parts, at = [], cluster.start
     for start, end, text, mine in cluster.hunks:
-        if mine == ours:
+        if mine == side:
             parts += [base[at:start], text]
             at = end
     parts.append(base[at:cluster.end])
@@ -339,41 +384,52 @@ def merge3(base: str, ours: str, theirs: str, max_chars: int | None = MAX_CHARS)
     document's live text are each an edit of the text they last had in common.
 
     Changes in different places, with a space between them at least, all land. The same change on both sides lands
-    once. Where the two sides change the same place differently, nothing is thrown away: the stretch, widened to whole lines, appears twice, as `theirs`
-    has it and then as `ours` has it, for whoever reads it to settle; lines they share are not repeated. Raises TooLarge for a document over
-    `max_chars`, in `base`, `ours` or `theirs`."""
+    once. Where the two sides change the same place differently, nothing is thrown away: the stretch, widened to
+    whole lines, appears twice, as `theirs` has it and then as `ours` has it, for whoever reads it to settle; lines
+    they share are not repeated. Raises TooLarge for a document over `max_chars`, in `base`, `ours` or `theirs`, and
+    for a merge that takes longer than TIME_CEILING."""
     if ours == theirs or theirs == base:
         return ours
     if ours == base:
         return theirs
-    hunks = sorted([(*h, True) for h in _hunks(base, ours, max_chars)] + [(*h, False) for h in _hunks(base, theirs, max_chars)],
+    deadline = time.monotonic() + TIME_CEILING
+    hunks = sorted([(*h, _OURS) for h in _hunks(base, ours, max_chars)] + [(*h, _THEIRS) for h in _hunks(base, theirs, max_chars)],
                    key=lambda h: (h[0], h[1]))
-    stack: list[_Cluster] = []
+    raw: list[_Cluster] = []
     for hunk in hunks:
-        if stack and stack[-1].takes(hunk, base):
-            stack[-1].absorb(_Cluster(hunk))
-            continue
-        stack.append(_Cluster(hunk))
-    # A conflict is widened to whole lines, which can reach the stretch before or after it: those become part of it.
+        if raw and raw[-1].takes(hunk, base):
+            raw[-1].add(hunk)
+        else:
+            raw.append(_Cluster(hunk))
+    # A stretch where the two sides clash is widened to whole lines, which can reach the stretches either side of
+    # it: those become part of it. Each stretch is looked at once, and what it joins is already a clash.
     settled: list[_Cluster] = []
-    for cluster in stack:
+    for count, cluster in enumerate(raw):
+        if count % 512 == 0 and time.monotonic() > deadline:
+            raise TooLarge("a merge that takes too long")
+        if settled and cluster.start < settled[-1].end:
+            settled[-1].join(None, cluster)
+            _widen(base, settled[-1])
+            continue
+        if cluster.sides == _OURS | _THEIRS:
+            whole = base[cluster.start:cluster.end]
+            mine, yours = _apply_side(base, cluster, _OURS), _apply_side(base, cluster, _THEIRS)
+            cluster.clash = not (mine == yours or mine == whole or yours == whole)
+        if cluster.clash:
+            while True:
+                _widen(base, cluster)
+                if not settled or cluster.start >= settled[-1].end:
+                    break
+                cluster.join(settled.pop(), None)
         settled.append(cluster)
-        while True:
-            top = settled[-1]
-            if len(settled) > 1 and top.start < settled[-2].end:
-                settled.pop()
-                settled[-1].absorb(top)
-                continue
-            if not _agree(base, top) and _widen(base, top):
-                continue
-            break
     out, at = [], 0
     for cluster in settled:
         out.append(base[at:cluster.start])
-        mine, yours = _apply_side(base, cluster, True), _apply_side(base, cluster, False)
-        if mine == yours or yours == base[cluster.start:cluster.end]:
+        whole = base[cluster.start:cluster.end]
+        mine, yours = _apply_side(base, cluster, _OURS), _apply_side(base, cluster, _THEIRS)
+        if mine == yours or yours == whole:
             out.append(mine)
-        elif mine == base[cluster.start:cluster.end]:
+        elif mine == whole:
             out.append(yours)
         else:
             # Whole lines both sides still share are not repeated.
@@ -383,7 +439,10 @@ def merge3(base: str, ours: str, theirs: str, max_chars: int | None = MAX_CHARS)
                     yours[len(yours) - tail:]]
         at = cluster.end
     out.append(base[at:])
-    return "".join(out)
+    result = "".join(out)
+    if max_chars is not None and len(result) > max_chars:
+        raise TooLarge(f"a merged document over {max_chars} characters")
+    return result
 
 
 def _shared_lines(a: str, b: str) -> tuple[int, int]:
@@ -398,19 +457,21 @@ def _shared_lines(a: str, b: str) -> tuple[int, int]:
     return head, tail
 
 
-def _agree(base: str, cluster: _Cluster) -> bool:
-    """Whether the two sides do not clash in this stretch: one left it alone, or both made it the same."""
-    mine, yours, whole = _apply_side(base, cluster, True), _apply_side(base, cluster, False), base[cluster.start:cluster.end]
-    return mine == yours or mine == whole or yours == whole
-
-
-def _widen(base: str, cluster: _Cluster) -> bool:
-    """Grow the stretch to whole lines. False if it already was."""
-    start = base.rfind("\n", 0, cluster.start) + 1
+def _widen(base: str, cluster: _Cluster) -> None:
+    """Grow the stretch to whole lines."""
+    cluster.start = base.rfind("\n", 0, cluster.start) + 1
     end = cluster.end
     if 0 < end < len(base) and base[end - 1] != "\n":
         end = base.find("\n", end) + 1 or len(base)
-    if (start, end) == (cluster.start, cluster.end):
-        return False
-    cluster.start, cluster.end = start, end
-    return True
+    cluster.end = end
+
+
+def rejoin_merge(base: str, ours: str, seed: str | None, theirs: str, max_chars: int | None = MAX_CHARS) -> str:
+    """`ours`, a tab's text, written into `theirs`, the document as it is now, where `base` is what the tab last
+    saved or opened. The tab has since been sent what others wrote, which is in `ours` but not in `base`; if the
+    document was started from `seed` (the text the new session was seeded from, or the stored text) and `ours`
+    already has every change that `seed` has over `base`, then `seed` is what the tab and the document share, and
+    the tab's own typing is `ours`'s difference from it. Otherwise it is `ours`'s difference from `base`."""
+    if seed is not None and seed != base and merge3(base, ours, seed, max_chars) == ours:
+        base = seed
+    return merge3(base, ours, theirs, max_chars)

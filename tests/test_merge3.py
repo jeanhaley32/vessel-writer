@@ -6,6 +6,8 @@ and the whole-document write that uses it (PUT /api/doc with external and base),
 import json
 import random
 import sys
+import threading
+import time
 import unittest
 
 from test_auth import REPO, Server
@@ -118,6 +120,114 @@ class Merge3Test(unittest.TestCase):
             self.assertEqual(textdiff.merge3(base, edit(base, mine, "o"), edit(base, yours, "t")), edit(edit(base, mine, "o"), yours, "t"))
 
 
+VOCABULARY = ("the of and a to in is was he for it with as his on be at by had are but from or have an they which one "
+              "you were all we her she there would their will when who him been has more if no out so said what up its "
+              "about than into them can only other new some could time these two may then do first any my now such like").split()
+
+
+def paragraph(rng):
+    return " ".join(rng.choice(VOCABULARY) for _ in range(rng.randint(8, 30))) + "."
+
+
+def prose(rng):
+    return "\n\n".join(paragraph(rng) for _ in range(rng.randint(2, 8))) + "\n"
+
+
+def edited(rng, text, tag, count):
+    """`text` with `count` words added, removed or replaced, and the words that were added."""
+    words, added = text.split(" "), []
+    for n in range(count):
+        at, kind = rng.randrange(len(words)), rng.random()
+        if kind < 0.5:
+            words.insert(at, f"{tag}{n}x")
+            added.append(f"{tag}{n}x")
+        elif kind < 0.8 and len(words) > 3:
+            del words[at]
+        else:
+            words[at] = f"{tag}{n}r"
+            added.append(f"{tag}{n}r")
+    text = " ".join(words)
+    return text, [word for word in added if word in text]
+
+
+class ProseTest(unittest.TestCase):
+    """Edits of the kind people make to prose, many of them: the numbers are what a fix has to keep."""
+
+    def test_neither_sides_words_are_lost_or_made_twice(self):
+        rng = random.Random(1)
+        for _ in range(600):
+            base = prose(rng)
+            ours, mine = edited(rng, base, "O", rng.randint(1, 4))
+            theirs, yours = edited(rng, base, "T", rng.randint(1, 4))
+            merged = textdiff.merge3(base, ours, theirs)
+            for word in mine + yours:
+                self.assertEqual(merged.count(word), 1, (word, base, ours, theirs, merged))
+
+    def test_a_write_made_again_is_rarely_different(self):
+        """The server does not rely on this (it keeps what it did, see below), but a diff that puts the same edit
+        in two places would make a retry change the text, so the places are kept the same."""
+        rng = random.Random(2)
+        different = 0
+        for _ in range(600):
+            base = prose(rng)
+            ours, _ = edited(rng, base, "O", rng.randint(1, 4))
+            theirs, _ = edited(rng, base, "T", rng.randint(1, 4))
+            once = textdiff.merge3(base, ours, theirs)
+            different += textdiff.merge3(base, ours, once) != once
+        self.assertLess(different / 600, 0.04)
+
+    def test_a_tab_that_typed_nothing_takes_the_document_as_it_is_whatever_it_last_saved(self):
+        """The tab was sent what collaborators wrote before the restart, which its last save does not have."""
+        rng = random.Random(3)
+        for _ in range(600):
+            saved = prose(rng)
+            before, _ = edited(rng, saved, "C", rng.randint(1, 3))      # in the tab and the store
+            after, _ = edited(rng, before, "T", rng.randint(1, 3))      # written in the new session
+            self.assertEqual(textdiff.rejoin_merge(saved, before, before, after), after)
+
+    def test_what_the_tab_was_sent_is_not_added_again_and_what_it_typed_is_kept(self):
+        rng = random.Random(4)
+        doubled = 0
+        for _ in range(600):
+            saved = prose(rng)
+            before, sent = edited(rng, saved, "C", rng.randint(1, 3))
+            ours, typed = edited(rng, before, "O", rng.randint(0, 2))
+            theirs, written = edited(rng, before, "T", rng.randint(1, 3))
+            merged = textdiff.rejoin_merge(saved, ours, before, theirs)
+            for word in typed + written:
+                self.assertEqual(merged.count(word), 1, (word, saved, before, ours, theirs, merged))
+            doubled += any(merged.count(word) > 1 for word in sent if word in ours and word in theirs)
+        self.assertLess(doubled / 600, 0.08)
+
+    def test_text_the_document_has_and_the_tab_lacks_is_not_taken_for_the_tabs_own_deletion(self):
+        """Someone saved something the tab never received. The tab's base is then the older text, not the seed."""
+        base = "one\ntwo\nthree\n"
+        seed = "one\ntwo\nthree\nsaved by someone\n"
+        ours = "one\nTYPED\nthree\n"
+        self.assertEqual(textdiff.rejoin_merge(base, ours, seed, seed), "one\nTYPED\nthree\nsaved by someone\n")
+
+    def test_a_big_document_merges_in_linear_time(self):
+        base = "".join(f"para {n} lorem ipsum dolor sit amet\n" for n in range(16000))
+        theirs, ours = base.replace("dolor", "DOLOR COLLAB"), "TAB\n" + base.upper()
+        began = time.monotonic()
+        textdiff.merge3(base, ours, theirs)
+        self.assertLess(time.monotonic() - began, 5)
+
+    def test_a_merge_that_takes_too_long_is_refused(self):
+        base = "".join(f"line {n} of the text\n" for n in range(3000))
+        ours, theirs = base.replace("of", "OF"), base.replace("the", "THE")
+        was, textdiff.TIME_CEILING = textdiff.TIME_CEILING, 0.0
+        try:
+            with self.assertRaises(textdiff.TooLarge):
+                textdiff.merge3(base, ours, theirs)
+        finally:
+            textdiff.TIME_CEILING = was
+
+    def test_a_merge_may_not_grow_past_the_limit(self):
+        with self.assertRaises(textdiff.TooLarge):
+            textdiff.merge3("", "a" * 600, "b" * 600, max_chars=1000)
+
+
 class RejoinWriteTest(unittest.TestCase):
     """What the server does with a tab's text when its session has ended: the tab sends what it last synced as `base`."""
 
@@ -160,6 +270,75 @@ class RejoinWriteTest(unittest.TestCase):
         for _ in range(2):
             self.assertEqual(self.put("twice.md", tab, external=True, base=BASE)[0], 200)
         self.assertEqual(self.text("twice.md", live=True), at_line(at_line(BASE, 8, lambda s: s + " from the collaborator"), 2, lambda s: s + " typed in the tab"))
+
+    def test_a_tab_sent_the_collaborators_text_before_the_restart_does_not_add_it_twice(self):
+        """The tab's last save is older than what it was sent: the new session was seeded from the stored text."""
+        self.assertEqual(self.put("stale.md", "X a b")[0], 200)
+        self.text("stale.md", live=True)
+        self.assertEqual(self.put("stale.md", "X a B", external=True)[0], 200)
+        self.assertEqual(self.put("stale.md", "X a b", external=True, base="X a")[0], 200)
+        self.assertEqual(self.text("stale.md", live=True), "X a B")
+
+    def test_the_same_write_sent_again_is_not_merged_again(self):
+        """A pair of texts whose merge, merged again, comes out different."""
+        rng = random.Random(5)
+        for _ in range(5000):
+            base = prose(rng)
+            ours, _ = edited(rng, base, "O", rng.randint(1, 4))
+            theirs, _ = edited(rng, base, "T", rng.randint(1, 4))
+            once = textdiff.merge3(base, ours, theirs)
+            if textdiff.merge3(base, ours, once) != once:
+                break
+        else:
+            self.fail("no such pair found")
+        self.assertEqual(self.put("again.md", base)[0], 200)
+        self.text("again.md", live=True)
+        self.assertEqual(self.put("again.md", theirs, external=True)[0], 200)
+        first = self.put("again.md", ours, external=True, base=base, write_id="w1")
+        self.assertEqual(first[0], 200)
+        self.assertEqual(self.text("again.md", live=True), once)
+        self.assertEqual(self.put("again.md", ours, external=True, base=base, write_id="w1")[1], first[1])
+        self.assertEqual(self.text("again.md", live=True), once)
+        # more typing in the repeat is merged against what the first one wrote
+        more = ours + "AND MORE\n"
+        self.assertEqual(self.put("again.md", more, external=True, base=base, write_id="w1")[0], 200)
+        self.assertEqual(self.text("again.md", live=True), once + "AND MORE\n")
+
+    def test_a_session_opened_while_a_write_merges_gets_the_write(self):
+        doc = "".join(f"para {n} lorem ipsum dolor sit amet\n" for n in range(12000))
+        stored = doc.replace("dolor", "DOLOR COLLAB")
+        tab = "TABTYPING\n" + doc.upper()                                     # a slow merge
+        self.assertEqual(self.put("race.md", stored)[0], 200)
+        result = {}
+        thread = threading.Thread(target=lambda: result.update(status=self.put("race.md", tab, external=True, base=doc)[0]))
+        thread.start()
+        time.sleep(0.3)
+        self.text("race.md", live=True)                                         # a session, seeded from the old text
+        thread.join()
+        self.assertEqual(result["status"], 200)
+        self.assertTrue("TABTYPING" in self.text("race.md"), "the stored text lacks the tab's typing")
+        self.assertTrue("TABTYPING" in self.text("race.md", live=True), "the session lacks the tab's typing")
+
+    def test_two_rejoins_at_once_keep_both(self):
+        doc = "".join(f"para {n} lorem ipsum dolor sit amet\n" for n in range(4000))
+        self.assertEqual(self.put("both.md", doc.replace("dolor", "DOLOR"))[0], 200)
+        first, second = "TAB_A_TYPING\n" + doc.replace("lorem", "LOREM"), doc.replace("amet", "AMET") + "TAB_B_TYPING\n"
+        results = {}
+
+        def write(name, text):
+            results[name] = self.put("both.md", text, external=True, base=doc)[0]
+        threads = [threading.Thread(target=write, args=("a", first)), threading.Thread(target=write, args=("b", second))]
+        [thread.start() for thread in threads]
+        [thread.join() for thread in threads]
+        self.assertEqual(results, {"a": 200, "b": 200})
+        final = self.text("both.md")
+        self.assertTrue("TAB_A_TYPING" in final and "TAB_B_TYPING" in final, "one of the two writes was lost")
+
+    def test_a_save_that_names_a_session_that_is_gone_is_told_to_rejoin(self):
+        status, body, _ = self.put("gone.md", "text", collab=True, session="0123456789abcdef")
+        self.assertEqual(status, 409)
+        self.assertIn("live session", body)
+        self.assertEqual(self.server.request("GET", "/api/doc?path=gone.md")[0], 404)
 
     def test_without_a_base_the_write_still_makes_the_document_equal_to_it(self):
         self.assertEqual(self.put("plain.md", BASE)[0], 200)
