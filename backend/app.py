@@ -914,6 +914,7 @@ class YUpdateBody(BaseModel):
     path: str
     update: str   # base64-encoded Yjs update
     v: int = 1
+    session: str | None = None   # the live session the tab joined: an update for another one is refused
 
 
 SESSION_BYTES_CAP = 4 * guest.DOCUMENT_BODY_CAP     # what a guest's open document may encode to, with its history
@@ -986,6 +987,10 @@ async def yupdate(body: YUpdateBody, request: Request):
         # An outdated tab seeds itself differently from the session, so its
         # updates would duplicate text. Drop them; its saves get a 409.
         return {"ok": False, "reason": "reload the editor"}
+    if body.session is not None and body.session != session["id"]:
+        # The session this tab joined is over, and this is another one. A tab's updates may be sent again some time
+        # after they were made, so they are not to be taken for the new session's: the tab rejoins instead.
+        raise HTTPException(409, "document has a new live session; reload the editor")
     try:
         update = base64.b64decode(body.update, validate=True)
     except Exception:

@@ -303,6 +303,56 @@ class EditTest(unittest.TestCase):
         self.assertEqual(self.text("live.md"), expected)
 
 
+    def test_a_tab_may_send_an_update_again_and_send_several_as_one(self):
+        """A tab whose update got no answer sends it again, and after a spell offline sends what it typed as one
+        update. Neither doubles or loses text."""
+        self.put("resend.md", "Start.\n")
+        _, body, _ = self.server.request("GET", "/api/doc?collab=1&path=resend.md")
+        tab = Doc()
+        tab.apply_update(base64.b64decode(json.loads(body)["yseed"]))
+        text = tab.get("content", type=Text)
+
+        def post(update):
+            status, _, _ = self.server.request("POST", "/api/yupdate", {
+                "path": "resend.md", "update": base64.b64encode(update).decode(), "v": 2})
+            self.assertEqual(status, 200)
+
+        before = tab.get_state()
+        text.insert(len(str(text).encode()), "one ")
+        first = tab.get_update(before)
+        for _ in range(2):
+            post(first)
+        self.assertEqual(self.text("resend.md", live=True), "Start.\none ")
+
+        before = tab.get_state()
+        for word in ("two ", "three "):
+            text.insert(len(str(text).encode()), word)
+        both = tab.get_update(before)
+        for _ in range(2):
+            post(both)
+        self.assertEqual(self.text("resend.md", live=True), "Start.\none two three ")
+
+    def test_an_update_for_another_session_is_refused(self):
+        """A tab that sends an update again after the server restarted must not put it into the new session."""
+        self.put("sess.md", "Start.\n")
+        _, body, _ = self.server.request("GET", "/api/doc?collab=1&path=sess.md")
+        opened = json.loads(body)
+        tab = Doc()
+        tab.apply_update(base64.b64decode(opened["yseed"]))
+        text = tab.get("content", type=Text)
+        before = tab.get_state()
+        text.insert(len(str(text).encode()), "typed ")
+        update = base64.b64encode(tab.get_update(before)).decode()
+
+        def post(session):
+            status, _, _ = self.server.request("POST", "/api/yupdate", {"path": "sess.md", "update": update, "v": 2, "session": session})
+            return status
+
+        self.assertEqual(post("another"), 409)
+        self.assertEqual(self.text("sess.md", live=True), "Start.\n")
+        self.assertEqual(post(opened["ysession"]), 200)
+        self.assertEqual(self.text("sess.md", live=True), "Start.\ntyped ")
+
 
 class _Sink:
     """A stand-in for the relay's inject webhook that records what listening sends."""
