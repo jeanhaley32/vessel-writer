@@ -396,9 +396,9 @@ async function suite(ui) {
     // ---- a switch while the session ends: the tab's text is written as text and the switch goes through, once ----
     for (const [label, tag] of [["the server answers 409", "409"], ["the stream names another session", "stream"]]) {
       const page = await scenario(srv, "ending" + tag, { init: () => {
-        // An EventSource whose messages a test can send itself.
+        // An EventSource whose messages a test can send itself, and whose stream it can silence, as a server restart does.
         const Real = window.EventSource;
-        window.EventSource = class { constructor(url) { this.url = url; this.onmessage = null; this.real = new Real(url); this.real.onmessage = (e) => this.onmessage && this.onmessage(e); window.__es = (window.__es || []).concat(this); }
+        window.EventSource = class { constructor(url) { this.url = url; this.onmessage = null; this.real = new Real(url); this.real.onmessage = (e) => !this.muted && this.onmessage && this.onmessage(e); window.__es = (window.__es || []).concat(this); }
           set onopen(f) { this.real.onopen = f; } close() { this.real.close(); } addEventListener(...x) { this.real.addEventListener(...x); } };
       } });
       const { a, b } = page.names;
@@ -408,6 +408,7 @@ async function suite(ui) {
       await sleep(800);                                      // the switch is waiting for the held updates
       expect(L(`ending, ${label}: the switch is waiting, not yet decided`), [await pathField(page), page.puts.filter((p) => p.external)], [b, []]);
       if (tag === "409") {                                   // a new session, as after a restart; the held updates meet it with a 409
+        await page.evaluate(() => window.__es.forEach((e) => { e.muted = true; }));   // a restart tells the stream nothing
         await fetch(`${srv.base}/api/delete`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: a }) });
         await put(srv.base, a, "alpha text\n");
         await fetch(`${srv.base}/api/doc?collab=1&path=${a}`);
@@ -420,6 +421,39 @@ async function suite(ui) {
       expect(L(`ending, ${label}: the typing is on the server once`), (await serverText(srv.base, a)).split("ENDING5").length - 1, 1);
       expect(L(`ending, ${label}: it went in as one write of the text`), page.puts.filter((p) => p.external && p.path === a && p.content.includes("ENDING5")).length, 1);
       expect(L(`ending, ${label}: and nothing was left to retry`), page.errors, []);
+      await page.context().close();
+    }
+
+    // ---- a restart: the session this tab joined is gone, a collaborator has written since, and the tab rejoins ----
+    for (const [label, tag] of [["a new session exists", "live"], ["no session exists yet", "none"]]) {
+      const page = await scenario(srv, "restart" + tag, { init: () => {
+        const Real = window.EventSource;
+        window.EventSource = class { constructor(url) { this.url = url; this.onmessage = null; this.real = new Real(url); this.real.onmessage = (e) => !this.muted && this.onmessage && this.onmessage(e); window.__es = (window.__es || []).concat(this); }
+          set onopen(f) { this.real.onopen = f; } close() { this.real.close(); } addEventListener(...x) { this.real.addEventListener(...x); } };
+      } });
+      const { a } = page.names;
+      await page.route(/api\/yupdate/, (r) => r.abort("connectionreset"));                 // what the tab types is held back
+      await page.click(".cm-content"); await page.keyboard.press("Control+Home"); await page.keyboard.type("TYPED6\n");
+      await page.evaluate(() => window.__es.forEach((e) => { e.muted = true; }));            // a restart tells the stream nothing
+      await fetch(`${srv.base}/api/delete`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: a }) });   // the session ends
+      await put(srv.base, a, "alpha text\n");
+      if (tag === "live") {
+        const live = await (await fetch(`${srv.base}/api/doc?collab=1&path=${a}`)).json();
+        const r = await fetch(`${srv.base}/api/doc`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: a, content: live.content + "COLLAB LINE\n", external: true }) });
+        expect(L(`restart, ${label}: a collaborator writes into the new session`), r.status, 200);
+        await page.unroute(/api\/yupdate/);                                                // the held update meets the new session
+      } else {
+        await put(srv.base, a, "alpha text\nCOLLAB LINE\n");                                // written to the store, with no session
+        await page.evaluate(() => window.__es.find((e) => e.url.includes("ysync")).onmessage({ data: "s:none" }));
+      }
+      truthy(L(`restart, ${label}: the tab rejoins`), await eventually(async () => (await serverText(srv.base, a)).includes("TYPED6"), 20000));
+      await page.waitForFunction((p) => document.querySelector("#path").value === p && !document.querySelector(".doc-loading") && document.querySelector("#editor .cm-content") && document.querySelector("#status")?.textContent.includes("opened"), a, { timeout: 20000 }).catch(() => {});
+      const want = "TYPED6\nalpha text\nCOLLAB LINE\n";
+      expect(L(`restart, ${label}: the collaborator's line and the tab's typing are on the server, once each`), await serverText(srv.base, a), want);
+      await eventually(async () => (await editorText(page)) === want, 10000);              // the reopened tab is seeded, then caught up by the stream
+      expect(L(`restart, ${label}: and in the tab`), await editorText(page), want);
+      expect(L(`restart, ${label}: the tab's write named what it last had in common with the server`), page.puts.filter((p) => p.external).map((p) => p.base), ["alpha text\n"]);
+      expect(L(`restart, ${label}: no page errors`), page.errors, []);
       await page.context().close();
     }
 

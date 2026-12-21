@@ -88,6 +88,10 @@ class SaveBody(BaseModel):
     collab: bool = False
     session: str | None = None
     external: bool = False
+    # With external: the text the writer last had in common with the server, of which `content` is an edit. Only
+    # what `content` changed from it is written, so what others wrote since is kept. Without it, `content` replaces
+    # the document. A tab whose session ended sends it, so that its rejoin does not delete what was written meanwhile.
+    base: str | None = None
     # "assistant" when the assistant writes the whole document (creating one,
     # say), so listening does not report its words back to it as the owner's.
     author: str | None = None
@@ -264,7 +268,7 @@ async def put_doc(body: SaveBody, request: Request):
             content = _session_text(session)
         elif body.external:
             try:
-                await _merge_external(_norm(body.path), session, body.content)
+                await _merge_external(_norm(body.path), session, body.content, base=body.base)
             except textdiff.TooLarge:
                 raise HTTPException(413, "this document is too large to rewrite whole while it has a live "
                                          "session; send targeted edits to POST /api/doc/edit instead")
@@ -278,6 +282,15 @@ async def put_doc(body: SaveBody, request: Request):
             # session ended (server restart). Its copy can be stale, so it must
             # reload rather than write over the live document.
             raise HTTPException(409, "document has a live session; reload the editor")
+    elif body.external and body.base is not None:
+        stored = vfs.read(body.path)
+        if stored is not None and stored["content"] != body.base:
+            # No session yet, and the store has moved on since the writer last saw it.
+            try:
+                content = await asyncio.to_thread(textdiff.merge3, body.base, body.content, stored["content"])
+            except textdiff.TooLarge:
+                raise HTTPException(413, "this document is too large to merge with what was written meanwhile; "
+                                         "send targeted edits to POST /api/doc/edit instead")
     res = _store(body.path, content, body.title)
     if body.author == "assistant":
         # What the assistant wrote. A tab typing while it merged is merged
@@ -687,7 +700,7 @@ def _shutdown_merge_pool() -> None:
         _merge_pool.shutdown(cancel_futures=True)      # an idle worker leaves at once
 
 
-async def _run_merge(snapshot: bytes, client_id: int, new: str, max_chars: int | None):
+async def _run_merge(snapshot: bytes, client_id: int, new: str, max_chars: int | None, base: str | None = None):
     """mergework.merge in the worker process. If the worker is gone (killed,
     out of memory), cannot start, refuses its code, or fails in any way, a
     fresh one is tried once, and then the merge runs in a thread with this
@@ -696,13 +709,13 @@ async def _run_merge(snapshot: bytes, client_id: int, new: str, max_chars: int |
     loop = asyncio.get_running_loop()
     for _ in range(2):
         try:
-            return await loop.run_in_executor(_pool(), mergework.merge, snapshot, client_id, new, max_chars)
+            return await loop.run_in_executor(_pool(), mergework.merge, snapshot, client_id, new, max_chars, base)
         except textdiff.TooLarge:
             raise
         except Exception:
             log.warning("merge worker failed; starting a new one", exc_info=True)
             _drop_pool()
-    return await asyncio.to_thread(mergework.merge, snapshot, client_id, new, max_chars)
+    return await asyncio.to_thread(mergework.merge, snapshot, client_id, new, max_chars, base)
 
 
 def _var_uints(data: bytes) -> list[int]:
@@ -766,7 +779,8 @@ def _track_pending(session: dict, update: bytes) -> None:
     session["pending"] = kept
 
 
-async def _merge_external(path: str, session: dict, new: str, max_chars: int | None = textdiff.MAX_CHARS) -> None:
+async def _merge_external(path: str, session: dict, new: str, max_chars: int | None = textdiff.MAX_CHARS,
+                          base: str | None = None) -> None:
     """Write `new` into the live session as an edit by the session's own
     client, exactly the characters that changed, and send it to the tabs.
     The work happens in the worker on a snapshot, so the event loop keeps
@@ -774,11 +788,12 @@ async def _merge_external(path: str, session: dict, new: str, max_chars: int | N
     two editors are. Merges and anchored edits take the session's lock, so the
     session's client makes no edit while the snapshot is out. Raises
     textdiff.TooLarge, before touching the session, for a document over
-    `max_chars`."""
+    `max_chars`. With a `base`, `new` is an edit of it and only its changes are
+    written, so that what the session holds now that `new` lacks is kept."""
     async with session["lock"]:
         doc = session["doc"]
         snapshot, seen = doc.get_update(), doc.get_state()
-        result = await _run_merge(snapshot, doc.client_id, new, max_chars)
+        result = await _run_merge(snapshot, doc.client_id, new, max_chars, base)
         if _ysessions.get(path) is not session or result is None:
             return      # nothing to change, or the session ended meanwhile and tabs reload from the store
         update, state, cursor = result

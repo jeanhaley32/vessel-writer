@@ -68,9 +68,12 @@ def ready() -> bool:
     return True
 
 
-def merge(snapshot: bytes, client_id: int, new: str, max_chars: int | None):
+def merge(snapshot: bytes, client_id: int, new: str, max_chars: int | None, base: str | None = None):
     """Rebuild the session document from `snapshot` as client `client_id` and
-    write `new` into it as that client's edit. Returns None if there is
+    write `new` into it as that client's edit. With a `base`, `new` is an edit
+    of that text, and only its changes are written, on top of whatever else the
+    session holds now (textdiff.merge3); without one, the session becomes `new`.
+    Returns None if there is
     nothing to change, else (update, state, cursor): the edit as a Yjs update
     against the snapshot, the document's whole state after it, and Rodin's
     cursor as a sticky index (JSON), or None for an empty document.
@@ -79,6 +82,8 @@ def merge(snapshot: bytes, client_id: int, new: str, max_chars: int | None):
     doc.apply_update(snapshot)
     text = doc.get("content", type=Text)
     old = str(text)
+    if base is not None:
+        new = textdiff.merge3(base, new, old, max_chars)
     splices = textdiff.minimal_splices(old, new, max_chars)
     if not splices:
         return None

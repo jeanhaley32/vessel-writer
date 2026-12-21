@@ -39,7 +39,7 @@ const wrenHeadings = wren && ViewPlugin.fromClass(class {
 const editor = $("#editor"), pathInput = $("#path"), statusEl = $("#status"), treeEl = $("#tree"), toastEl = $("#toast");
 
 let current = null;          // open document path
-let lastSaved = "";
+let lastSaved = "";          // the text this tab last had in common with the server: what it opened, or last saved
 let saveTimer = null;
 let dirty = false;
 let localEdits = 0;          // how many times this tab's own writing changed the open document; a collaborator's edits are not counted
@@ -416,14 +416,18 @@ function showLoadingNote(path, text) {
 // merges, here without reopening a document that is being left. A session already known to be over takes that write
 // at once: asking it for a save would only be refused.
 async function writeDoc(path, content, session, over = false) {
-  if (over) return api("PUT", "api/doc", { path, content, external: true });
+  if (over) return api("PUT", "api/doc", externalWrite(path, content));
   if (!session) return api("PUT", "api/doc", { path, content });
   try { return await api("PUT", "api/doc", { path, content, collab: true, session }); }
   catch (e) {
-    if (String(e.message).includes("live session")) return api("PUT", "api/doc", { path, content, external: true });
+    if (String(e.message).includes("live session")) return api("PUT", "api/doc", externalWrite(path, content));
     throw e;
   }
 }
+
+// The text of a tab whose session ended, as a write. The new session may hold what others wrote since the tab last
+// synced, so the write names that text as its base, and the server then makes only this tab's changes from it.
+const externalWrite = (path, content) => ({ path, content, external: true, base: path === current ? lastSaved : undefined });
 
 // Whether the document being left is on the server: true when there was nothing to write or the write went through.
 // The text stays in its editor until this is true, so false means the switch must not go ahead.
@@ -676,7 +680,7 @@ async function rejoinSession() {
       // Reopening replaces this tab's text, so it is only safe once the server has it.
       let saved = false, refused = false;
       for (let attempt = 1; attempt <= 2 && !saved && !refused; attempt++) {
-        try { await api("PUT", "api/doc", { path, content, external: true }); saved = true; }
+        try { await api("PUT", "api/doc", externalWrite(path, content)); saved = true; }
         catch (e) {
           clog("error", `rejoin save of ${path} failed (attempt ${attempt}): ${e.message}`);
           refused = e.status === 413 || e.status === 507;
@@ -691,6 +695,7 @@ async function rejoinSession() {
         setStatus("save failed");
         return;
       }
+      lastSaved = content; resaveNeeded = false;   // what the server has taken is not written again by the reopen's own save
     }
     dirty = false;
     if (current !== path || navBusy) return;   // the writer has moved on; the text is on the server, which is all that was needed
