@@ -393,6 +393,36 @@ async function suite(ui) {
       await page.context().close();
     }
 
+    // ---- a switch while the session ends: the tab's text is written as text and the switch goes through, once ----
+    for (const [label, tag] of [["the server answers 409", "409"], ["the stream names another session", "stream"]]) {
+      const page = await scenario(srv, "ending" + tag, { init: () => {
+        // An EventSource whose messages a test can send itself.
+        const Real = window.EventSource;
+        window.EventSource = class { constructor(url) { this.url = url; this.onmessage = null; this.real = new Real(url); this.real.onmessage = (e) => this.onmessage && this.onmessage(e); window.__es = (window.__es || []).concat(this); }
+          set onopen(f) { this.real.onopen = f; } close() { this.real.close(); } addEventListener(...x) { this.real.addEventListener(...x); } };
+      } });
+      const { a, b } = page.names;
+      await page.route(/api\/yupdate/, (r) => r.abort("connectionreset"));
+      await page.click(".cm-content"); await page.keyboard.press("Control+End"); await page.keyboard.type("ENDING5\n");
+      await row(page, b).click();
+      await sleep(800);                                      // the switch is waiting for the held updates
+      expect(L(`ending, ${label}: the switch is waiting, not yet decided`), [await pathField(page), page.puts.filter((p) => p.external)], [b, []]);
+      if (tag === "409") {                                   // a new session, as after a restart; the held updates meet it with a 409
+        await fetch(`${srv.base}/api/delete`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: a }) });
+        await put(srv.base, a, "alpha text\n");
+        await fetch(`${srv.base}/api/doc?collab=1&path=${a}`);
+        await page.unroute(/api\/yupdate/);
+      } else {
+        await page.evaluate(() => window.__es.find((e) => e.url.includes("ysync")).onmessage({ data: "s:0000000000000000" }));
+      }
+      await page.waitForFunction((p) => document.querySelector("#path").value === p && !document.querySelector(".doc-loading") && document.querySelector("#editor .cm-content"), b, { timeout: 20000 }).catch(() => {});
+      expect(L(`ending, ${label}: the switch goes through, with no refusal`), [await pathField(page), await editorText(page), await page.textContent("#toast")], [b, "BRAVO important content\n", ""]);
+      expect(L(`ending, ${label}: the typing is on the server once`), (await serverText(srv.base, a)).split("ENDING5").length - 1, 1);
+      expect(L(`ending, ${label}: it went in as one write of the text`), page.puts.filter((p) => p.external && p.path === a && p.content.includes("ENDING5")).length, 1);
+      expect(L(`ending, ${label}: and nothing was left to retry`), page.errors, []);
+      await page.context().close();
+    }
+
     // ---- the session ends while updates are held back, and the rejoin cannot save: saves keep trying ----
     {
       const page = await scenario(srv, "paused");

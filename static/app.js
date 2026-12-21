@@ -413,8 +413,10 @@ function showLoadingNote(path, text) {
 
 // A single write of a document, as save() makes it. A live session that has moved on (the server restarted, say) refuses
 // it with a 409; as when save() meets that (rejoinSession), the text then goes in as an external write the server
-// merges, here without reopening a document that is being left.
-async function writeDoc(path, content, session) {
+// merges, here without reopening a document that is being left. A session already known to be over takes that write
+// at once: asking it for a save would only be refused.
+async function writeDoc(path, content, session, over = false) {
+  if (over) return api("PUT", "api/doc", { path, content, external: true });
   if (!session) return api("PUT", "api/doc", { path, content });
   try { return await api("PUT", "api/doc", { path, content, collab: true, session }); }
   catch (e) {
@@ -448,11 +450,12 @@ async function leaveWithSave() {
     setStatus(yOutbox.waiting() ? sendNote : "waiting for the connection…");
     yOutbox.retryNow();
     resaveNeeded = true;   // the stored text may be behind the session's, whatever the last save said
-    if (!await yOutbox.drained(LEAVE_WAIT_MS)) {
+    if (!await yOutbox.drained(LEAVE_WAIT_MS) && !yOutbox.isPaused()) {   // paused: the session ended meanwhile, and the held updates are the tab's text now
       clog("warn", `live updates of ${heldPath} are not delivered yet, so it stays open`);
       return false;
     }
   }
+  const over = live && !!yOutbox?.isPaused();
   const path = heldPath, content = getContent(), session = live ? ySession : null, edits = localEdits;
   if (!path || (content === lastSaved && path === current && !resaveNeeded)) { dirty = false; return true; }
   if (content.trim() === "" && lastSaved && lastSaved.trim() !== "") {
@@ -461,7 +464,7 @@ async function leaveWithSave() {
     return true;
   }
   try {
-    const res = await writeDoc(path, content, session);
+    const res = await writeDoc(path, content, session, over);
     current = res.path; lastSaved = content; currentHash = res.hash; resaveNeeded = false;
     if (localEdits === edits) dirty = false;   // clean unless this tab typed since the snapshot; a collaborator's text is the server's already
     return true;
