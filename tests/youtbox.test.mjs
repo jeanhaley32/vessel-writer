@@ -24,7 +24,8 @@ function clock() {
     schedule: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; },
     cancel: (t) => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); },
     waits: () => timers.map((t) => t.ms),
-    async fire() { const t = timers.shift(); t.fn(); await settle(); },
+    async fireAt(ms) { const t = timers.splice(timers.findIndex((x) => x.ms === ms), 1)[0]; t.fn(); await settle(); },
+    async fire() { const t = timers.splice(timers.indexOf(timers.reduce((a, b) => (b.ms < a.ms ? b : a))), 1)[0]; t.fn(); await settle(); },   // the one that is due first
   };
 }
 
@@ -156,25 +157,16 @@ function manualLink() {
     post: (update) => new Promise((ok, no) => { sent.push(update); pendingAnswers.push((status) => (status === null ? no(new TypeError("Failed to fetch")) : ok(status))); }) };
 }
 
-// ---- paused with a request out: it is waited for, and what it answers is not acted on ----
+// ---- paused with a request out: what it answers changes the queue and calls nothing ----
 {
   const l = manualLink();
   const { box, events, clk } = outboxOver(l);
   box.push("a"); box.push("b"); await settle();
   box.pause();
-  let idle = false;
-  box.idle().then(() => { idle = true; });
-  await settle();
-  expect("idle waits for the request that is out", idle, false);
   l.fail(); await settle();
-  expect("and is released when it answers", idle, true);
   expect("a failure while paused is kept, with no retry and no event", [box.pending(), clk.waits(), events, box.waiting()], [true, [], [], false]);
   box.retryNow(); await settle();
   expect("a paused outbox does not send on a retry", l.sent, ["a"]);
-  box.resume(); await settle();
-  expect("resuming sends what was held, all of it", l.sent, ["a", "a+b"]);
-  l.answer(200); await settle();
-  expect("and an answer after that is acted on", [box.pending(), events], [false, ["delivered"]]);
 }
 {
   const l = manualLink();
@@ -182,9 +174,7 @@ function manualLink() {
   box.push("a"); box.push("b"); await settle();
   box.pause();
   l.answer(200); await settle();
-  expect("a success while paused takes that update off the queue, and tells nobody", [box.pending(), events], [true, []]);
-  box.resume(); await settle();
-  expect("what was behind it goes on resuming", l.sent, ["a", "b"]);
+  expect("a success while paused takes that update off the queue, and tells nobody", [box.pending(), events, l.sent], [true, [], ["a"]]);
 }
 {
   const l = manualLink();
@@ -193,29 +183,65 @@ function manualLink() {
   box.pause();
   l.answer(413); await settle();
   expect("a refusal while paused is not called back, and the update stays held", [box.pending(), events], [true, []]);
-  box.resume(); await settle();
-  l.answer(413); await settle();
-  expect("resumed, it is refused again, and then reported and dropped", [box.pending(), events], [false, ["refused 413"]]);
+}
+
+// ---- drained: a switch waits for the held updates, and gives up if they do not come ----
+{
+  const l = link([]);
+  const { box } = outboxOver(l);
+  expect("nothing held is drained at once", await box.drained(1000), true);
 }
 {
-  const l = manualLink();
+  const l = link(["fail", "fail"]);
   const { box, clk } = outboxOver(l);
-  box.push("a"); box.push("b"); await settle();
-  box.pause();
-  box.discard();
-  l.fail(); await settle();
-  expect("what was discarded does not come back when the request that was out fails", [box.pending(), clk.waits()], [false, []]);
-  box.resume(); await settle();
-  expect("and is never sent", l.sent, ["a"]);
+  box.push("a"); await settle();
+  let answer = "waiting";
+  box.drained(5000).then((a) => { answer = a; });
+  await settle();
+  expect("a held update is waited for", answer, "waiting");
+  box.retryNow(); await settle();
+  expect("a retry that fails does not release it", answer, "waiting");
+  await clk.fire(); await settle();
+  expect("and one that gets through does, with the update delivered", [answer, box.pending(), l.server], [true, false, ["a"]]);
+}
+{
+  const l = link(["fail", "fail", "fail"]);
+  const { box, clk } = outboxOver(l);
+  box.push("a"); await settle();
+  let answer = "waiting";
+  box.drained(5000).then((a) => { answer = a; });
+  await settle();
+  expect("the wait has a limit of its own, besides the retry", clk.waits().sort((a, b) => a - b), [500, 5000]);
+  await clk.fireAt(5000);
+  expect("which gives up without dropping what is held", [answer, box.pending()], [false, true]);
+}
+{
+  const l = link(["fail"]);
+  const { box } = outboxOver(l);
+  box.push("a"); await settle();
+  let answer = "waiting";
+  box.drained(5000).then((a) => { answer = a; });
+  box.pause(); await settle();
+  expect("pausing (the session is over) releases it unmet, and the update stays held", [answer, box.pending()], [false, true]);
+  expect("a paused outbox is not waited for", await box.drained(5000), false);
+}
+{
+  let answer = "waiting";
+  const l2 = manualLink();
+  const second = outboxOver(l2);
+  second.box.push("a"); second.box.push("b"); await settle();
+  second.box.drained(5000).then((a) => { answer = a; });
+  l2.answer(507); await settle();
+  expect("a refusal releases it unmet: the update is not on the server", answer, false);
 }
 {
   const l = manualLink();
   const { box } = outboxOver(l);
   box.push("a"); await settle();
-  let idle = false;
-  box.idle().then(() => { idle = true; });
+  let answer = "waiting";
+  box.drained(5000).then((a) => { answer = a; });
   box.close(); await settle();
-  expect("closing releases anyone waiting for the request", idle, true);
+  expect("closing releases it unmet", answer, false);
 }
 
 // ---- a batch stays under the size a request may have ----
