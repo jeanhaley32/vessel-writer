@@ -961,6 +961,20 @@ class GuestResaveTest(GuestLockdownBase):
             self.assertEqual(self.guest("PUT", "/api/doc", {"path": "same.md", "content": text + typed})[0], 200, typed)
 
 
+class GuestRejoinTest(GuestLockdownBase):
+    quota_mb = "1"
+
+    def test_a_rejoin_is_charged_for_what_it_adds_to_the_document_not_for_its_own_size(self):
+        """With a base unlike the document, the merge keeps both texts: the document grows by the whole of the tab's."""
+        self.assertEqual(self.guest("PUT", "/api/doc", {"path": "r.md", "content": base64_text(300_000)})[0], 200)
+        statuses = []
+        for _ in range(5):
+            time.sleep(2.2)             # usage is measured every couple of seconds
+            statuses.append(self.guest("PUT", "/api/doc", {"path": "r.md", "content": base64_text(300_000), "external": True, "base": ""})[0])
+        self.assertIn(507, statuses)
+        self.assertLess(len(json.loads(self.guest("GET", "/api/doc?path=r.md")[1])["content"]), 1_200_000)
+
+
 class GuestFullTest(GuestLockdownBase):
     quota_mb = "8"          # big enough that the database's own overhead is small beside it
 

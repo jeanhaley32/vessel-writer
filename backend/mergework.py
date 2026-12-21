@@ -68,9 +68,19 @@ def ready() -> bool:
     return True
 
 
-def merge(snapshot: bytes, client_id: int, new: str, max_chars: int | None):
+def merge_text(base: str, ours: str, seed: str | None, theirs: str, max_chars: int | None) -> str:
+    """textdiff.rejoin_merge, for a document that has no session to merge into."""
+    return textdiff.rejoin_merge(base, ours, seed, theirs, max_chars)
+
+
+def merge(snapshot: bytes, client_id: int, new: str, max_chars: int | None, base: str | None = None,
+          seed: str | None = None):
     """Rebuild the session document from `snapshot` as client `client_id` and
-    write `new` into it as that client's edit. Returns None if there is
+    write `new` into it as that client's edit. With a `base`, `new` is an edit
+    of that text, and only its changes are written, on top of whatever else the
+    session holds now (textdiff.rejoin_merge, which also takes the text the session was
+    seeded from); without one, the session becomes `new`.
+    Returns None if there is
     nothing to change, else (update, state, cursor): the edit as a Yjs update
     against the snapshot, the document's whole state after it, and Rodin's
     cursor as a sticky index (JSON), or None for an empty document.
@@ -79,6 +89,8 @@ def merge(snapshot: bytes, client_id: int, new: str, max_chars: int | None):
     doc.apply_update(snapshot)
     text = doc.get("content", type=Text)
     old = str(text)
+    if base is not None:
+        new = textdiff.rejoin_merge(base, new, seed, old, max_chars)
     splices = textdiff.minimal_splices(old, new, max_chars)
     if not splices:
         return None

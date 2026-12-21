@@ -39,7 +39,7 @@ const wrenHeadings = wren && ViewPlugin.fromClass(class {
 const editor = $("#editor"), pathInput = $("#path"), statusEl = $("#status"), treeEl = $("#tree"), toastEl = $("#toast");
 
 let current = null;          // open document path
-let lastSaved = "";
+let lastSaved = "";          // the text this tab last had in common with the server: what it opened, or last saved
 let saveTimer = null;
 let dirty = false;
 let localEdits = 0;          // how many times this tab's own writing changed the open document; a collaborator's edits are not counted
@@ -413,15 +413,25 @@ function showLoadingNote(path, text) {
 
 // A single write of a document, as save() makes it. A live session that has moved on (the server restarted, say) refuses
 // it with a 409; as when save() meets that (rejoinSession), the text then goes in as an external write the server
-// merges, here without reopening a document that is being left.
-async function writeDoc(path, content, session) {
+// merges, here without reopening a document that is being left. A session already known to be over takes that write
+// at once: asking it for a save would only be refused.
+async function writeDoc(path, content, session, over = false) {
+  if (over) return api("PUT", "api/doc", externalWrite(path, content));
   if (!session) return api("PUT", "api/doc", { path, content });
   try { return await api("PUT", "api/doc", { path, content, collab: true, session }); }
   catch (e) {
-    if (String(e.message).includes("live session")) return api("PUT", "api/doc", { path, content, external: true });
+    if (String(e.message).includes("live session")) return api("PUT", "api/doc", externalWrite(path, content));
     throw e;
   }
 }
+
+// The text of a tab whose session ended, as a write. The new session may hold what others wrote since the tab last
+// synced, so the write names that text as its base, and the server then makes only this tab's changes from it.
+// The write is named, and keeps its name until it is known to have been made, so that a write sent again because its
+// answer was lost is recognised by the server and not merged a second time.
+let writeId = null;
+const externalWrite = (path, content) => ({ path, content, external: true, base: path === current ? lastSaved : undefined,
+  write_id: writeId ??= Math.random().toString(36).slice(2) + Date.now().toString(36) });
 
 // Whether the document being left is on the server: true when there was nothing to write or the write went through.
 // The text stays in its editor until this is true, so false means the switch must not go ahead.
@@ -448,11 +458,12 @@ async function leaveWithSave() {
     setStatus(yOutbox.waiting() ? sendNote : "waiting for the connection…");
     yOutbox.retryNow();
     resaveNeeded = true;   // the stored text may be behind the session's, whatever the last save said
-    if (!await yOutbox.drained(LEAVE_WAIT_MS)) {
+    if (!await yOutbox.drained(LEAVE_WAIT_MS) && !yOutbox.isPaused()) {   // paused: the session ended meanwhile, and the held updates are the tab's text now
       clog("warn", `live updates of ${heldPath} are not delivered yet, so it stays open`);
       return false;
     }
   }
+  const over = live && !!yOutbox?.isPaused();
   const path = heldPath, content = getContent(), session = live ? ySession : null, edits = localEdits;
   if (!path || (content === lastSaved && path === current && !resaveNeeded)) { dirty = false; return true; }
   if (content.trim() === "" && lastSaved && lastSaved.trim() !== "") {
@@ -461,7 +472,8 @@ async function leaveWithSave() {
     return true;
   }
   try {
-    const res = await writeDoc(path, content, session);
+    const res = await writeDoc(path, content, session, over);
+    writeId = null;
     current = res.path; lastSaved = content; currentHash = res.hash; resaveNeeded = false;
     if (localEdits === edits) dirty = false;   // clean unless this tab typed since the snapshot; a collaborator's text is the server's already
     return true;
@@ -524,7 +536,7 @@ async function openDoc(path) {
     editor.replaceChildren();
     navPath = null; navBusy = false; heldPath = null;
     current = doc.path; pathInput.value = doc.path; rejoinRefused = null; rejoinRefusedFull = false; resaveNeeded = false;
-    lastSaved = doc.content; currentHash = doc.hash; dirty = false; setStatus("opened");
+    lastSaved = doc.content; currentHash = doc.hash; dirty = false; writeId = null; setStatus("opened");
     await buildEditor(doc.path, doc.content, doc.yseed, doc.ysession, doc.ywriter);   // CodeMirror + live CRDT for this document
     if (!ticket.isLatest()) return;
     selectedFolder = parentOf(path); markActive(current);
@@ -565,7 +577,8 @@ async function save(immediate) {
   setStatus("saving…");
   try {
     const res = await api("PUT", "api/doc", live ? { path, content, collab: true, session: ySession } : { path, content });
-    current = res.path; lastSaved = content; currentHash = res.hash; dirty = false; resaveNeeded = false;
+    current = res.path; currentHash = res.hash; dirty = false; resaveNeeded = false;
+    if (!(live && yOutbox?.pending())) lastSaved = content;   // a save stores the session's text: this tab's own, while updates are out, may have more
     saveRetryDelay = 0; clearTimeout(saveRetryTimer);
     setStatus(res.changed ? "saved ✓" : "saved"); syncStructure().catch(() => {});
   } catch (e) {
@@ -673,7 +686,7 @@ async function rejoinSession() {
       // Reopening replaces this tab's text, so it is only safe once the server has it.
       let saved = false, refused = false;
       for (let attempt = 1; attempt <= 2 && !saved && !refused; attempt++) {
-        try { await api("PUT", "api/doc", { path, content, external: true }); saved = true; }
+        try { await api("PUT", "api/doc", externalWrite(path, content)); saved = true; }
         catch (e) {
           clog("error", `rejoin save of ${path} failed (attempt ${attempt}): ${e.message}`);
           refused = e.status === 413 || e.status === 507;
@@ -688,6 +701,7 @@ async function rejoinSession() {
         setStatus("save failed");
         return;
       }
+      lastSaved = content; resaveNeeded = false; writeId = null;   // what the server has taken is not written again by the reopen's own save
     }
     dirty = false;
     if (current !== path || navBusy) return;   // the writer has moved on; the text is on the server, which is all that was needed

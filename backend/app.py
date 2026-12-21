@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import collections
 import datetime
 import hashlib
 import html
@@ -18,6 +19,7 @@ import logging
 import multiprocessing
 import os
 import secrets
+import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -88,6 +90,13 @@ class SaveBody(BaseModel):
     collab: bool = False
     session: str | None = None
     external: bool = False
+    # With external: the text the writer last had in common with the server, of which `content` is an edit. Only
+    # what `content` changed from it is written, so what others wrote since is kept. Without it, `content` replaces
+    # the document. A tab whose session ended sends it, so that its rejoin does not delete what was written meanwhile.
+    base: str | None = None
+    # Names one write of a tab's text, which the tab sends again if it got no answer: a repeat is not merged a
+    # second time (see _rejoin_writes).
+    write_id: str | None = Field(default=None, max_length=64)
     # "assistant" when the assistant writes the whole document (creating one,
     # say), so listening does not report its words back to it as the owner's.
     author: str | None = None
@@ -239,7 +248,8 @@ async def put_doc(body: SaveBody, request: Request):
     if body.author not in (None, "assistant"):
         raise HTTPException(400, "author must be \"assistant\" or absent")
     role = getattr(request.state, "role", None)
-    session = _ysessions.get(_norm(body.path))
+    path = _norm(body.path)
+    session = _ysessions.get(path)
     if role in ("student", "guest") and body.author:
         raise HTTPException(400, "a student saves as himself" if role == "student" else "this login saves as itself")
     if role == "student" and body.external:
@@ -251,6 +261,13 @@ async def put_doc(body: SaveBody, request: Request):
         if body.content != _session_text(session):
             raise HTTPException(409, "document has a live session; reload the editor")
         session["refused"] = False
+    if session is None and body.collab and body.session:
+        # The session this tab joined is gone (the server restarted). Its text is not the document's to store: the
+        # tab hands it over as a write against what it last synced, which is what a 409 tells it to do.
+        raise HTTPException(409, "the live session this editor joined has ended; reload the editor")
+    rejoin = body.external and body.base is not None and not (body.collab and session is not None and body.session == session["id"])
+    if rejoin:
+        return await _rejoin_put(body, role, path)
     if role == "guest":
         size = len(body.content.encode())
         stored = len((vfs.read(body.path) or {}).get("content", "").encode())
@@ -264,12 +281,12 @@ async def put_doc(body: SaveBody, request: Request):
             content = _session_text(session)
         elif body.external:
             try:
-                await _merge_external(_norm(body.path), session, body.content)
+                await _merge_external(path, session, body.content)
             except textdiff.TooLarge:
                 raise HTTPException(413, "this document is too large to rewrite whole while it has a live "
                                          "session; send targeted edits to POST /api/doc/edit instead")
             session["refused"] = False
-            if _ysessions.get(_norm(body.path)) is session:
+            if _ysessions.get(path) is session:
                 # What is saved is the live text: the write and whatever a tab
                 # typed while it merged. No await since the merge, so it is current.
                 content = _session_text(session)
@@ -279,10 +296,14 @@ async def put_doc(body: SaveBody, request: Request):
             # reload rather than write over the live document.
             raise HTTPException(409, "document has a live session; reload the editor")
     res = _store(body.path, content, body.title)
+    _fire_assistant_edit(body, res, before, body.content if body.external else content)
+    return res
+
+
+def _fire_assistant_edit(body: "SaveBody", res: dict, before: str, after: str) -> None:
     if body.author == "assistant":
         # What the assistant wrote. A tab typing while it merged is merged
         # alongside it, and those keystrokes are the owner's.
-        after = body.content if body.external else content
         # A whole-document write has no anchors to replay, so only a baseline
         # that still matches the text before the write can be moved past it.
         # One that does not holds owner writing not yet reported; it is left
@@ -290,7 +311,105 @@ async def put_doc(body: SaveBody, request: Request):
         # owner's being swallowed.
         registry.fire("on_assistant_edit", path=res["path"],
                       rebase=lambda text: after if text == before else text)
+
+
+# A tab that rejoins hands its text over as a write against `base`, the text it last had in common with the server,
+# so that what was written meanwhile is kept. It names the write, and sends it again if it got no answer. A write
+# the server has already made is not made a second time: merging the same typing into a document that has it
+# already can, where a diff puts it a little differently, add it again. The server keeps what it made, for a few
+# minutes, under the write's name; a repeat of the same text is answered as before, and a repeat with more typing
+# in it is merged against what the first one wrote, so that only the new typing is.
+REJOIN_KEEP_SECONDS = 300
+REJOIN_KEEP_BYTES = 64 * 1024 * 1024
+MERGE_TRIES = 3
+_rejoin_writes: "collections.OrderedDict[tuple[str, str], dict]" = collections.OrderedDict()
+
+
+def _forget_rejoins() -> None:
+    now = time.monotonic()
+    held = sum(len(w["ours"]) for w in _rejoin_writes.values() if w["ours"] is not None)
+    for key in list(_rejoin_writes):
+        write = _rejoin_writes[key]
+        if write["lock"].locked():
+            continue
+        if now - write["at"] > REJOIN_KEEP_SECONDS or held > REJOIN_KEEP_BYTES:
+            held -= len(write["ours"] or "")
+            del _rejoin_writes[key]
+
+
+async def _rejoin_put(body: SaveBody, role: str | None, path: str) -> dict:
+    before_session = _ysessions.get(path)
+    before = _session_text(before_session) if before_session is not None else (vfs.read(body.path) or {}).get("content", "")
+    key = (path, body.write_id) if body.write_id else None
+    write = _rejoin_writes.setdefault(key, {"lock": asyncio.Lock(), "ours": None, "result": None, "at": 0.0}) if key else None
+    if write is None:
+        return await _rejoin_made(body, role, path, body.base, before)
+    async with write["lock"]:
+        base = body.base
+        if write["ours"] is not None:
+            if write["ours"] == body.content:
+                return write["result"]
+            base = write["ours"]
+        res = await _rejoin_made(body, role, path, base, before)
+        if isinstance(res, dict):                 # a refusal wrote nothing, so there is nothing to remember
+            write.update(ours=body.content, result=res, at=time.monotonic())
+        else:
+            write["at"] = time.monotonic()
+        _rejoin_writes.move_to_end(key)
+    _forget_rejoins()
     return res
+
+
+async def _rejoin_made(body: SaveBody, role: str | None, path: str, base: str, before: str) -> dict:
+    if role == "guest":
+        # What the merge will add is not what the tab sent: with a base unlike the document, it is both. So the
+        # guest's allowance is asked for what the merged text adds to the document, found before anything is written.
+        session = _ysessions.get(path)
+        live = _session_text(session) if session is not None else (vfs.read(body.path) or {}).get("content", "")
+        try:
+            estimate = await _in_worker(mergework.merge_text, base, body.content, session["seed_text"] if session else live,
+                                        live, textdiff.MAX_CHARS)
+        except textdiff.TooLarge:
+            raise HTTPException(413, "this document is too large to merge with what was written meanwhile")
+        size, stored = len(estimate.encode()), len(live.encode())
+        refusal = guest.admit(max(0, size - stored), shrinking=size <= stored)
+        if refusal is not None:
+            return refusal
+    content = await _rejoin_content(path, body.content, base)
+    res = _store(body.path, content, body.title)
+    _fire_assistant_edit(body, res, before, content)
+    return res
+
+
+async def _rejoin_content(path: str, ours: str, base: str) -> str:
+    """The text to store for a write of `ours`, an edit of `base`: the document as it is now with the edit made to
+    it. Into the live session if there is one, else into the stored text. The stored text is looked at again
+    once merged, with no wait before it is replaced, because a session opened meanwhile was seeded from the old
+    text and must take the edit itself, and a second write may have stored text of its own."""
+    for _ in range(MERGE_TRIES):
+        session = _ysessions.get(path)
+        if session is not None:
+            try:
+                await _merge_external(path, session, ours, base=base)
+            except textdiff.TooLarge:
+                raise HTTPException(413, "this document is too large to merge with what was written meanwhile; "
+                                         "send targeted edits to POST /api/doc/edit instead")
+            session["refused"] = False
+            if _ysessions.get(path) is session:
+                return _session_text(session)
+            continue                      # the session ended meanwhile: the stored text is the document
+        stored = vfs.read(path)
+        if stored is None or stored["content"] == base:
+            return ours
+        try:
+            merged = await _in_worker(mergework.merge_text, base, ours, stored["content"], stored["content"], textdiff.MAX_CHARS)
+        except textdiff.TooLarge:
+            raise HTTPException(413, "this document is too large to merge with what was written meanwhile; "
+                                     "send targeted edits to POST /api/doc/edit instead")
+        now = vfs.read(path)
+        if _ysessions.get(path) is None and now is not None and now["content"] == stored["content"]:
+            return merged
+    raise HTTPException(409, "this document kept changing while it was merged; try again")
 
 
 def _store(path: str, content: str, title: str | None = None) -> dict:
@@ -635,7 +754,7 @@ def _session(path: str, content: str) -> dict:
     seed = seeder.get_update()
     doc = Doc(client_id=secrets.randbits(30) + 1)
     doc.apply_update(seed)
-    session = {"id": secrets.token_hex(8), "doc": doc, "seed": base64.b64encode(seed).decode(),
+    session = {"id": secrets.token_hex(8), "doc": doc, "seed": base64.b64encode(seed).decode(), "seed_text": content,
                "lock": asyncio.Lock(), "pending": []}
     _ysessions[path] = session
     return session
@@ -687,22 +806,28 @@ def _shutdown_merge_pool() -> None:
         _merge_pool.shutdown(cancel_futures=True)      # an idle worker leaves at once
 
 
-async def _run_merge(snapshot: bytes, client_id: int, new: str, max_chars: int | None):
-    """mergework.merge in the worker process. If the worker is gone (killed,
+async def _in_worker(function, *args):
+    """`function(*args)` in the worker process. If the worker is gone (killed,
     out of memory), cannot start, refuses its code, or fails in any way, a
-    fresh one is tried once, and then the merge runs in a thread with this
+    fresh one is tried once, and then it runs in a thread with this
     process's own code, so that a write never fails for the worker.
     textdiff.TooLarge passes through."""
     loop = asyncio.get_running_loop()
     for _ in range(2):
         try:
-            return await loop.run_in_executor(_pool(), mergework.merge, snapshot, client_id, new, max_chars)
+            return await loop.run_in_executor(_pool(), function, *args)
         except textdiff.TooLarge:
             raise
         except Exception:
             log.warning("merge worker failed; starting a new one", exc_info=True)
             _drop_pool()
-    return await asyncio.to_thread(mergework.merge, snapshot, client_id, new, max_chars)
+    return await asyncio.to_thread(function, *args)
+
+
+async def _run_merge(snapshot: bytes, client_id: int, new: str, max_chars: int | None, base: str | None = None,
+                     seed: str | None = None):
+    """mergework.merge in the worker process."""
+    return await _in_worker(mergework.merge, snapshot, client_id, new, max_chars, base, seed)
 
 
 def _var_uints(data: bytes) -> list[int]:
@@ -766,7 +891,8 @@ def _track_pending(session: dict, update: bytes) -> None:
     session["pending"] = kept
 
 
-async def _merge_external(path: str, session: dict, new: str, max_chars: int | None = textdiff.MAX_CHARS) -> None:
+async def _merge_external(path: str, session: dict, new: str, max_chars: int | None = textdiff.MAX_CHARS,
+                          base: str | None = None) -> None:
     """Write `new` into the live session as an edit by the session's own
     client, exactly the characters that changed, and send it to the tabs.
     The work happens in the worker on a snapshot, so the event loop keeps
@@ -774,11 +900,12 @@ async def _merge_external(path: str, session: dict, new: str, max_chars: int | N
     two editors are. Merges and anchored edits take the session's lock, so the
     session's client makes no edit while the snapshot is out. Raises
     textdiff.TooLarge, before touching the session, for a document over
-    `max_chars`."""
+    `max_chars`. With a `base`, `new` is an edit of it and only its changes are
+    written, so that what the session holds now that `new` lacks is kept."""
     async with session["lock"]:
         doc = session["doc"]
         snapshot, seen = doc.get_update(), doc.get_state()
-        result = await _run_merge(snapshot, doc.client_id, new, max_chars)
+        result = await _run_merge(snapshot, doc.client_id, new, max_chars, base, session.get("seed_text"))
         if _ysessions.get(path) is not session or result is None:
             return      # nothing to change, or the session ended meanwhile and tabs reload from the store
         update, state, cursor = result
