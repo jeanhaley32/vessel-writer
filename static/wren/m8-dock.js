@@ -38,9 +38,12 @@
   const allowed = (name) => name === "tickets" ? hasTickets : hasTerminal();
 
   const on = {
-    tickets: read(KEYS.tickets) === null ? !phone.matches : read(KEYS.tickets) === "1",
-    terminal: read(KEYS.terminal) === "1",
   };
+  // An upright tablet has room for the page or a panel, not both: panels start folded there, and what is opened is remembered apart.
+  const upright = window.matchMedia("(any-pointer: coarse) and (min-width: 761px) and (max-width: 1024px)");
+  const keyOf = (name) => KEYS[name] + (upright.matches ? "_upright" : "");
+  const recall = () => { const t = read(keyOf("tickets")); on.tickets = t === null ? !phone.matches && !upright.matches : t === "1"; on.terminal = read(keyOf("terminal")) === "1"; };
+  recall();
   let wide = read(KEYS.wide) === "1";
 
   const dockAvailable = () => !["mode-chat", "view-tickets", "writer-full"].some((c) => body.classList.contains(c));
@@ -65,6 +68,7 @@
     return r.json();
   }
 
+  const mine = () => { const label = window.vesselWorkspaces?.label(); return label ? "&label=" + encodeURIComponent(label) : ""; };   // in a workspace, its own tickets
   const openOnes = () => tickets.filter((t) => t.status !== "closed");
   const byUrgency = (a, b) => (a.priority ?? 9) - (b.priority ?? 9) || String(b.updated_at).localeCompare(String(a.updated_at));
   const ownerOf = (t) => t.assignee || "Unassigned";
@@ -109,7 +113,7 @@
   // The badge on the Tickets switch needs a number, not the tickets: while the panel is not shown that is all that is asked.
   async function refreshCount() {
     lastCount = Date.now();
-    try { openCount = (await api("GET", "?fields=count")).open; renderCount(); } catch { /* the badge stays as it was */ }
+    try { openCount = (await api("GET", "?fields=count" + mine())).open; renderCount(); } catch { /* the badge stays as it was */ }
   }
   const recount = () => { openCount = openOnes().length; };   // the count follows the list whenever the list itself changes
   const refreshTickets = () => (shown("tickets") ? refresh() : refreshCount());
@@ -117,7 +121,8 @@
   async function refresh() {
     lastFetch = Date.now();
     try {
-      const data = await api("GET", "?fields=summary");
+      const asked = mine(), data = await api("GET", "?fields=summary" + asked);
+      if (asked !== mine()) return;                     // another workspace was chosen while this was on its way
       const next = data.tickets.map((t) => `${t.id}\u0000${t.status}\u0000${t.priority}\u0000${t.updated_at}\u0000${t.title}\u0000${t.assignee}`).join("\n");
       const changed = next !== signature || listError || !loaded;
       tickets = data.tickets; signature = next; loaded = true; listError = "";
@@ -179,7 +184,7 @@
     else if (!loaded) frag.append(mk("p", "dk-empty", "Loading…"));
     else {
       const rows = openOnes().sort(byUrgency);
-      if (!rows.length) frag.append(mk("p", "dk-empty", "No open tickets."));
+      if (!rows.length) frag.append(mk("p", "dk-empty", mine() ? `No open tickets in ${window.vesselWorkspaces.name()}.` : "No open tickets."));
       const list = mk("div", "dk-list");
       for (const t of rows.slice(0, LIST_CAP)) {
         const row = button("", "dk-tk", () => loadDetail(t.id));
@@ -370,7 +375,7 @@
     if (!allowed(name)) return;
     if (phone.matches) { window.vesselPhone?.setSheet(body.dataset.sheet === name ? "" : name); return; }
     on[name] = !on[name];
-    write(KEYS[name], on[name] ? "1" : "0");
+    write(keyOf(name), on[name] ? "1" : "0");
     if (name === "tickets" && on.tickets && Date.now() - lastFetch > 5000) refresh();
     sync();
   }
@@ -397,6 +402,8 @@
   }).observe(body, { attributes: true, attributeFilter: ["class"] });
   new MutationObserver(() => { sync(); if (shown("tickets") && Date.now() - lastFetch > 5000) refresh(); }).observe(body, { attributes: true, attributeFilter: ["data-sheet"] });
   phone.addEventListener("change", sync);
+  upright.addEventListener("change", () => { recall(); sync(); });
+  window.vesselWorkspaces?.onChange(() => { selected = null; detail = null; confirmText = ""; tickets = []; loaded = false; signature = ""; renderTickets(); refreshTickets(); });
   for (const name of ["tickets", "terminal"]) {
     const b = switchFor(name);
     if (b) new MutationObserver(syncSwitches).observe(b, { attributes: true, attributeFilter: ["aria-pressed"] });

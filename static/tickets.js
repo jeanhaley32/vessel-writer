@@ -31,6 +31,8 @@
   let tickets = [], truncated = false, loaded = false;
   let selected = null, detail = null, creating = false;
   let filter = { priority: "", label: "", q: "" };
+  const ours = () => window.vesselWorkspaces?.label() || "";       // in a workspace the list starts on its own tickets; Any label shows the rest
+  const labelsInUse = () => [...new Set([...tickets.flatMap((t) => t.labels), ...(ours() ? [ours()] : [])])].sort();
   let pane, poll = null, errTimer = null, listVersion = 0;
 
   function h(tag, attrs, ...kids) {
@@ -183,7 +185,7 @@
     const priority = h("select", { "aria-label": "priority", onchange: (e) => { filter.priority = e.target.value; render(); } },
       h("option", { value: "", text: "Any priority" }),
       PRIORITY_LABEL.map((l, i) => h("option", { value: String(i), text: l, selected: filter.priority === String(i) })));
-    const labels = [...new Set(tickets.flatMap((t) => t.labels))].sort();
+    const labels = labelsInUse();
     const label = h("select", { "aria-label": "label", onchange: (e) => { filter.label = e.target.value; render(); } },
       h("option", { value: "", text: "Any label" }),
       labels.map((l) => h("option", { value: l, text: l, selected: filter.label === l })));
@@ -205,7 +207,7 @@
     const select = $(".tk-tools select[aria-label=label]");
     if (!select) return;
     const have = [...select.options].slice(1).map((o) => o.value).join("\n");
-    const want = [...new Set(tickets.flatMap((t) => t.labels))].sort();
+    const want = labelsInUse();
     if (have !== want.join("\n")) {
       if (filter.label && !want.includes(filter.label)) filter.label = "";
       renderTools();
@@ -455,7 +457,7 @@
     const description = h("textarea", { rows: "6", placeholder: "Description", "aria-label": "description", maxlength: "20000" });
     const priority = h("select", { "aria-label": "priority" }, PRIORITY_LABEL.map((l, i) => h("option", { value: String(i), text: l, selected: i === 2 })));
     const type = h("select", { "aria-label": "type" }, TYPES.map((t) => h("option", { value: t, text: t })));
-    const labels = h("input", { placeholder: "Labels, separated by commas", "aria-label": "labels" });
+    const labels = h("input", { placeholder: "Labels, separated by commas", "aria-label": "labels", value: ours() });
     const form = h("form", { class: "tk-create", onsubmit: async (e) => {
       e.preventDefault();
       const body = { title: title.value.trim(), priority: Number(priority.value), type: type.value,
@@ -492,6 +494,7 @@
     if (remember) localStorage.setItem(VIEW_KEY, on ? "tickets" : "writer");
     clearInterval(poll); poll = null;
     if (on) {
+      filter.label = ours();
       refresh();
       poll = setInterval(() => { if (!document.hidden && !creating) refresh(); }, POLL_MS);
     } else {
@@ -510,6 +513,7 @@
     }
     // opening a document from the tree is a way back to the writing
     document.getElementById("tree")?.addEventListener("click", (e) => { if (e.target.closest(".node")) setView(false); });
+    window.vesselWorkspaces?.onChange(() => { filter.label = ours(); renderTools(); render(); });
     document.addEventListener("visibilitychange", () => { if (!document.hidden && !pane.hidden && !creating) refresh(); });
     if (localStorage.getItem(VIEW_KEY) === "tickets") setView(true, false);
   }

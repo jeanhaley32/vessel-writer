@@ -28,6 +28,7 @@
   }
   let usable = list.length > 0;
   const first = refresh().then(() => { usable = true; draw(); }, () => {});      // an older server, or a guest: no picker
+  const listeners = [];
   const ready = list.length ? Promise.resolve() : Promise.race([first, new Promise((r) => setTimeout(r, 4000))]);
   function put(w) { list = list.some((x) => x.id === w.id) ? list.map((x) => (x.id === w.id ? w : x)) : [...list, w]; localStorage.setItem(CACHE, JSON.stringify(list)); draw(); }
   const change = (body, id = here) => call("POST", "/" + id, body).then(put).catch((e) => say(`Not changed: ${e.message}`));
@@ -50,6 +51,9 @@
   window.vesselWorkspaces = {
     ready, roots, contains,
     active: () => !!current(),
+    name: () => current()?.name || "",
+    label: () => current()?.label || "",                                // the label its tickets carry
+    onChange(fn) { listeners.push(fn); },
     home: () => items("folder")[0]?.path || "",                       // where New puts things
     opening: () => { const w = current(); return w ? (w.open && contains(w.open) ? w.open : items("doc")[0]?.path || "") : ""; },
     opened: (path) => { const w = current(); if (w && w.open !== path && contains(path)) { w.open = path; call("POST", "/" + w.id, { open: path }).catch(() => {}); } },
@@ -65,7 +69,7 @@
   // ---- choosing ----
   function go(id) {
     here = id; id ? localStorage.setItem(HERE, id) : localStorage.removeItem(HERE);
-    close(); draw();
+    close(); draw(); listeners.forEach((fn) => fn());
     const path = window.vesselWorkspaces.opening();
     if (path && path !== window.vesselWriter?.currentPath()) window.vesselWriter?.openDoc(path);
   }
@@ -103,6 +107,7 @@
     const parts = [row("Everything", () => go(""), { on: !w }), ...list.map((x) => row(x.name, () => go(x.id), { on: x.id === here })), hr(), row("New workspace…", () => create(), { mark: "i-plus" })];
     if (w) parts.push(hr(), make("div", "menu-h", w.name), row("Choose what's in it…", () => choose()),
       row("Add a link…", () => ask("Add a link", [["Web address"], ["Name"]], "Add", (url, label) => change({ add: { kind: "link", url: /^(https?:\/\/|\/)/.test(url) ? url : "https://" + url, label } }))),
+      ...(window.vesselConfig?.tickets ? [row("Ticket label…", () => ask("Tickets with this label are shown", [["Label", w.label]], "Save", (label) => change({ label }).then(() => listeners.forEach((fn) => fn()))))] : []),
       row("Rename…", () => ask("Rename workspace", [["Name", w.name]], "Rename", (name) => change({ name }))),
       row("Delete workspace…", () => show(anchor, make("div", "menu-h", `Delete “${w.name}”?`), make("p", "menu-note", "Your documents stay where they are."),
         row("Delete it", async () => { try { await call("DELETE", "/" + w.id); list = list.filter((x) => x.id !== w.id); localStorage.setItem(CACHE, JSON.stringify(list)); go(""); } catch (e) { say(`Not deleted: ${e.message}`); } }), row("Keep it", close))));

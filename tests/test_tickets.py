@@ -246,6 +246,14 @@ class CallingBdTest(FakeBdCase):
         set_mode(self.bin, "mixed")
         self.assertEqual(self.call("GET", "/api/tickets?fields=count"), (200, {"open": 1, "total": 2, "truncated": False}))
 
+    def test_a_label_keeps_only_the_tickets_that_carry_it(self):
+        set_mode(self.bin, "mixed")
+        self.assertEqual(self.call("GET", "/api/tickets?fields=count&label=ws:none")[1]["total"], 0)
+        have = self.call("GET", "/api/tickets")[1]["tickets"]
+        for label in {l for t in have for l in t["labels"]}:
+            self.assertEqual([t["id"] for t in self.call("GET", f"/api/tickets?label={label}")[1]["tickets"]], [t["id"] for t in have if label in t["labels"]])
+        self.assertEqual(self.call("GET", "/api/tickets?label=--json")[0], 400)
+
     def test_an_unknown_fields_value_is_refused(self):
         for value in ("everything", "", "Summary"):
             with self.subTest(value=value):

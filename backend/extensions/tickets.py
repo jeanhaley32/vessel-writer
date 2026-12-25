@@ -514,10 +514,12 @@ def _answer(call):
 # --- routes ---
 
 @router.get("")
-def list_tickets(fields: str | None = None):
+def list_tickets(fields: str | None = None, label: str | None = None):
     """The tracker's tickets. By default each row is slim (_slim), for the full Tickets tab. ?fields=summary sends
     only what the dock and the go-to list show (about a fifth of the bytes), and ?fields=count only how many are
-    open, for the badge on the Tickets switch."""
+    open, for the badge on the Tickets switch. ?label= keeps only the tickets that carry it (a workspace's)."""
+    if label is not None and not LABEL.fullmatch(label):
+        raise HTTPException(400, "that is not a label")
     if fields not in (None, "summary", "count"):
         raise HTTPException(400, "fields is summary or count")
 
@@ -526,7 +528,8 @@ def list_tickets(fields: str | None = None):
             issues = _json(run(["list", "--all", "-n", "0", "--json"]))
         if not isinstance(issues, list):
             raise BdError(502, "bd answered with something that is not a list")
-        kept = [i for i in issues[:MAX_LIST] if isinstance(i, dict) and isinstance(i.get("id"), str)]
+        kept = [i for i in issues[:MAX_LIST] if isinstance(i, dict) and isinstance(i.get("id"), str)
+                and (label is None or label in (i.get("labels") or []))]
         truncated = len(issues) > MAX_LIST
         if fields == "count":
             return {"open": sum(1 for i in kept if i.get("status") != "closed"), "total": len(kept), "truncated": truncated}

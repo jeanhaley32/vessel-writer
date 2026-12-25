@@ -2,10 +2,11 @@
 
 A workspace only points at things. Nothing is moved or copied, a document can be in several, and the page can always
 show everything. The list is kept in <state dir>/workspaces.json, so every device sees the same workspaces and each
-one opens on the document that was last open in it. Which workspace a device is looking at is that device's business.
+one opens on the document that was last open in it. Each has a ticket label: the tickets that carry it are its tickets. Which workspace a device is looking at is that device's business.
 """
 from __future__ import annotations
 
+import re
 import secrets
 import threading
 
@@ -22,7 +23,21 @@ NAME_MAX, ITEMS_MAX, WORKSPACES_MAX = 60, 500, 100
 
 
 def _load() -> list[dict]:
-    return statefile.load(_STATE, {"workspaces": []}).get("workspaces", [])
+    found = statefile.load(_STATE, {"workspaces": []}).get("workspaces", [])
+    for w in found:
+        w.setdefault("label", _label_for(w["name"]))
+    return found
+
+
+def _label_for(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return f"ws:{slug or secrets.token_hex(3)}"[:40]
+
+
+def _label(value) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,39}", value):
+        raise HTTPException(400, "a ticket label is letters, digits and _ . : / -, up to 40")
+    return value
 
 
 def _save(found: list[dict]) -> None:
@@ -61,7 +76,9 @@ def list_workspaces():
 
 @router.post("/api/workspaces")
 def create(body: dict):
-    made = {"id": secrets.token_hex(4), "name": _name(body.get("name")), "items": [_item(i) for i in body.get("items") or []][:ITEMS_MAX], "open": None}
+    name = _name(body.get("name"))
+    label = _label(body["label"]) if body.get("label") else _label_for(name)
+    made = {"id": secrets.token_hex(4), "name": name, "label": label, "items": [_item(i) for i in body.get("items") or []][:ITEMS_MAX], "open": None}
     with _lock:
         found = _load()
         if len(found) >= WORKSPACES_MAX:
@@ -72,12 +89,14 @@ def create(body: dict):
 
 @router.post("/api/workspaces/{wid}")
 def change(wid: str, body: dict):
-    """Any of: name, add (an item), remove (an item), open (the document it was last on)."""
+    """Any of: name, label (of its tickets), add (an item), remove (an item), open (the document it was last on)."""
     with _lock:
         found = _load()
         w = _find(found, wid)
         if "name" in body:
             w["name"] = _name(body["name"])
+        if "label" in body:
+            w["label"] = _label(body["label"])
         if "remove" in body:
             gone = _item(body["remove"])
             key = "url" if gone["kind"] == "link" else "path"

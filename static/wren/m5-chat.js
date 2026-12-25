@@ -12,7 +12,11 @@
   const OPEN_KEY = "vw_wren_chat", LOG_KEY = "vw_wren_chat_log", LOG_CAP = 200;
   const phone = window.matchMedia("(max-width: 760px)");
   const inChatView = () => body.classList.contains("mode-chat");
+  // an upright tablet has room for the page or the chat: it starts folded there, and its state is kept apart
+  const upright = window.matchMedia("(any-pointer: coarse) and (min-width: 761px) and (max-width: 1024px)");
+  const openKey = () => OPEN_KEY + (upright.matches ? "_upright" : "");
   let panel = null, open = false;
+  const recall = () => { const saved = localStorage.getItem(openKey()); open = saved === null ? !phone.matches && !upright.matches : saved === "1"; };
 
   // --- transcript copy: every message shown is also kept in LOG_KEY, and a reload puts back the ones panel.js lost ---
   const roleOf = (n) => (n.classList.contains("user") ? "user" : "rodin");
@@ -53,8 +57,7 @@
   function init() {
     panel = $("#chat-panel");
     if (!wrap || !panel) return;                    // no relay configured: no chat to dock
-    const saved = localStorage.getItem(OPEN_KEY);
-    open = saved === null ? !phone.matches : saved === "1";
+    recall();
 
     body.classList.remove("chat-full");
     panel.hidden = false;
@@ -110,7 +113,7 @@
     };
     const setOpen = (v, focus) => {
       if (phone.matches) window.vesselPhone?.setSheet(v ? "chat" : "");
-      else { open = v; localStorage.setItem(OPEN_KEY, v ? "1" : "0"); }
+      else { open = v; localStorage.setItem(openKey(), v ? "1" : "0"); }
       sync();
       if (v && focus) { ta.focus(); $(".chat-body", panel).scrollTop = 1e9; }
     };
@@ -158,6 +161,7 @@
     new MutationObserver(renderState).observe(dot, { attributes: true, attributeFilter: ["class"] });
     new MutationObserver(sync).observe(body, { attributes: true, attributeFilter: ["class", "data-sheet"] });
     phone.addEventListener("change", sync);
+    upright.addEventListener("change", () => { recall(); sync(); });
     renderState(); sync();
   }
 

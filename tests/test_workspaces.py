@@ -25,6 +25,7 @@ class WorkspacesTest(unittest.TestCase):
     def test_it_is_kept_and_changed(self):
         wid = self.made["id"]
         self.assertEqual(self.made["name"], "My book")
+        self.assertEqual(self.made["label"], "ws:my-book")
         workspaces.change(wid, {"add": {"kind": "doc", "path": "notes/a.md"}, "open": "notes/a.md"})
         workspaces.change(wid, {"add": {"kind": "doc", "path": "notes/a.md"}})
         workspaces.change(wid, {"remove": {"kind": "folder", "path": "book"}})
