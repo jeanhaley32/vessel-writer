@@ -7,6 +7,7 @@ import {
 import { storedTheme } from "./theme.js?v=th2";
 import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=cmt14";
 import { imageExtensions } from "./images.js?v=brd9";
+import { bujoExtensions, drawMarks } from "./bujo.js?v=bj2";
 import { authorshipExtension } from "./authorship.js?v=brd9";
 import { latestWins, wasAborted } from "./latest.js?v=slow1";
 import { updateOutbox } from "./youtbox.js?v=yob5";
@@ -133,7 +134,7 @@ async function api(method, url, body, signal) {
 
 // --- toast (used for undoable delete) ---
 let toastTimer = null;
-function toast(msg, actionLabel, actionFn) {
+function toast(msg, actionLabel, actionFn, ms = 6000) {
   toastEl.innerHTML = "";
   toastEl.append(document.createTextNode(msg));
   if (actionLabel) {
@@ -144,7 +145,7 @@ function toast(msg, actionLabel, actionFn) {
   }
   toastEl.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.hidden = true, 6000);
+  toastTimer = setTimeout(() => toastEl.hidden = true, ms);
 }
 
 // --- tree model ---
@@ -763,6 +764,7 @@ async function buildEditor(path, content, yseed, session, writer) {
     state: EditorState.create({
       doc: ytext.toString(),
       extensions: [
+        ...(wren ? bujoExtensions(path) : []),      // first: its Enter comes before the default one
         cmHistory(),
         keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
         EditorView.lineWrapping,
@@ -1391,6 +1393,7 @@ function renderPreview() {
   preview.classList.remove("raw");
   preview.innerHTML = window.marked ? sanitize(marked.parse(md, { gfm: true })) : md;
   preview.dataset.path = current || "";
+  if (wren) drawMarks(preview, current);
   wrapPreviewTables();
   preview.querySelectorAll(":scope > .table-wrap > .table-scroll").forEach((n, i) => { if (inner[i]) { n.scrollLeft = inner[i][0]; n.scrollTop = inner[i][1]; } });
   renderMermaid();
@@ -1805,6 +1808,17 @@ window.vesselWriter = {
   getContent: () => (navBusy ? "" : getContent()),
   canInsert,
   insertBlock,
+  // Text put at the end of the open document, in place of an empty bullet if it ends with one. False when there is none to put it in.
+  append(text) {
+    if (!canInsert()) return false;
+    const doc = view.state.doc, tail = /(^|\n)[-*+] \[ \][ \t]*\n*$/.exec(doc.toString());
+    const from = tail ? tail.index + tail[1].length : doc.length, lead = tail || !doc.length || /\n$/.test(doc.toString()) ? "" : "\n";
+    view.dispatch({ changes: { from, to: doc.length, insert: lead + text }, selection: { anchor: from + lead.length + text.length }, scrollIntoView: true });
+    schedulePreviewRefresh();
+    return true;
+  },
+  notify: toast,
+  reveal(path) { for (let p = parentOf(path); p; p = parentOf(p)) expanded.add(p); persistExpanded(); render(); },
   setMode,
   onDocOpening(fn) { docOpeningHandlers.push(fn); },
   onDocOpened(fn) { docOpenedHandlers.push(fn); },

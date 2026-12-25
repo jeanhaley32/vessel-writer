@@ -1,0 +1,20 @@
+/* Wren m17-journal: the bullet journal's symbols, in the editor and the reading view, and the Today button. */
+.bujo { display: inline-block; width: 1.25em; margin-right: .3em; text-align: center; font-family: var(--ui, system-ui); font-weight: 700; line-height: 1; color: var(--ink); }
+.cm-content .bujo { cursor: pointer; border-radius: 4px; }
+.cm-content .bujo:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.bujo[data-mark="o"] { color: var(--link, var(--accent)); }
+.bujo[data-mark="!"] { color: var(--accent); }
+.bujo[data-mark="x"], .bujo[data-mark=">"], .bujo[data-mark="<"], .bujo[data-mark="-"] { color: var(--ink-soft); }
+.bujo-done { color: var(--ink-soft); }
+.bujo-dropped { color: var(--ink-soft); text-decoration: line-through; }
+.rendered ul.bujo-list { list-style: none; padding-left: .2rem; }
+.rendered li.bujo-item { list-style: none; }
+.rendered ul.bujo-list ul.bujo-list { padding-left: 1.5rem; }
+.wren .bujo-menu { min-width: 190px; z-index: 420; }
+.wren .ws-bar { display: flex; gap: var(--s-2); }
+.wren .ws-bar .ws-pick { min-width: 0; flex: 1; }
+.wren .ws-bar .ws-today { flex: none; width: auto; font-weight: 400; }
+@media (any-pointer: coarse) {
+  .cm-content .bujo { width: 1.9em; padding: .3em 0; margin: -.3em .1em -.3em -.3em; }      /* a thumb's width, without moving the lines apart */
+  .wren .bujo-menu .menu-item { min-height: 44px; }
+}
