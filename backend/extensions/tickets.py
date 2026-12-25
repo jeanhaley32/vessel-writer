@@ -58,6 +58,7 @@ import guest
 import siteconfig
 
 from . import registry
+from . import hidden
 
 log = logging.getLogger("vessel-writer.tickets")
 
@@ -528,7 +529,7 @@ def list_tickets(fields: str | None = None, label: str | None = None):
             issues = _json(run(["list", "--all", "-n", "0", "--json"]))
         if not isinstance(issues, list):
             raise BdError(502, "bd answered with something that is not a list")
-        kept = [i for i in issues[:MAX_LIST] if isinstance(i, dict) and isinstance(i.get("id"), str)
+        kept = [i for i in hidden.shown_tickets([i for i in issues[:MAX_LIST] if isinstance(i, dict)]) if isinstance(i, dict) and isinstance(i.get("id"), str)
                 and (label is None or label in (i.get("labels") or []))]
         truncated = len(issues) > MAX_LIST
         if fields == "count":

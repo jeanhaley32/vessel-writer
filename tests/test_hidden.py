@@ -41,5 +41,18 @@ class HiddenTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/hidden", {"folders": [3]})[0], 400)
 
 
+
+class HiddenTicketsTest(unittest.TestCase):
+    def test_a_ticket_with_a_hidden_label_is_not_listed_and_an_unnamed_label_is_left_off(self):
+        import extensions.hidden as hidden
+        real = hidden._strings
+        hidden._strings = {"ticket_labels": ["private"], "unnamed_labels": ["goal:x"]}.get
+        try:
+            shown = hidden.shown_tickets([{"id": "a", "labels": ["private"]}, {"id": "b", "labels": ["goal:x", "bug"]}, {"id": "c", "labels": None}])
+        finally:
+            hidden._strings = real
+        self.assertEqual(shown, [{"id": "b", "labels": ["bug"]}, {"id": "c", "labels": []}])
+
+
 if __name__ == "__main__":
     unittest.main()
