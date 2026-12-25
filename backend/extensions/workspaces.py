@@ -1,0 +1,124 @@
+"""Workspaces: named sets of folders, documents and links, so the page can show one piece of work at a time.
+
+A workspace only points at things. Nothing is moved or copied, a document can be in several, and the page can always
+show everything. The list is kept in <state dir>/workspaces.json, so every device sees the same workspaces and each
+one opens on the document that was last open in it. Which workspace a device is looking at is that device's business.
+"""
+from __future__ import annotations
+
+import secrets
+import threading
+
+from fastapi import APIRouter, HTTPException
+
+from vfs import norm
+
+from . import registry, statefile
+
+router = APIRouter()
+_STATE = "workspaces"
+_lock = threading.Lock()
+NAME_MAX, ITEMS_MAX, WORKSPACES_MAX = 60, 500, 100
+
+
+def _load() -> list[dict]:
+    return statefile.load(_STATE, {"workspaces": []}).get("workspaces", [])
+
+
+def _save(found: list[dict]) -> None:
+    statefile.save(_STATE, {"workspaces": found})
+
+
+def _name(value) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise HTTPException(400, "a workspace needs a name")
+    return " ".join(value.split())[:NAME_MAX]
+
+
+def _item(value) -> dict:
+    kind = value.get("kind") if isinstance(value, dict) else None
+    if kind in ("folder", "doc") and isinstance(value.get("path"), str) and norm(value["path"]):
+        return {"kind": kind, "path": norm(value["path"])}
+    if kind == "link":
+        url, label = value.get("url"), value.get("label")
+        # only a web address or a path on this host: a workspace is drawn as links, and a javascript: one would run
+        if isinstance(url, str) and url.startswith(("http://", "https://", "/")) and len(url) <= 2000:
+            return {"kind": "link", "url": url, "label": (label if isinstance(label, str) and label.strip() else url)[:NAME_MAX]}
+    raise HTTPException(400, "an item is a folder or doc with a path, or a link with a url")
+
+
+def _find(found: list[dict], wid: str) -> dict:
+    for w in found:
+        if w["id"] == wid:
+            return w
+    raise HTTPException(404, "no such workspace")
+
+
+@router.get("/api/workspaces")
+def list_workspaces():
+    return {"workspaces": _load()}
+
+
+@router.post("/api/workspaces")
+def create(body: dict):
+    made = {"id": secrets.token_hex(4), "name": _name(body.get("name")), "items": [_item(i) for i in body.get("items") or []][:ITEMS_MAX], "open": None}
+    with _lock:
+        found = _load()
+        if len(found) >= WORKSPACES_MAX:
+            raise HTTPException(409, "there are too many workspaces")
+        _save(found + [made])
+    return made
+
+
+@router.post("/api/workspaces/{wid}")
+def change(wid: str, body: dict):
+    """Any of: name, add (an item), remove (an item), open (the document it was last on)."""
+    with _lock:
+        found = _load()
+        w = _find(found, wid)
+        if "name" in body:
+            w["name"] = _name(body["name"])
+        if "remove" in body:
+            gone = _item(body["remove"])
+            key = "url" if gone["kind"] == "link" else "path"
+            w["items"] = [i for i in w["items"] if (i["kind"], i.get(key)) != (gone["kind"], gone[key])]
+        if "add" in body:
+            new = _item(body["add"])
+            if new not in w["items"]:
+                if len(w["items"]) >= ITEMS_MAX:
+                    raise HTTPException(409, "this workspace is full")
+                w["items"].append(new)
+        if "open" in body:
+            w["open"] = norm(body["open"]) if isinstance(body["open"], str) else None
+        _save(found)
+    return w
+
+
+@router.delete("/api/workspaces/{wid}")
+def delete(wid: str):
+    """The set goes; what was in it stays where it is."""
+    with _lock:
+        found = _load()
+        found.remove(_find(found, wid))
+        _save(found)
+    return {"deleted": wid}
+
+
+def _moved(old: str, new: str, **_):
+    """A renamed or moved folder or document keeps its place in every workspace."""
+    old, new = norm(old), norm(new)
+    follow = lambda p: new + p[len(old):] if p and (p == old or p.startswith(old + "/")) else p
+    with _lock:
+        found = _load()
+        before = repr(found)
+        for w in found:
+            w["open"] = follow(w.get("open"))
+            for i in w["items"]:
+                if "path" in i:
+                    i["path"] = follow(i["path"])
+        if repr(found) != before:
+            _save(found)
+
+
+registry.on("on_rename", _moved)
+registry.route(router)

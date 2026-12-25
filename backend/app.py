@@ -643,6 +643,7 @@ async def move(body: MoveBody):
     # keep recall paths in sync with renames/moves
     for old_p, new_p in res.get("moved_docs", []):
         registry.fire("on_move", vfs=vfs, old=old_p, new=new_p)
+    registry.fire("on_rename", vfs=vfs, old=body.old, new=body.new)     # once, for the folder or document itself
     return res
 
 

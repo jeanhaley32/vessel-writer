@@ -31,7 +31,10 @@ const m3DocList = () => {
     menu.replaceChildren();
     if (dir) menu.append(item("New document here", () => { closeRowMenu(); writer.newIn(path, "doc"); }));
     menu.append(item("Rename", () => { closeRowMenu(); writer.renameNode(path); }),
-      item("Move to…", showFolders),
+      item("Move to…", showFolders));
+    const ws = window.vesselWorkspaces?.menuFor(path, dir);
+    if (ws) menu.append(item(ws.label, () => { const at = opener; closeRowMenu(); ws.run(at); }));
+    menu.append(
       dir ? item("Download folder (.zip)", () => { closeRowMenu(); writer.download("folder=" + encodeURIComponent(path)); })
           : item("Download", () => { closeRowMenu(); writer.download("path=" + encodeURIComponent(path)); }),
       make("hr"),

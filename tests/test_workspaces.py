@@ -1,0 +1,49 @@
+"""Workspaces: sets that point at documents, follow a rename, and lose nothing when deleted."""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
+os.environ.setdefault("WRITER_ROOT", tempfile.mkdtemp())
+os.environ.setdefault("WRITER_STATE_DIR", tempfile.mkdtemp())
+
+from fastapi import HTTPException
+
+from extensions import statefile, workspaces
+
+
+class WorkspacesTest(unittest.TestCase):
+    def setUp(self):
+        self.was, statefile.STATE_DIR = statefile.STATE_DIR, Path(tempfile.mkdtemp())
+        self.made = workspaces.create({"name": " My  book ", "items": [{"kind": "folder", "path": "book"}]})
+
+    def tearDown(self):
+        statefile.STATE_DIR = self.was
+
+    def test_it_is_kept_and_changed(self):
+        wid = self.made["id"]
+        self.assertEqual(self.made["name"], "My book")
+        workspaces.change(wid, {"add": {"kind": "doc", "path": "notes/a.md"}, "open": "notes/a.md"})
+        workspaces.change(wid, {"add": {"kind": "doc", "path": "notes/a.md"}})
+        workspaces.change(wid, {"remove": {"kind": "folder", "path": "book"}})
+        self.assertEqual(workspaces.list_workspaces()["workspaces"], [{**self.made, "items": [{"kind": "doc", "path": "notes/a.md"}], "open": "notes/a.md"}])
+        workspaces.delete(wid)
+        self.assertEqual(workspaces.list_workspaces()["workspaces"], [])
+
+    def test_it_follows_a_rename_but_not_a_lookalike(self):
+        workspaces.change(self.made["id"], {"add": {"kind": "doc", "path": "bookmarks/x.md"}, "open": "book/one.md"})
+        workspaces._moved(old="book", new="novel")
+        w = workspaces.list_workspaces()["workspaces"][0]
+        self.assertEqual([i["path"] for i in w["items"]], ["novel", "bookmarks/x.md"])
+        self.assertEqual(w["open"], "novel/one.md")
+
+    def test_a_link_is_a_web_address(self):
+        for url in ("javascript:alert(1)", "data:text/html,x", ""):
+            with self.assertRaises(HTTPException):
+                workspaces.change(self.made["id"], {"add": {"kind": "link", "url": url}})
+
+
+if __name__ == "__main__":
+    unittest.main()

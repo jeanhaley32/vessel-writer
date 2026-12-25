@@ -53,6 +53,7 @@ let ySession = null;         // id of the server's live session this tab joined
 let yWriter = null;          // the session's own Yjs client id: text it created is the assistant's
 let structure = null;        // the last /api/structure, as drawn in the tree
 let structureTag = null;     // its ETag: sent back so an unchanged list costs a 304, not the whole list
+const workspaces = window.vesselWorkspaces;      // static/wren/m15-workspaces.js, where the page has it
 let viewMode = false;        // reading view (rendered markdown) instead of the editor
 const viewBtn = $("#view-btn"), preview = $("#preview");
 const expanded = new Set(JSON.parse(localStorage.getItem("vw_expanded") || "[]"));
@@ -267,7 +268,9 @@ function onDrop(folderPath) {
 }
 
 function drawTree(structure) {
-  const root = buildTree(structure.folders || [], structure.documents || []);
+  const all = buildTree(structure.folders || [], structure.documents || []);
+  const root = workspaces?.roots(all) ?? all;      // a workspace shows only what is in it
+  if (root !== all && root.children.size === 1) expanded.add([...root.children.keys()][0]);      // and opens the only folder it has
   treeEl.innerHTML = "";
   renderNode(root, treeEl, 0);
 }
@@ -302,13 +305,15 @@ function render() {
 }
 
 // --- ops ---
-async function createFolder(path) { await api("POST", "api/mkdir", { path }); expanded.add(path); persistExpanded(); render(); }
+async function createFolder(path) { await api("POST", "api/mkdir", { path }); workspaces?.created(path, true); expanded.add(path); persistExpanded(); render(); }
 async function createFile(path) {
   await api("PUT", "api/doc", { path, content: "" });
+  workspaces?.created(path, false);
   render(); openDoc(path);
 }
-function newFolder() { pending = { mode: "newfolder", parent: selectedFolder }; if (selectedFolder) expanded.add(selectedFolder); render(); }
-function newDoc() { pending = { mode: "newfile", parent: selectedFolder }; if (selectedFolder) expanded.add(selectedFolder); render(); }
+const newHere = () => { selectedFolder ||= workspaces?.home() || ""; };      // in a workspace, New means in it
+function newFolder() { newHere(); pending = { mode: "newfolder", parent: selectedFolder }; if (selectedFolder) expanded.add(selectedFolder); render(); }
+function newDoc() { newHere(); pending = { mode: "newfile", parent: selectedFolder }; if (selectedFolder) expanded.add(selectedFolder); render(); }
 
 async function move(oldPath, newPath) {
   try {
@@ -1750,6 +1755,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) poll
 setInterval(pollChanges, 3000);
 
 (async () => {
+  await workspaces?.ready;
   try { await syncStructure(); } catch {}
   const struct = structure;
   // a ?doc= param is a deep link (e.g. a redirect like /k8s-track/); it wins
@@ -1764,8 +1770,9 @@ setInterval(pollChanges, 3000);
   }
   if (found) { drawTree(struct); openDoc(wanted); }   // drawn again: the folders the link opens are in `expanded` now
   else {
-    const firstFile = treeEl.querySelector(".file");
-    if (firstFile) openDoc(firstFile.dataset.path); else pathInput.value = "";
+    const last = workspaces?.opening(), firstFile = treeEl.querySelector(".file");
+    if (last && (struct?.documents || []).some((d) => d.path === last)) openDoc(last);
+    else if (firstFile) openDoc(firstFile.dataset.path); else pathInput.value = "";
   }
 })();
 
@@ -1788,6 +1795,7 @@ function insertBlock(text) {
 // app.js is a module and exposed nothing, so every new panel had to be wired
 // into this file to open a document. Modules now register themselves and call
 // in, which is the idiom panel.js already established with window.vesselChat.
+docOpenedHandlers.push(() => { if (current) workspaces?.opened(current); });
 window.vesselWriter = {
   openDoc,
   createFile,
@@ -1804,6 +1812,7 @@ window.vesselWriter = {
   renameNode(path) { pending = { mode: "rename", oldPath: path }; render(); },
   newIn(folder, kind) { selectedFolder = folder; if (folder) { expanded.add(folder); persistExpanded(); } kind === "folder" ? newFolder() : newDoc(); },
   movePath: move,
+  redraw() { if (structure && !pending) drawTree(structure); },
   download,
   deletePath(path, dir) { return doDelete({ path, dir, name: nameOf(path) }); },
 };

@@ -148,7 +148,8 @@ const m9DocBar = () => {
   }
   const refreshListSoon = debounce(refreshList, 250);
   function paintList() {
-    if (listHead && total !== null) listHead.textContent = plural(total, "document", "documents");
+    const ws = window.vesselWorkspaces, shown = ws?.active() ? [...documents.keys()].filter(ws.contains).length : total;
+    if (listHead && total !== null) listHead.textContent = plural(shown, "document", "documents");
     tree.querySelectorAll(".node.folder").forEach((row) => {
       const inside = [...documents.keys()].filter((path) => path.startsWith(row.dataset.path + "/")).length;
       let count = row.querySelector(".m9-folder-count");

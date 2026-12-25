@@ -1,5 +1,5 @@
 {
-  "static/app.js?v=yob8": "dec6f2d5bc2955a2c6cf2c7ce3c13cc7b6be93a062fa2aa453cd5a98881bf997",
+  "static/app.js?v=ws1": "9b111341bde9a50af822cfbc424479dfb17aa354dae91c89234de22139a39a9a",
   "static/authorship.js?v=brd9": "50ad301aa53d20f6412bf483e6029d3a5b8cc830fa62fe1ddfa9629065ae00df",
   "static/blueprint-motion.js?v=bm2": "ecafa2d4caa1d3e600ae617e1a479ab7e2025f06c0fb43928e2293b81aedc4e7",
   "static/board-embed.js?v=be2": "97bf5a09c91b44100f1c848be27d44c0e78fd594bd7d7b183123e930c71b3b79",
@@ -44,8 +44,10 @@
   "static/wren/m13-details.css?v=x1": "58c34c7ec790de82ebf2f78450e5c6adb7eec4520c9cf4fe33657117d8bd84f5",
   "static/wren/m13-details.js?v=x1": "e8cdd9b2330ad39bfb103a4013b8e821024310169c7de2119e30cf68717b3a30",
   "static/wren/m14-distinct.css?v=d2": "f7f3562bde3262f3f29202811da41d43850c5b89ed1a03313f854c0c112aa987",
+  "static/wren/m15-workspaces.css?v=ws1": "0f07e8fe5466665333f21c3cb6530903a0a182f0492940b4b9088d9fa97b7951",
+  "static/wren/m15-workspaces.js?v=ws1": "89ddf97254594aac40fc6f3060b1dadb2b2662e547541eeeb41ed5cdecb9d37d",
   "static/wren/m3-doclist.css?v=exp1": "768c235ec9aef2762cbc60da5cd6d86c9a5deb82a4301849e0a9c3b008761060",
-  "static/wren/m3-doclist.js?v=slow1": "333a8f6dc823738b1c165767684d09e311da87b4c2c87a5a0145078c345e25da",
+  "static/wren/m3-doclist.js?v=ws1": "9d03734b206e3613ab7c0c1652142ca97c2ccfb9612dc7501c51e7c71e1e71f1",
   "static/wren/m4-margin.css?v=meas1": "4ff96f90de06e3c2ee54c31c00661cd53014237131a9f3328422be220dc9e4df",
   "static/wren/m4-margin.js?v=meas1": "4cca271a3a129dfc8e8d4d01a55015d10e8108894cc0a71480c15d856aede5ac",
   "static/wren/m5-chat.css?v=cw1": "234b06d5afd77702d5df97661f7dbaf3550e41d1d674c68e54e9a7e7898898b0",

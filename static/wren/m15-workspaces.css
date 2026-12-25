@@ -1,0 +1,33 @@
+/* Wren m15-workspaces: the picker over the document list, its menu, and the list as a drawer on an upright tablet. */
+.wren .ws-bar { flex: none; padding: var(--s-3) var(--s-3) 0; }
+.wren .ws-pick { display: flex; align-items: center; gap: var(--s-2); width: 100%; min-height: 36px; padding: var(--s-1) var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); color: var(--ink); font: 600 var(--fs-2)/1.3 var(--ui); text-align: left; cursor: pointer; }
+.wren .ws-pick:hover, .wren .ws-pick[aria-expanded="true"] { border-color: var(--accent); }
+.wren .ws-pick.on { box-shadow: inset 3px 0 0 var(--accent); }
+.wren .ws-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.wren .ws-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wren .ws-caret { color: var(--ink-3); }
+.wren .ws-menu { position: fixed; width: min(320px, calc(100vw - 16px)); }
+.wren .ws-menu .i { flex: none; width: 16px; height: 16px; color: var(--ink-3); }
+.wren .ws-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wren .ws-form { display: grid; gap: var(--s-2); }
+.wren .ws-form input, .wren .ws-filter { width: 100%; box-sizing: border-box; min-height: 36px; padding: var(--s-1) var(--s-2); border: 1px solid var(--rule); border-radius: var(--r); background: var(--bg); color: var(--ink); font: 16px var(--ui); }   /* 16px: under it an iPad zooms the page in */
+.wren .ws-choices { max-height: min(50dvh, 420px); overflow-y: auto; margin: var(--s-2) 0; }
+.wren .ws-link { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-1) var(--s-4); color: var(--accent); font: var(--fs-2)/1.5 var(--ui); text-decoration: none; }
+.wren .ws-link .i { width: 14px; height: 14px; flex: none; }
+.wren .ws-link:hover { text-decoration: underline; }
+.wren .ws-empty { padding: var(--s-3) var(--s-4); color: var(--ink-3); font: var(--fs-2)/1.5 var(--ui); }
+.wren .ws-empty p { margin: 0 0 var(--s-2); }
+.wren .ws-bar[hidden], .wren .ws-empty[hidden], .wren .ws-menu[hidden] { display: none; }
+
+@media (any-pointer: coarse) {
+  .wren .ws-pick, .wren .ws-menu .menu-item, .wren .row-menu .menu-item, .wren .ws-form input, .wren .ws-filter { min-height: 44px; }
+  .wren .ws-link { min-height: 40px; }
+  .wren .node { padding-top: var(--s-2); padding-bottom: var(--s-2); }
+  .wren .more { opacity: 1; min-width: 36px; min-height: 32px; align-items: center; justify-content: center; }
+}
+@media (any-pointer: coarse) and (min-width: 761px) and (max-width: 1024px) {
+  body.wren .app, .wren.has-docs-w:not(.zen):not(.writer-full) .app { --w-docs: 0px; }
+  .wren #bar > #toggle-side { display: inline-flex; min-width: 40px; min-height: 40px; align-items: center; justify-content: center; }
+  body.wren #sidebar { position: fixed; top: 44px; bottom: 0; left: 0; height: auto; width: 320px; z-index: 250; box-shadow: 0 0 40px rgba(0, 0, 0, .3); }
+  .wren .docs-grip { display: none; }
+}
