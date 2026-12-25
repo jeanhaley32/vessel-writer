@@ -27,7 +27,9 @@
     button.querySelector("use").setAttribute("href", on ? "#i-shrink" : "#i-expand");
   };
   for (const kind of ["fullscreenchange", "webkitfullscreenchange"]) document.addEventListener(kind, show);
-  const place = () => beside.after(button);
-  matchMedia("(max-width: 760px)").addEventListener("change", place);
+  // Appearance moves between the two bars as the page narrows, and once more when it has loaded: this stays beside it.
+  const place = () => { if (beside.nextElementSibling !== button) beside.after(button); };
+  const moved = new MutationObserver(place);
+  for (const bar of document.querySelectorAll(".topbar, #bar")) moved.observe(bar, { childList: true });
   place(); show();
 })();
