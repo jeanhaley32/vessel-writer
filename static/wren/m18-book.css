@@ -1,0 +1,20 @@
+/* Wren m18-book: the page bar under a book's documents, and its contents. */
+.wren .book-bar { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: var(--s-2); padding: var(--s-1) var(--s-3); border-top: 1px solid var(--rule); background: var(--surface); }
+.wren .book-bar[hidden], .wren .book-menu[hidden] { display: none; }
+.wren .book-bar .btn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 36px; display: block; }
+.wren .book-bar .btn:first-child { text-align: left; }
+.wren .book-bar .btn:last-child { text-align: right; }
+.wren .book-bar .btn:disabled { color: var(--ink-3); cursor: default; opacity: .7; }
+.wren .book-where { font-variant-numeric: tabular-nums; }
+.wren .book-menu { position: fixed; width: min(380px, calc(100vw - 16px)); }
+.wren .book-list { list-style: none; margin: 0; padding: 0; max-height: min(50dvh, 460px); overflow-y: auto; }
+.wren .book-list li { display: flex; align-items: center; border-radius: var(--r); }
+.wren .book-list li.here { background: var(--bg); font-weight: 600; }
+.wren .book-list .menu-item { flex: 1; min-width: 0; }
+.wren .book-n { flex: none; width: 2.2em; text-align: right; color: var(--ink-3); font-size: var(--fs-1); font-variant-numeric: tabular-nums; }
+.wren .book-move { flex: none; width: 32px; min-height: 32px; border: 0; border-radius: var(--r); background: none; color: var(--ink-3); font: inherit; cursor: pointer; }
+.wren .book-move:hover:not(:disabled) { color: var(--ink); background: var(--bg); }
+.wren .book-move:disabled { visibility: hidden; }
+.wren .book-new { grid-template-columns: 1fr auto; margin-top: var(--s-2); }
+.wren.writer-full .book-bar { opacity: .75; }
+@media (any-pointer: coarse) { .wren .book-bar .btn { min-height: 44px; } .wren .book-list .menu-item { min-height: 44px; } .wren .book-move { width: 40px; min-height: 40px; } }
