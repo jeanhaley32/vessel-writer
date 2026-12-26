@@ -174,7 +174,7 @@ async function scenario(ui, guest) {
 
     const p = await session(app, guest);
     await p.waitForFunction(() => window.vesselWriter && window.vesselBoard);
-    expect(`${tag}: no stream is held before the board is wanted`, [await streams(p, "api/board/stream"), await streams(p, "api/comments/stream")], [0, 0]);
+    expect(`${tag}: no stream is held before the board is wanted`, [await streams(p, "api/board/stream"), await streams(p, "api/comments/stream")], [0, 1]);      // the one comment stream is the document's own, shared
     await openPane(p, "notes.md");
 
     // --- the list ---
@@ -324,7 +324,7 @@ async function scenario(ui, guest) {
     // --- an embed: dots from the same threads, read-only, a click on one opens the pane there ---
     await p.evaluate(() => window.vesselWriter.setMode("writer"));
     await p.waitForFunction(() => !document.body.classList.contains("mode-board"));
-    expect(`${tag}: closing the pane lets its streams go`, [await streams(p, "api/board/stream"), await streams(p, "api/comments/stream")], [0, 0]);
+    expect(`${tag}: closing the pane lets its streams go`, [await streams(p, "api/board/stream"), await streams(p, "api/comments/stream")], [0, 1]);      // the one comment stream is the document's own, shared
     if (!(await p.locator("#preview").isVisible())) await p.evaluate(() => document.querySelector("#view-btn").click());
     await p.waitForSelector("#preview .board-embed[data-state=ready]", { timeout: 8000 });
     await p.waitForFunction(() => document.querySelectorAll("#preview .board-embed .bmark").length > 0, null, { timeout: 5000 });

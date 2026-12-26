@@ -467,6 +467,7 @@ only when a diagram is about to be drawn (`loadMermaid()` in `static/diagrams.js
 
 ```
 .venv/bin/python -m unittest discover -s tests   # storage + auth (auth starts a real server)
+tools/browser_tests.sh                          # the browser tests (needs playwright-core and a Chromium)
 go test ./cmd/writer-mcp/
 python3 tools/smoke_writer_mcp.py <doc-path>     # MCP end to end against a running writer
 ```
