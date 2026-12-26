@@ -90,12 +90,12 @@
       const pages = pagesOf(folder), book = books[folder] || { title: nameOf(folder), author: "", id: "" };
       if (!pages.length) return say("There are no documents in that folder.");
       say(`Making the book: ${pages.length} ${pages.length === 1 ? "page" : "pages"}…`);
-      const [{ makeEpub, headingOf }, { drawMarks }] = await Promise.all([import("../epub.js?v=ep2"), import("../bujo.js?v=bj2")]);
+      const [{ makeEpub, headingOf }, { drawMarks }, { plainLinks }] = await Promise.all([import("../epub.js?v=ep2"), import("../bujo.js?v=bj2"), import("../doclinks.js?v=dl1")]);
       const chapters = [];
       for (let i = 0; i < pages.length; i += 8) chapters.push(...await Promise.all(pages.slice(i, i + 8).map(async (d) => { const md = (await json("api/doc?collab=1&path=" + encodeURIComponent(d.path))).content; return { path: d.path, md, title: headingOf(md) || titleOf(d) }; })));
       const id = book.id || "00000000-0000-4000-8000-" + [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, "0")).join("");
       const file = await makeEpub({ ...book, id, chapters }, {
-        parse: (md) => window.vesselMarkdown.sanitize(window.marked.parse(md, { gfm: true })), marks: drawMarks,
+        parse: (md) => window.vesselMarkdown.sanitize(window.marked.parse(md, { gfm: true })), marks: (root, path) => { drawMarks(root, path); plainLinks(root); },
         fetchImage: async (src) => { const r = await fetch(src); if (!r.ok) throw new Error("no picture"); return { type: r.headers.get("Content-Type").split(";")[0], bytes: new Uint8Array(await r.arrayBuffer()) }; },
       });
       const a = make("a"); a.href = URL.createObjectURL(file); a.download = book.title.replace(/[/\\:*?"<>|]/g, "-") + ".epub"; document.body.append(a); a.click(); a.remove();

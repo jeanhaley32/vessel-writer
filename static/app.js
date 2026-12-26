@@ -8,6 +8,7 @@ import { storedTheme } from "./theme.js?v=th2";
 import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=cmt14";
 import { imageExtensions } from "./images.js?v=brd9";
 import { bujoExtensions, drawMarks } from "./bujo.js?v=bj2";
+import { drawLinks, linkExtensions } from "./doclinks.js?v=dl1";
 import { authorshipExtension } from "./authorship.js?v=brd9";
 import { latestWins, wasAborted } from "./latest.js?v=slow1";
 import { updateOutbox } from "./youtbox.js?v=yob5";
@@ -764,7 +765,7 @@ async function buildEditor(path, content, yseed, session, writer) {
     state: EditorState.create({
       doc: ytext.toString(),
       extensions: [
-        ...(wren ? bujoExtensions(path) : []),      // first: its Enter comes before the default one
+        ...(wren ? [...linkExtensions(path), ...bujoExtensions(path)] : []),      // first: their Enter comes before the default one
         cmHistory(),
         keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
         EditorView.lineWrapping,
@@ -1393,7 +1394,7 @@ function renderPreview() {
   preview.classList.remove("raw");
   preview.innerHTML = window.marked ? sanitize(marked.parse(md, { gfm: true })) : md;
   preview.dataset.path = current || "";
-  if (wren) drawMarks(preview, current);
+  if (wren) { drawMarks(preview, current); drawLinks(preview); }
   wrapPreviewTables();
   preview.querySelectorAll(":scope > .table-wrap > .table-scroll").forEach((n, i) => { if (inner[i]) { n.scrollLeft = inner[i][0]; n.scrollTop = inner[i][1]; } });
   renderMermaid();

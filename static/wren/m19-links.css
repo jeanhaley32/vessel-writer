@@ -1,0 +1,17 @@
+/* Wren m19-links: links in a document, the list that [[ offers, and the panel a linked document opens in (static/doclinks.js). */
+.wren .doc-link, .wren .doc-peek-body a { color: var(--link, var(--accent)); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.wren .link-menu { z-index: 420; max-width: min(420px, calc(100vw - 16px)); max-height: 320px; }
+.wren .link-menu .menu-item { display: flex; justify-content: space-between; gap: var(--s-3); }
+.wren .link-menu .menu-item span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wren .link-menu .menu-item small { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
+.wren .link-menu .menu-item[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.wren .doc-peek { width: min(760px, calc(100vw - 32px)); max-width: none; height: min(82dvh, 900px); max-height: none; margin: auto; padding: 0; border: 1px solid var(--rule); border-radius: 8px; background: var(--surface); color: var(--ink); overflow: hidden; }
+.wren .doc-peek[open] { display: flex; flex-direction: column; }
+.wren .doc-peek::backdrop { background: rgb(0 0 0 / .38); }
+.wren .doc-peek-head { flex: none; display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--rule); background: var(--bg); }
+.wren .doc-peek-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.wren .doc-peek-body { flex: 1; min-height: 0; overflow: auto; padding: 20px 28px 40px; font-family: var(--editor-font); font-size: var(--page-fs); line-height: 1.72; overscroll-behavior: contain; outline: none; }
+.wren .doc-peek-body img { max-width: 100%; }
+.wren .doc-peek-body pre { overflow-x: auto; }
+@media (any-pointer: coarse) { .wren .link-menu .menu-item, .wren .doc-peek-head .btn { min-height: 44px; } }
+@media (max-width: 600px) { .wren .doc-peek { width: 100vw; height: 100dvh; border: 0; border-radius: 0; } .wren .doc-peek-body { padding: 16px; } }
