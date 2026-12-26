@@ -178,7 +178,7 @@ class DockTest(unittest.TestCase):
 
     def test_panel_states_use_the_wren_keys_and_the_name_is_not_hard_coded(self):
         js = read("wren/m8-dock.js")
-        self.assertEqual(set(re.findall(r'"(vw_[a-z_]+)"', js)), {"vw_wren_tickets", "vw_wren_terminal", "vw_wren_terminal_wide"})
+        self.assertEqual(set(re.findall(r'"(vw_[a-z_]+)"', js)), {"vw_wren_tickets", "vw_wren_terminal"})
         self.assertIn("window.vesselConfig", js)
         self.assertNotRegex(re.sub(r"//.*", "", js), r"\bWren\b")
 

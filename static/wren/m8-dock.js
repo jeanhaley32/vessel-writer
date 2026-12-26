@@ -11,7 +11,7 @@
   const body = document.body;
   const CONFIG = window.vesselConfig || {};
   const AI = CONFIG.assistant || "Assistant";
-  const KEYS = { tickets: "vw_wren_tickets", terminal: "vw_wren_terminal", wide: "vw_wren_terminal_wide" };
+  const KEYS = { tickets: "vw_wren_tickets", terminal: "vw_wren_terminal" };
   const TERMINAL_URL = "term/";
   const phone = window.matchMedia("(max-width: 760px)");
   const POLL_MS = 30000, IDLE_POLL_MS = 60000, LIST_CAP = 40;
@@ -44,7 +44,7 @@
   const keyOf = (name) => KEYS[name] + (upright.matches ? "_upright" : "");
   const recall = () => { const t = read(keyOf("tickets")); on.tickets = t === null ? !phone.matches && !upright.matches : t === "1"; on.terminal = read(keyOf("terminal")) === "1"; };
   recall();
-  let wide = read(KEYS.wide) === "1";
+  let full = false;       // the terminal over the whole window; never remembered, so it always opens in the dock
 
   const dockAvailable = () => !["mode-chat", "view-tickets", "writer-full"].some((c) => body.classList.contains(c));
   const wanted = (name) => phone.matches ? body.dataset.sheet === name : on[name];
@@ -343,25 +343,42 @@
     const live = mk("small", "dk-live");
     const retry = button("Retry", "btn dk-retry", () => connectTerminal(target));
     retry.hidden = true;
-    const widen = button("", "btn plain dk-widen", () => setWide(!wide));
-    widen.append(icon("i-wide"));
-    widen.id = "wren-term-widen";
-    head.append(mk("b", "", "Terminal"), live, retry, widen, closeButton("terminal"));
+    const enlarge = button("", "btn plain dk-enlarge", () => setFull(!full));
+    enlarge.append(icon("i-expand"));
+    enlarge.id = "wren-term-full";
+    head.append(mk("b", "", "Terminal"), live, retry, enlarge, closeButton("terminal"));
     target.setAttribute("aria-label", `${AI}'s live terminal`);
     target.append(head, mk("p", "dk-note"));
-    renderWide();
+    renderFull();
     connectTerminal(target);
   }
 
-  function renderWide() {
-    const open = shown("terminal");
-    body.classList.toggle("dock-wide", open && wide);
-    const widen = $("#wren-term-widen");
-    if (!widen) return;
-    widen.setAttribute("aria-pressed", String(wide));
-    widen.title = widen.ariaLabel = wide ? "Narrow the terminal" : "Widen the terminal";
+  function renderFull() {
+    if (!shown("terminal") || phone.matches) full = false;      // on a phone the sheet is the full size already
+    body.classList.toggle("term-full", full);
+    fitFull();
+    const enlarge = $("#wren-term-full");
+    if (!enlarge) return;
+    enlarge.setAttribute("aria-pressed", String(full));
+    enlarge.title = enlarge.ariaLabel = full ? "Back to the side" : "Fill the screen";
+    $("use", enlarge).setAttribute("href", full ? "#i-shrink" : "#i-expand");
   }
-  function setWide(next) { wide = next; write(KEYS.wide, next ? "1" : "0"); renderWide(); }
+  function setFull(next) {
+    full = next;
+    renderFull();
+    try { $("#wren-term-frame")?.focus(); } catch { /* not ready */ }
+  }
+  // A tablet's on-screen keyboard covers the window without resizing it: keep the terminal's last lines above it.
+  const viewport = window.visualViewport;
+  function fitFull() {
+    if (!slot.terminal) return;
+    slot.terminal.style.top = full && viewport ? viewport.offsetTop + "px" : "";
+    slot.terminal.style.height = full && viewport ? viewport.height + "px" : "";
+  }
+  viewport?.addEventListener("resize", fitFull);
+  viewport?.addEventListener("scroll", fitFull);
+  // Escape typed in the terminal belongs to the session; this one only fires with the focus outside its frame.
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && full) setFull(false); });
 
   // ---- the switches ----
   const switchFor = (name) => $(`[data-panel=${name}]`);
@@ -383,7 +400,7 @@
   let view = "";
   function sync() {
     view = ["mode-chat", "view-tickets", "writer-full"].filter((c) => body.classList.contains(c)).join();
-    renderTickets(); renderTerminal(); renderWide(); syncSwitches(); schedulePoll(); fitRows();
+    renderTickets(); renderTerminal(); renderFull(); syncSwitches(); schedulePoll(); fitRows();
     if (!hasTickets) return;
     if (shown("tickets")) { if (Date.now() - lastFetch > 5000) refresh(); }
     else if (openCount === null && Date.now() - lastCount > 5000) refreshCount();

@@ -18,12 +18,20 @@ body.wren:not(.writer-full):not(.mode-chat) .right:has(> #wren-terminal:not(:emp
 .wren #wren-terminal:empty { display: none; }
 .wren .right:not(:has(> #wren-tickets:not(:empty))):not(:has(> #wren-chat:not([hidden]))) > #wren-terminal { border-top: 0; }
 
-/* Widen: the terminal gives the dock up to 44% of the window, and the dock, a stored width included, never takes so much that
-   the page column falls under 340px (the Chat view's own full-width dock is not this column) */
+/* a stored width never takes so much that the page column falls under 340px (the Chat view's own full-width dock is not this column) */
 @media (min-width: 761px) {
-  body.wren.dock-wide .right { width: clamp(320px, 44vw, 720px); max-width: 60vw; }
   body.wren:not(.mode-chat) .app > .right { max-width: min(60vw, max(240px, calc(100vw - var(--w-docs) - 340px))); }
 }
+
+/* Enlarged: the same panel, so the same connection, over the whole window. m8-dock.js sets the height above an on-screen keyboard. */
+body.wren.term-full .app > .right { z-index: 450; }
+body.wren.term-full #wren-terminal {
+  position: fixed; inset: 0; z-index: 450; box-sizing: border-box; height: 100dvh; border: 0; box-shadow: none;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+body.wren.term-full #wren-terminal .dk-head { padding: var(--s-2) var(--s-4); }
+body.wren.term-full #wren-terminal .dk-note:has(~ .dk-frame) { display: none; }      /* why it did not connect still shows */
+body.wren.term-full #wren-terminal .dk-frame { margin: 0; border: 0; border-radius: 0; }
 
 /* between a phone and a laptop the dock is 252 to 288px wide: the chat head's connection word gives way before its buttons do */
 @media (min-width: 761px) and (max-width: 900px) {
@@ -38,8 +46,8 @@ body.wren:not(.writer-full):not(.mode-chat) .right:has(> #wren-terminal:not(:emp
 .wren .dk-sec-h h3, .wren .dk-head b { margin: 0; font: italic 400 var(--fs-4)/1.2 var(--text); }
 .wren .dk-sec-h small, .wren .dk-head small { display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--fs-1); color: var(--ink-3); }
 .wren .dk-sec-h .dk-all { margin-left: auto; font-size: var(--fs-1); }
-.wren .dk-head .dk-widen { margin-left: auto; align-self: center; }
-.wren .dk-widen[aria-pressed="true"] { color: var(--ink); background: var(--bg); }
+.wren .dk-head .dk-enlarge { margin-left: auto; align-self: center; }
+.wren .dk-enlarge[aria-pressed="true"] { color: var(--ink); background: var(--bg); }
 .wren .dk-close { display: none; border: 0; background: none; color: var(--ink-2); font-size: var(--fs-2); padding: var(--s-1) var(--s-2); border-radius: var(--r); cursor: pointer; }
 .wren .dk-close:hover { color: var(--ink); background: var(--bg); }
 .wren .dk-row { display: flex; align-items: center; gap: var(--s-2); }
@@ -95,7 +103,7 @@ body.wren:not(.writer-full):not(.mode-chat) .right:has(> #wren-terminal:not(:emp
 @media (max-width: 760px) {
   .wren .dk-close { display: inline-flex; align-items: center; margin-left: auto; }
   .wren .dk-sec-h .dk-all { margin-left: var(--s-3); }
-  .wren .dk-head .dk-widen { display: none; }
+  .wren .dk-head .dk-enlarge { display: none; }
   .wren #wren-tickets { overflow-y: auto; }
   .wren #wren-tickets > .dk-sec { flex: none; padding: 0 0 var(--s-5); overflow: visible; }
   .wren #wren-tickets .dk-list { flex: none; }
