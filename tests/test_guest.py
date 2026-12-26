@@ -439,10 +439,10 @@ class GuestAllowlistTest(GuestLockdownBase):
             self.assertIn(b" 411 ", s.recv(4096).split(b"\r\n")[0])
 
     def test_bodies_have_limits(self):
-        big_doc = {"path": "big.md", "content": "x" * (2 * 1024 * 1024 + 10)}
-        self.assertEqual(self.guest("PUT", "/api/doc", big_doc)[0], 413)
+        # the refusals are read without sending the body: the server answers and hangs up, and a client still sending can miss the answer
+        self.assertEqual(self.refused_before_the_body("PUT", "/api/doc", 2 * 1024 * 1024 + 10, "application/json"), 413)
         self.assertEqual(self.guest("PUT", "/api/doc", {"path": "ok.md", "content": "x" * (1024 * 1024)})[0], 200)
-        self.assertEqual(self.guest("POST", "/api/clientlog", {"msg": "x" * 300000})[0], 413)
+        self.assertEqual(self.refused_before_the_body("POST", "/api/clientlog", 300000, "application/json"), 413)
         self.assertEqual(self.refused_before_the_body("POST", "/api/upload", 12 * 1024 * 1024 + 1, "image/png"), 413)
         self.assertEqual(self.refused_before_the_body("POST", "/api/comments", 300000, "application/json"), 413)
 

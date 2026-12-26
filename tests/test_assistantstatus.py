@@ -4,6 +4,7 @@
 """
 import asyncio
 import json
+import subprocess
 import sys
 import tempfile
 import time
@@ -107,6 +108,27 @@ class AssistantStatusTest(unittest.TestCase):
 
     def test_no_answer_is_said_to_be_no_answer(self):
         self.assertEqual(self.change({"model": "claude-sonnet-5-6"}, pane(), "Switch model?\n❯ 1. Yes\n")[0], 504)
+
+    def test_a_session_on_its_own_tmux_server_is_reached_there(self):
+        done = SimpleNamespace(returncode=0, stdout="x")
+        for socket, want in (("", ["tmux", "kill"]), ("work", ["tmux", "-L", "work", "kill"])):
+            with mock.patch.object(status, "TMUX_SOCKET", socket), mock.patch.object(status.subprocess, "run", return_value=done) as run:
+                status._tmux("kill")
+            self.assertEqual(run.call_args.args[0], want)
+
+    def test_the_status_line_tool_keeps_a_file_the_bar_can_read(self):
+        tool = Path(__file__).resolve().parent.parent / "tools" / "statusline_usage.py"
+        file = self.dir / "usage.json"
+
+        def line(given):
+            return subprocess.run([sys.executable, str(tool), str(file)], input=given, capture_output=True, text=True, check=True).stdout
+        self.assertEqual(line(json.dumps({"rate_limits": {"five_hour": {"used_percentage": 23.5, "resets_at": 1738425600}, "seven_day": {"used_percentage": 41}}})),
+                         "session 76% left, week 59% left\n")
+        self.assertEqual(status.usage(), {"session": {"left": 76, "resets_at": "2025-02-01T16:00:00+00:00"}, "week": {"left": 59, "resets_at": None}})
+        kept = file.read_text()
+        for nothing in ("{}", "not json", '{"rate_limits": {"five_hour": {}}}'):
+            line(nothing)
+            self.assertEqual(file.read_text(), kept, nothing)
 
 
 if __name__ == "__main__":

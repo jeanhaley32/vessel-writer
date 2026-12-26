@@ -3,10 +3,10 @@ the plan's usage.
 
 The model and effort are read from the last answer in the assistant's own transcript (transcript.py), so they are what is
 in use, not what a settings file says. Usage comes from the file WRITER_USAGE_FILE names, which something else on the
-machine keeps: {"session": {"used": 2.0, "resets_at": iso time}, "week": {...}, "at": epoch}. Neither needs the other.
+machine keeps (tools/statusline_usage.py, for one): {"session": {"used": 2.0, "resets_at": iso time}, "week": {...}, "at": epoch}. Neither needs the other.
 
 The model and effort can be changed too, where WRITER_ASSISTANT_TMUX names the tmux session the assistant's terminal runs
-in: the page picks from the lists this module gives it, and the matching /model or /effort command is typed there. It is typed only at an
+in (WRITER_ASSISTANT_TMUX_SOCKET too, when it runs on a tmux server of its own, tmux -L): the page picks from the lists this module gives it, and the matching /model or /effort command is typed there. It is typed only at an
 empty prompt, and what the terminal answered is what the page is told.
 """
 from __future__ import annotations
@@ -28,6 +28,7 @@ USAGE_FILE = os.path.expanduser(os.environ.get("WRITER_USAGE_FILE", ""))
 STALE_S = 30 * 60
 TAIL = 512 * 1024
 TMUX = os.environ.get("WRITER_ASSISTANT_TMUX", "").strip()
+TMUX_SOCKET = os.environ.get("WRITER_ASSISTANT_TMUX_SOCKET", "").strip()
 MODELS_FILE = os.path.expanduser(os.environ.get("WRITER_MODELS_FILE", ""))
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 FALLBACK = tuple({"id": i, "name": "", "efforts": list(EFFORTS)} for i in ("claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"))
@@ -116,7 +117,8 @@ def get_status():
 
 
 def _tmux(*args: str) -> str:
-    done = subprocess.run(["tmux", *args], capture_output=True, text=True, timeout=5)
+    server = ["-L", TMUX_SOCKET] if TMUX_SOCKET else []
+    done = subprocess.run(["tmux", *server, *args], capture_output=True, text=True, timeout=5)
     if done.returncode:
         raise HTTPException(503, "the assistant's terminal is not running")
     return done.stdout
