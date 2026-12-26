@@ -1,0 +1,12 @@
+/* Wren m20-docs-auto: the document list folded into the left side, out while the mouse is near (m20-docs-auto.js). */
+.wren #wren-docs-edge { display: none; }
+@media (min-width: 761px) {
+  body.wren.docs-auto .app, .wren.docs-auto.has-docs-w:not(.zen):not(.writer-full) .app, body.wren.docs-auto #tickets-pane { --w-docs: 0px; }
+  body.wren.docs-auto #sidebar { position: fixed; top: 44px; bottom: var(--sb-h); left: 0; height: auto; width: var(--docs-w, 280px); z-index: 250; transform: translateX(-102%); visibility: hidden; transition: transform .17s ease-in, visibility 0s .17s; }
+  body.wren.docs-auto.docs-out #sidebar { transform: none; visibility: visible; box-shadow: 0 0 40px rgba(0, 0, 0, .28); transition: transform .17s ease-out; }
+  body.wren.docs-auto:not(.zen):not(.writer-full) #wren-docs-edge { display: block; position: fixed; left: 0; top: 50%; z-index: 240; width: 14px; height: 64px; margin-top: -32px; padding: 0; border: 1px solid var(--rule); border-left: 0; border-radius: 0 7px 7px 0; background: var(--side); cursor: pointer; }
+  body.wren.docs-auto #wren-docs-edge::before { content: ""; position: absolute; left: 5px; top: 20px; bottom: 20px; width: 2px; border-radius: 1px; background: var(--ink-3); }
+  body.wren.docs-auto.docs-out #wren-docs-edge { visibility: hidden; }
+  @media (any-pointer: coarse) { body.wren.docs-auto #wren-docs-edge::after { content: ""; position: absolute; inset: -20px -14px -20px 0; } }
+}
+@media (prefers-reduced-motion: reduce) { body.wren.docs-auto #sidebar, body.wren.docs-auto.docs-out #sidebar { transition: none; } }

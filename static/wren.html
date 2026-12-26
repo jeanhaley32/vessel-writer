@@ -17,7 +17,7 @@
 <link rel="stylesheet" href="static/board.css?v=brd19">
 <link rel="stylesheet" href="static/tickets.css?v=tk3">
 <link rel="stylesheet" href="static/wren/wren.css?v=s4">
-<link rel="stylesheet" href="static/wren/m3-doclist.css?v=exp1">
+<link rel="stylesheet" href="static/wren/m3-doclist.css?v=texp1">
 <link rel="stylesheet" href="static/wren/m4-margin.css?v=meas1">
 <link rel="stylesheet" href="static/wren/m5-chat.css?v=cw1">
 <link rel="stylesheet" href="static/wren/m6-board-tickets.css?v=tbl2">
@@ -28,10 +28,11 @@
 <link rel="stylesheet" href="static/wren/m12-type.css?v=meas2">
 <link rel="stylesheet" href="static/wren/m13-details.css?v=x1">
 <link rel="stylesheet" href="static/wren/m14-distinct.css?v=d2">
-<link rel="stylesheet" href="static/wren/m15-workspaces.css?v=ws1">
+<link rel="stylesheet" href="static/wren/m15-workspaces.css?v=tws1">
 <link rel="stylesheet" href="static/wren/m17-journal.css?v=bj1">
 <link rel="stylesheet" href="static/wren/m18-book.css?v=bk1">
 <link rel="stylesheet" href="static/wren/m19-links.css?v=dl2">
+<link rel="stylesheet" href="static/wren/m20-docs-auto.css?v=da1">
 <link rel="stylesheet" href="static/wren/m11-phone.css?v=s3">
 </head>
 <body class="wren">
@@ -99,6 +100,7 @@
     <hr><div class="menu-h">Typeface</div><div class="menu-grid"><button class="menu-item" role="menuitemradio" data-pref="font" data-v="book" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Book serif</button><button class="menu-item" role="menuitemradio" data-pref="font" data-v="modern" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Modern serif</button><button class="menu-item" role="menuitemradio" data-pref="font" data-v="sans" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Humanist sans</button><button class="menu-item" role="menuitemradio" data-pref="font" data-v="mono" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Monospace</button></div>
     <hr><div class="menu-h">Text size</div>
     <div class="menu-row"><span>Document</span><span class="seg" role="group" aria-label="Document text size"><button data-fs="editor" data-d="-1" title="Smaller text" aria-label="Smaller document text">A&minus;</button><output id="fs-editor" aria-live="polite"></output><button data-fs="editor" data-d="1" title="Larger text" aria-label="Larger document text">A+</button></span></div>
+    <div class="menu-row"><span>Document list</span><span class="seg" role="group" aria-label="Document list text size"><button data-docs-fs="-1" title="Smaller text" aria-label="Smaller document list text">A&minus;</button><output id="fs-docs" aria-live="polite"></output><button data-docs-fs="1" title="Larger text" aria-label="Larger document list text">A+</button></span></div>
     <div class="menu-row only-relay"><span>Chat</span><span class="seg" role="group" aria-label="Chat text size"><button data-fs="chat" data-d="-1" title="Smaller text" aria-label="Smaller chat text">A&minus;</button><output id="fs-chat" aria-live="polite"></output><button data-fs="chat" data-d="1" title="Larger text" aria-label="Larger chat text">A+</button></span></div>
     <hr class="hide-phone"><div class="menu-h hide-phone">Width</div><div class="menu-grid hide-phone"><button class="menu-item" role="menuitemradio" data-pref="width" data-v="centered" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Centered</button><button class="menu-item" role="menuitemradio" data-pref="width" data-v="full" aria-checked="false"><svg class="i tick"><use href="#i-check"/></svg>Full width</button></div>
   </div>
@@ -239,6 +241,7 @@
   <script src="static/wren/m11-phone.js?v=slow1"></script>
   <script src="static/wren/m17-journal.js?v=bj2"></script>
   <script src="static/wren/m18-book.js?v=ef2"></script>
+  <script src="static/wren/m20-docs-auto.js?v=da2"></script>
   <script src="static/wren/m16-fullscreen.js?v=fs2"></script>
 </body>
 </html>

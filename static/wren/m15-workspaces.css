@@ -22,8 +22,7 @@
 @media (any-pointer: coarse) {
   .wren .ws-pick, .wren .ws-menu .menu-item, .wren .row-menu .menu-item, .wren .ws-form input, .wren .ws-filter { min-height: 44px; }
   .wren .ws-link { min-height: 40px; }
-  .wren .node { padding-top: var(--s-2); padding-bottom: var(--s-2); }
-  .wren .more { opacity: 1; min-width: 36px; min-height: 32px; align-items: center; justify-content: center; }
+  .wren .more { opacity: 1; min-width: 40px; min-height: 26px; align-items: center; justify-content: center; }
 }
 @media (any-pointer: coarse) and (min-width: 761px) and (max-width: 1024px) {
   body.wren .app, .wren.has-docs-w:not(.zen):not(.writer-full) .app { --w-docs: 0px; }
