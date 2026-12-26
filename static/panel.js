@@ -10,7 +10,7 @@
   // nothing connects. Comments on a selection still work.
   const HAS_RELAY = !!CONFIG.relay;
   const STREAM = CONFIG.relay + "/stream", SEND = CONFIG.relay + "/send";
-  const LS = { pos: "vw_chat_pos", open: "vw_chat_open", min: "vw_chat_min", size: "vw_chat_size", hist: "vw_chat_hist", pillpos: "vw_chat_pillpos", dock: "vw_chat_dock", dockw: "vw_chat_dockw", full: "vw_chat_full", chatfs: "vw_chat_fs", bubblepos: "vw_chat_bubblepos", baropen: "vw_chat_baropen", splith: "vw_chat_splith" };
+  const LS = { pos: "vw_chat_pos", open: "vw_chat_open", min: "vw_chat_min", size: "vw_chat_size", hist: "vw_chat_hist", seen: "vw_chat_seen", pillpos: "vw_chat_pillpos", dock: "vw_chat_dock", dockw: "vw_chat_dockw", full: "vw_chat_full", chatfs: "vw_chat_fs", bubblepos: "vw_chat_bubblepos", baropen: "vw_chat_baropen", splith: "vw_chat_splith" };
   const HIST_CAP = 200;
   const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
   const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
@@ -108,12 +108,15 @@
   const GRACE_MS = 1500;
   let es = null, retryTimer = null, tickTimer = null, retryAt = 0, failures = 0, graceOver = false;
   const streamOpen = () => !!(es && es.readyState === 1);
+  let seen = Number(load(LS.seen, 0)) || 0;      // the id of the last message shown
+  function sawUpTo(id) { if (id > seen) { seen = id; save(LS.seen, Math.max(id, Number(load(LS.seen, 0)) || 0)); } }
 
   function connect() {
     clearTimeout(retryTimer); clearInterval(tickTimer); retryAt = 0;
     if (es) { es.onopen = es.onerror = es.onmessage = null; es.close(); es = null; }   // never two streams
     let stream;
-    try { stream = es = new EventSource(STREAM); } catch { scheduleRetry(); return; }
+    // what was sent while this device was away is held by relayd, which sends it on when told what was seen last
+    try { stream = es = new EventSource(STREAM + (seen ? "?after=" + seen : "")); } catch { scheduleRetry(); return; }
     stream.onopen = () => { failures = 0; clearInterval(tickTimer); renderStream(); };
     stream.onerror = () => {
       if (es !== stream) return;
@@ -121,10 +124,14 @@
       renderStream();
     };
     stream.onmessage = (ev) => {
-      let text = ev.data;
-      try { const j = JSON.parse(ev.data); if (j && typeof j.text === "string") text = j.text; } catch {}
-      receive(text);
+      let text = ev.data, at;
+      try { const j = JSON.parse(ev.data); if (j && typeof j.text === "string") { text = j.text; at = Date.parse(j.ts); } } catch {}
+      const id = Number(ev.lastEventId) || 0;
+      if (id && id <= seen) return;
+      sawUpTo(id);
+      receive(text, at);
     };
+    stream.addEventListener("at", (ev) => sawUpTo(Number(ev.data) || 0));      // where a page that has seen nothing starts from
     renderStream();
   }
 
@@ -466,7 +473,7 @@
   }
 
   function appendMsg(role, text, quote, restoring, at) {
-    const when = restoring ? at : Date.now();   // history kept before times were stored has none, and shows none
+    const when = restoring ? at : at || Date.now();   // history kept before times were stored has none, and shows none
     const m = el("div", { class: "msg " + (role === "user" ? "user" : "rodin") });
     if (when) m.dataset.t = when;
     if (quote) { const q = el("span", { class: "quote" }); q.textContent = quote; m.append(q); }
@@ -488,8 +495,8 @@
     for (const m of load(LS.hist, [])) appendMsg(m.role, m.text, m.quote, true, m.t);
   }
 
-  function receive(text) {
-    appendMsg("rodin", text);
+  function receive(text, at) {
+    appendMsg("rodin", text, "", false, at);
     // if the pane isn't showing its body, surface the reply as a bubble
     if (panel.hidden) { showBubble(text); pill.classList.add("alert"); }
     // the collapsed writer-mode bar shows no transcript, so mark its header
@@ -857,7 +864,12 @@
     });
     bannerRetry.onclick = connect;
     window.addEventListener("online", reviveStream);
-    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reviveStream(); });
+    let hiddenAt = 0;
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible") { hiddenAt = Date.now(); return; }
+      // a tablet that slept can still call its stream open when the other end is long gone, so it is opened again
+      if (Date.now() - hiddenAt > 15000) connect(); else reviveStream();
+    });
     const input = panel.querySelector(".chat-input");
     ta().addEventListener("paste", (e) => {
       const files = e.clipboardData && e.clipboardData.files;
