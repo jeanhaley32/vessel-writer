@@ -200,7 +200,7 @@ def _world_dirs() -> list[str]:
     here = lessonscript.DEFAULT_SCRIPT.parent
     found = {here.name}
     if WORLDS_ROOT.is_dir():
-        found |= {d.name for d in WORLDS_ROOT.iterdir() if (d / "script.json").is_file() and (d / "world.json").is_file()}
+        found |= {d.name for d in WORLDS_ROOT.iterdir() if os.path.isfile(d / "script.json") and os.path.isfile(d / "world.json")}      # Path.is_file raises on a folder it may not read, before 3.14
     return sorted(found)
 
 

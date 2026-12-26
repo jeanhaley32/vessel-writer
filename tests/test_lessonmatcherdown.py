@@ -10,14 +10,12 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 BACKEND = Path(__file__).resolve().parent.parent / "backend"
 sys.path.insert(0, str(BACKEND))
 
 _scratch = Path(tempfile.mkdtemp())
-os.environ.setdefault("LESSON_SCRIPT", str(_scratch / "script.json"))
-os.environ.setdefault("LESSON_SCRIPT_STATE", str(_scratch / "state.json"))
-
 try:
     from extensions import lessons
 except ImportError:          # no fastapi on this interpreter
@@ -29,6 +27,11 @@ RULE = {"match": "^hello$", "beats": [{"text": "hi"}], "repeat": True}
 @unittest.skipIf(lessons is None, "needs the app's dependencies (run with .venv/bin/python)")
 class MatcherDownTest(unittest.TestCase):
     def setUp(self):
+        # set on the module, not in the environment: another test file may have imported it first
+        for name, file in (("SCRIPT", "script.json"), ("STATE", "state.json")):
+            patch = mock.patch.object(lessons.lessonscript, name, _scratch / file)
+            patch.start()
+            self.addCleanup(patch.stop)
         self.match = lessons.lessonmatch
         self.addCleanup(self.match._kill)
         self.addCleanup(setattr, self.match, "_retry_at", 0.0)

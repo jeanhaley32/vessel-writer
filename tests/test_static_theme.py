@@ -521,7 +521,8 @@ class TypeTest(unittest.TestCase):
         self.assertNotIn("m12-type", read("index.html"))
 
     def test_every_rule_is_scoped_to_the_wren_body(self):
-        flat = re.sub(r"@media[^{]*\{", "", self.css())
+        # the one exception is --measure's default, which the width ruler overrides on the root element
+        flat = re.sub(r"@media[^{]*\{", "", self.css().replace("html:root { --measure: 42rem; }", ""))
         for selectors in re.findall(r"([^{}]+)\{", flat):
             for selector in selectors.split(","):
                 self.assertIn("body.wren", selector, selector.strip())
@@ -570,7 +571,7 @@ class TypeTest(unittest.TestCase):
         self.assertIn("font-size: var(--page-fs)", scroller)
         self.assertIn("line-height: 1.72", scroller)
         self.assertRegex(self.block("body.wren"), r"--page-fs:\s*var\(--editor-fs, var\(--editor-size, 18px\)\)")      # a size set with A-/A+ still wins
-        self.assertIn("max-width: 584px", self.block("body.wren .cm-editor .cm-content"))           # 520px of text and 32px either side
+        self.assertIn("max-width: calc(var(--measure) + 64px)", self.block("body.wren .cm-editor .cm-content"))      # the ruler's column and 32px either side
 
     def test_the_selector_outranks_the_ones_it_replaces(self):
         # codemirror's `.cm-scroller` rule is two classes, the mono rule in style.css is a root attribute and a class
