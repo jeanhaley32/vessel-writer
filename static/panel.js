@@ -72,6 +72,7 @@
     head().after(banner);
     wire();
     wireContextMenu();
+    wirePlace();
     restoreHistory();
     restorePosition();
     restorePillPosition();
@@ -203,7 +204,7 @@
       if (!m) { run.push(line); continue; }
       flush();
       const img = el("img", { class: "chat-img", src: m[1], alt: "" });
-      img.addEventListener("load", () => { body().scrollTop = body().scrollHeight; });
+      img.addEventListener("load", keepPlace);
       parent.append(img);
     }
     flush();
@@ -225,7 +226,7 @@
       const src = img.getAttribute("src") || "";
       if (UPLOAD_SRC.test(src)) {
         img.classList.add("chat-img");
-        img.addEventListener("load", () => { body().scrollTop = body().scrollHeight; });
+        img.addEventListener("load", keepPlace);
         continue;
       }
       const label = img.getAttribute("alt") || "image";
@@ -482,7 +483,9 @@
     body().append(m);
     watchDiagrams(m);
     settleChoices();
-    body().scrollTop = body().scrollHeight;
+    if (role === "user") follow = true;                   // your own message is always shown; a reply does not pull you away from what you are reading
+    else if (!follow) jump.classList.add("news");
+    keepPlace();
     if (!restoring) {
       const h = load(LS.hist, []);
       h.push({ role, text, quote: quote || "", t: when });
@@ -591,6 +594,34 @@
   }
 
   // --- panel open/min/close + drag ---
+  // --- the place in the conversation ---
+  // A browser forgets how far a hidden element was scrolled, so coming back to the chat showed its beginning. The place is
+  // kept here: the end, unless you had scrolled up to read, and then where you were, with a button that goes to the end.
+  let follow = true, place = 0, wasShown = false;
+  const jump = el("button", { class: "chat-jump", type: "button", hidden: true, title: "Go to the newest message", "aria-label": "Go to the newest message" });
+  jump.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v13M6 12.5l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const showJump = () => {
+    jump.hidden = follow || body().clientHeight === 0;
+    if (follow) jump.classList.remove("news");
+    jump.title = jump.classList.contains("news") ? "New message below" : "Go to the newest message"; jump.setAttribute("aria-label", jump.title);
+  };
+  function keepPlace() {
+    const b = body(), shown = b.clientHeight > 0;
+    if (shown) { if (follow) b.scrollTop = b.scrollHeight; else if (!wasShown) b.scrollTop = place; }
+    wasShown = shown; showJump();
+  }
+  function wirePlace() {
+    panel.querySelector(".chat-input").append(jump);
+    jump.addEventListener("click", () => { follow = true; keepPlace(); });
+    body().addEventListener("scroll", () => {
+      if (!wasShown || !body().clientHeight) return;      // the jump to 0 as it is shown again is not yours
+      if (atBottom()) follow = true; else if (body().scrollTop < place) follow = false;      // only scrolling up lets go of the end
+      place = body().scrollTop; showJump();
+    }, { passive: true });
+    new ResizeObserver(keepPlace).observe(body());
+    new MutationObserver(() => requestAnimationFrame(keepPlace)).observe(document.body, { attributes: true, attributeFilter: ["class"] });      // a view that moves the pane
+  }
+
   function scrollToBottom() { requestAnimationFrame(() => { body().scrollTop = body().scrollHeight; }); }
   // three states: shown (panel visible) · minimized (folded to the pill) · closed (nothing)
   function showPanel() {

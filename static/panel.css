@@ -429,3 +429,12 @@ body.mode-writer.chat-bar-open #chat-panel .chat-banner:not([hidden]) { display:
 .chat-md .board-embed[data-state="ready"]:hover { border-color: var(--chat-accent); }
 .chat-md .board-embed-view:focus-visible { outline-color: var(--chat-accent); }
 .chat-md .board-embed-note, .chat-md .board-embed-cap, .chat-md .board-embed-full { color: var(--chat-soft); }
+
+/* back to the newest message, over the end of the transcript while you are reading further up */
+.chat-input { position: relative; }
+#chat-panel .chat-input .chat-jump { position: absolute; right: 14px; bottom: calc(100% + 12px); z-index: 3; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; border: 1px solid var(--rule, var(--chat-hair)); border-radius: 50%; background: var(--surface, var(--chat-side)); color: var(--ink, inherit); box-shadow: 0 2px 10px rgba(0, 0, 0, .18); cursor: pointer; }
+#chat-panel .chat-input .chat-jump[hidden] { display: none; }
+#chat-panel .chat-input .chat-jump:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; }
+.chat-jump svg { width: 20px; height: 20px; }
+@media (any-pointer: coarse) { #chat-panel .chat-input .chat-jump { width: 44px; height: 44px; } }
+.chat-jump.news::after { content: ""; position: absolute; top: 0; right: 0; width: 11px; height: 11px; border: 2px solid var(--surface, var(--chat-side)); border-radius: 50%; background: var(--accent, #a8321f); }
