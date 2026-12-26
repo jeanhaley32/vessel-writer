@@ -396,6 +396,10 @@ loopback-only install behaves as before.
 | `WRITER_GUEST` | unset | `1` makes this a guest instance: the guest's Access login reaches only the routes in `backend/guest.py`, comments are always the owner's, and uploads report no file path |
 | `GUEST_QUOTA_MB` | `500` | guest instance: most the documents, state and uploads may hold before writes get a 507 |
 | `LISTEN_MESSAGE_CAP`, `COMMENTS_TELL_INTERVAL_S` | `8000`, `10` | guest instance: characters in one listening message; seconds between comment notices to the assistant |
+| `WRITER_FEATURES_ON`, `WRITER_FEATURES_OFF` | empty | comma-separated parts that start on or off until the owner chooses in View, Features (`extensions/features.py` lists them; the board is opt-in) |
+| `WRITER_FEATURES_NEW` | on | `0` keeps parts a later version adds switched off until they are asked for |
+| `WRITER_USAGE_FILE` | empty | a JSON file with the plan's usage, shown in the bottom bar (`extensions/assistantstatus.py` says the shape); needs `ACTIVITY_ENABLED=1` |
+| `WRITER_ASSISTANT_TMUX` | empty | the tmux session the assistant's Claude Code runs in; lets the owner change its model and effort from the bottom bar |
 | `WRITER_TICKETS` | off | `1` adds the Tickets tab and `/api/tickets` (owner only; on a guest instance also needs `WRITER_GUEST_TICKETS_DIR`; never on a school instance) |
 | `WRITER_TICKETS_DIR` | unset | the beads project `bd` runs in; unset answers tickets with a 503; ignored on a guest instance |
 | `WRITER_GUEST_TICKETS_WRITES_PER_MIN`, `WRITER_GUEST_TICKETS_READS_PER_MIN` | `30`, `120` | guest instance: ticket calls a minute before a 429 |

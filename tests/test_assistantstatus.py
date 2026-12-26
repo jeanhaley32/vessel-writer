@@ -1,0 +1,96 @@
+"""The assistant's model, effort and usage, and changing them through its terminal.
+
+    .venv/bin/python -m unittest discover -s tests
+"""
+import asyncio
+import json
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
+try:
+    from fastapi import HTTPException
+    from extensions import assistantstatus as status
+except ImportError:
+    status = None
+
+RULE = "─" * 40
+
+
+def pane(prompt="", notice="", above="❯ an earlier message\n"):
+    return f"{above}{notice}\n{RULE}\n❯ {prompt}\n{RULE}\n  bypass permissions on\n"
+
+
+@unittest.skipIf(status is None, "needs the app's dependencies (run with .venv/bin/python)")
+class AssistantStatusTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        status._seen = (None, None, {})
+        for patch in (mock.patch.dict("os.environ", {"ACTIVITY_ENABLED": "1"}), mock.patch.object(status, "TMUX", "relay"),
+                      mock.patch.object(status, "USAGE_FILE", str(self.dir / "usage.json"))):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def transcript(self, *records):
+        path = self.dir / "t.jsonl"
+        path.write_text("\n".join(json.dumps(r) for r in records) + "\n")
+        with mock.patch.object(status.transcript, "active_transcript", lambda: str(path)):
+            return status.running()
+
+    def test_the_last_answer_of_the_main_conversation_is_what_counts(self):
+        def answer(model, **more):
+            return {"type": "assistant", "effort": "high", "message": {"model": model, "content": []}, **more}
+        self.assertEqual(self.transcript(answer("claude-opus-5-6"), answer("claude-sonnet-5-6", isSidechain=True), answer("<synthetic>"),
+                                         {"type": "user", "message": {"content": '"model"'}}), {"model": "claude-opus-5-6", "effort": "high"})
+
+    def test_usage_is_what_is_left_and_an_old_reading_is_not_shown(self):
+        file = self.dir / "usage.json"
+        file.write_text(json.dumps({"week": {"used": 12.4, "resets_at": "x"}, "at": time.time()}))
+        self.assertEqual(status.usage(), {"week": {"left": 88, "resets_at": "x"}})
+        file.write_text(json.dumps({"week": {"used": 12.4}, "at": time.time() - 7200}))
+        self.assertEqual(status.usage(), {})
+
+    def test_the_prompt_is_empty_typed_in_or_not_there(self):
+        self.assertEqual(status.prompt_text(pane()), "")
+        self.assertEqual(status.prompt_text(pane("half a tho")), "half a tho")
+        self.assertIsNone(status.prompt_text("Do you want to proceed?\n❯ 1. Yes\n  2. No\n"))
+
+    def change(self, body, *panes, role=None):
+        typed, shown = [], list(panes)
+
+        def tmux(*args):
+            if args[0] == "send-keys":
+                typed.append(args[-1])
+                return ""
+            return shown.pop(0) if len(shown) > 1 else shown[0]
+
+        async def no_wait(_):
+            return None
+        request = SimpleNamespace(state=SimpleNamespace(role=role))
+        with mock.patch.object(status, "_tmux", tmux), mock.patch.object(status.asyncio, "sleep", no_wait):
+            try:
+                return asyncio.run(status.change(request, body)), typed
+            except HTTPException as e:
+                return e.status_code, typed
+
+    def test_a_choice_is_typed_and_the_terminals_answer_comes_back(self):
+        said, typed = self.change({"effort": "high"}, pane(notice="  Set effort level to low"), pane(notice="  Set effort level to high (saved)"))
+        self.assertEqual((said, typed), ({"said": "Set effort level to high (saved)"}, ["/effort high", "Enter"]))
+
+    def test_nothing_is_typed_that_is_not_on_the_lists_or_over_something_else(self):
+        for body in ({"model": "claude-opus-5-6\n!rm"}, {"effort": "huge"}, {"cmd": "x"}, {}, {"model": "claude-opus-5-6", "effort": "low"}, {"effort": ["low"]}):
+            self.assertEqual(self.change(body, pane()), (400, []), body)
+        self.assertEqual(self.change({"effort": "low"}, pane("draft")), (409, []))
+        self.assertEqual(self.change({"effort": "low"}, pane(), role="guest"), (403, []))
+
+    def test_no_answer_is_said_to_be_no_answer(self):
+        self.assertEqual(self.change({"model": "claude-sonnet-5-6"}, pane(), "Switch model?\n❯ 1. Yes\n")[0], 504)
+
+
+if __name__ == "__main__":
+    unittest.main()
