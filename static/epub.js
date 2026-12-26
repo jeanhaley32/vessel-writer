@@ -27,18 +27,27 @@ const STYLE = `body{line-height:1.5}h1,h2,h3{line-height:1.2;page-break-after:av
 pre{white-space:pre-wrap;font-size:.85em;border-left:2px solid #999;padding-left:.8em}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #999;padding:.3em .5em;text-align:left}
 .bujo{display:inline-block;width:1.3em;font-weight:bold}.bujo-list{list-style:none;padding-left:.4em}.bujo-dropped{text-decoration:line-through}.title{text-align:center;margin-top:30%}`;
 
-// chapters: [{ path, title, md }]. parse(md) gives cleaned HTML; marks(root, path) draws the journal's symbols.
-export async function makeEpub({ id, title, author, chapters }, { parse, marks, fetchImage }) {
-  const fileOf = new Map(chapters.map((c, i) => [c.path, `page-${i + 1}.xhtml`])), images = new Map(), pages = [];
+// chapters: [{ path, title, md }]. parse(md) gives cleaned HTML; marks(root, path) draws the journal's symbols;
+// figure(kind, source, path) draws a diagram or a board as { svg, alt }, or null to leave its source as text.
+export async function makeEpub({ id, title, author, chapters }, { parse, marks, fetchImage, figure }) {
+  const fileOf = new Map(chapters.map((c, i) => [c.path, `page-${i + 1}.xhtml`])), images = new Map(), figures = [], pages = [];
   for (const [i, c] of chapters.entries()) {
     const body = new DOMParser().parseFromString(parse(c.md), "text/html").body;
     marks(body, c.path);
     for (const n of [...body.querySelectorAll("*")].reverse()) if (n instanceof HTMLUnknownElement) n.replaceWith(...n.childNodes);      // "<Middle>" in the text is not a tag a reader knows
     for (const box of body.querySelectorAll("input")) box.replaceWith(box.checked ? "☑" : "☐");
     for (const cell of body.querySelectorAll("[align]")) { cell.style.textAlign = cell.getAttribute("align"); cell.removeAttribute("align"); }
+    for (const code of body.querySelectorAll("pre > code[class*='language-']")) {
+      const kind = /language-(mermaid|typst|blueprint|board)\b/.exec(code.className)?.[1], drawn = kind && figure && await figure(kind, code.textContent, c.path);
+      if (!drawn) continue;
+      const name = `figure-${figures.length + 1}.svg`, img = body.ownerDocument.createElement("img");
+      figures.push({ name, type: "image/svg+xml", bytes: new TextEncoder().encode(drawn.svg) });
+      img.setAttribute("src", name); img.setAttribute("alt", drawn.alt); code.parentElement.replaceWith(img);
+    }
     for (const n of body.querySelectorAll("*")) for (const a of [...n.attributes]) if (!/^(href|src|alt|title|class|style|start|colspan|rowspan)$/.test(a.name)) n.removeAttribute(a.name);
     for (const img of body.querySelectorAll("img")) {
       const src = img.getAttribute("src") || "";
+      if (figures.some((f) => f.name === src)) continue;
       if (!images.has(src)) images.set(src, /^api\/upload\//.test(src) ? await fetchImage(src).then((f) => ({ ...f, name: `image-${images.size + 1}.${f.type.split("/")[1].replace("jpeg", "jpg")}` }), () => null) : null);
       const held = images.get(src);
       if (held) { img.setAttribute("src", held.name); if (!img.hasAttribute("alt")) img.setAttribute("alt", ""); } else img.replaceWith(img.alt || "");      // a picture on another site is not packed
@@ -52,7 +61,7 @@ export async function makeEpub({ id, title, author, chapters }, { parse, marks, 
     const inner = [...body.childNodes].map((n) => new XMLSerializer().serializeToString(n)).join("").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
     pages.push([`page-${i + 1}.xhtml`, page(c.title, (headingOf(c.md) ? "" : `<h1>${xml(c.title)}</h1>`) + inner)]);
   }
-  const packed = [...images.values()].filter(Boolean), by = author ? `<dc:creator>${xml(author)}</dc:creator>` : "";
+  const packed = [...images.values(), ...figures].filter(Boolean), by = author ? `<dc:creator>${xml(author)}</dc:creator>` : "";
   const nav = page("Contents", `<nav epub:type="toc"><h1>Contents</h1><ol>${chapters.map((c, i) => `<li><a href="page-${i + 1}.xhtml">${xml(c.title)}</a></li>`).join("")}</ol></nav>`);
   const cover = page(title, `<div class="title"><h1>${xml(title)}</h1>${author ? `<p>${xml(author)}</p>` : ""}</div>`);
   const ncx = `<?xml version="1.0" encoding="utf-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="urn:uuid:${id}"/></head><docTitle><text>${xml(title)}</text></docTitle><navMap>${chapters.map((c, i) => `<navPoint id="n${i + 1}" playOrder="${i + 1}"><navLabel><text>${xml(c.title)}</text></navLabel><content src="page-${i + 1}.xhtml"/></navPoint>`).join("")}</navMap></ncx>`;
