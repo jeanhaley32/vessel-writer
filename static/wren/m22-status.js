@@ -4,7 +4,9 @@
   const bar = document.querySelector(".statusbar"), slot = document.getElementById("listen-slot"); if (!bar || !slot) return;
   const make = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const AI = window.vesselConfig?.assistant || "Assistant";
-  const model = (id) => { const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-|$)/.exec(id || ""); return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? "." + m[3] : ""}` : id || ""; };
+  const named = (id) => state?.models?.find((m) => m.id === id)?.name?.replace(/^Claude /, "");
+  const model = (id) => named(id) || short(id);
+  const short = (id) => { const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-|$)/.exec(id || ""); return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? "." + m[3] : ""}` : id || ""; };
   const EFFORT = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
   const effort = (e) => EFFORT[e] || e || "";
   const when = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleString([], d - Date.now() > 20 * 3600e3 ? { weekday: "long", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } : { hour: "numeric", minute: "2-digit" }); };
@@ -43,7 +45,8 @@
   }
   function fill() {
     const { usage = {} } = state, parts = [];
-    if (state.models) parts.push(choices("model", "Model", state.models, model, state.model), choices("effort", "Effort", state.efforts, effort, state.effort));
+    const takes = state.models?.find((m) => m.id === state.model)?.efforts || (state.effort ? [state.effort] : []);
+    if (state.models) parts.push(choices("model", "Model", state.models.map((m) => m.id), model, state.model), choices("effort", "Effort", takes, effort, state.effort));
     else parts.push(make("div", "st-line", [model(state.model), effort(state.effort)].filter(Boolean).join(", ")));
     if (note) { const n = make("p", "st-note", note); n.setAttribute("role", "status"); parts.push(n); }
     if (usage.week || usage.session) parts.push(make("hr"), make("div", "menu-h", "Usage"));

@@ -83,10 +83,27 @@ class AssistantStatusTest(unittest.TestCase):
         self.assertEqual((said, typed), ({"said": "Set effort level to high (saved)"}, ["/effort high", "Enter"]))
 
     def test_nothing_is_typed_that_is_not_on_the_lists_or_over_something_else(self):
-        for body in ({"model": "claude-opus-5-6\n!rm"}, {"effort": "huge"}, {"cmd": "x"}, {}, {"model": "claude-opus-5-6", "effort": "low"}, {"effort": ["low"]}):
+        for body in ({"model": "claude-opus-5-6\n!rm"}, {"model": "claude-made-up-9"}, {"effort": "huge"}, {"cmd": "x"}, {}, {"model": "claude-opus-5-6", "effort": "low"}, {"effort": ["low"]}):
             self.assertEqual(self.change(body, pane()), (400, []), body)
         self.assertEqual(self.change({"effort": "low"}, pane("draft")), (409, []))
         self.assertEqual(self.change({"effort": "low"}, pane(), role="guest"), (403, []))
+
+    def test_the_list_follows_the_models_file_newest_of_each_family_first(self):
+        file, all_ = self.dir / "models.json", list(status.EFFORTS)
+        file.write_text(json.dumps({"models": [
+            {"id": "claude-opus-5-6", "name": "Claude Opus 5.6", "created": "2026-12-21", "efforts": all_},
+            {"id": "claude-opus-5-5", "name": "Claude Opus 5.5", "created": "2026-09-21", "efforts": all_},
+            {"id": "claude-nova-6", "name": "Claude Nova 6", "created": "2027-02-01", "efforts": ["low", "high"]},
+            {"id": "claude-haiku-4-5", "name": "Claude Haiku 4.5", "created": "2025-10-15", "efforts": []},
+            {"id": "claude-x; rm -rf", "created": "2027-03-01", "efforts": all_}, "junk"]}))
+        with mock.patch.object(status, "MODELS_FILE", str(file)), mock.patch.object(status, "running", lambda: {"model": "claude-opus-5-5"}):
+            listed = status.models()
+            self.assertEqual([m["id"] for m in listed], ["claude-nova-6", "claude-opus-5-6", "claude-opus-5-5"])      # the one in use stays
+            self.assertEqual(listed[0]["efforts"], ["low", "high"])
+            self.assertEqual(self.change({"model": "claude-nova-6"}, pane(), pane(notice="  Set model to Nova 6"))[1], ["/model claude-nova-6", "Enter"])
+            self.assertEqual(self.change({"model": "claude-haiku-4-5"}, pane()), (400, []))
+        with mock.patch.object(status, "MODELS_FILE", str(self.dir / "missing.json")):
+            self.assertEqual([m["id"] for m in status.models()], [m["id"] for m in status.FALLBACK])
 
     def test_no_answer_is_said_to_be_no_answer(self):
         self.assertEqual(self.change({"model": "claude-sonnet-5-6"}, pane(), "Switch model?\n❯ 1. Yes\n")[0], 504)

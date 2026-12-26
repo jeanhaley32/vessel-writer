@@ -6,7 +6,7 @@ in use, not what a settings file says. Usage comes from the file WRITER_USAGE_FI
 machine keeps: {"session": {"used": 2.0, "resets_at": iso time}, "week": {...}, "at": epoch}. Neither needs the other.
 
 The model and effort can be changed too, where WRITER_ASSISTANT_TMUX names the tmux session the assistant's terminal runs
-in: the page picks from fixed lists, and the matching /model or /effort command is typed there. It is typed only at an
+in: the page picks from the lists this module gives it, and the matching /model or /effort command is typed there. It is typed only at an
 empty prompt, and what the terminal answered is what the page is told.
 """
 from __future__ import annotations
@@ -28,8 +28,11 @@ USAGE_FILE = os.path.expanduser(os.environ.get("WRITER_USAGE_FILE", ""))
 STALE_S = 30 * 60
 TAIL = 512 * 1024
 TMUX = os.environ.get("WRITER_ASSISTANT_TMUX", "").strip()
-MODELS = ("claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5")
+MODELS_FILE = os.path.expanduser(os.environ.get("WRITER_MODELS_FILE", ""))
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+FALLBACK = tuple({"id": i, "name": "", "efforts": list(EFFORTS)} for i in ("claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"))
+MODEL_ID = re.compile(r"claude-[a-z0-9-]{1,60}")
+FAMILY = re.compile(r"claude-([a-z]+)-")
 _typing = asyncio.Lock()
 _seen = (None, None, {})          # (path, mtime, answer): a poll that finds nothing new reads nothing
 
@@ -66,6 +69,28 @@ def running() -> dict:
     return found
 
 
+def models() -> list[dict]:
+    """What can be chosen: the newest model of each family from WRITER_MODELS_FILE ({"models": [{"id", "name", "created",
+    "efforts"}]}, which something else on the machine keeps up to date), so a model that comes out is on the list without a
+    change here. The one in use is always on it. Without the file, a short list that will go stale."""
+    try:
+        listed = [m for m in json.loads(Path(MODELS_FILE).read_text())["models"]
+                  if isinstance(m, dict) and isinstance(m.get("id"), str) and MODEL_ID.fullmatch(m["id"])] if MODELS_FILE else []
+    except (OSError, ValueError, KeyError, TypeError):
+        listed = []
+    listed = sorted(listed, key=lambda m: str(m.get("created", "")), reverse=True) or list(FALLBACK)
+    now, seen, out = running().get("model"), set(), []
+    for m in listed:
+        family = FAMILY.match(m["id"]).group(1) if FAMILY.match(m["id"]) else m["id"]
+        if family in seen and m["id"] != now:
+            continue
+        seen.add(family)
+        efforts = [e for e in EFFORTS if e in (m.get("efforts") or [])]
+        if efforts:                         # one that takes no effort setting is not one this session can run on
+            out.append({"id": m["id"], "name": m.get("name") if isinstance(m.get("name"), str) else "", "efforts": efforts})
+    return out
+
+
 def _available() -> None:
     if os.environ.get("ACTIVITY_ENABLED") != "1":       # the same consent as the activity feed: the transcript is read
         raise HTTPException(404, "this writer does not follow an assistant's session")
@@ -87,7 +112,7 @@ def usage() -> dict:
 @router.get("/api/assistant/status")
 def get_status():
     _available()
-    return {**running(), "usage": usage(), **({"models": MODELS, "efforts": EFFORTS} if TMUX else {})}
+    return {**running(), "usage": usage(), **({"models": models()} if TMUX else {})}
 
 
 def _tmux(*args: str) -> str:
@@ -115,7 +140,7 @@ def answers(pane: str, kind: str) -> list[str]:
 
 @router.post("/api/assistant/settings")
 async def change(request: Request, body: dict):
-    """{"model": one of MODELS} or {"effort": one of EFFORTS}."""
+    """{"model": the id of one of models()} or {"effort": one of EFFORTS}."""
     _available()
     if not TMUX:
         raise HTTPException(404, "this writer cannot change what the assistant runs on")
@@ -123,7 +148,7 @@ async def change(request: Request, body: dict):
         raise HTTPException(403, "only the owner can change what the assistant runs on")
     kind = next((k for k in ("model", "effort") if k in body), "")
     value = body.get(kind)
-    if len(body) != 1 or value not in {"model": MODELS, "effort": EFFORTS}.get(kind, ()):
+    if len(body) != 1 or not isinstance(value, str) or value not in {"model": [m["id"] for m in models()], "effort": EFFORTS}.get(kind, ()):
         raise HTTPException(400, "choose one model or one effort from the lists")
     async with _typing:
         before = await asyncio.to_thread(_tmux, "capture-pane", "-p", "-t", TMUX)
