@@ -46,7 +46,10 @@
   }
 
   function mount() {
-    const bar = document.querySelector(".ws-bar"); if (!bar) return;
+    let bar = document.querySelector(".ws-bar");
+    if (!bar) {                                            // the workspace picker, which it sits beside, is switched off
+      bar = document.createElement("div"); bar.className = "ws-bar"; document.querySelector(".docs-head")?.before(bar);
+    }
     const b = document.createElement("button");
     b.type = "button"; b.id = "wren-today"; b.className = "ws-pick ws-today"; b.textContent = "Today"; b.title = "Open today's journal page";
     b.addEventListener("click", today);

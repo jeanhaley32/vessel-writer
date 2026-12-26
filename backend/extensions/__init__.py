@@ -56,6 +56,7 @@ class Registry:
 registry = Registry()
 
 # Extensions self-register on import. Slice 2 ingestion attaches to on_save.
+from . import features  # noqa: E402,F401
 from . import ingestion  # noqa: E402,F401
 from . import activity  # noqa: E402,F401
 from . import resources  # noqa: E402,F401

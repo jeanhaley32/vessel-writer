@@ -1,0 +1,22 @@
+/* Wren m21-features: the list of the writer's parts, each with its switch. */
+.wren .ft-dialog { width: min(560px, calc(100vw - 24px)); max-height: min(86dvh, 860px); margin: auto; padding: 0; border: 1px solid var(--rule); border-radius: 8px; background: var(--surface); color: var(--ink); font-family: var(--ui); }
+.wren .ft-dialog[open] { display: flex; flex-direction: column; }
+.wren .ft-dialog::backdrop { background: rgb(0 0 0 / .38); }
+.wren .ft-dialog h2 { flex: none; margin: 0; padding: 18px 20px 0; font: italic 400 var(--fs-4)/1.2 var(--text); }
+.wren .ft-note { flex: none; margin: 6px 20px 12px; color: var(--ink-2); font-size: var(--fs-2); line-height: 1.45; }
+.wren .ft-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 20px; border-top: 1px solid var(--rule); overscroll-behavior: contain; }
+.wren .ft-list hr { margin: 0; border: 0; border-top: 1px solid var(--rule); }
+.wren .ft-row { display: flex; align-items: center; gap: 16px; padding: 10px 0; cursor: pointer; }
+.wren .ft-row + .ft-row { border-top: 1px solid var(--rule); }
+.wren .ft-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-2); }
+.wren .ft-text b { font-weight: 600; font-size: var(--fs-3); }
+.wren .ft-text span { color: var(--ink-3); line-height: 1.4; }
+.wren .ft-row input { appearance: none; flex: none; position: relative; width: 44px; height: 26px; margin: 0; border-radius: 13px; background: var(--ink-3); cursor: pointer; transition: background .15s; }
+.wren .ft-row input::after { content: ""; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--surface); transition: transform .15s; }
+.wren .ft-row input:checked { background: var(--ok); }
+.wren .ft-row input:checked::after { transform: translateX(18px); }
+.wren .ft-row input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wren .ft-foot { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--rule); background: var(--bg); }
+.wren .ft-error { flex: 1; color: var(--bad); font-size: var(--fs-2); }
+@media (any-pointer: coarse) { .wren .ft-foot .btn { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .wren .ft-row input, .wren .ft-row input::after { transition: none; } }

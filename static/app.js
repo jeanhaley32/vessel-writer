@@ -84,6 +84,8 @@ function applyMode() {
   window.vesselBoard?.setOpen(mode === "board");
 }
 
+if (window.vesselConfig?.off?.includes("board")) { delete MODES.board; if (mode === "board") mode = "writer"; }      // switched off for this writer (backend/extensions/features.py)
+
 function setMode(next) {
   if (!MODES[next]) return;
   mode = next;

@@ -44,7 +44,8 @@ class Server:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("INGEST_", "WRITER_"))}
         env.update(WRITER_ROOT=f"{self.tmp}/root", WRITER_STATE_DIR=f"{self.tmp}/state",
                    WRITER_TOKEN_FILE=f"{self.tmp}/no-token-file", WRITER_CLIENTLOG=f"{self.tmp}/client.log",
-                   ACTIVITY_PROJECT_DIR=f"{self.tmp}/transcripts")
+                   ACTIVITY_PROJECT_DIR=f"{self.tmp}/transcripts",
+                   WRITER_FEATURES_ON="board")          # opt-in, and most of the board's tests are here
         if token:
             env["WRITER_TOKEN"] = token
         env.update(env_extra or {})

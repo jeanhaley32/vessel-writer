@@ -674,7 +674,7 @@ console.log(JSON.stringify([
         page, shell = read("wren.html"), read("wren/shell.js")
         view = re.search(r'<div class="menu top" id="m-view".*?</div>', page, re.S).group(0)
         self.assertEqual(len(re.findall(r'role="menuitemcheckbox"', view)), 2)
-        self.assertEqual(len(re.findall(r'class="i tick"', view)), 3)               # the column is there on all three, for the words to line up
+        self.assertEqual(len(re.findall(r'class="i tick"', view)), 4)               # the column is there on all four, for the words to line up
         self.assertRegex(view, r'data-act="side"[^>]*>.*Hide sidebar<kbd>Ctrl \\</kbd>')
         self.assertIn("window.innerWidth - t.getBoundingClientRect().right", shell)
         self.assertIn('setAttribute("aria-checked", String(body.classList.contains("writer-full")))', shell)

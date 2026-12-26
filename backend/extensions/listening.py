@@ -47,7 +47,7 @@ from pydantic import BaseModel
 
 import siteconfig
 
-from . import registry, statefile
+from . import features, registry, statefile
 
 log = logging.getLogger("vessel-writer.listening")
 
@@ -168,7 +168,7 @@ def _on_save(vfs=None, path=None, **_):
     if os.environ.get("SCHOOL_MODE") == "1":     # a student's notes never reach the assistant
         return
     global _timer, _vfs
-    if not path:
+    if not path or not features.enabled("listening"):
         return
     with _lock:
         if not _listening:

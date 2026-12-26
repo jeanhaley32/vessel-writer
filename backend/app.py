@@ -41,7 +41,7 @@ import pycrdt
 import siteconfig
 import textdiff
 from vfs import VFS, BadPath, norm as _norm
-from extensions import registry
+from extensions import features, registry
 from extensions import ingestion
 from extensions import hidden
 from extensions import comments
@@ -67,6 +67,7 @@ async def bad_path(request: Request, exc: BadPath):
     return JSONResponse({"detail": str(exc)}, status_code=400)
 
 
+app.add_middleware(features.FeatureGate)
 app.add_middleware(guest.GuestGate)
 app.add_middleware(school.SchoolGate)
 app.add_middleware(auth.AuthMiddleware)
@@ -1260,6 +1261,13 @@ def index(request: Request):
     shown = siteconfig.browser_config()
     if school.enabled():
         shown["relay"] = ""         # the student has no business with the owner's chat relay
+    off = features.off()
+    if off:
+        shown["off"] = off
+        if "chat" in off:
+            shown["relay"] = ""
+        if "tickets" in off:
+            shown.pop("tickets", None)
     config = json.dumps(shown).replace("</", "<\\/")
     wren = os.environ.get("WRITER_UI") == "wren" or request.query_params.get("ui") == "wren"
     page = (STATIC / ("wren.html" if wren else "index.html")).read_text()
@@ -1275,7 +1283,7 @@ def index(request: Request):
         if wren:
             hidden += ", #wren-view-lessons, #wren-view-terminal, #wren-panel-terminal, #wren-tab-terminal, #wren-activity"
         page = page.replace("</head>", f"<style>{hidden} {{ display: none !important; }}</style></head>", 1)
-    return HTMLResponse(page)
+    return HTMLResponse(features.trim(page))
 
 
 class VersionedStatic(StaticFiles):
