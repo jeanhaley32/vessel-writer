@@ -4,7 +4,7 @@
 // windows talk over a BroadcastChannel, and a window that vanishes without saying so is missed by the next ping.
 // Runs before the other scripts, which ask vesselParts what to show: `mine` in a part's window, isOut(name) in the writer's.
 (() => {
-  const PARTS = { documents: ["Documents", 320, 900], tickets: ["Tickets", 420, 900], chat: ["Chat", 520, 900], terminal: ["Terminal", 900, 700] };
+  const PARTS = { documents: ["Document list", 320, 900], tickets: ["Tickets", 420, 900], chat: ["Chat", 520, 900], terminal: ["Terminal", 900, 700] };
   const body = document.body, CONFIG = window.vesselConfig || {};
   const asked = new URLSearchParams(location.search).get("part");
   const mine = Object.hasOwn(PARTS, asked || "") ? asked : null;
@@ -116,7 +116,7 @@
   // ---- the buttons: one under the document list, and the View menu's ----
   addEventListener("load", () => {
     window.vesselWriter?.onDocOpened(() => say({ kind: "opened", path: window.vesselWriter.currentPath() }));
-    const label = "Open in its own window";
+    const label = "Open the document list in its own window";
     const button = document.createElement("button");
     button.type = "button"; button.className = "btn part-out"; button.title = button.ariaLabel = label;
     button.innerHTML = '<svg class="i"><use href="#i-out"/></svg>';
@@ -137,10 +137,15 @@
     const line = document.createElement("hr"), head = document.createElement("div");
     line.className = "part-item"; head.className = "menu-h part-item"; head.textContent = "In its own window";
     before.before(line, head);
-    for (const [name, [title]] of Object.entries(PARTS)) items[name] = add(title, () => (isOut(name) ? window.vesselParts.close(name) : openPart(name)));
+    for (const name of ["tickets", "chat", "terminal", "documents"]) items[name] = add(PARTS[name][0], () => (isOut(name) ? window.vesselParts.close(name) : openPart(name)));
+    // Tickets, chat and terminal go out, which leaves the list and the page together as the documents' own window. A
+    // browser may let only the first through until pop-ups are allowed here; pressed again, it opens the rest.
+    const rest = ["tickets", "chat", "terminal"];
+    const split = add("All of these, leaving documents here", () => { for (const name of rest) if (allowed(name) && !isOut(name) && !openPart(name)) break; });
     const back = add("Bring back my windows", () => { for (const name of store(SET) || []) if (allowed(name) && !isOut(name) && !openPart(name)) break; });
     const draw = () => {
       for (const [name, b] of Object.entries(items)) { b.hidden = !allowed(name); b.setAttribute("aria-checked", String(isOut(name))); }
+      split.hidden = rest.filter((name) => allowed(name) && !isOut(name)).length < 2;
       back.hidden = !(store(SET) || []).some((name) => allowed(name) && !isOut(name));
     };
     on("change", draw);

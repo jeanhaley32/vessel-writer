@@ -132,16 +132,30 @@ try {
   await main.waitForTimeout(500);
   same("nothing doubled after a reload", await lines(main), ["before", "re: before", "outside", "re: outside", "after", "re: after"]);
   await main.click('.topbar [data-menu="m-view"]');
-  await main.click('#m-view .part-item:text-is("Documents")');
+  await main.click('#m-view .part-item:text-is("Document list")');
   await until("the menu brings a part back too", main, () => !window.vesselParts.isOut("documents"));
   await main.waitForTimeout(300);
   same("the list is back", await seen(main, "#sidebar"), true);
   await main.waitForTimeout(2200);
   same("only what is still out is remembered", await main.evaluate(() => JSON.parse(localStorage.getItem("vw_parts_set"))), ["terminal"]);
 
+  // everything else out, in one go: the list and the page stay together
+  await term.close({ runBeforeUnload: true });
+  await until("the terminal is back", main, () => !window.vesselParts.isOut("terminal"));
+  await main.click('.topbar [data-menu="m-view"]');
+  const opened = [];
+  context.on("page", (p) => opened.push(p));
+  await main.click('#m-view .part-item:text-is("All of these, leaving documents here")');
+  await until("chat and terminal go out together", main, () => ["chat", "terminal"].every((p) => window.vesselParts.isOut(p)));
+  await main.waitForTimeout(500);
+  same("leaving the list and the page", [await seen(main, "#sidebar"), await seen(main, "#editor"), await seen(main, ".right")], [true, true, false]);
+  for (const w of opened.filter((w) => w.url().includes("part=chat"))) await w.close({ runBeforeUnload: true });
+  const term2 = opened.find((w) => w.url().includes("part=terminal"));
+  await main.waitForTimeout(2400);
+
   // a part whose writer's window is gone opens one, and the arrangement comes back after everything was closed
   await main.close();
-  await term.close({ runBeforeUnload: true });
+  await term2.close({ runBeforeUnload: true });
   const again = await context.newPage();
   await again.goto(base, { waitUntil: "load" });
   await again.waitForTimeout(500);
