@@ -111,6 +111,9 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     else if (e.type === "reply") {
       const c = find(e.id);
       if (c && !(c.replies || []).some((r) => r.id === e.reply.id)) (c.replies = c.replies || []).push(e.reply);
+    } else if (e.type === "anchor") {
+      const c = find(e.id);
+      if (c) Object.assign(c, { quote: e.quote, line: e.line });
     } else if (e.type === "resolve") {
       resolveLocal(e.id);
       if (!e.id) st.meta = { thinking: "", summary: "" };

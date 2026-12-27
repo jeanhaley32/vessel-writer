@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import parse_qs
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 from pycrdt import Doc, Text
 
 import auth
+import commentfollow
 import exporter
 import guest
 import school
@@ -419,9 +420,10 @@ async def _rejoin_content(path: str, ours: str, base: str, exact: bool = False) 
     raise HTTPException(409, "this document kept changing while it was merged; try again")
 
 
-def _store(path: str, content: str, title: str | None = None) -> dict:
+def _store(path: str, content: str, title: str | None = None, keep_previous: bool = False) -> dict:
+    before = vfs.read(path) if comments.open_quoted(_norm(path)) else None
     try:
-        res = vfs.save(path, content, title)
+        res = vfs.save(path, content, title, keep_previous)
     except ValueError as e:
         raise HTTPException(400, str(e))
     if res.get("revived"):
@@ -433,6 +435,8 @@ def _store(path: str, content: str, title: str | None = None) -> dict:
         registry.fire("on_save", vfs=vfs, path=res["path"], hash=res["hash"])
     if res.get("changed"):
         registry.fire("on_change", vfs=vfs, path=res["path"], hash=res["hash"])
+        if before is not None:
+            comments.follow_text(res["path"], before["content"], content)
     return res
 
 
@@ -494,19 +498,34 @@ def _clip_quote(quote: str, limit: int = 60) -> str:
     return quote if len(quote) <= limit else quote[:limit - 1] + "…"
 
 
-def _comments_with_removed_anchor(path: str, content: str, groups: list[list[tuple[int, int, str]]]) -> list[dict]:
-    """The open comments whose quoted text overlaps text that `groups` remove from `content`. Each group is
-    positioned in the text the previous ones left, so they are replayed in order. An insertion removes
-    nothing and never counts."""
-    candidates = comments.open_quoted(path)
-    hit: dict[str, dict] = {}
+def _steps(content: str, groups: list[list[tuple[int, int, str]]]) -> list[tuple[str, str, list[tuple[int, int, str]]]]:
+    """The groups of splices of an edit, each as (text before, text after, splices)."""
+    steps = []
     for group in groups:
-        for comment in candidates:
-            span = comments.quote_span(content, comment)
-            if span and any(delete and at < span[1] and span[0] < at + delete for at, delete, _ in group):
-                hit.setdefault(comment["id"], comment)
-        content = _splice_group(content, group)
-    return list(hit.values())
+        after = _splice_group(content, group)
+        steps.append((content, after, commentfollow.narrowed(content, group)))
+        content = after
+    return steps
+
+
+def _lost_comments(path: str, before: str, after: str, steps=None) -> list[dict]:
+    """The open comments whose quoted text the assistant's change would leave nowhere."""
+    return [{"id": c["id"], "quote": _clip_quote(c["quote"])}
+            for c, now in comments.moved_quotes(path, before, after, reworded=True, steps=steps) if now is None]
+
+
+def _refuse_losing(lost: list[dict]) -> JSONResponse:
+    names = "; ".join(f'{c["id"]} ("{c["quote"]}")' for c in lost)
+    return JSONResponse({"detail": f"nothing applied: the edit would remove text that open comments are anchored to: {names}. "
+                                   "Resolve them, edit around the quoted text, or send detach_comments: true to detach them.",
+                         "comments": lost}, status_code=409)
+
+
+def _follow_comments(path: str, before: str, after: str, steps=None) -> list[dict]:
+    """Take the open comments along with the assistant's change. Called before the text is stored, so that the
+    store's own pass, which cannot know that the change is a rewording, finds them already there."""
+    return [{"id": c["id"], "quote": _clip_quote(c["quote"])}
+            for c in comments.follow_text(path, before, after, reworded=True, steps=steps)]
 
 
 def _apply_ops(content: str, ops: list[EditOp]):
@@ -601,15 +620,13 @@ def _edit(path: str, session: dict | None, ops: list[EditOp], detach_comments: b
     if not applied:
         return JSONResponse({"detail": "no edit applied; the document is unchanged",
                              "applied": 0, "results": results}, status_code=400)
-    detached = [{"id": c["id"], "quote": _clip_quote(c["quote"])}
-                for c in _comments_with_removed_anchor(path, current, groups)]
+    steps = _steps(current, groups) if comments.open_quoted(path) else None
+    detached = _lost_comments(path, current, updated, steps)
     if detached and not detach_comments:
-        names = "; ".join(f'{c["id"]} ("{c["quote"]}")' for c in detached)
-        return JSONResponse({"detail": f"nothing applied: the edit would remove text that open comments are anchored to: {names}. "
-                                       "Resolve them, edit around the quoted text, or send detach_comments: true to detach them.",
-                             "comments": detached}, status_code=409)
+        return _refuse_losing(detached)
     if session is not None:
         _apply_splices(session, groups)
+    moved = _follow_comments(path, current, updated, steps)
     res = _store(path, updated)
 
     def rebase(text: str) -> str:
@@ -631,7 +648,71 @@ def _edit(path: str, session: dict | None, ops: list[EditOp], detach_comments: b
     out = {**res, "applied": len(applied), "results": results}
     if detached:
         out["detached_comments"] = detached
+    if moved:
+        out["moved_comments"] = moved
     return out
+
+
+class ReplaceBody(BaseModel):
+    path: str
+    content: str
+    base_hash: str                   # the document as the caller read it; refused if it has changed since
+    detach_comments: bool = False    # go ahead although text an open comment is anchored to would be gone
+
+
+@app.post("/api/doc/replace")
+async def replace_doc(body: ReplaceBody):
+    """The assistant's whole-document write: only over the text it has read, and what it replaces stays in the
+    history. A tab that is typing meanwhile keeps its typing, as with any other write."""
+    path = _norm(body.path)
+    doc = vfs.read(path, live_only=True)
+    if doc is None:
+        raise HTTPException(404, "not found")
+    if not body.content.strip():
+        raise HTTPException(400, "content is empty; delete the document instead")
+    session = _ysessions.get(path)
+    current = _session_text(session) if session is not None else doc["content"]
+    if hashlib.sha256(current.encode()).hexdigest() != body.base_hash:
+        raise HTTPException(409, "the document has changed since it was read, or is being typed in; read it again")
+    detached = _lost_comments(path, current, body.content)
+    if detached and not body.detach_comments:
+        return _refuse_losing(detached)
+    content = body.content
+    if session is not None:
+        try:
+            await _merge_external(path, session, content, base=current, exact=True)
+        except textdiff.TooLarge:
+            raise HTTPException(413, "this document is too large to rewrite whole while it is open; use POST /api/doc/edit")
+        if _ysessions.get(path) is not session:
+            raise HTTPException(409, "the document was closed, moved or restarted meanwhile; read it again")
+        content = _session_text(session)
+    moved = _follow_comments(path, current, content)
+    _store(path, current)            # what a tab had typed but not yet saved, so that the history has it
+    res = _store(path, content, keep_previous=True)
+    registry.fire("on_assistant_edit", path=path, rebase=lambda text: body.content if text == current else text)
+    return {**res, "detached_comments": detached, "moved_comments": moved}
+
+
+@app.get("/api/comments/orphans")
+async def comment_orphans(path: str = "", folder: str = ""):
+    """The comments whose quoted text is no longer in their document."""
+    def text_of(name: str) -> str | None:
+        session = _ysessions.get(name)
+        return _session_text(session) if session is not None else (vfs.read(name, live_only=True) or {}).get("content")
+    return {"comments": comments.orphans(text_of, _norm(folder), _norm(path))}
+
+
+@app.get("/api/search")
+def search(q: str, folder: str = "", limit: int = Query(100, ge=1, le=500)):
+    if not q.strip():
+        raise HTTPException(400, "give some text to search for")
+    return vfs.search(q, folder, limit)
+
+
+@app.get("/api/deleted")
+def deleted():
+    """The deleted documents that /api/undelete can still bring back, the latest first."""
+    return {"documents": sorted(vfs.tombstones(), key=lambda t: -t["deleted_at"])}
 
 
 @app.post("/api/reconcile")

@@ -61,20 +61,20 @@ func TestCommentPostRefusesEmptyPath(t *testing.T) {
 }
 
 func TestThereIsNoOtherToolThatCanReplaceOrDeleteADocument(t *testing.T) {
-	// The boundary is the point of the design, so it is asserted rather than
-	// left to a comment: documents are the owner's prose. The model writes into
-	// a draft only through comments and anchored edits (doc_edit), which change
-	// a quoted span; nothing can save or replace a whole document. doc_delete
-	// is the one exception the owner asked for, and it is skipped by name so
-	// that any other tool with such a name still fails here.
+	// Documents are the owner's prose, so what can replace or delete one is a
+	// short list the owner asked for, kept here by name: a new tool with such a
+	// name fails until somebody decides that it belongs. doc_replace writes only
+	// over the text the model has read, doc_delete can be undone, folder_delete
+	// takes only an empty folder and deleted_list only reads.
+	allowed := map[string]bool{"doc_replace": true, "doc_delete": true, "folder_delete": true, "deleted_list": true}
 	for _, name := range registeredNames(t) {
-		if name == "doc_delete" {
+		if allowed[name] {
 			continue
 		}
 		lower := strings.ToLower(name)
 		if strings.Contains(lower, "write") || strings.Contains(lower, "save") ||
-			strings.Contains(lower, "put") || strings.Contains(lower, "delete") {
-			t.Fatalf("tool %q can mutate a document — see the no-doc_write boundary in main.go", name)
+			strings.Contains(lower, "put") || strings.Contains(lower, "replace") || strings.Contains(lower, "delete") {
+			t.Fatalf("tool %q can mutate a document — see the list above", name)
 		}
 	}
 }
@@ -87,6 +87,7 @@ func TestTheExpectedToolsAreAllRegistered(t *testing.T) {
 	}
 	for _, want := range []string{
 		"doc_read", "doc_list", "doc_edit", "doc_create", "doc_delete", "doc_move", "folder_move", "folder_create",
+		"doc_replace", "doc_search", "doc_history", "doc_version", "doc_restore", "deleted_list", "folder_delete", "comment_orphans",
 		"comment_post", "comment_list", "comment_resolve",
 		"listening_get", "listening_set",
 		"board_append", "board_undo", "board_read", "board_snapshot", "board_list",
@@ -98,8 +99,8 @@ func TestTheExpectedToolsAreAllRegistered(t *testing.T) {
 			t.Errorf("tool %q is not registered", want)
 		}
 	}
-	if len(got) != 31 {
-		t.Errorf("expected exactly 31 tools, got %d: %v", len(got), names)
+	if len(got) != 39 {
+		t.Errorf("expected exactly 39 tools, got %d: %v", len(got), names)
 	}
 }
 

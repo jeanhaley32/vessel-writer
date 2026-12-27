@@ -36,8 +36,8 @@ try {
     await page.keyboard.press("Control+End");
     await page.keyboard.type(`typed before the ${kind} moved `);
     same(`${kind}: moved`, (await send("POST", "api/move", { old: from, new: to, kind })).path, to);
-    await page.waitForFunction((p) => window.vesselWriter.currentPath() === p, doc, { timeout: 8000 }).catch(() => {});
-    same(`${kind}: the tab follows`, await page.evaluate(() => window.vesselWriter.currentPath()), doc);
+    const follows = page.waitForFunction((p) => window.vesselWriter.currentPath() === p, doc, { timeout: 8000 });
+    same(`${kind}: the tab follows`, await follows.then(() => true, () => false), true);
     await page.waitForTimeout(1500);
     await page.click(".cm-content");
     await page.keyboard.press("Control+End");

@@ -578,6 +578,8 @@ function receive(event) {
     if (event.path !== active.path) return;
     addReply(event.id, event.reply);
     if (event.reply.author === "rodin") showMeta();   // a reply from Rodin is news; your own is not
+  } else if (event.type === "anchor") {
+    if (event.path === active.path) reanchor(event);
   } else if (event.type === "resolve") {
     if (event.path !== active.path) return;
     if (event.id) removeComment(event.id);
@@ -588,6 +590,20 @@ function receive(event) {
       applyItems();
     }
   }
+}
+
+// The commented text was reworded (by the assistant, or in another tab) and the server says what it is now. The mark
+// follows its own span; what changes is the text it looks for when that span is deleted, which is how a rewording
+// arrives here. The two come on different streams, in either order.
+function reanchor({ id, quote, line }) {
+  const renewed = (c) => (c.id === id ? { ...c, quote, line, anchorText: quote } : c);
+  active.queue = active.queue.map(renewed);
+  active.items = active.items.map(renewed);
+  const { view } = active, before = view.state.field(commentField).items;
+  if (!before.some((c) => c.id === id)) return;
+  const after = before.map((c) => (c.id === id && c.hidden ? reattach(renewed(c), view.state.doc) : renewed(c)));
+  view.dispatch({ effects: setComments.of(after) });
+  syncHidden(before, after);
 }
 
 async function loadBacklog(path) {

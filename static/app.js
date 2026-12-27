@@ -5,7 +5,7 @@ import {
   Awareness, encodeAwarenessUpdate, applyAwarenessUpdate,
 } from "./vendor/editor/vessel-editor.bundle.mjs?v=ed2";
 import { storedTheme } from "./theme.js?v=th2";
-import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=cf1";
+import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=ra1";
 import { imageExtensions } from "./images.js?v=cf1";
 import { bujoExtensions, drawMarks } from "./bujo.js?v=cf1";
 import { drawLinks, linkExtensions } from "./doclinks.js?v=cf1";

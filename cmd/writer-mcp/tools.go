@@ -45,7 +45,7 @@ type editArgs struct {
 	Path string   `json:"path" jsonschema:"the document to edit"`
 	Ops  []editOp `json:"ops" jsonschema:"up to 100 edits, each applied independently to the text the earlier ones left; a miss is reported and skipped"`
 
-	DetachComments bool `json:"detach_comments,omitempty" jsonschema:"go ahead although an edit removes text an open comment is anchored to; without it such a call is refused and nothing is applied"`
+	DetachComments bool `json:"detach_comments,omitempty" jsonschema:"go ahead although an edit removes text an open comment is anchored to; without it such a call is refused and nothing is applied. Rewording commented text needs no flag: the comment moves to the new wording"`
 }
 
 // editResult is the writer's verdict on one edit: applied, no_match,
@@ -59,7 +59,8 @@ type editResult struct {
 	Message string `json:"message,omitempty"`
 }
 
-// detachedComment is an open comment whose quoted text an edit removed.
+// detachedComment names an open comment whose quoted text an edit removed, or
+// reworded (then Quote is the new wording it is anchored to).
 type detachedComment struct {
 	ID    string `json:"id"`
 	Quote string `json:"quote"`
@@ -72,6 +73,7 @@ type editOut struct {
 	Applied          int               `json:"applied"`
 	Results          []editResult      `json:"results"`
 	DetachedComments []detachedComment `json:"detached_comments,omitempty"`
+	MovedComments    []detachedComment `json:"moved_comments,omitempty"`
 }
 
 type createArgs struct {
@@ -365,12 +367,11 @@ func registerTools(s *mcp.Server, c *Client, snap *Snapshotter) []string {
 	})
 
 	mcp.AddTool(s, add(&mcp.Tool{
-		Name:        "doc_list",
-		Description: "List the documents in the vessel-writer, so a path never has to be guessed.",
-	}), func(ctx context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, map[string]any, error) {
-		var out map[string]any
-		err := c.do(ctx, "GET", "/api/structure?all=1", nil, &out) // hidden folders are hidden from the page, not from the assistant
-		return nil, out, err
+		Name: "doc_list",
+		Description: "List the documents and folders in the vessel-writer, so a path never has to be guessed: " +
+			"all of them, or those in one folder, or documents changed since a time.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in listArgs) (*mcp.CallToolResult, structureOut, error) {
+		return listDocs(ctx, c, in)
 	})
 
 	mcp.AddTool(s, add(&mcp.Tool{
@@ -382,10 +383,11 @@ func registerTools(s *mcp.Server, c *Client, snap *Snapshotter) []string {
 			"missing or ambiguous is skipped, not fatal: the result lists each edit as applied, " +
 			"no_match, multiple_matches (retry with a longer anchor or replace_all) or too_many_matches " +
 			"(the call would change over 1000 spans in total: narrow the anchor, or send that edit in another call). Retry only those. " +
-			"If nothing applied the call fails and the document is untouched. An edit that would remove text " +
+			"If nothing applied the call fails and the document is untouched. A comment on text you reword moves to " +
+			"the new wording (listed in moved_comments). An edit that would remove text " +
 			"an open comment is anchored to is refused whole (409, naming the comments) and nothing is applied: " +
 			"edit around the quoted text, or set detach_comments to go ahead, and the result lists the detached comments. Edits land live in any " +
-			"open editor as Rodin's. It cannot replace a whole document. Use it when the owner has " +
+			"open editor as Rodin's. To rewrite a whole document, use doc_replace. Use it when the owner has " +
 			"asked for text in the doc; for remarks about the writing, use comment_post.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in editArgs) (*mcp.CallToolResult, editOut, error) {
 		return editDoc(ctx, c, in)
@@ -444,9 +446,8 @@ func registerTools(s *mcp.Server, c *Client, snap *Snapshotter) []string {
 
 	mcp.AddTool(s, add(&mcp.Tool{
 		Name: "comment_post",
-		Description: "Leave an inline comment on a document. This is the ONLY way to write into " +
-			"someone's draft from here: comments are additive and dismissible, and there is " +
-			"deliberately no tool that can replace a document's body. Anchor with quote where " +
+		Description: "Leave an inline comment on a document. It is the way to say something about " +
+			"someone's draft: a comment is additive and dismissible. Anchor with quote where " +
 			"possible so the mark lands on the exact span.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in commentArgs) (*mcp.CallToolResult, postOut, error) {
 		return postComment(ctx, c, in)
@@ -497,6 +498,7 @@ func registerTools(s *mcp.Server, c *Client, snap *Snapshotter) []string {
 		return nil, out, err
 	})
 
+	registerArchiveTools(s, c, add)
 	registerBoardTools(s, c, snap, add)
 	registerLessonTools(s, c, add)
 

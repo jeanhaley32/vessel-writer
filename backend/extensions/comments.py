@@ -46,6 +46,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 import auth
+import commentfollow
 import siteconfig
 
 from . import board as boards, registry, statefile
@@ -143,6 +144,64 @@ def open_quoted(path: str) -> list[dict]:
     """The open comments on the document's text that are anchored by a quote. A resolved comment is archived,
     so it is not here."""
     return [c for c in _doc_comments(path) if c.get("quote")]
+
+
+def moved_quotes(path: str, before: str, after: str, reworded: bool, steps=None) -> list[tuple[dict, tuple[int, int] | None]]:
+    """The open comments whose quoted text the change from `before` to `after` touched, each with where that
+    text is now, or None when it is gone. `steps` are the texts and splices that lead there, when they are
+    known: (before, after, splices) each. See commentfollow for `reworded`."""
+    touched = []
+    for comment in open_quoted(path) if before != after else []:
+        quote, span = comment["quote"], quote_span(before, comment)
+        if span is None or (after.count(quote) >= before.count(quote) and quote_span(after, comment)):
+            continue
+        now = span
+        for step in steps or [(before, after, None)]:
+            now = now and commentfollow.follow(step[0], step[1], now, reworded, step[2])
+        if now is None or after[now[0]:now[1]] != before[span[0]:span[1]]:
+            touched.append((comment, now))
+    return touched
+
+
+def follow_text(path: str, before: str, after: str, reworded: bool = False, steps=None) -> list[dict]:
+    """Re-anchor the comments whose text was reworded, and tell the open pages. One whose text is gone keeps its
+    quote, in case the text comes back. Returns the comments that moved."""
+    moved = []
+    for comment, now in moved_quotes(path, before, after, reworded, steps):
+        if now is None:
+            continue
+        comment["quote"] = _quote_of(after, now, comment["quote"])
+        if comment.get("line") or after.count(comment["quote"]) > 1:
+            comment["line"] = after.count("\n", 0, now[0]) + 1
+        comment.pop("detached_at", None)
+        moved.append(comment)
+    if moved:
+        _persist()
+    for comment in moved:
+        _publish({"type": "anchor", "path": path, "id": comment["id"], "quote": comment["quote"], "line": comment.get("line")})
+    return moved
+
+
+def _quote_of(text: str, span: tuple[int, int], old: str) -> str:
+    """The new quote. A comment on part of a paragraph does not grow over several."""
+    quote = text[span[0]:span[1]][:TEXT_CAP]
+    return quote if "\n\n" in old else quote.split("\n\n")[0]
+
+
+def orphans(text_of, folder: str = "", path: str = "") -> list[dict]:
+    """The comments whose quoted text is not in their document any more: still open, or put away by the page
+    because the text was gone. One that somebody resolved is not here. `text_of(path)` is the document's text
+    now, or None when there is none."""
+    found = []
+    for name in sorted(_by_path):
+        if (path and name != path) or (folder and not name.startswith(folder + "/")):
+            continue
+        lost = [c for c in _by_path[name] if c.get("quote") and "anchor" not in c
+                and (not c.get("archived") or c.get("detached_at"))]
+        text = text_of(name) if lost else None
+        if text is not None:
+            found += [{**c, "archived": bool(c.get("archived"))} for c in lost if quote_span(text, c) is None]
+    return found
 
 
 def _doc_comments(path: str) -> list[dict]:

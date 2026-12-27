@@ -80,6 +80,12 @@ def _under(folder: str) -> tuple[str, str]:
     return folder + "/", folder + "0"      # '0' is the character after '/'
 
 
+def _snippet(line: str, at: int, width: int, around: int = 80) -> str:
+    """The line, or when it is long the part of it around the match."""
+    start, end = max(0, at - around), min(len(line), at + width + around)
+    return ("…" if start else "") + line[start:end].strip() + ("…" if end < len(line) else "")
+
+
 def _locked(method):
     """One sqlite connection is shared by every request thread, and a method
     is several statements ending in one commit. Without the lock two requests
@@ -221,9 +227,26 @@ class VFS:
         self._emit_manifest()
         return {"path": path, "hash": digest, "content": content, "new_version": True}
 
+    def search(self, needle: str, folder: str = "", limit: int = 100) -> dict:
+        """The lines of live documents that contain `needle`, whatever its case, in path order: at most
+        `limit` of them, and `more` when there are others. The documents are read outside the lock."""
+        needle, matches = needle.casefold(), []
+        for entry in self.live_documents(folder):
+            doc = self.read(entry["path"], live_only=True)
+            if doc is None or needle not in doc["content"].casefold():
+                continue
+            for number, line in enumerate(doc["content"].split("\n"), 1):
+                at = line.casefold().find(needle)
+                if at < 0:
+                    continue
+                if len(matches) == limit:
+                    return {"matches": matches, "more": True}
+                matches.append({"path": doc["path"], "line": number, "snippet": _snippet(line, at, len(needle))})
+        return {"matches": matches, "more": False}
+
     # --- writes ---
     @_locked
-    def save(self, path: str, content: str, title: str | None = None) -> dict:
+    def save(self, path: str, content: str, title: str | None = None, keep_previous: bool = False) -> dict:
         path = norm(path)
         if not path:
             raise ValueError("empty path")
@@ -257,11 +280,12 @@ class VFS:
 
         # Content changed. Coalesce into the current ~30s version slot: a save
         # arriving within VERSION_CADENCE_S of the latest version REPLACES it
-        # (the intermediate blob is GC'd); otherwise it opens a new slot.
+        # (the intermediate blob is GC'd); otherwise it opens a new slot. A write
+        # with `keep_previous` always opens one, so what it replaces stays readable.
         latest = self.db.execute(
             "SELECT id, hash, at FROM versions WHERE doc_id=? ORDER BY at DESC LIMIT 1", (doc_id,)).fetchone()
         replaced = None
-        if latest and (now - latest["at"]) < VERSION_CADENCE_S:
+        if latest and not keep_previous and (now - latest["at"]) < VERSION_CADENCE_S:
             replaced = latest["hash"]
             self.db.execute("UPDATE versions SET hash=? WHERE id=?", (digest, latest["id"]))
             new_version = False   # coalesced into the open slot — not a new version
@@ -327,6 +351,8 @@ class VFS:
         subs = [r["path"] for r in self.db.execute(
             "SELECT path FROM folders WHERE path=? OR (path >= ? AND path < ?)",
             (path, low, high)).fetchall()]
+        if not recursive and not docs and not subs:
+            raise ValueError(f"no folder at {path!r}")
         if not recursive and (docs or [s for s in subs if s != path]):
             raise ValueError("folder not empty")
         for d in docs:

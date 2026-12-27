@@ -8,11 +8,12 @@
 // accumulates between sessions, and relayC — which is meant to be the client —
 // got talked to over raw HTTP while its owner used a real UI.
 //
-// What it deliberately cannot do: replace a document's body. Documents are
-// Jean's prose and the editor already owns his edits through Yjs. The model
-// writes into a draft through comments and through doc_edit, whose edits are
-// anchored to quoted text and change only that span. There is no doc_write
-// tool and adding one is not a small change.
+// Documents are the owner's prose. The model writes into a draft through
+// comments and through doc_edit, whose edits are anchored to quoted text and
+// change only that span. doc_replace rewrites a whole document, when the owner
+// asks for that, and only over the exact text the model has read; what it
+// replaces stays in the history. There is no tool that writes over a document
+// unseen, and none that deletes one for good.
 package main
 
 import (
