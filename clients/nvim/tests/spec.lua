@@ -60,6 +60,7 @@ local function editor()
     vim.notify = function(m) table.insert(_G.notes, m) end
     vim.ui.input = function(_, done) done(table.remove(_G.answers, 1)) end
     vim.ui.select = function(items, _, done) done(table.remove(_G.answers, 1), 1) end
+    vim.keymap.set('n', '<leader>rn', 'zz')
     require('writer').setup { scratch = '~/projects/scratch', partners = {
       rodin = { url = writer, name = 'Rodin' },
       vit = { url = locked .. '/', name = 'Vit', token_file = work .. '/token' },
@@ -234,6 +235,23 @@ eventually(
   'resolve takes it away',
   function() return not hanging():find('why is this here', 1, true) and #api('GET', '/api/comments?path=' .. path).comments == 1 end
 )
+
+-- When the partner hears about typing.
+api('PUT', '/api/listening', { listening = true })
+e.cmd 'Writer every 30'
+eventually('every takes a number of seconds', function() return api('GET', '/api/listening').every == 30 and e.said 'every 30 seconds at most' end)
+e.cmd 'Writer every 2'
+check('and refuses a silly one', e.said 'between 5 seconds and an hour')
+e.cmd 'Writer every ask'
+eventually('ask holds everything back', function() return api('GET', '/api/listening').every == 'ask' end)
+e.keys 'Go// look at this<Esc>'
+eventually('the change is held', function() return api('GET', '/api/listening').pending == 1 end)
+check('nothing was sent', api('GET', '/api/listening').failed == 0)
+e.cmd 'silent write'
+eventually('saving sends it', function() return api('GET', '/api/listening').failed == 1 end)
+eventually('and says so when it could not be sent', function() return e.said 'relay unreachable' end)
+check('the keys are there', e.lua "return vim.fn.maparg('\\\\rt', 'n')" == '<Cmd>Writer thread<CR>')
+check('a key in use is left alone', e.lua "return vim.fn.maparg('\\\\rn', 'n')" == 'zz')
 
 -- Chat.
 e.cmd 'Writer chat'

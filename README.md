@@ -394,7 +394,7 @@ loopback-only install behaves as before.
 | `INGEST_PG_DSN` | unset | enables recall ingestion |
 | `INGEST_QDRANT_URL`, `INGEST_OLLAMA_URL`, `INGEST_COLLECTION`, `INGEST_EMBED_MODEL` | loopback defaults, `vessel_writing`, `nomic-embed-text` | recall backends |
 | `LISTEN_INJECT_URL`, `LISTEN_CONV_ID` | relay loopback webhook | where listening diffs and comment replies are sent |
-| `LISTEN_SETTLE_S`, `LISTEN_MIN_INTERVAL_S`, `LISTEN_DIFF_CAP` | `3`, `10`, `6000` | listening cadence |
+| `LISTEN_SETTLE_S`, `LISTEN_MIN_INTERVAL_S`, `LISTEN_MAX_HOLD_S`, `LISTEN_DIFF_CAP` | `3`, `10`, `60`, `6000` | listening: the pause that ends a change, the least time between updates, how long steady typing can hold one back, and the longest diff. `PUT /api/listening {"every": 30}` sets the time between updates while running (`"ask"`: only on `POST /api/listening/send`) |
 | `WRITER_GUEST` | unset | `1` makes this a guest instance: the guest's Access login reaches only the routes in `backend/guest.py`, comments are always the owner's, and uploads report no file path |
 | `GUEST_QUOTA_MB` | `500` | guest instance: most the documents, state and uploads may hold before writes get a 507 |
 | `LISTEN_MESSAGE_CAP`, `COMMENTS_TELL_INTERVAL_S` | `8000`, `10` | guest instance: characters in one listening message; seconds between comment notices to the assistant |

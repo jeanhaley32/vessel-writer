@@ -41,9 +41,10 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from typing import Annotated, Literal
 
-from fastapi import APIRouter
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
 
 import siteconfig
 
@@ -55,6 +56,7 @@ INJECT_URL = os.environ.get("LISTEN_INJECT_URL", "http://127.0.0.1:9210/webhook/
 CONV_ID = os.environ.get("LISTEN_CONV_ID", "web-jean")
 SETTLE_S = float(os.environ.get("LISTEN_SETTLE_S", "3"))
 MIN_INTERVAL_S = float(os.environ.get("LISTEN_MIN_INTERVAL_S", "10"))
+MAX_HOLD_S = float(os.environ.get("LISTEN_MAX_HOLD_S", "60"))    # how long steady typing can put off an update
 DIFF_CAP = int(os.environ.get("LISTEN_DIFF_CAP", "6000"))
 MESSAGE_CAP = int(os.environ.get("LISTEN_MESSAGE_CAP", "12000"))      # bytes of UTF-8; the relay refuses a guest above 16384
 # A relay answer that repeating the same message will not change: the message is too big or malformed. Not
@@ -91,7 +93,11 @@ _restored = statefile.load(_STATE, {})
 # re-sending a whole document.
 _listening = bool(_restored.get("listening", False))
 _since: float | None = _restored.get("since") if _listening else None
+# How often the owner wants updates sent: seconds, "ask" for only when told to, None for the settings above.
+_every: int | str | None = _restored.get("every")
 _timer: threading.Timer | None = None
+_changed_at = 0.0
+_due_at = 0.0
 _pending: dict[str, str] = {}        # path -> content the next diff is taken against
 _last_sent: dict[str, str] = _restored.get("last_sent", {}) if _listening else {}
 _last_send_at = 0.0
@@ -103,13 +109,15 @@ _vfs = None
 
 
 class ModeBody(BaseModel):
-    listening: bool
+    listening: bool | None = None
+    every: Literal["ask", "default"] | Annotated[int, Field(ge=5, le=3600)] | None = None
 
 
 def status() -> dict:
     with _lock:
         return {
             "listening": _listening,
+            "every": _every,
             "since": _since,
             "pending": len(_pending),
             "last_sent_at": _last_sent_wall,
@@ -129,9 +137,15 @@ def get_listening():
 
 @router.put("/api/listening")
 def put_listening(body: ModeBody):
-    global _listening, _since, _timer, _last_error
+    global _listening, _since, _timer, _last_error, _every
     with _lock:
-        if body.listening != _listening:
+        if body.every is not None:
+            _every = None if body.every == "default" else body.every
+            _cancel_timer_locked()
+            if _pending:
+                _arm_locked()
+            _persist_locked()
+        if body.listening is not None and body.listening != _listening:
             _listening = body.listening
             _since = time.time() if _listening else None
             _last_error = None
@@ -140,12 +154,27 @@ def put_listening(body: ModeBody):
                 _pending.clear()
                 _last_sent.clear()
             _persist_locked()
-    log.info("listening %s", "on" if body.listening else "off")
+    log.info("listening %s, every %s", "on" if _listening else "off", _every or "default")
     return status()
 
 
+@router.post("/api/listening/send")
+def send_now():
+    """Send what has changed since the last update without waiting for its turn."""
+    with _lock:
+        if not _listening:
+            raise HTTPException(409, "listening is off")
+        _cancel_timer_locked()
+        before = _sent
+    _flush(now=True)
+    now = status()
+    if now["pending"]:
+        raise HTTPException(502, now["last_error"] or "the update could not be sent")
+    return {**now, "delivered": _sent > before}
+
+
 def _persist_locked():
-    statefile.save(_STATE, {"listening": _listening, "since": _since,
+    statefile.save(_STATE, {"listening": _listening, "since": _since, "every": _every,
                             "last_sent": _last_sent})
 
 
@@ -167,7 +196,7 @@ def _previous_version_content(vfs, path: str) -> str:
 def _on_save(vfs=None, path=None, **_):
     if os.environ.get("SCHOOL_MODE") == "1":     # a student's notes never reach the assistant
         return
-    global _timer, _vfs
+    global _vfs, _changed_at
     if not path or not features.enabled("listening"):
         return
     with _lock:
@@ -177,17 +206,36 @@ def _on_save(vfs=None, path=None, **_):
         if path not in _pending:
             _pending[path] = _last_sent.get(path) if path in _last_sent \
                 else _previous_version_content(vfs, path)
+        _changed_at = time.monotonic()
         if _timer is None:
-            delay = max(SETTLE_S, _last_send_at + MIN_INTERVAL_S - time.monotonic())
-            _timer = threading.Timer(delay, _flush)
-            _timer.daemon = True
-            _timer.start()
+            _arm_locked()
 
 
-def _flush():
+def _arm_locked():
+    """Book the next update. Under "ask" there is none: changes wait for send_now."""
+    global _due_at
+    if _every == "ask":
+        return
+    gap = max(_every or 0, MIN_INTERVAL_S)
+    _due_at = max(time.monotonic() + SETTLE_S, _last_send_at + gap)
+    _start_timer_locked(_due_at)
+
+
+def _start_timer_locked(at: float):
+    global _timer
+    _timer = threading.Timer(max(0.0, at - time.monotonic()), _flush)
+    _timer.daemon = True
+    _timer.start()
+
+
+def _flush(now: bool = False):
     global _timer, _last_send_at, _sent, _failed, _last_error, _last_sent_wall
     with _lock:
         _timer = None
+        quiet_at = _changed_at + SETTLE_S
+        if not now and _listening and time.monotonic() < min(quiet_at, _due_at + MAX_HOLD_S):
+            # Still typing: half a sentence is no use to the assistant, so wait for a pause, up to a point.
+            return _start_timer_locked(min(quiet_at, _due_at + MAX_HOLD_S))
         if not _listening or not _pending:
             _pending.clear()
             return

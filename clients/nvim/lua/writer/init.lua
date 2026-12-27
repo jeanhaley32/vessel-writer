@@ -9,10 +9,28 @@ local M = {}
 local partners, order = {}, {}
 local sessions = {} -- buffer -> session
 local feeds = {} -- partner id -> its comment stream
-local options = { auto = true, scratch = '~/projects/scratch' }
+local options = { auto = true, scratch = '~/projects/scratch', keys = '<leader>r' }
 
 local function note(message, level) vim.notify('writer: ' .. message, level or vim.log.levels.INFO) end
 local function warn(message) note(message, vim.log.levels.WARN) end
+
+local KEYS = {
+  { 'r', 'n', '<cmd>Writer<CR>', 'Share this file, open the chat' },
+  { 'a', { 'n', 'x' }, ':Writer ask<CR>', 'Ask about this line' },
+  { 't', 'n', '<cmd>Writer thread<CR>', 'Read the thread on this line' },
+  { 'c', 'n', '<cmd>Writer chat<CR>', 'Chat' },
+  { 'n', 'n', '<cmd>Writer next<CR>', 'Next comment' },
+  { 'x', 'n', '<cmd>Writer resolve<CR>', 'Resolve this comment' },
+}
+
+-- Keys that already do something are left alone.
+local function map_keys(prefix)
+  for _, key in ipairs(KEYS) do
+    for _, mode in ipairs(type(key[2]) == 'table' and key[2] or { key[2] }) do
+      if vim.fn.maparg(prefix .. key[1], mode) == '' then vim.keymap.set(mode, prefix .. key[1], key[3], { silent = true, desc = key[4] }) end
+    end
+  end
+end
 
 -- opts.partners = { rodin = { url = 'http://host/writer', name = 'Rodin', token_file = '~/.config/writer/rodin' } }
 function M.setup(opts)
@@ -35,6 +53,14 @@ function M.setup(opts)
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do -- files opened before a plugin manager loaded this
     if vim.api.nvim_buf_is_loaded(buf) and vim.api.nvim_buf_get_name(buf) ~= '' then consider(buf) end
   end
+  -- Saving is how you say "look at this": the partner gets it now, whatever :Writer every says.
+  vim.api.nvim_create_autocmd('BufWritePost', {
+    group = group,
+    callback = function(ev)
+      if sessions[ev.buf] then M.send(sessions[ev.buf], true) end
+    end,
+  })
+  if options.keys then map_keys(options.keys) end
   vim.api.nvim_create_autocmd('VimLeavePre', { group = group, callback = M.leave })
 end
 
@@ -107,6 +133,18 @@ function M.leave()
   chat.stop_all()
 end
 
+-- Tells the partner what changed, now. `saving` keeps quiet unless there was something to send.
+function M.send(s, saving)
+  s:sync(function(err)
+    if err then return warn(err) end
+    http.request(s.partner, 'POST', '/api/listening/send', {}, function(failed, now, status)
+      if saving and (status == 409 or status == 404 or status == 405) then return end -- not listening, or an older writer
+      if failed then return warn(failed) end
+      if now.delivered or not saving then note(now.delivered and 'sent to ' .. s.partner.name or 'nothing new to send to ' .. s.partner.name) end
+    end)
+  end)
+end
+
 function M.session()
   local buf = vim.api.nvim_get_current_buf()
   if sessions[buf] then return sessions[buf] end
@@ -162,6 +200,15 @@ local function with_text(words, prompt, use)
   end)
 end
 
+local function listening(s, method, body)
+  http.request(s.partner, method, '/api/listening', body, function(err, now)
+    if err then return warn(err) end
+    if not now.listening then return note(s.partner.name .. ' sees your comments and chat, not your typing') end
+    local when = now.every == 'ask' and 'only when you save' or now.every and ('every %d seconds at most'):format(now.every) or 'when you pause'
+    note(('%s sees what you type, %s'):format(s.partner.name, when))
+  end)
+end
+
 -- Each takes (session, words, the command's options). Those in `anywhere` work in a file that isn't shared.
 local shared = {
   stop = function(s)
@@ -210,15 +257,17 @@ local shared = {
     note(s.edits and ('%s can change this file'):format(s.partner.name) or ('%s can only suggest changes'):format(s.partner.name))
   end,
   follow = function(s, words)
-    local method, body = 'GET', nil
-    if words == 'on' or words == 'off' then
-      method, body = 'PUT', { listening = words == 'on' }
-    end
-    http.request(s.partner, method, '/api/listening', body, function(err, now)
-      if err then return warn(err) end
-      note(now.listening and ('%s reads along as you type'):format(s.partner.name) or ('%s looks only when you ask'):format(s.partner.name))
-    end)
+    if words ~= 'on' and words ~= 'off' then return listening(s, 'GET') end
+    listening(s, 'PUT', { listening = words == 'on' })
   end,
+  every = function(s, words)
+    local seconds = tonumber(words:match '^%d+')
+    if words == '' then return listening(s, 'GET') end
+    if words ~= 'ask' and words ~= 'default' and not seconds then return warn 'say a number of seconds, or ask' end
+    if seconds and (seconds < 5 or seconds > 3600) then return warn 'between 5 seconds and an hour' end
+    listening(s, 'PUT', { every = seconds or words })
+  end,
+  send = function(s) M.send(s) end,
 }
 
 -- Lets this file's project be shared with the partners named, and shares the file.
@@ -336,6 +385,8 @@ function M.complete(lead, line)
     from = vim.list_extend(vim.tbl_keys(shared), vim.tbl_keys(anywhere))
   elseif first == 'edits' or first == 'follow' then
     from = { 'on', 'off' }
+  elseif first == 'every' then
+    from = { '30', '60', 'ask', 'default' }
   elseif first == 'start' or first == 'init' or first == 'chat' then
     from = vim.list_extend({}, order)
   end

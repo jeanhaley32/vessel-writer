@@ -55,19 +55,19 @@ file with no folder of its own goes into `~/projects/scratch` (`scratch` in the 
 | `:Writer chat` | the chat, in a split. `Ctrl-S` sends. With lines selected, ask about them there |
 | `:Writer diff`, `:Writer take`, `:Writer drop` | look at a suggested change, use it, or refuse it |
 | `:Writer edits off` | changes in this project wait for `take`. `on`: they land in the file. Remembered |
-| `:Writer follow on` | your partner reads along as you type. `off`: only when you ask |
+| `:Writer every 30` | your partner gets what you typed every 30 seconds at most. `ask`: only when you save |
+| `:Writer send` | send it now, without saving |
+| `:Writer follow off` | your partner sees comments and chat, not your typing. `on`: both |
 | `:Writer init rodin office` | say who this project may be shared with, without the questions |
 | `:Writer start office`, `:Writer stop` | share this file with that partner, or stop |
 
-There are no default keys. For example:
+Saving the file sends it now, whatever `every` says, so `:Writer every ask` and your usual save key make a good pair.
 
-```lua
-vim.keymap.set({ 'n', 'x' }, '<leader>wa', ':Writer ask<CR>')
-vim.keymap.set('n', '<leader>wt', '<cmd>Writer thread<CR>')
-vim.keymap.set('n', '<leader>wc', '<cmd>Writer chat<CR>')
-vim.keymap.set('n', ']w', '<cmd>Writer next<CR>')
-vim.keymap.set('n', '[w', '<cmd>Writer prev<CR>')
-```
+Keys start with `<leader>r`, which is Space then `r` in most setups: `r` share and open the chat, `a` ask about the
+line or the selection, `t` thread, `c` chat, `n` next comment, `x` resolve. One that already does something is left
+alone. `keys = '<leader>w'` in the setup moves them, `keys = false` leaves them out.
+
+`every` and `follow` are settings of the writer, so they hold for documents you write there too.
 
 For a statusline: `%{v:lua.require'writer'.status()}`.
 
