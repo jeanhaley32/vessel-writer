@@ -37,6 +37,7 @@ local function write(file, text)
 end
 
 local function editor()
+  vim.env.HOME = work .. '/home'
   local chan = vim.fn.jobstart({ vim.v.progpath, '--clean', '--embed', '--headless' }, { rpc = true })
   local self = {}
   function self.lua(code, ...) return vim.rpcrequest(chan, 'nvim_exec_lua', code, { ... }) end
@@ -290,6 +291,14 @@ e.cmd 'Writer init vit'
 eventually('a writer with a token lets you in', function() return e.status() == 'Vit' end)
 local cookies = vim.fn.glob(vim.env.XDG_STATE_HOME .. '/nvim/writer/vit.cookies')
 check('the login is kept private', cookies ~= '' and vim.fn.getfperm(cookies) == 'rw-------')
+write(work .. '/home/loose.py', 'print(1)\n')
+for _, where in ipairs { work .. '/home', work } do
+  e.cmd('cd ' .. where)
+  e.cmd('edit ' .. work .. '/home/loose.py')
+  e.lua '_G.notes = {}'
+  e.cmd 'Writer init rodin'
+  check('the home folder, or one above it, cannot be shared whole', e.said 'everything in your home folder' and not vim.uv.fs_stat(where .. '/.writer.json'))
+end
 write(work .. '/other/a.py', 'print(1)\n')
 e.cmd('cd ' .. work .. '/other')
 e.cmd('edit ' .. work .. '/other/a.py')

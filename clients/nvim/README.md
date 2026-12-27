@@ -76,7 +76,7 @@ copy stays there after you close the file.
 { "partners": ["rodin"], "edits": false }
 ```
 
-- A folder without that file shares nothing. Only the partners it lists can be used there, so a work project that
+- A folder without that file shares nothing, and your home folder can't be shared whole. Only the partners it lists can be used there, so a work project that
   lists only `office` can't be sent anywhere else.
 - Neovim asks before it trusts a `.writer.json` it hasn't seen, and again if one changes.
 - Never sent: files git ignores, files that look like keys or credentials, links to outside the project, anything over

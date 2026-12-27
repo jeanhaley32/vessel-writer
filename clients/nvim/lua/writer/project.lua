@@ -57,6 +57,10 @@ end
 
 -- Makes this folder shareable with the given partners, and keeps the file out of the repository.
 function M.init(dir, partners)
+  local home = real(vim.uv.os_homedir()) or vim.uv.os_homedir()
+  if vim.startswith(home .. '/', (real(dir):gsub('/*$', '/'))) then
+    return nil, 'that would share everything in your home folder. Put the file in a folder of its own, and run this there'
+  end
   local path = dir .. '/' .. M.FILE
   if vim.uv.fs_stat(path) then return nil, M.FILE .. ' already exists' end
   local file, err = io.open(path, 'w')
