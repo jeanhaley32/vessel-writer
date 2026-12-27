@@ -169,7 +169,7 @@
     parts?.on("ask", fill);
     parts?.on("change", (name, isAway) => {
       if (name !== "chat") return;
-      if (isAway) { if (inChatView()) window.vesselShell?.go.documents(); sync(); return; }
+      if (isAway) { window.vesselChat.pause(); if (inChatView()) window.vesselShell?.go.documents(); sync(); return; }
       window.vesselChat.reload();
       setTimeout(() => { writeLog(msgs($(".chat-body", panel)).map((n) => ({ role: roleOf(n), text: textOf(n) }))); sync(); });   // after the observer above has seen the redrawn messages
     });

@@ -26,6 +26,14 @@
   // ---- a part's own window ----
   if (mine) {
     body.classList.add("part", "part-" + mine);
+    // Over plain HTTP a browser gives one site six connections for all its windows, and the writer's own page keeps five
+    // of them open as streams. A part takes none, or its first request would wait for ever: the lists ask on a timer
+    // anyway. The chat's window has the one the writer's page gives up while the chat is out (vesselChat.pause).
+    const Stream = window.EventSource, wanted = mine === "chat" && CONFIG.relay ? CONFIG.relay + "/stream" : null;
+    if (Stream) window.EventSource = function (url, options) {
+      if (wanted && String(url).startsWith(wanted)) return new Stream(url, options);
+      return Object.assign(new EventTarget(), { url: String(url), readyState: 0, close() {} });
+    };
     document.title = `${PARTS[mine][0]} · Writer`;
     const here = () => say({ kind: "here", part: mine });
     const remember = () => store(LAYOUT, { ...store(LAYOUT), [mine]: { left: window.screenX, top: window.screenY, width: window.innerWidth, height: window.innerHeight } });

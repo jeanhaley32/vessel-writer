@@ -53,6 +53,7 @@ try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } }), errors = [];
   await context.route("**/term/", (r) => r.fulfill({ contentType: "text/html", body: "<p>a terminal</p>" }));
   context.on("page", (p) => p.on("pageerror", (e) => errors.push(String(e))));
+  await context.addInitScript(() => { const Real = window.EventSource; window.__streams = []; window.EventSource = class extends Real { constructor(...a) { super(...a); window.__streams.push(this); } }; });
   const main = await context.newPage();
   await main.goto(base, { waitUntil: "load" });
   await main.waitForFunction(() => window.vesselWriter?.currentPath());
@@ -108,6 +109,14 @@ try {
   await until("after a reload the parts are still out", main, () => ["documents", "chat", "terminal"].every((p) => window.vesselParts.isOut(p)));
   await main.waitForTimeout(300);
   same("and still left out", [await seen(main, "#wren-chat"), await seen(main, "#sidebar")], [false, false]);
+
+  // A browser gives one site six connections: with every part out there must still be one to ask with.
+  await main.waitForTimeout(500);
+  same("every window can still reach the writer", await Promise.all([main, chat, docs, term].map((w) => w.evaluate(async () => {
+    const r = await Promise.race([fetch("api/tree", { cache: "no-store" }), new Promise((ok) => setTimeout(() => ok({ status: "stuck" }), 4000))]); return r.status; }))), [200, 200, 200, 200]);
+  const live = { main: 0, parts: 0 };
+  for (const w of [main, chat, docs, term]) live[w === main ? "main" : "parts"] += await w.evaluate(() => window.__streams.filter((s) => s.readyState < 2).length);
+  same("one stream for all the parts together, five at most for the writer's page", [live.parts, live.main <= 5], [1, true]);
 
   // closing puts them back
   await chat.close({ runBeforeUnload: true });

@@ -499,11 +499,16 @@
   }
 
   // The chat was in a window of its own: what was said there is in the history this page stopped keeping.
+  function pause() {
+    clearTimeout(retryTimer); clearInterval(tickTimer);
+    if (es) { es.onopen = es.onerror = es.onmessage = null; es.close(); es = null; }
+  }
   function reload() {
     for (const n of body().querySelectorAll(".msg")) n.remove();
     restoreHistory();
     seen = Math.max(seen, Number(load(LS.seen, 0)) || 0);
     follow = true; keepPlace();
+    if (!es) connect();
   }
 
   function receive(text, at) {
@@ -1080,6 +1085,6 @@
   });
 
   window.vesselChat = HAS_RELAY
-    ? { toggle, send, open: showPanel, minimize: minimizePanel, setMode, reload }
+    ? { toggle, send, open: showPanel, minimize: minimizePanel, setMode, reload, pause }
     : { toggle() {}, send() {}, open() {}, minimize() {}, setMode() {} };
 })();
