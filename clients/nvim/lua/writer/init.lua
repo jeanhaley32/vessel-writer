@@ -3,6 +3,7 @@ local chat = require 'writer.chat'
 local comments = require 'writer.comments'
 local http = require 'writer.http'
 local project = require 'writer.project'
+local repo = require 'writer.repo'
 local Session = require 'writer.session'
 
 local M = {}
@@ -57,7 +58,10 @@ function M.setup(opts)
   vim.api.nvim_create_autocmd('BufWritePost', {
     group = group,
     callback = function(ev)
-      if sessions[ev.buf] then M.send(sessions[ev.buf], true) end
+      local s = sessions[ev.buf]
+      if not s then return end
+      repo.tell(s.partner, project.root(ev.buf))
+      M.send(s, true)
     end,
   })
   if options.keys then map_keys(options.keys) end
@@ -117,6 +121,7 @@ function M.start(id, buf, quiet)
   })
   sessions[buf] = s
   watch_comments(partner)
+  repo.tell(partner, place.root)
 end
 
 -- What you typed last goes up before Neovim closes, waiting a second at most.

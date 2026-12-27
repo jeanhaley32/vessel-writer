@@ -87,6 +87,9 @@ The answer to that question goes in `.writer.json`, which is kept out of git:
 - Neovim asks before it trusts a `.writer.json` it hasn't seen, and again if one changes.
 - Never sent: files git ignores, files that look like keys or credentials, links to outside the project, anything over
   512 KB. The check is on names. A password typed into an ordinary file is sent like the rest of it.
+- In a git repository your partner also gets `git-state.txt`: the remote's address, the branch, the last commit the
+  remote has, and a diff of everything since, committed or not, without the files that look private. With that they can
+  get the rest of the repository from where it is hosted. It is brought up to date when you open or save a shared file.
 - With `"edits": true` your partner's changes land in the open file, and one undo takes one back. With `false` they
   wait as a suggestion.
 

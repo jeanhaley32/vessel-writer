@@ -310,6 +310,47 @@ eventually('stop stops', function() return e.status() == '' end)
 e.cmd 'Writer start vit'
 check('a partner the project does not list is refused', e.said 'does not allow "vit"')
 
+-- In a repository, the partner is told which version you are on and what you have changed since.
+do
+  local function sh(cwd, ...)
+    local r = vim.system({ 'git', '-c', 'user.name=t', '-c', 'user.email=t@t', ... }, { cwd = cwd, text = true }):wait()
+    assert(r.code == 0, r.stderr)
+    return vim.trim(r.stdout)
+  end
+  local hub, clone = work .. '/hub.git', work .. '/proj'
+  sh(work, 'init', '-q', '--bare', hub)
+  sh(work, 'clone', '-q', hub, clone)
+  write(clone .. '/lib.py', 'one = 1\n')
+  write(clone .. '/secrets.yaml', 'a: 1\n')
+  sh(clone, 'add', '-A')
+  sh(clone, 'commit', '-qm', 'first')
+  sh(clone, 'push', '-q', 'origin', 'HEAD')
+  local pushed = sh(clone, 'rev-parse', 'HEAD')
+  write(clone .. '/lib.py', 'one = 1\ntwo = 2\n')
+  sh(clone, 'commit', '-qam', 'not pushed')
+  write(clone .. '/lib.py', 'one = 1\ntwo = 2\nthree = 3\n')
+  write(clone .. '/secrets.yaml', 'a: hunter2\n')
+  write(clone .. '/new.py', '')
+  sh(clone, 'remote', 'set-url', 'origin', 'https://me:ghp_token@example.com/me/proj.git')
+  e.cmd('edit ' .. clone .. '/new.py')
+  e.cmd 'Writer init rodin'
+  local state = ''
+  eventually('the repository state arrives', function()
+    state = stored 'code/proj/git-state.txt' or ''
+    return state:find('base: ' .. pushed, 1, true)
+  end)
+  check(
+    'with unpushed and unsaved-to-git work',
+    state:find('+two = 2', 1, true) and state:find('+three = 3', 1, true) and state:find('new files: new.py', 1, true)
+  )
+  check('without the token in the address', state:find('remote: https://example.com/me/proj.git', 1, true) and not state:find('ghp_token', 1, true))
+  check('and without private files', not state:find('hunter2', 1, true) and not state:find('secrets.yaml', 1, true) and state:find('held back: 1', 1, true))
+  e.keys 'iimport lib<Esc>'
+  vim.system({ 'git', 'add', 'new.py' }, { cwd = clone }):wait()
+  e.cmd 'silent write'
+  eventually('saving brings it up to date', function() return stored('code/proj/git-state.txt'):find('+import lib', 1, true) end)
+end
+
 -- A writer with a login.
 write(work .. '/office/a.py', 'print(1)\n')
 e.cmd('cd ' .. work .. '/office')

@@ -21,6 +21,14 @@ local PRIVATE = {
   '^%.writer%.json$',
 }
 
+function M.private(path)
+  local name = vim.fs.basename(path):lower()
+  for _, pattern in ipairs(PRIVATE) do
+    if name:find(pattern) then return true end
+  end
+  return false
+end
+
 local function real(path) return path and vim.uv.fs_realpath(path) end
 
 -- Reads the project's settings. The first time a .writer.json is seen, or whenever it has changed, Neovim asks
@@ -45,10 +53,7 @@ function M.locate(buf)
   if not root then return nil, ('no %s here: run :Writer init <partner> first'):format(M.FILE) end
   if file:sub(1, #root + 1) ~= root .. '/' then return nil, 'the file is a link to somewhere outside this project' end
   local rel = file:sub(#root + 2)
-  local name = vim.fs.basename(file):lower()
-  for _, pattern in ipairs(PRIVATE) do
-    if name:find(pattern) then return nil, name .. ' looks private, so it stays here' end
-  end
+  if M.private(file) then return nil, vim.fs.basename(file):lower() .. ' looks private, so it stays here' end
   if vim.fn.getfsize(file) > M.MAX_BYTES then return nil, 'the file is over 512 KB' end
   local ignored = vim.system({ 'git', 'check-ignore', '-q', '--', file }, { cwd = root }):wait()
   if ignored.code == 0 then return nil, 'git ignores this file, so it stays here' end
