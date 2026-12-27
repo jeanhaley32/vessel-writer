@@ -69,6 +69,30 @@ local function folder(file)
   return vim.fs.dirname(file)
 end
 
+-- Writes a project's settings and trusts them, since they came from you.
+local function save(dir, config)
+  local path = dir .. '/' .. M.FILE
+  local file, err = io.open(path, 'w')
+  if not file then return err end
+  file:write(('{\n  "partners": %s,\n  "edits": %s\n}\n'):format(vim.json.encode(config.partners), config.edits))
+  file:close()
+  local buf = vim.fn.bufadd(path) -- before 0.12, only a buffer can be trusted
+  vim.fn.bufload(buf)
+  vim.api.nvim_buf_call(buf, function() vim.cmd 'silent edit!' end)
+  vim.secure.trust { action = 'allow', bufnr = buf }
+  vim.api.nvim_buf_delete(buf, { force = true })
+end
+
+-- Remembers whether a partner's changes land in this project's files or wait to be taken.
+function M.set_edits(root, edits)
+  local config, err = M.read(root)
+  if not config then return err end
+  return save(root, { partners = config.partners, edits = edits })
+end
+
+-- Whether a file at this path, there or not yet, would have to share the whole home folder.
+function M.loose(path) return too_wide(vim.fs.root(path, '.git') or folder(path)) end
+
 -- Makes a file's project shareable with the given partners, and keeps the settings out of its repository.
 function M.init(buf, partners)
   local name = vim.api.nvim_buf_get_name(buf)
@@ -76,16 +100,9 @@ function M.init(buf, partners)
   if not file then return nil, 'save the file first, for example :w ++p ~/projects/try/hello.py' end
   local dir = folder(file)
   if too_wide(dir) then return nil, 'that would share everything in your home folder. Save the file in a folder of its own first' end
-  local path = dir .. '/' .. M.FILE
-  if vim.uv.fs_stat(path) then return nil, M.FILE .. ' already exists' end
-  local file, err = io.open(path, 'w')
-  if not file then return nil, err end
-  file:write(('{\n  "partners": %s,\n  "edits": false\n}\n'):format(vim.json.encode(partners)))
-  file:close()
-  local buf = vim.fn.bufadd(path) -- before 0.12, only a buffer can be trusted
-  vim.fn.bufload(buf)
-  vim.secure.trust { action = 'allow', bufnr = buf }
-  vim.api.nvim_buf_delete(buf, { force = true })
+  if vim.uv.fs_stat(dir .. '/' .. M.FILE) then return nil, M.FILE .. ' already exists' end
+  local err = save(dir, { partners = partners, edits = true })
+  if err then return nil, err end
   local git = vim.system({ 'git', 'rev-parse', '--git-path', 'info/exclude' }, { cwd = dir, text = true }):wait()
   if git.code == 0 then
     local exclude = vim.trim(git.stdout)

@@ -59,7 +59,8 @@ local function editor()
     _G.notes, _G.answers = {}, {}
     vim.notify = function(m) table.insert(_G.notes, m) end
     vim.ui.input = function(_, done) done(table.remove(_G.answers, 1)) end
-    require('writer').setup { partners = {
+    vim.ui.select = function(items, _, done) done(table.remove(_G.answers, 1), 1) end
+    require('writer').setup { scratch = '~/projects/scratch', partners = {
       rodin = { url = writer, name = 'Rodin' },
       vit = { url = locked .. '/', name = 'Vit', token_file = work .. '/token' },
       stranger = { url = locked, name = 'Stranger' },
@@ -118,7 +119,13 @@ e.keys 'gg/Println("a")<CR>f"laXYZ<Esc>'
 eventually('typing reaches writer before a save', function() return stored(path):find('aXYZ', 1, true) end)
 check('the file on disk is untouched', io.open(file):read '*a' == go)
 
--- By default a partner can only suggest.
+-- A partner's changes land in the file, unless the project says they may only suggest.
+partner_edit(path, 'Println("b")', 'Println("bee")')
+eventually('a change lands in the open file by itself', function() return e.text():find('Println("bee")', 1, true) end)
+e.keys 'u'
+eventually('and one undo takes it back on both sides', function() return not e.text():find('bee', 1, true) and stored(path) == e.text() end)
+e.cmd 'Writer edits off'
+check('off is written to the project', io.open(dir .. '/.writer.json'):read('*a'):find '"edits": false')
 partner_edit(path, 'Println("b")', 'Println("bee")')
 eventually('a change waits as a suggestion', function() return e.status() == 'Rodin, suggested change' end)
 check('the buffer is left alone', e.text():find('Println("b")', 1, true))
@@ -239,6 +246,8 @@ eventually('chat shows both sides', function()
 end)
 e.keys '<Esc>'
 
+e.cmd('drop ' .. file)
+e.cmd 'Writer edits off'
 -- Closing sends the last keystrokes, and a change made meanwhile is merged on the way back in.
 e.cmd('drop ' .. file)
 e.keys 'Go// last words<Esc>'
@@ -256,7 +265,7 @@ eventually('changes on both sides while closed are merged', function()
   return t:find('// changed outside', 1, true) and t:find('and a reply', 1, true)
 end)
 eventually('and the partner half waits as a suggestion', function() return e.status():find 'suggested' end)
-check('without touching the buffer', not e.text():find('and a reply', 1, true))
+check('the project remembers that edits are off', not e.text():find('and a reply', 1, true))
 
 -- What must stay here.
 write(dir .. '/.env', 'KEY=1\n')
@@ -312,6 +321,47 @@ e.cmd('cd ' .. work .. '/other')
 e.cmd('edit ' .. work .. '/other/a.py')
 e.cmd 'Writer init stranger'
 eventually('without the token it says so', function() return e.said 'set token_file' and e.status() == '' end)
+e.quit()
+
+-- One step: :Writer from an empty window, with nothing set up.
+local function wins() return e.lua 'return #vim.api.nvim_tabpage_list_wins(0)' end
+vim.fn.mkdir(work .. '/home', 'p')
+e = editor()
+e.cmd('cd ' .. work .. '/home')
+e.keys 'iprint(3)<Esc>'
+e.lua "_G.answers = { 'first.py', 'rodin' }"
+e.cmd 'Writer'
+eventually('an empty window becomes a shared file', function() return stored 'code/scratch/first.py' == 'print(3)\n' end)
+eventually('with the chat beside it', function() return wins() == 3 end)
+check('and you are still in the code', e.text() == 'print(3)\n' and e.lua 'return vim.bo.filetype' == 'python')
+e.cmd 'Writer'
+check('again only says who it is shared with', wins() == 3 and e.said 'writer: Rodin')
+e.cmd 'only'
+e.cmd 'enew'
+e.lua "_G.answers = { 'second.py' }"
+e.cmd 'Writer'
+eventually(
+  'the next one asks for a name and nothing else',
+  function() return stored 'code/scratch/second.py' == '\n' or stored 'code/scratch/second.py' == '' end
+)
+e.cmd 'edit ~/projects/scratch/third.py'
+e.keys 'iprint(5)<Esc>'
+e.cmd 'silent write'
+eventually('a new file in a shared folder joins when it is saved', function() return stored 'code/scratch/third.py' == 'print(5)\n' end)
+e.cmd 'enew'
+e.lua "_G.answers, _G.notes = { 'first.py' }, {}"
+e.cmd 'Writer'
+check('a name that is taken is not written over', e.said 'already exists' and io.open(work .. '/home/projects/scratch/first.py'):read '*a' == 'print(3)\n')
+e.cmd 'edit fresh.py'
+e.keys 'iprint(4)<Esc>'
+e.cmd 'Writer'
+eventually('a new file in the home folder goes to scratch', function() return stored 'code/scratch/fresh.py' == 'print(4)\n' end)
+check('and not into the home folder', not vim.uv.fs_stat(work .. '/home/fresh.py') and not vim.uv.fs_stat(work .. '/home/.writer.json'))
+e.cmd('edit ' .. work .. '/home/api/server.go')
+e.keys 'ipackage api<Esc>'
+e.lua '_G.answers = {}'
+e.cmd 'Writer'
+check('choosing nobody shares nothing', e.status() == '' and not vim.uv.fs_stat(work .. '/home/api/.writer.json'))
 e.quit()
 
 print(('%d passed, %d failed'):format(passed, failed))

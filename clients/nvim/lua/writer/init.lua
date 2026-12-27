@@ -9,7 +9,7 @@ local M = {}
 local partners, order = {}, {}
 local sessions = {} -- buffer -> session
 local feeds = {} -- partner id -> its comment stream
-local options = { auto = true }
+local options = { auto = true, scratch = '~/projects/scratch' }
 
 local function note(message, level) vim.notify('writer: ' .. message, level or vim.log.levels.INFO) end
 local function warn(message) note(message, vim.log.levels.WARN) end
@@ -31,7 +31,7 @@ function M.setup(opts)
   local function consider(buf)
     if options.auto and project.root(buf) then vim.schedule(function() M.start(nil, buf, true) end) end
   end
-  vim.api.nvim_create_autocmd('BufReadPost', { group = group, callback = function(ev) consider(ev.buf) end })
+  vim.api.nvim_create_autocmd({ 'BufReadPost', 'BufWritePost' }, { group = group, callback = function(ev) consider(ev.buf) end })
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do -- files opened before a plugin manager loaded this
     if vim.api.nvim_buf_is_loaded(buf) and vim.api.nvim_buf_get_name(buf) ~= '' then consider(buf) end
   end
@@ -77,7 +77,7 @@ function M.start(id, buf, quiet)
   local partner = partners[id]
   if not partner then return warn(('no partner called "%s" in your setup'):format(id)) end
   local s
-  s = Session.new(buf, partner, place.path, config.edits == true, {
+  s = Session.new(buf, partner, place.path, config.edits ~= false, {
     note = note,
     change = function() vim.cmd.redrawstatus { bang = true } end,
     applied = function() comments.render(s) end,
@@ -198,8 +198,14 @@ local shared = {
   end,
   edits = function(s, words)
     if words == 'on' or words == 'off' then
-      s.edits = words == 'on'
-      s:sync()
+      local err = project.set_edits(project.root(s.buf), words == 'on')
+      if err then return warn(err) end
+      for _, other in pairs(sessions) do
+        if project.root(other.buf) == project.root(s.buf) then
+          other.edits = words == 'on'
+          other:sync()
+        end
+      end
     end
     note(s.edits and ('%s can change this file'):format(s.partner.name) or ('%s can only suggest changes'):format(s.partner.name))
   end,
@@ -215,18 +221,86 @@ local shared = {
   end,
 }
 
+-- Lets this file's project be shared with the partners named, and shares the file.
+local function share(wanted)
+  for _, id in ipairs(wanted) do
+    if not partners[id] then return warn(('no partner called "%s" in your setup'):format(id)) end
+  end
+  local dir, err = project.init(vim.api.nvim_get_current_buf(), wanted)
+  if not dir then return warn(err) end
+  note(('files under %s can now be shared with %s'):format(dir, table.concat(wanted, ', ')))
+  M.start()
+  return true
+end
+
+-- Gives the buffer a file on disk if it has none, then calls done. A new file goes where you named it, or into the
+-- scratch folder when it has no name yet or would sit loose in your home folder.
+local function on_disk(buf, done)
+  local function save(path)
+    local ok, err = pcall(function()
+      if path ~= vim.api.nvim_buf_get_name(buf) then vim.api.nvim_buf_set_name(buf, path) end
+      vim.cmd 'silent write ++p'
+    end)
+    if not ok then return warn('could not save the file: ' .. tostring(err):gsub('^.-:%s*', '')) end
+    if vim.bo[buf].filetype == '' then vim.cmd 'filetype detect' end
+    done()
+  end
+  local function scratch(name)
+    local path = vim.fs.normalize(options.scratch) .. '/' .. name
+    if vim.uv.fs_stat(path) then return warn(path .. ' already exists. Pick another name') end
+    save(path)
+  end
+  local name = vim.api.nvim_buf_get_name(buf)
+  if name == '' then
+    with_text('', 'Name for this file, like hello.py: ', function(answer) scratch(vim.trim(answer)) end)
+  elseif vim.uv.fs_stat(name) then
+    done()
+  elseif project.loose(name) then
+    scratch(vim.fs.basename(name))
+  else
+    save(name)
+  end
+end
+
+-- Opens the chat beside the code and leaves you in the code.
+local function beside(s)
+  local win = vim.api.nvim_get_current_win()
+  chat.open(s.partner, warn, function() vim.api.nvim_set_current_win(win) end)
+end
+
+-- :Writer by itself. One step from a file, or an empty window, to sharing it with the chat open.
+local function begin()
+  local buf = vim.api.nvim_get_current_buf()
+  local s = M.session()
+  if s then
+    beside(s)
+    return note(M.status())
+  end
+  if vim.bo[buf].buftype ~= '' then return warn 'go to the window with your file first' end
+  if #order == 0 then return warn 'there are no partners in your setup' end
+  on_disk(buf, function()
+    if project.root(buf) then
+      M.start()
+      if sessions[buf] then beside(sessions[buf]) end
+      return
+    end
+    local function with(id)
+      if id and share { id } and sessions[buf] then beside(sessions[buf]) end
+    end
+    if #order == 1 then return with(order[1]) end
+    vim.ui.select(order, {
+      prompt = 'Share files in this project with:',
+      format_item = function(id) return ('%s  (%s)'):format(partners[id].name, partners[id].url) end,
+    }, with)
+  end)
+end
+
 local anywhere = {
   start = function(words) M.start(words ~= '' and words or nil) end,
   init = function(words)
     local wanted = vim.split(words, '%s+', { trimempty = true })
     if #wanted == 0 then return warn 'say who this folder may be shared with, for example :Writer init rodin' end
-    for _, id in ipairs(wanted) do
-      if not partners[id] then return warn(('no partner called "%s" in your setup'):format(id)) end
-    end
-    local dir, err = project.init(vim.api.nvim_get_current_buf(), wanted)
-    if not dir then return warn(err) end
-    note(('files under %s can now be shared with %s'):format(dir, table.concat(wanted, ', ')))
-    M.start()
+    share(wanted)
   end,
   chat = function(words, o)
     local s = M.session()
@@ -246,11 +320,11 @@ local anywhere = {
 
 function M.command(o)
   local name, words = o.args:match '^(%S*)%s*(.*)$'
-  if name == '' then name = 'status' end
+  if name == '' then return begin() end
   if anywhere[name] then return anywhere[name](words, o) end
   if not shared[name] then return warn(('there is no :Writer %s'):format(name)) end
   local s = M.session()
-  if not s then return warn 'this file is not shared. :Writer start shares it' end
+  if not s then return warn 'this file is not shared. :Writer shares it' end
   shared[name](s, words, o)
 end
 
