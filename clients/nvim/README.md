@@ -38,6 +38,8 @@ projects from connecting when you open a file.
 ## Use
 
 In a project, once: `:Writer init rodin`. This says who the folder may be shared with, and shares the current file.
+The project is the file's git repository, or without one the folder you are in, or else the file's own folder.
+For a new file, save it first: `:w ++p ~/projects/try/hello.py` makes the folder too.
 After that, files you open in the project connect by themselves.
 
 | Command | What it does |

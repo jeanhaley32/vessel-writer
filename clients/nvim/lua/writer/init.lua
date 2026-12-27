@@ -223,9 +223,8 @@ local anywhere = {
     for _, id in ipairs(wanted) do
       if not partners[id] then return warn(('no partner called "%s" in your setup'):format(id)) end
     end
-    local dir = vim.fs.root(0, '.git') or vim.fn.getcwd()
-    local path, err = project.init(dir, wanted)
-    if not path then return warn(err) end
+    local dir, err = project.init(vim.api.nvim_get_current_buf(), wanted)
+    if not dir then return warn(err) end
     note(('files under %s can now be shared with %s'):format(dir, table.concat(wanted, ', ')))
     M.start()
   end,

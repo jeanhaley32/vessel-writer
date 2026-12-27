@@ -55,12 +55,27 @@ function M.locate(buf)
   return { root = root, path = ('code/%s/%s'):format(vim.fs.basename(root), rel) }
 end
 
--- Makes this folder shareable with the given partners, and keeps the file out of the repository.
-function M.init(dir, partners)
-  local home = real(vim.uv.os_homedir()) or vim.uv.os_homedir()
-  if vim.startswith(home .. '/', (real(dir):gsub('/*$', '/'))) then
-    return nil, 'that would share everything in your home folder. Put the file in a folder of its own, and run this there'
-  end
+local function within(path, dir) return vim.startswith(path .. '/', (dir:gsub('/*$', '/'))) end
+
+-- Whether sharing this folder would share the whole home folder.
+local function too_wide(dir) return within(real(vim.uv.os_homedir()) or vim.uv.os_homedir(), dir) end
+
+-- The folder a file's project is in: its git repository, else the current folder if the file is in it, else its own.
+local function folder(file)
+  local repo = real(vim.fs.root(file, '.git'))
+  if repo and not too_wide(repo) then return repo end
+  local here = real(vim.fn.getcwd())
+  if here and within(file, here) and not too_wide(here) then return here end
+  return vim.fs.dirname(file)
+end
+
+-- Makes a file's project shareable with the given partners, and keeps the settings out of its repository.
+function M.init(buf, partners)
+  local name = vim.api.nvim_buf_get_name(buf)
+  local file = vim.bo[buf].buftype == '' and name ~= '' and real(name)
+  if not file then return nil, 'save the file first, for example :w ++p ~/projects/try/hello.py' end
+  local dir = folder(file)
+  if too_wide(dir) then return nil, 'that would share everything in your home folder. Save the file in a folder of its own first' end
   local path = dir .. '/' .. M.FILE
   if vim.uv.fs_stat(path) then return nil, M.FILE .. ' already exists' end
   local file, err = io.open(path, 'w')
@@ -78,7 +93,7 @@ function M.init(dir, partners)
     vim.fn.mkdir(vim.fs.dirname(exclude), 'p')
     vim.fn.writefile({ M.FILE }, exclude, 'a')
   end
-  return path
+  return dir
 end
 
 return M

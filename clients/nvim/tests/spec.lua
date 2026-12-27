@@ -297,8 +297,16 @@ for _, where in ipairs { work .. '/home', work } do
   e.cmd('edit ' .. work .. '/home/loose.py')
   e.lua '_G.notes = {}'
   e.cmd 'Writer init rodin'
-  check('the home folder, or one above it, cannot be shared whole', e.said 'everything in your home folder' and not vim.uv.fs_stat(where .. '/.writer.json'))
+  check('a file loose in the home folder is refused', e.said 'everything in your home folder')
 end
+e.cmd 'enew'
+e.cmd 'Writer init rodin'
+check('a file with no name is told to save first', e.said 'save the file first')
+e.keys 'iprint(2)<Esc>'
+e.cmd('write ++p ' .. work .. '/home/projects/try/new.py')
+e.cmd 'Writer init rodin'
+eventually('a new file saved into a folder of its own shares that folder', function() return stored 'code/try/new.py' == 'print(2)\n' end)
+check('and nothing above it', not vim.uv.fs_stat(work .. '/home/.writer.json') and not vim.uv.fs_stat(work .. '/home/projects/.writer.json'))
 write(work .. '/other/a.py', 'print(1)\n')
 e.cmd('cd ' .. work .. '/other')
 e.cmd('edit ' .. work .. '/other/a.py')
