@@ -337,15 +337,18 @@ class VFS:
         return {"removed_folder": path, "deleted_docs": docs}
 
     @_locked
-    def move(self, old: str, new: str) -> dict:
+    def move(self, old: str, new: str, kind: str | None = None) -> dict:
         """Move/rename a file OR a folder. A folder move cascades to every
         descendant folder and document (prefix rewrite), the way mv works on a
         directory. Pure metadata — no blob touched. Refuses, with a reason,
-        anything that would overwrite or orphan something."""
+        anything that would overwrite or orphan something, and with `kind`
+        ("document" or "folder") anything that is the other one."""
         old, new = norm(old), norm(new)
         if not old or not new:
             raise ValueError("empty path")
-        is_folder = self.db.execute("SELECT 1 FROM folders WHERE path=?", (old,)).fetchone() is not None
+        is_folder = self._is_folder(old) and not (kind == "document" and self._exists("documents", old))
+        if kind and kind != ("folder" if is_folder else "document"):
+            raise ValueError(f"no {kind} at {old!r}")
         if old == new:
             return {"path": new, "folder": is_folder, "moved_docs": []}
         now = time.time()
@@ -367,10 +370,17 @@ class VFS:
     def _exists(self, table: str, path: str) -> bool:
         return self.db.execute(f"SELECT 1 FROM {table} WHERE path=?", (path,)).fetchone() is not None
 
+    def _is_folder(self, path: str) -> bool:
+        """A folder is a row of its own, or only the path its live documents share."""
+        low, high = _under(path)
+        return self._exists("folders", path) or self.db.execute(
+            "SELECT 1 FROM documents WHERE deleted_at IS NULL AND path >= ? AND path < ? LIMIT 1",
+            (low, high)).fetchone() is not None
+
     def _move_file(self, old: str, new: str, now: float) -> dict:
         if not self._exists("documents", old):
             raise ValueError(f"no document at {old!r}")
-        if self._exists("documents", new) or self._exists("folders", new):
+        if self._exists("documents", new) or self._is_folder(new):
             raise ValueError(f"something already exists at {new!r}")
         self.db.execute("UPDATE documents SET path=?, updated_at=? WHERE path=?", (new, now, old))
         return {"path": new, "folder": False, "moved_docs": [(old, new)]}
@@ -378,7 +388,7 @@ class VFS:
     def _move_folder(self, old: str, new: str, now: float) -> dict:
         if new.startswith(old + "/"):
             raise ValueError("a folder cannot move into itself")
-        if self._exists("folders", new) or self._exists("documents", new):
+        if self._is_folder(new) or self._exists("documents", new):
             raise ValueError(f"something already exists at {new!r}")
         low, high = _under(old)
         for r in self.db.execute("SELECT path FROM folders WHERE path=? OR (path >= ? AND path < ?)",

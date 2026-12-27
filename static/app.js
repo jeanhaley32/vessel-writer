@@ -683,7 +683,8 @@ function updateRefused(status) {
 // Other refusals can pass (an expired login is a 401), so those are retried.
 // A full guest (507) is asked again when the writer edits, which may have made room, and not before.
 let rejoinRefused = null, rejoinRefusedFull = false;
-async function rejoinSession() {
+async function rejoinSession(movedTo = null) {
+  if (movedTo && !navBusy) { current = movedTo; pathInput.value = movedTo; }     // renamed or moved elsewhere: its text goes to the new path, never back to the old one
   if (rejoining || !current || navBusy) return;
   if (rejoinRefused === current || Date.now() < rejoinBackoffUntil) {
     setStatus("save failed");
@@ -794,7 +795,7 @@ async function buildEditor(path, content, yseed, session, writer) {
     try {
       if (sessionOver) return;   // this tab's text is its own from here on, and goes to the server as text: what the new session sends would be put in a second time
       if (e.data.startsWith("s:")) {
-        if (e.data.slice(2) !== ySession) { sessionOver = true; outbox.pause(); rejoinSession(); }   // what is held belongs to a session that is over
+        if (e.data.slice(2) !== ySession) { sessionOver = true; outbox.pause(); rejoinSession(e.data.startsWith("s:moved:") ? e.data.slice(8) : null); }   // what is held belongs to a session that is over
       } else if (e.data.startsWith("a:")) {
         applyAwarenessUpdate(awareness, _unb64(e.data.slice(2)), "remote");
       } else {

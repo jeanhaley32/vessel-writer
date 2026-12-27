@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -85,7 +86,7 @@ func TestTheExpectedToolsAreAllRegistered(t *testing.T) {
 		got[n] = true
 	}
 	for _, want := range []string{
-		"doc_read", "doc_list", "doc_edit", "doc_create", "doc_delete", "folder_create",
+		"doc_read", "doc_list", "doc_edit", "doc_create", "doc_delete", "doc_move", "folder_move", "folder_create",
 		"comment_post", "comment_list", "comment_resolve",
 		"listening_get", "listening_set",
 		"board_append", "board_undo", "board_read", "board_snapshot", "board_list",
@@ -97,8 +98,8 @@ func TestTheExpectedToolsAreAllRegistered(t *testing.T) {
 			t.Errorf("tool %q is not registered", want)
 		}
 	}
-	if len(got) != 29 {
-		t.Errorf("expected exactly 29 tools, got %d: %v", len(got), names)
+	if len(got) != 31 {
+		t.Errorf("expected exactly 31 tools, got %d: %v", len(got), names)
 	}
 }
 
@@ -388,5 +389,44 @@ func TestCommentListWithABoardAsksForThatBoardsComments(t *testing.T) {
 	}
 	if _, _, err := listComments(context.Background(), c, commentListArgs{Path: "a.md"}); err != nil || got != "path=a.md" {
 		t.Fatalf("without a board the query must not name one, got %q (%v)", got, err)
+	}
+}
+
+func TestDocMoveReportsEachMove(t *testing.T) {
+	var moved []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			if r.URL.Query().Get("path") == "gone.md" {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte("{}"))
+			return
+		}
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body["kind"] != "document" {
+			t.Errorf("kind = %q", body["kind"])
+		}
+		if body["new"] == "taken.md" {
+			http.Error(w, "something already exists", http.StatusConflict)
+			return
+		}
+		moved = append(moved, body["old"]+">"+body["new"])
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+	c := &Client{base: srv.URL, httpc: srv.Client()}
+	_, out, err := moveDocs(context.Background(), c, moveDocsArgs{Moves: []moveOp{
+		{From: "gone.md", To: "x.md"}, {From: "a.md", To: "taken.md"}, {From: "/b.md", To: "old/b.md"}, {From: "c.md"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Moved != 1 || out.Failed != 3 || len(moved) != 1 || moved[0] != "b.md>old/b.md" {
+		t.Fatalf("out = %+v, moved = %v", out, moved)
+	}
+	if _, _, err := moveDocs(context.Background(), c, moveDocsArgs{Moves: []moveOp{{From: "gone.md", To: "x.md"}}}); err == nil {
+		t.Fatal("a call that moved nothing should be an error")
 	}
 }

@@ -76,6 +76,30 @@ class VFSTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.vfs.move("ghost.md", "real.md")
 
+    def test_a_folder_that_only_its_documents_make_moves_too(self):
+        self.vfs.save("f/sub/x.md", "x")
+        self.assertEqual(self.vfs.folders(), [])
+        res = self.vfs.move("f", "g")
+        self.assertTrue(res["folder"])
+        self.assertEqual(live_paths(self.vfs), ["g/sub/x.md"])
+
+    def test_a_folder_does_not_merge_into_one_that_only_its_documents_make(self):
+        self.vfs.save("f/x.md", "x")
+        self.vfs.save("g/y.md", "y")
+        with self.assertRaises(ValueError):
+            self.vfs.move("f", "g")
+        self.assertEqual(live_paths(self.vfs), ["f/x.md", "g/y.md"])
+
+    def test_kind_refuses_the_other_one(self):
+        self.vfs.save("f/x.md", "x")
+        with self.assertRaises(ValueError):
+            self.vfs.move("f", "g", "document")
+        with self.assertRaises(ValueError):
+            self.vfs.move("f/x.md", "f/y.md", "folder")
+        self.vfs.move("f/x.md", "f/y.md", "document")
+        self.vfs.move("f", "g", "folder")
+        self.assertEqual(live_paths(self.vfs), ["g/y.md"])
+
     def test_a_folder_cannot_move_into_itself(self):
         self.vfs.save("f/x.md", "1")
         self.vfs.mkdir("f")

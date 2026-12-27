@@ -84,6 +84,39 @@ type folderArgs struct {
 	Path string `json:"path" jsonschema:"the folder path, e.g. notes/ideas; missing parent folders are created too"`
 }
 
+type moveOp struct {
+	From string `json:"from" jsonschema:"the document's path now"`
+	To   string `json:"to" jsonschema:"its full new path, file name included; folders in it are created as needed"`
+}
+
+type moveDocsArgs struct {
+	Moves []moveOp `json:"moves" jsonschema:"up to 200 moves, done in order, each on its own: one that fails is reported and the rest go on"`
+}
+
+// moveResult is one document's outcome: moved, or failed with the reason.
+type moveResult struct {
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
+}
+
+type moveDocsOut struct {
+	Moved   int          `json:"moved"`
+	Failed  int          `json:"failed"`
+	Results []moveResult `json:"results"`
+}
+
+type moveFolderArgs struct {
+	From string `json:"from" jsonschema:"the folder's path now"`
+	To   string `json:"to" jsonschema:"its full new path, which must not exist yet"`
+}
+
+type moveFolderOut struct {
+	Path  string      `json:"path"`
+	Moved [][2]string `json:"moved_docs"`
+}
+
 type listeningArgs struct {
 	Listening bool `json:"listening" jsonschema:"true for active listening, false for solitude"`
 }
@@ -249,6 +282,63 @@ func deleteDoc(ctx context.Context, c *Client, in pathArgs) (*mcp.CallToolResult
 	return nil, out, err
 }
 
+const maxMoves = 200
+
+// moveDocs moves documents one at a time. The document is read first because
+// the writer would also move a deleted one, which would look like a success.
+func moveDocs(ctx context.Context, c *Client, in moveDocsArgs) (*mcp.CallToolResult, moveDocsOut, error) {
+	if len(in.Moves) == 0 || len(in.Moves) > maxMoves {
+		return nil, moveDocsOut{}, fmt.Errorf("between 1 and %d moves are required, got %d", maxMoves, len(in.Moves))
+	}
+	out := moveDocsOut{Results: []moveResult{}}
+	for _, m := range in.Moves {
+		res := moveResult{From: m.From, To: m.To, Status: "moved"}
+		if err := moveDoc(ctx, c, m); err != nil {
+			res.Status, res.Error = "failed", err.Error()
+			out.Failed++
+		} else {
+			out.Moved++
+		}
+		out.Results = append(out.Results, res)
+	}
+	if out.Moved == 0 {
+		return nil, moveDocsOut{}, fmt.Errorf("nothing was moved; the first failure: %s", out.Results[0].Error)
+	}
+	return nil, out, nil
+}
+
+func moveDoc(ctx context.Context, c *Client, m moveOp) error {
+	from, to, err := cleanMove(m.From, m.To)
+	if err != nil {
+		return err
+	}
+	if err := c.do(ctx, "GET", query("/api/doc", map[string]string{"path": from}), nil, nil); err != nil {
+		return err
+	}
+	return c.do(ctx, "POST", "/api/move", map[string]any{"old": from, "new": to, "kind": "document"}, nil)
+}
+
+func moveFolder(ctx context.Context, c *Client, in moveFolderArgs) (*mcp.CallToolResult, moveFolderOut, error) {
+	from, to, err := cleanMove(in.From, in.To)
+	if err != nil {
+		return nil, moveFolderOut{}, err
+	}
+	var out moveFolderOut
+	err = c.do(ctx, "POST", "/api/move", map[string]any{"old": from, "new": to, "kind": "folder"}, &out)
+	return nil, out, err
+}
+
+func cleanMove(from, to string) (string, string, error) {
+	from, err := cleanPath(from)
+	if err != nil {
+		return "", "", fmt.Errorf("from: %w", err)
+	}
+	if to, err = cleanPath(to); err != nil {
+		return "", "", fmt.Errorf("to: %w", err)
+	}
+	return from, to, nil
+}
+
 // registerTools wires every tool and returns the names it actually registered.
 // It returns them rather than exposing a hand-written list so a test can check
 // the design's central boundary — that nothing here can replace a document
@@ -318,6 +408,25 @@ func registerTools(s *mcp.Server, c *Client, snap *Snapshotter) []string {
 			"folder. It fails if no live document is there. It cannot change any text.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in pathArgs) (*mcp.CallToolResult, map[string]any, error) {
 		return deleteDoc(ctx, c, in)
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name: "doc_move",
+		Description: "Move or rename documents; one call takes a list. Each keeps its history, comments " +
+			"and boards, and an editor that has it open follows it. A move onto an existing or recently " +
+			"deleted document is refused. Each move succeeds or fails on its own and the result lists " +
+			"every one, so check failed. Links to the old path in other documents are not rewritten.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in moveDocsArgs) (*mcp.CallToolResult, moveDocsOut, error) {
+		return moveDocs(ctx, c, in)
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name: "folder_move",
+		Description: "Move or rename a folder with everything in it, all or nothing. Documents keep " +
+			"their history, comments and boards. It refuses a target that exists, so it never merges " +
+			"two folders: for that, use doc_move. Links to the old paths are not rewritten.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in moveFolderArgs) (*mcp.CallToolResult, moveFolderOut, error) {
+		return moveFolder(ctx, c, in)
 	})
 
 	mcp.AddTool(s, add(&mcp.Tool{

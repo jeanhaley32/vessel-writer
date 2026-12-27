@@ -22,6 +22,7 @@ import secrets
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from typing import Literal
 from urllib.parse import parse_qs
 
 from fastapi import FastAPI, HTTPException, Request
@@ -109,6 +110,7 @@ class SaveBody(BaseModel):
 class MoveBody(BaseModel):
     old: str
     new: str
+    kind: Literal["document", "folder"] | None = None   # refuse if `old` is the other one
 
 
 class PathBody(BaseModel):
@@ -640,11 +642,11 @@ def reconcile():
 @app.post("/api/move")
 async def move(body: MoveBody):
     try:
-        res = vfs.move(body.old, body.new)
+        res = vfs.move(body.old, body.new, body.kind)
     except ValueError as e:
         raise HTTPException(409, str(e))
-    for old_p, _ in res.get("moved_docs", []):
-        _end_session(old_p)
+    for old_p, new_p in res.get("moved_docs", []):
+        _end_session(old_p, new_p)
     # keep recall paths in sync with renames/moves
     for old_p, new_p in res.get("moved_docs", []):
         registry.fire("on_move", vfs=vfs, old=old_p, new=new_p)
@@ -1039,9 +1041,10 @@ def _broadcast(path: str, message: str) -> None:
             pass
 
 
-def _end_session(path: str) -> None:
+def _end_session(path: str, moved_to: str | None = None) -> None:
+    """A tab that has the document open follows it to `moved_to`, or finds it gone."""
     if _ysessions.pop(_norm(path), None) is not None:
-        _broadcast(_norm(path), "s:ended")
+        _broadcast(_norm(path), f"s:moved:{moved_to}" if moved_to else "s:ended")
 
 
 class YUpdateBody(BaseModel):
