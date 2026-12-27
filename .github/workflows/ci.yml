@@ -29,6 +29,21 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
 
+  nvim:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        version: [v0.10.4, v0.12.4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: curl -sfL https://github.com/neovim/neovim/releases/download/${{ matrix.version }}/nvim-linux-x86_64.tar.gz | tar xz -C "$RUNNER_TEMP"
+      - name: the Neovim client against a real writer
+        run: PATH="$RUNNER_TEMP/nvim-linux-x86_64/bin:$PATH" UVICORN=uvicorn clients/nvim/tests/run.sh
+
   secrets:
     runs-on: ubuntu-latest
     steps:

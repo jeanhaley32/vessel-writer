@@ -18,6 +18,8 @@ optional and off unless configured.
   so two windows (or a phone and a laptop) edit the same text with live cursors.
   A script that saves through the API is merged in as an edit instead of
   overwriting what the tabs hold.
+- **Neovim.** Share a code file from Neovim as you type, with comments beside the
+  lines and the chat in a split. See [clients/nvim](clients/nvim/README.md).
 - **History.** Every document keeps a version every 30 seconds of work, up to 12
   hours of it. Any version can be viewed and restored, and restoring is itself an
   undoable edit.

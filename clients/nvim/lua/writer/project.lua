@@ -1,0 +1,80 @@
+-- Which files may be shared, and with whom. A folder shares nothing until it has a .writer.json that you trust.
+local M = {}
+
+M.FILE = '.writer.json'
+M.MAX_BYTES = 512 * 1024
+
+local PRIVATE = {
+  '^%.env',
+  '%.pem$',
+  '%.key$',
+  '%.p12$',
+  '%.pfx$',
+  '%.kdbx$',
+  '%.tfstate',
+  '^id_%w+$',
+  '^%.netrc$',
+  '^%.npmrc$',
+  '^credentials',
+  'secret',
+  '^kubeconfig',
+  '^%.writer%.json$',
+}
+
+local function real(path) return path and vim.uv.fs_realpath(path) end
+
+-- Reads the project's settings. The first time a .writer.json is seen, or whenever it has changed, Neovim asks
+-- whether to trust it, so a repository you clone cannot start sharing itself.
+function M.read(root)
+  local path = root .. '/' .. M.FILE
+  local text = vim.secure.read(path)
+  if type(text) ~= 'string' then return nil, M.FILE .. ' is not trusted' end
+  local ok, config = pcall(vim.json.decode, text)
+  if not ok or type(config) ~= 'table' or not vim.islist(config.partners) then return nil, M.FILE .. ' needs a list called "partners"' end
+  return config
+end
+
+function M.root(buf) return real(vim.fs.root(buf, M.FILE)) end
+
+-- Where a buffer's file lives in writer, or nil and why it may not be shared.
+function M.locate(buf)
+  if vim.bo[buf].buftype ~= '' then return nil, 'this is not a file' end
+  local file = real(vim.api.nvim_buf_get_name(buf))
+  if not file then return nil, 'save the file once first' end
+  local root = M.root(buf)
+  if not root then return nil, ('no %s here: run :Writer init <partner> first'):format(M.FILE) end
+  if file:sub(1, #root + 1) ~= root .. '/' then return nil, 'the file is a link to somewhere outside this project' end
+  local rel = file:sub(#root + 2)
+  local name = vim.fs.basename(file):lower()
+  for _, pattern in ipairs(PRIVATE) do
+    if name:find(pattern) then return nil, name .. ' looks private, so it stays here' end
+  end
+  if vim.fn.getfsize(file) > M.MAX_BYTES then return nil, 'the file is over 512 KB' end
+  local ignored = vim.system({ 'git', 'check-ignore', '-q', '--', file }, { cwd = root }):wait()
+  if ignored.code == 0 then return nil, 'git ignores this file, so it stays here' end
+  return { root = root, path = ('code/%s/%s'):format(vim.fs.basename(root), rel) }
+end
+
+-- Makes this folder shareable with the given partners, and keeps the file out of the repository.
+function M.init(dir, partners)
+  local path = dir .. '/' .. M.FILE
+  if vim.uv.fs_stat(path) then return nil, M.FILE .. ' already exists' end
+  local file, err = io.open(path, 'w')
+  if not file then return nil, err end
+  file:write(('{\n  "partners": %s,\n  "edits": false\n}\n'):format(vim.json.encode(partners)))
+  file:close()
+  local buf = vim.fn.bufadd(path) -- before 0.12, only a buffer can be trusted
+  vim.fn.bufload(buf)
+  vim.secure.trust { action = 'allow', bufnr = buf }
+  vim.api.nvim_buf_delete(buf, { force = true })
+  local git = vim.system({ 'git', 'rev-parse', '--git-path', 'info/exclude' }, { cwd = dir, text = true }):wait()
+  if git.code == 0 then
+    local exclude = vim.trim(git.stdout)
+    exclude = exclude:match '^/' and exclude or dir .. '/' .. exclude
+    vim.fn.mkdir(vim.fs.dirname(exclude), 'p')
+    vim.fn.writefile({ M.FILE }, exclude, 'a')
+  end
+  return path
+end
+
+return M
