@@ -200,6 +200,20 @@ local function with_text(words, prompt, use)
   end)
 end
 
+-- Whether changes land in this project's files, now and next time.
+local function set_edits(s, on)
+  local root = project.root(s.buf)
+  local err = project.set_edits(root, on)
+  if err then return warn(err) end
+  for _, other in pairs(sessions) do
+    if project.root(other.buf) == root then
+      other.edits = on
+      other:sync()
+    end
+  end
+  return true
+end
+
 local function listening(s, method, body)
   http.request(s.partner, method, '/api/listening', body, function(err, now)
     if err then return warn(err) end
@@ -245,14 +259,7 @@ local shared = {
   end,
   edits = function(s, words)
     if words == 'on' or words == 'off' then
-      local err = project.set_edits(project.root(s.buf), words == 'on')
-      if err then return warn(err) end
-      for _, other in pairs(sessions) do
-        if project.root(other.buf) == project.root(s.buf) then
-          other.edits = words == 'on'
-          other:sync()
-        end
-      end
+      if not set_edits(s, words == 'on') then return end
     end
     note(s.edits and ('%s can change this file'):format(s.partner.name) or ('%s can only suggest changes'):format(s.partner.name))
   end,
@@ -311,8 +318,9 @@ local function on_disk(buf, done)
   end
 end
 
--- Opens the chat beside the code and leaves you in the code.
+-- Working together: changes land in the file, the chat is open beside it, and you are still in the code.
 local function beside(s)
+  if not s.edits then set_edits(s, true) end
   local win = vim.api.nvim_get_current_win()
   chat.open(s.partner, warn, function() vim.api.nvim_set_current_win(win) end)
 end

@@ -355,6 +355,17 @@ check('and you are still in the code', e.text() == 'print(3)\n' and e.lua 'retur
 e.cmd 'Writer'
 check('again only says who it is shared with', wins() == 3 and e.said 'writer: Rodin')
 e.cmd 'only'
+e.cmd 'Writer edits off'
+e.keys '\\rr'
+eventually(
+  'one key turns edits on and opens the chat',
+  function() return wins() == 3 and io.open(work .. '/home/projects/scratch/.writer.json'):read('*a'):find '"edits": true' end
+)
+partner_edit('code/scratch/first.py', 'print(3)', 'print(33)')
+eventually('and a change lands', function() return e.text() == 'print(33)\n' end)
+e.keys 'u'
+eventually('undone', function() return stored 'code/scratch/first.py' == 'print(3)\n' end)
+e.cmd 'only'
 e.cmd 'enew'
 e.lua "_G.answers = { 'second.py' }"
 e.cmd 'Writer'

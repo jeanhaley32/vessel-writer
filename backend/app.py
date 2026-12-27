@@ -95,6 +95,9 @@ class SaveBody(BaseModel):
     # what `content` changed from it is written, so what others wrote since is kept. Without it, `content` replaces
     # the document. A tab whose session ended sends it, so that its rejoin does not delete what was written meanwhile.
     base: str | None = None
+    # With base: it is exactly what the writer and the server last agreed on, never an older save. A tab can't say
+    # that (see textdiff.rejoin_merge, which then allows for what the tab was sent since); an outside editor can.
+    exact: bool = False
     # Names one write of a tab's text, which the tab sends again if it got no answer: a repeat is not merged a
     # second time (see _rejoin_writes).
     write_id: str | None = Field(default=None, max_length=64)
@@ -368,7 +371,7 @@ async def _rejoin_made(body: SaveBody, role: str | None, path: str, base: str, b
         session = _ysessions.get(path)
         live = _session_text(session) if session is not None else (vfs.read(body.path) or {}).get("content", "")
         try:
-            estimate = await _in_worker(mergework.merge_text, base, body.content, session["seed_text"] if session else live,
+            estimate = await _in_worker(mergework.merge_text, base, body.content, None if body.exact else session["seed_text"] if session else live,
                                         live, textdiff.MAX_CHARS)
         except textdiff.TooLarge:
             raise HTTPException(413, "this document is too large to merge with what was written meanwhile")
@@ -376,13 +379,13 @@ async def _rejoin_made(body: SaveBody, role: str | None, path: str, base: str, b
         refusal = guest.admit(max(0, size - stored), shrinking=size <= stored)
         if refusal is not None:
             return refusal
-    content = await _rejoin_content(path, body.content, base)
+    content = await _rejoin_content(path, body.content, base, body.exact)
     res = _store(body.path, content, body.title)
     _fire_assistant_edit(body, res, before, content)
     return res
 
 
-async def _rejoin_content(path: str, ours: str, base: str) -> str:
+async def _rejoin_content(path: str, ours: str, base: str, exact: bool = False) -> str:
     """The text to store for a write of `ours`, an edit of `base`: the document as it is now with the edit made to
     it. Into the live session if there is one, else into the stored text. The stored text is looked at again
     once merged, with no wait before it is replaced, because a session opened meanwhile was seeded from the old
@@ -391,7 +394,7 @@ async def _rejoin_content(path: str, ours: str, base: str) -> str:
         session = _ysessions.get(path)
         if session is not None:
             try:
-                await _merge_external(path, session, ours, base=base)
+                await _merge_external(path, session, ours, base=base, exact=exact)
             except textdiff.TooLarge:
                 raise HTTPException(413, "this document is too large to merge with what was written meanwhile; "
                                          "send targeted edits to POST /api/doc/edit instead")
@@ -403,7 +406,8 @@ async def _rejoin_content(path: str, ours: str, base: str) -> str:
         if stored is None or stored["content"] == base:
             return ours
         try:
-            merged = await _in_worker(mergework.merge_text, base, ours, stored["content"], stored["content"], textdiff.MAX_CHARS)
+            merged = await _in_worker(mergework.merge_text, base, ours, None if exact else stored["content"], stored["content"],
+                                      textdiff.MAX_CHARS)
         except textdiff.TooLarge:
             raise HTTPException(413, "this document is too large to merge with what was written meanwhile; "
                                      "send targeted edits to POST /api/doc/edit instead")
@@ -894,7 +898,7 @@ def _track_pending(session: dict, update: bytes) -> None:
 
 
 async def _merge_external(path: str, session: dict, new: str, max_chars: int | None = textdiff.MAX_CHARS,
-                          base: str | None = None) -> None:
+                          base: str | None = None, exact: bool = False) -> None:
     """Write `new` into the live session as an edit by the session's own
     client, exactly the characters that changed, and send it to the tabs.
     The work happens in the worker on a snapshot, so the event loop keeps
@@ -903,11 +907,12 @@ async def _merge_external(path: str, session: dict, new: str, max_chars: int | N
     session's client makes no edit while the snapshot is out. Raises
     textdiff.TooLarge, before touching the session, for a document over
     `max_chars`. With a `base`, `new` is an edit of it and only its changes are
-    written, so that what the session holds now that `new` lacks is kept."""
+    written, so that what the session holds now that `new` lacks is kept.
+    `exact` says that nothing the session was seeded with needs allowing for (see SaveBody)."""
     async with session["lock"]:
         doc = session["doc"]
         snapshot, seen = doc.get_update(), doc.get_state()
-        result = await _run_merge(snapshot, doc.client_id, new, max_chars, base, session.get("seed_text"))
+        result = await _run_merge(snapshot, doc.client_id, new, max_chars, base, None if exact else session.get("seed_text"))
         if _ysessions.get(path) is not session or result is None:
             return      # nothing to change, or the session ended meanwhile and tabs reload from the store
         update, state, cursor = result

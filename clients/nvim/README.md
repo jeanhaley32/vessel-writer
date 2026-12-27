@@ -46,7 +46,7 @@ file with no folder of its own goes into `~/projects/scratch` (`scratch` in the 
 
 | Command | What it does |
 | --- | --- |
-| `:Writer` | share this file and open the chat |
+| `:Writer` | work together: share this file, let changes land in it, open the chat |
 | `:Writer status` | who you are connected to |
 | `:Writer ask why is this slow?` | ask about this line, or the selected ones |
 | `:Writer thread` | open the comment on this line: `r` replies, `x` resolves, `q` closes |
@@ -63,7 +63,7 @@ file with no folder of its own goes into `~/projects/scratch` (`scratch` in the 
 
 Saving the file sends it now, whatever `every` says, so `:Writer every ask` and your usual save key make a good pair.
 
-Keys start with `<leader>r`, which is Space then `r` in most setups: `r` share and open the chat, `a` ask about the
+Keys start with `<leader>r`, which is Space then `r` in most setups: `r` work together (the same as `:Writer`), `a` ask about the
 line or the selection, `t` thread, `c` chat, `n` next comment, `x` resolve. One that already does something is left
 alone. `keys = '<leader>w'` in the setup moves them, `keys = false` leaves them out.
 

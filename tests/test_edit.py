@@ -4,6 +4,7 @@
 """
 import base64
 import json
+import random
 import time
 import unittest
 import urllib.request
@@ -381,6 +382,45 @@ class _Sink:
         while len(self.received) < count and time.time() < deadline:
             time.sleep(0.05)
         return self.received
+
+
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+class OutsideEditorTest(unittest.TestCase):
+    """An editor that isn't a tab (clients/nvim) writes edits of the exact text it last had from the server."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server = Server()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.stop()
+
+    def put(self, content, **more):
+        status, text, _ = self.server.request("PUT", "/api/doc", {"path": "a.py", "content": content, "external": True, **more})
+        self.assertEqual(status, 200, text)
+
+    def live(self):
+        return json.loads(self.server.request("GET", "/api/doc?path=a.py&collab=1")[1])["content"]
+
+    def test_going_back_to_the_text_the_session_started_from(self):
+        self.put("print(3)\n")
+        self.live()                                   # the session starts from this text
+        self.put("print(33)\n", base="print(3)\n", exact=True)
+        self.put("print(3)\n", base="print(33)\n", exact=True)
+        self.assertEqual(self.live(), "print(3)\n")
+
+    def test_with_nobody_else_writing_the_document_is_what_was_typed(self):
+        rng, words = random.Random(5), ["a\n", "b\n", "ab\n", "\n", "    ", "x"]
+        text = "a\nb\n"
+        self.put(text)
+        self.live()
+        for step in range(150):
+            at = rng.randrange(len(text) + 1)
+            new = text[:at] + (rng.choice(words) if rng.random() < .6 else "") + text[at + rng.randrange(4):]
+            self.put(new, base=text, exact=True)
+            self.assertEqual(self.live(), new, f"step {step}")
+            text = new
 
 
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")

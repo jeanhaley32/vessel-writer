@@ -120,7 +120,7 @@ function Session:sync(done)
   if mine == self.common then return self:fetch() end
   -- A resend after a lost answer carries the same name, so writer doesn't merge the same typing twice.
   self.write_id = self.write_id or vim.fn.sha256(tostring(vim.uv.hrtime()) .. self.path):sub(1, 32)
-  local body = { path = self.path, content = mine, external = true, base = self.common, write_id = self.write_id }
+  local body = { path = self.path, content = mine, external = true, exact = true, base = self.common, write_id = self.write_id }
   http.request(self.partner, 'PUT', '/api/doc', body, function(err)
     if self.stopped then return end
     if err then return self:finish(err) end
@@ -172,7 +172,7 @@ end
 function Session:drop()
   self:sync(function(err)
     if err or not self.offer then return self.on.note(err or 'there is no suggested change') end
-    local body = { path = self.path, content = self.common, external = true, base = self.offer }
+    local body = { path = self.path, content = self.common, external = true, exact = true, base = self.offer }
     http.request(self.partner, 'PUT', '/api/doc', body, function(failed)
       if failed then return self.on.note(failed) end
       self:later(0)
