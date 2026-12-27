@@ -146,7 +146,7 @@ const m3DocList = () => {
       const v = inp.value.trim().replace(/\//g, "-");
       inp.remove(); paintTitle();
       if (!commit || !v || v === shown(old)) return;
-      const name = v + (/\.md$/.test(old) && !/\.md$/.test(v) ? ".md" : "");
+      const name = /\.md$/.test(old) ? writer.documentName(v) : v;
       writer.movePath(path, (parentOf(path) ? parentOf(path) + "/" : "") + name);
     };
     inp.addEventListener("keydown", (e) => {

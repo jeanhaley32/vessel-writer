@@ -31,7 +31,7 @@
   }
 
   async function offer(last, path) {
-    const { takeOpen } = await import("../bujo.js?v=bj2");
+    const { takeOpen } = await import("../bujo.js?v=cf1");
     const n = takeOpen((await read(last)).content).moved.filter((l) => /^\s*[-*+] \[/.test(l)).length;
     if (!n) return;
     const day = new Date(DAY.exec(last)[1] + "T12:00").toLocaleDateString("en-US", { weekday: "long", day: "numeric", month: "long" });

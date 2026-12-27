@@ -4,8 +4,8 @@
 // Typing [[ offers the documents. A markdown link or a web address works too. The editor draws a link as its words; put
 // the cursor on it and it is plain text again. A document opens in a panel over the page, a web address in a new tab.
 
-import { Decoration, EditorView, ViewPlugin, WidgetType } from "./vendor/editor/vessel-editor.bundle.mjs";
-import { drawMarks } from "./bujo.js?v=bj2";
+import { Decoration, EditorView, ViewPlugin, WidgetType } from "./vendor/editor/vessel-editor.bundle.mjs?v=ed2";
+import { drawMarks } from "./bujo.js?v=cf1";
 
 const LINK = /(!?)\[\[([^[\]|\n]+)(?:\|([^[\]\n]+))?\]\]|(!?)\[([^[\]\n]+)\]\((<[^<>\n]+>|[^()\s]+(?:\([^()\s]*\)[^()\s]*)*)(?:\s+"[^"\n]*")?\)|https?:\/\/[^\s<>()[\]]*[^\s<>()[\].,;:!?'"]/g;
 const nameOf = (p) => p.slice(p.lastIndexOf("/") + 1), bare = (p) => p.replace(/\.md$/i, ""), dirOf = (p) => p.slice(0, Math.max(0, p.lastIndexOf("/")));

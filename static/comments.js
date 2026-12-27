@@ -12,7 +12,7 @@
 //   - a comment that arrives mid-keystroke waits in a queue until typing pauses.
 import { openComposer, openComposerForSelection } from "./compose.js?v=brd9";
 import { Decoration, StateEffect, StateField, EditorView }
-  from "./vendor/editor/vessel-editor.bundle.mjs";
+  from "./vendor/editor/vessel-editor.bundle.mjs?v=ed2";
 
 const IDLE_MS = 700;          // how long a pause must be before decorations land
 const setComments = StateEffect.define();

@@ -5,7 +5,7 @@
 // editable; a block widget under its line shows the picture.
 
 import { Decoration, StateField, EditorView, WidgetType }
-  from "./vendor/editor/vessel-editor.bundle.mjs";
+  from "./vendor/editor/vessel-editor.bundle.mjs?v=ed2";
 
 const IMAGE_LINE = /^!\[[^\]\n]*\]\((api\/upload\/[0-9a-f]{20}\.(?:png|jpg|gif|webp))\)\s*$/;
 

@@ -6,7 +6,7 @@
 // press, or a right click) offers every mark. In a journal page a bullet can be typed as ". " for a task, "o " for an
 // event or "! " for something important, and Enter starts the next one.
 
-import { Decoration, EditorView, ViewPlugin, WidgetType } from "./vendor/editor/vessel-editor.bundle.mjs";
+import { Decoration, EditorView, ViewPlugin, WidgetType } from "./vendor/editor/vessel-editor.bundle.mjs?v=ed2";
 
 export const MARKS = {
   " ": { name: "Task", sign: "•", open: true }, x: { name: "Done", sign: "×" }, ">": { name: "Moved forward", sign: "›" }, "<": { name: "Scheduled", sign: "‹" },

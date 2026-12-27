@@ -1,0 +1,23 @@
+/* Code files (code.js): the writer's colours, a fixed-width face, and lines that scroll sideways instead of wrapping. */
+#editor.code, .code-file {
+  --code-font: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;
+}
+#editor.code .cm-editor .cm-scroller { font-family: var(--code-font); font-size: calc(var(--page-fs, 1rem) * .86); line-height: 1.55; }
+#editor.code .cm-editor .cm-content, html[data-width] #editor.code .cm-editor .cm-content {
+  max-width: none; margin-inline: 0; padding: 20px 24px 40vh 12px; tab-size: 4;
+}
+#editor.code .cm-gutters { background: var(--paper); color: var(--ink-soft); border: 0; padding: 0 4px 0 12px; }
+#editor.code .cm-lineNumbers .cm-gutterElement { font-variant-numeric: tabular-nums; }
+#editor.code .cm-matchingBracket { background: color-mix(in srgb, var(--code) 24%, transparent); color: inherit; }
+#editor.code .cm-nonmatchingBracket { color: var(--accent); }
+
+.code-file { margin: 0; overflow-x: auto; font-family: var(--code-font); font-size: .88em; line-height: 1.55; tab-size: 4; white-space: pre; }
+.rendered pre.code-file { background: none; border: 0; padding: 0; border-radius: 0; }
+
+.tok-keyword { color: var(--link); }
+.tok-string { color: var(--code); }
+.tok-comment { color: var(--ink-soft); font-style: italic; }
+.tok-value, .tok-meta { color: var(--heading); }
+.tok-type { color: var(--quote); }
+.tok-name { font-weight: 600; }
+.tok-invalid { text-decoration: underline wavy var(--accent); }

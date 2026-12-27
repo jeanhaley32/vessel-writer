@@ -14,6 +14,9 @@ optional and off unless configured.
 - **Editor.** CodeMirror 6 with markdown highlighting, a preview that
   renders markdown and mermaid diagrams, themes, typefaces, and adjustable text
   size. No build step and no CDN: every browser dependency is vendored.
+- **Code files.** A document named like a code file (`tool.py`, `main.go`, `x.c`,
+  `run.sh` and some twenty more kinds) gets its language's colours, line numbers
+  and a fixed-width face, and keeps its name. Everything else is markdown.
 - **Live co-editing.** Every tab on a document joins one server-side Yjs session,
   so two windows (or a phone and a laptop) edit the same text with live cursors.
   A script that saves through the API is merged in as an edit instead of

@@ -3,13 +3,14 @@ import {
   Y, EditorView, EditorState, keymap, defaultKeymap, history as cmHistory, historyKeymap,
   indentWithTab, markdown, syntaxHighlighting, defaultHighlightStyle, HighlightStyle, Decoration, ViewPlugin, yCollab,
   Awareness, encodeAwarenessUpdate, applyAwarenessUpdate,
-} from "./vendor/editor/vessel-editor.bundle.mjs";
+} from "./vendor/editor/vessel-editor.bundle.mjs?v=ed2";
 import { storedTheme } from "./theme.js?v=th2";
-import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=cmt14";
-import { imageExtensions } from "./images.js?v=brd9";
-import { bujoExtensions, drawMarks } from "./bujo.js?v=bj2";
-import { drawLinks, linkExtensions } from "./doclinks.js?v=dl1";
-import { authorshipExtension } from "./authorship.js?v=brd9";
+import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js?v=cf1";
+import { imageExtensions } from "./images.js?v=cf1";
+import { bujoExtensions, drawMarks } from "./bujo.js?v=cf1";
+import { drawLinks, linkExtensions } from "./doclinks.js?v=cf1";
+import { codeBlock, codeExtensions, codeLanguage, documentName } from "./code.js?v=cf1";
+import { authorshipExtension } from "./authorship.js?v=cf1";
 import { latestWins, wasAborted } from "./latest.js?v=slow1";
 import { updateOutbox } from "./youtbox.js?v=yob5";
 
@@ -194,7 +195,7 @@ function renderNode(node, container, depth) {
   if (pending && (pending.mode === "newfolder" || pending.mode === "newfile") && pending.parent === node.path) {
     const isFolder = pending.mode === "newfolder";
     container.appendChild(inputRow(depth, "", (name) => {
-      const path = (node.path ? node.path + "/" : "") + name + (isFolder ? "" : (name.endsWith(".md") ? "" : ".md"));
+      const path = (node.path ? node.path + "/" : "") + (isFolder ? name : documentName(name));
       isFolder ? createFolder(path) : createFile(path);
     }));
   }
@@ -202,7 +203,7 @@ function renderNode(node, container, depth) {
     if (pending && pending.mode === "rename" && pending.oldPath === child.path) {
       container.appendChild(inputRow(depth, child.name, (name) => {
         // a document keeps its .md, as a new one gets it, so a name typed without it still renames the document
-        if (!child.dir && child.name.endsWith(".md") && !name.endsWith(".md")) name += ".md";
+        if (!child.dir && child.name.endsWith(".md")) name = documentName(name);
         const np = (parentOf(child.path) ? parentOf(child.path) + "/" : "") + name;
         if (np !== child.path) move(child.path, np); else render();
       }));
@@ -762,21 +763,21 @@ async function buildEditor(path, content, yseed, session, writer) {
       body: JSON.stringify({ path, update: _b64(encodeAwarenessUpdate(awareness, changed)) }) }).catch(() => {});
   });
 
+  const code = codeLanguage(path, ytext.toString());
+  editor.classList.toggle("code", !!code);
   view = new EditorView({
     parent: editor,
     state: EditorState.create({
       doc: ytext.toString(),
       extensions: [
-        ...(wren ? [...linkExtensions(path), ...bujoExtensions(path)] : []),      // first: their Enter comes before the default one
+        ...(wren && !code ? [...linkExtensions(path), ...bujoExtensions(path)] : []),      // first: their Enter comes before the default one
         cmHistory(),
         keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
-        EditorView.lineWrapping,
-        markdown(),
-        syntaxHighlighting(wren ? wrenHighlight : classicHighlight),
-        ...(wren ? [wrenHeadings] : []),
+        ...(code ? codeExtensions(code)
+          : [EditorView.lineWrapping, markdown(), syntaxHighlighting(wren ? wrenHighlight : classicHighlight), ...(wren ? [wrenHeadings] : [])]),
         yCollab(ytext, awareness),
         ...(() => { try { return commentExtensions(); } catch (e) { console.error("comment layer unavailable", e); return []; } })(),
-        imageExtensions((msg) => toast(msg)),
+        ...(code ? [] : [imageExtensions((msg) => toast(msg))]),
         authorshipExtension(() => (ytext ? { ytext, client: yWriter } : null)),
         EditorView.updateListener.of((u) => { if (u.docChanged && !applyingRemote) scheduleSave(); }),
       ],
@@ -1394,6 +1395,14 @@ function renderPreview() {
   const inner = [...preview.querySelectorAll(":scope > .table-wrap > .table-scroll")].map((n) => [n.scrollLeft, n.scrollTop]);
   closeTablePop();
   preview.classList.remove("raw");
+  const code = codeLanguage(current, md);
+  if (code) {
+    preview.replaceChildren(codeBlock(md, code));
+    preview.dataset.path = current;
+    annotatePreviewComments();
+    preview.scrollTop = scrollTop;
+    return;
+  }
   preview.innerHTML = window.marked ? sanitize(marked.parse(md, { gfm: true })) : md;
   preview.dataset.path = current || "";
   if (wren) { drawMarks(preview, current); drawLinks(preview); }
@@ -1829,6 +1838,7 @@ window.vesselWriter = {
   renameNode(path) { pending = { mode: "rename", oldPath: path }; render(); },
   newIn(folder, kind) { selectedFolder = folder; if (folder) { expanded.add(folder); persistExpanded(); } kind === "folder" ? newFolder() : newDoc(); },
   movePath: move,
+  documentName,
   redraw() { if (structure && !pending) drawTree(structure); },
   download,
   deletePath(path, dir) { return doDelete({ path, dir, name: nameOf(path) }); },

@@ -11,7 +11,7 @@
 // widgets, effects only, never a selection.
 
 import { Decoration, StateEffect, StateField, EditorView, ViewPlugin }
-  from "./vendor/editor/vessel-editor.bundle.mjs";
+  from "./vendor/editor/vessel-editor.bundle.mjs?v=ed2";
 
 const RECOMPUTE_MS = 120;
 let lastSpans = [];   // the text of each tinted span, for the console/test seam

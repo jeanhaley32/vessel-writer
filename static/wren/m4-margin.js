@@ -321,7 +321,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     return { EditorView, StateEffect, setRooms, rooms, follow, installed: new WeakSet() };
   }
 
-  import("../vendor/editor/vessel-editor.bundle.mjs").then((mod) => { cm = buildCm(mod); scheduleLayout(); }).catch((e) => console.error("m4: editor bundle", e));
+  import("../vendor/editor/vessel-editor.bundle.mjs?v=ed2").then((mod) => { cm = buildCm(mod); scheduleLayout(); }).catch((e) => console.error("m4: editor bundle", e));
 
   function editorView() {
     const dom = cm && editorBox.querySelector(".cm-editor");
