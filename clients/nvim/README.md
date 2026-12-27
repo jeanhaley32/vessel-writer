@@ -33,7 +33,8 @@ vim.opt.rtp:prepend(vim.fs.normalize '~/src/vessel-writer/clients/nvim')
 ```
 
 A partner is a name and the address of a writer. Give a `token_file` if that writer has a login. `auto = false` stops
-projects from connecting when you open a file.
+projects from connecting when you open a file. `never = { 'acme' }` on a partner refuses any repository with that word
+in a remote's address, which keeps an employer's code from going to the wrong one.
 
 ## Use
 

@@ -62,7 +62,7 @@ local function editor()
     vim.ui.select = function(items, _, done) done(table.remove(_G.answers, 1), 1) end
     vim.keymap.set('n', '<leader>rn', 'zz')
     require('writer').setup { scratch = '~/projects/scratch', partners = {
-      rodin = { url = writer, name = 'Rodin' },
+      rodin = { url = writer, name = 'Rodin', never = { 'BigCorp' } },
       vit = { url = locked .. '/', name = 'Vit', token_file = work .. '/token' },
       stranger = { url = locked, name = 'Stranger' },
     } }
@@ -349,6 +349,25 @@ do
   vim.system({ 'git', 'add', 'new.py' }, { cwd = clone }):wait()
   e.cmd 'silent write'
   eventually('saving brings it up to date', function() return stored('code/proj/git-state.txt'):find('+import lib', 1, true) end)
+end
+
+-- An employer's repository can't go to a partner who must never have it.
+do
+  local dir_ = work .. '/corp'
+  vim.system({ 'git', 'init', '-q', dir_ }):wait()
+  vim.system({ 'git', 'remote', 'add', 'upstream', 'git@github.com:bigcorp/app.git' }, { cwd = dir_ }):wait()
+  write(dir_ .. '/a.py', 'x = 1\n')
+  e.cmd('edit ' .. dir_ .. '/a.py')
+  e.cmd 'Writer init rodin'
+  check('sharing it is refused', e.said 'belongs to BigCorp' and not vim.uv.fs_stat(dir_ .. '/.writer.json'))
+  write(dir_ .. '/.writer.json', '{ "partners": ["rodin"], "edits": true }')
+  e.lua(
+    [[local b = vim.fn.bufadd(...) vim.fn.bufload(b) vim.secure.trust { action = 'allow', bufnr = b } vim.api.nvim_buf_delete(b, { force = true }) _G.notes = {}]],
+    dir_ .. '/.writer.json'
+  )
+  e.cmd 'Writer start'
+  check('even when its .writer.json allows it', e.said 'belongs to BigCorp' and e.status() == '')
+  check('and nothing was sent', not vim.json.encode(api('GET', '/api/structure?all=1')):find('code/corp', 1, true))
 end
 
 -- A writer with a login.

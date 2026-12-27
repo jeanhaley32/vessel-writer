@@ -44,6 +44,15 @@ end
 
 function M.root(buf) return real(vim.fs.root(buf, M.FILE)) end
 
+-- Why a partner may not have this project, or nil. `never` in their setup lists words, such as an employer's name:
+-- a repository with one of them in any remote's address is refused, whatever .writer.json says.
+function M.refused(root, partner)
+  local remotes = vim.system({ 'git', 'config', '--get-regexp', '^remote\\..*url$' }, { cwd = root, text = true }):wait().stdout or ''
+  for _, word in ipairs(partner.never or {}) do
+    if remotes:lower():find(word:lower(), 1, true) then return ('this repository belongs to %s, which %s must not get'):format(word, partner.name) end
+  end
+end
+
 -- Where a buffer's file lives in writer, or nil and why it may not be shared.
 function M.locate(buf)
   if vim.bo[buf].buftype ~= '' then return nil, 'this is not a file' end

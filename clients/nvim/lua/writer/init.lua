@@ -106,6 +106,8 @@ function M.start(id, buf, quiet)
   if not vim.list_contains(config.partners, id) then return warn(('this project does not allow "%s"'):format(id)) end
   local partner = partners[id]
   if not partner then return warn(('no partner called "%s" in your setup'):format(id)) end
+  local refusal = project.refused(place.root, partner)
+  if refusal then return warn(refusal) end
   local s
   s = Session.new(buf, partner, place.path, config.edits ~= false, {
     note = note,
@@ -286,6 +288,8 @@ local shared = {
 local function share(wanted)
   for _, id in ipairs(wanted) do
     if not partners[id] then return warn(('no partner called "%s" in your setup'):format(id)) end
+    local refusal = project.refused(vim.fs.root(0, '.git') or vim.fn.getcwd(), partners[id])
+    if refusal then return warn(refusal) end
   end
   local dir, err = project.init(vim.api.nvim_get_current_buf(), wanted)
   if not dir then return warn(err) end
