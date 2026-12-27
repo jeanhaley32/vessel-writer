@@ -352,7 +352,8 @@ class VFS:
             "SELECT path FROM folders WHERE path=? OR (path >= ? AND path < ?)",
             (path, low, high)).fetchall()]
         if not recursive and not docs and not subs:
-            raise ValueError(f"no folder at {path!r}")
+            raise ValueError(f"no folder at {path!r}, so there is nothing to remove (one that was never created by "
+                             "itself goes away with its last document)")
         if not recursive and (docs or [s for s in subs if s != path]):
             raise ValueError("folder not empty")
         for d in docs:
