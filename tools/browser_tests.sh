@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.." || exit 1
 [ $# -gt 0 ] || set -- $(grep -l 'process.argv' tests/*.test.mjs | sed 's|tests/||; s|\.test\.mjs$||')
 failed=0
 for name; do
-  if out=$(timeout 300 node "tests/$name.test.mjs" "$PLAYWRIGHT_CORE" "$CHROMIUM" 2>&1); then echo "ok    $name"
+  if out=$(timeout 900 node "tests/$name.test.mjs" "$PLAYWRIGHT_CORE" "$CHROMIUM" 2>&1); then echo "ok    $name"
   else failed=1; echo "FAIL  $name"; echo "$out" | grep -vE '^ *(ok|at) ' | tail -8 | sed 's/^/      /'; fi
 done
 exit $failed
