@@ -8,7 +8,7 @@
   const AI = CONFIG.assistant;
   // No relay configured: the chat pane, its button and "Ask" stay hidden, and
   // nothing connects. Comments on a selection still work.
-  const HAS_RELAY = !!CONFIG.relay;
+  const HAS_RELAY = !!CONFIG.relay && (window.vesselParts?.mine ?? "chat") === "chat";      // the list or the terminal in its own window has no chat to keep
   const STREAM = CONFIG.relay + "/stream", SEND = CONFIG.relay + "/send";
   const LS = { pos: "vw_chat_pos", open: "vw_chat_open", min: "vw_chat_min", size: "vw_chat_size", hist: "vw_chat_hist", seen: "vw_chat_seen", pillpos: "vw_chat_pillpos", dock: "vw_chat_dock", dockw: "vw_chat_dockw", full: "vw_chat_full", chatfs: "vw_chat_fs", bubblepos: "vw_chat_bubblepos", baropen: "vw_chat_baropen", splith: "vw_chat_splith" };
   const HIST_CAP = 200;
@@ -486,7 +486,7 @@
     if (role === "user") follow = true;                   // your own message is always shown; a reply does not pull you away from what you are reading
     else if (!follow) jump.classList.add("news");
     keepPlace();
-    if (!restoring) {
+    if (!restoring && !window.vesselParts?.isOut("chat")) {      // out in its own window: that window keeps the history
       const h = load(LS.hist, []);
       h.push({ role, text, quote: quote || "", t: when });
       save(LS.hist, h.slice(-HIST_CAP));
@@ -496,6 +496,14 @@
 
   function restoreHistory() {
     for (const m of load(LS.hist, [])) appendMsg(m.role, m.text, m.quote, true, m.t);
+  }
+
+  // The chat was in a window of its own: what was said there is in the history this page stopped keeping.
+  function reload() {
+    for (const n of body().querySelectorAll(".msg")) n.remove();
+    restoreHistory();
+    seen = Math.max(seen, Number(load(LS.seen, 0)) || 0);
+    follow = true; keepPlace();
   }
 
   function receive(text, at) {
@@ -1072,6 +1080,6 @@
   });
 
   window.vesselChat = HAS_RELAY
-    ? { toggle, send, open: showPanel, minimize: minimizePanel, setMode }
+    ? { toggle, send, open: showPanel, minimize: minimizePanel, setMode, reload }
     : { toggle() {}, send() {}, open() {}, minimize() {}, setMode() {} };
 })();

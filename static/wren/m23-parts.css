@@ -1,0 +1,29 @@
+/* Wren m23-parts: a part in a window of its own shows only itself; the writer's window leaves out what is out. */
+.wren .part-out svg { width: 14px; height: 14px; }
+.wren .docs-foot { display: flex; align-items: center; justify-content: space-between; }
+.wren .docs-foot .part-out { padding: 3px 6px; margin-right: var(--s-3); border-color: transparent; background: none; color: var(--ink-3); }
+.wren .docs-foot .part-out:hover { color: var(--ink); border-color: var(--rule); }
+.wren .chat-head .part-out { display: inline-flex; border: 0; background: none; color: inherit; padding: 4px; cursor: pointer; }
+@media (max-width: 760px) { body.wren:not(.part) .part-out, body.wren:not(.part) .part-item { display: none; } }
+
+body.wren.out-documents .app { --w-docs: 0px; }
+body.wren.out-documents #sidebar, body.wren.out-chat:not(.part) #wren-chat, body.wren.out-chat:not(.part) #wren-chat-pill { display: none !important; }
+
+body.wren.part .topbar, body.wren.part #main, body.wren.part .statusbar, body.wren.part #wren-tabbar, body.wren.part #wren-scrim,
+body.wren.part #wren-tools, body.wren.part #wren-chat-pill, body.wren.part .part-out, body.wren.part .docs-foot { display: none !important; }
+body.wren.part .app { display: block; top: 0; bottom: 0; }
+body.wren.part:not(.part-documents) #sidebar, body.wren.part-documents .right { display: none !important; }
+
+body.wren.part-documents #sidebar { position: absolute; inset: 0; width: auto; transform: none; transition: none; border: 0; z-index: auto; display: flex; }
+body.wren.part-documents .drawer-head, body.wren.part-documents .activity, body.wren.part-documents #rail { display: none; }
+
+body.wren.part:not(.part-documents) .right { position: absolute; inset: 0; width: auto !important; max-width: none !important; display: flex !important; border: 0; border-radius: 0; box-shadow: none; z-index: auto; background: var(--surface); }
+body.wren.part .right > :not(#wren-chat):not(#wren-tickets):not(#wren-terminal) { display: none !important; }
+body.wren.part-chat .right > :not(#wren-chat), body.wren.part-tickets .right > :not(#wren-tickets), body.wren.part-terminal .right > :not(#wren-terminal) { display: none !important; }
+body.wren.part .right > * { flex: 1 1 auto !important; min-height: 0; max-height: none !important; height: auto; border-top: 0; }
+body.wren.part-chat .wren-expand, body.wren.part-chat .wren-min, body.wren.part-chat .wren-chat-width, body.wren.part-terminal .dk-enlarge { display: none !important; }
+/* a narrow window takes the phone's layout, whose bar and drawer controls are not wanted here either */
+body.wren.part > #bar, body.wren.part #sidebar .views, body.wren.part #wren-drawer-close { display: none !important; }
+body.wren.part[data-sheet] #wren-scrim { display: none !important; }
+/* its messages are read over there */
+body.wren.out-chat .views .unread, body.wren.out-chat .wren-unread { display: none !important; }

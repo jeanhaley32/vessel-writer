@@ -27,7 +27,8 @@
   };
   const same = (n, e) => roleOf(n) === e.role && textOf(n).slice(0, 40) === e.text.slice(0, 40);
   const readLog = () => { try { return JSON.parse(localStorage.getItem(LOG_KEY)) || []; } catch { return []; } };
-  const writeLog = (log) => { try { localStorage.setItem(LOG_KEY, JSON.stringify(log.slice(-LOG_CAP))); } catch { /* storage full or private mode: the page session still shows everything */ } };
+  const parts = window.vesselParts;
+  const writeLog = (log) => { if (parts?.isOut("chat")) return; try { localStorage.setItem(LOG_KEY, JSON.stringify(log.slice(-LOG_CAP))); } catch { /* storage full or private mode: the page session still shows everything */ } };
   const msgs = (b) => [...b.children].filter((n) => n.classList && n.classList.contains("msg"));
 
   function remember(transcript) {
@@ -89,7 +90,11 @@
     let savedWidth = null; try { savedWidth = localStorage.getItem(WIDTH_KEY); } catch { /* none */ }
     setWidth(savedWidth);
     $(".chat-title", panel).after(state);
-    head.append(width, expand, min, close);
+    const away = document.createElement("button");
+    away.className = "part-out"; away.type = "button"; away.title = away.ariaLabel = "Open in its own window";
+    away.innerHTML = '<svg class="i"><use href="#i-out"/></svg>';
+    away.onclick = () => { setOpen(true); parts?.out("chat"); };
+    head.append(width, away, expand, min, close);
     const pill = document.createElement("button");
     pill.id = "wren-chat-pill"; pill.type = "button"; pill.hidden = true;
     pill.innerHTML = `<svg class="i"><use href="#i-chat"/></svg><span>Chat</span><i class="dot" hidden></i>`;
@@ -99,9 +104,9 @@
     hint.className = "wren-hint"; hint.textContent = "Enter sends. Paste or drop an image to attach it.";
     ta.after(hint);
 
-    const isOpen = () => phone.matches ? body.dataset.sheet === "chat" : open;
+    const isOpen = () => parts?.mine ? parts.mine === "chat" : phone.matches ? body.dataset.sheet === "chat" : open;
     const sync = () => {
-      const show = inChatView() || isOpen();
+      const show = !parts?.isOut("chat") && (inChatView() || isOpen());
       if (wrap.hidden === show) wrap.hidden = !show;
       if (show) head.classList.remove("alert");
       pill.hidden = show;
@@ -112,14 +117,16 @@
       window.vesselShell?.render();
     };
     const setOpen = (v, focus) => {
-      if (phone.matches) window.vesselPhone?.setSheet(v ? "chat" : "");
+      if (parts?.mine) { if (!v) window.close(); }
+      else if (parts?.isOut("chat")) parts.out("chat");
+      else if (phone.matches) window.vesselPhone?.setSheet(v ? "chat" : "");
       else { open = v; localStorage.setItem(openKey(), v ? "1" : "0"); }
       sync();
       if (v && focus) { ta.focus(); $(".chat-body", panel).scrollTop = 1e9; }
     };
     const toggle = () => {
       if (inChatView()) { ta.focus(); return; }
-      setOpen(!isOpen(), true);
+      setOpen(parts?.isOut("chat") || !isOpen(), true);
     };
 
     // our switches win over panel.js and the shell, which would toggle a bar or the old pane
@@ -141,6 +148,10 @@
     function ask() {
       const ctx = $("#chat-ctx"), sel = ((ctx && ctx.dataset.sel) || "").trim();
       if (ctx) ctx.hidden = true;
+      if (parts?.isOut("chat")) { parts.ask(sel); return; }
+      fill(sel);
+    }
+    function fill(sel) {
       if (!inChatView()) setOpen(true);
       ta.value = sel ? `“${sel}”\n\n` : "";
       ta.dispatchEvent(new Event("input"));
@@ -155,6 +166,13 @@
     }).observe($(".chat-body", panel), { childList: true });
 
     remember($(".chat-body", panel));
+    parts?.on("ask", fill);
+    parts?.on("change", (name, isAway) => {
+      if (name !== "chat") return;
+      if (isAway) { if (inChatView()) window.vesselShell?.go.documents(); sync(); return; }
+      window.vesselChat.reload();
+      setTimeout(() => { writeLog(msgs($(".chat-body", panel)).map((n) => ({ role: roleOf(n), text: textOf(n) }))); sync(); });   // after the observer above has seen the redrawn messages
+    });
 
     const dot = $(".chat-dot", panel);
     const renderState = () => { state.textContent = dot.classList.contains("offline") ? "Disconnected" : dot.classList.contains("live") ? "Connected" : "Connecting…"; };

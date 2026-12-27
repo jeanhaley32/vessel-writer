@@ -513,6 +513,7 @@ function restoreHeld(why) {
 
 async function openDoc(path) {
   if (typeof path !== "string" || !path) return;
+  if (window.vesselParts?.mine) { markActive(path); window.vesselParts.openDocument(path); return; }   // the list in its own window (m23-parts.js)
   const ticket = navigation.begin();
   clearTimeout(slowTimer);
   previewSeq++;
@@ -1783,6 +1784,7 @@ setInterval(pollChanges, 3000);
     for (let p = parentOf(wanted); p; p = parentOf(p)) expanded.add(p);
     persistExpanded();
   }
+  if (window.vesselParts?.mine) { pathInput.value = ""; return; }   // a part in its own window opens no document
   if (found) { drawTree(struct); openDoc(wanted); }   // drawn again: the folders the link opens are in `expanded` now
   else {
     const last = workspaces?.opening(), firstFile = treeEl.querySelector(".file");
@@ -1839,6 +1841,7 @@ window.vesselWriter = {
   newIn(folder, kind) { selectedFolder = folder; if (folder) { expanded.add(folder); persistExpanded(); } kind === "folder" ? newFolder() : newDoc(); },
   movePath: move,
   documentName,
+  markActive,
   redraw() { if (structure && !pending) drawTree(structure); },
   download,
   deletePath(path, dir) { return doDelete({ path, dir, name: nameOf(path) }); },

@@ -47,7 +47,8 @@
   let full = false;       // the terminal over the whole window; never remembered, so it always opens in the dock
 
   const dockAvailable = () => !["mode-chat", "view-tickets", "writer-full"].some((c) => body.classList.contains(c));
-  const wanted = (name) => phone.matches ? body.dataset.sheet === name : on[name];
+  const parts = window.vesselParts;
+  const wanted = (name) => parts?.mine ? parts.mine === name : parts?.isOut(name) ? false : phone.matches ? body.dataset.sheet === name : on[name];
   const shown = (name) => wanted(name) && allowed(name) && dockAvailable();
 
   // ---- tickets: the list, one ticket's detail, closing with its confirmation ----
@@ -294,7 +295,13 @@
   }
 
   // ---- terminal: a frame that exists only while the panel is shown, and "Live" only once it has answered ----
-  const closeButton = (name) => button("Close", "dk-close", () => toggle(name));
+  const closeButton = (name) => {
+    const both = document.createDocumentFragment(), away = button("", "btn plain part-out", () => { on[name] = true; write(keyOf(name), "1"); parts?.out(name); });
+    away.append(icon("i-out"));
+    away.title = away.ariaLabel = "Open in its own window";
+    both.append(away, button("Close", "dk-close", () => toggle(name)));
+    return both;
+  };
   let attempt = 0;           // each opening, and each Retry, is one attempt; an answer that arrives for an older one is dropped
 
   const mark = (live, state, text) => { live.replaceChildren(mk("span", state === "live" ? "dot" : state === "unavailable" ? "dot bad" : "dot off"), document.createTextNode(text)); live.dataset.state = state; };
@@ -390,6 +397,8 @@
   }
   function toggle(name) {
     if (!allowed(name)) return;
+    if (parts?.mine) { window.close(); return; }
+    if (parts?.isOut(name)) { parts.out(name); return; }
     if (phone.matches) { window.vesselPhone?.setSheet(body.dataset.sheet === name ? "" : name); return; }
     on[name] = !on[name];
     write(keyOf(name), on[name] ? "1" : "0");
@@ -427,6 +436,7 @@
   }
   document.addEventListener("visibilitychange", () => { if (!document.hidden && hasTickets && Date.now() - Math.max(lastFetch, lastCount) > 5000) refreshTickets(); });
 
+  parts?.on("change", sync);
   sync();
   window.vesselDock = { toggle, isOn: (name) => shown(name), allowed, refresh };
 })();

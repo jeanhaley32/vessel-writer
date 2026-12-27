@@ -14,6 +14,11 @@ optional and off unless configured.
 - **Editor.** CodeMirror 6 with markdown highlighting, a preview that
   renders markdown and mermaid diagrams, themes, typefaces, and adjustable text
   size. No build step and no CDN: every browser dependency is vendored.
+- **Several screens.** The document list, the tickets, the chat and the terminal
+  each open in a window of their own, from the arrow button on them or the View
+  menu. The writer's window gives its room to the page, a document picked in the
+  list's window opens in it, and closing a window puts the part back. *Bring back
+  my windows* opens the last arrangement again.
 - **Code files.** A document named like a code file (`tool.py`, `main.go`, `x.c`,
   `run.sh` and some twenty more kinds) gets its language's colours, line numbers
   and a fixed-width face, and keeps its name. Everything else is markdown.
