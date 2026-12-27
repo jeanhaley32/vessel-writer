@@ -1,4 +1,5 @@
-// Wren m22-status: what the assistant runs on, in the bottom bar: its model, its effort and how much of the plan is left.
+// Wren m22-status: what the assistant runs on, in the bottom bar: its model, its effort and how much of the plan
+// and of the session's context is left.
 // A click opens the detail and, where the server can (backend/extensions/assistantstatus.py), the lists to change them from.
 (() => {
   const bar = document.querySelector(".statusbar"), slot = document.getElementById("listen-slot"); if (!bar || !slot) return;
@@ -18,19 +19,21 @@
   let state = null, asked = "", note = "";
 
   function paint() {
-    const { usage = {} } = state, week = usage.week?.left, session = usage.session?.left;
+    const { usage = {}, context = {} } = state, week = usage.week?.left, session = usage.session?.left;
     const least = [week, session].filter((n) => n !== undefined).sort((a, b) => a - b)[0];
-    button.replaceChildren(...[model(state.model), effort(state.effort), week === undefined ? "" : `${week}% left`].filter(Boolean).map((t, i) => make("span", ["st-model", "st-effort", "st-left"][i], t)));
+    button.replaceChildren(...[model(state.model), effort(state.effort), week === undefined ? "" : `${week}% left`, context.left === undefined ? "" : `${context.left}% context left`]
+      .map((t, i) => t && make("span", ["st-model", "st-effort", "st-left", "st-context"][i], t)).filter(Boolean));
     button.classList.toggle("low", least !== undefined && least <= 20);
+    button.classList.toggle("low-context", context.left <= 20);
     button.hidden = !button.childElementCount;
-    button.title = `${AI}'s model, effort and what is left of this week's usage`;
+    button.title = `${AI}'s model and effort, and what is left of this week's usage and of the session's context`;
     if (!menu.hidden) fill();
   }
-  function meter(label, u) {
+  function meter(label, u, under = u.resets_at ? `Renews ${when(u.resets_at)}` : "") {
     const row = make("div", "st-meter"), track = make("div", "st-track"), done = make("div", "st-fill"), head = make("div", "st-line");
     done.style.width = `${u.left}%`; row.classList.toggle("low", u.left <= 20); track.append(done);
     head.append(make("span", "", label), make("b", "", `${u.left}% left`));
-    row.append(head, track, make("small", "", u.resets_at ? `Renews ${when(u.resets_at)}` : ""));
+    row.append(head, track, make("small", "", under));
     return row;
   }
   function choices(kind, label, values, name, now) {
@@ -43,12 +46,24 @@
     }
     group.append(list); return group;
   }
+  // the newest of each family and the one in use, and the rest; the list comes newest first
+  function split(ids) {
+    const seen = new Set(), family = (id) => id.split("-")[1];
+    const main = ids.filter((id) => (!seen.has(family(id)) && seen.add(family(id))) || id === state.model);
+    return { main, earlier: ids.filter((id) => !main.includes(id)) };
+  }
   function fill() {
-    const { usage = {} } = state, parts = [];
+    const { usage = {}, context = {} } = state, parts = [];
     const takes = state.models?.find((m) => m.id === state.model)?.efforts || (state.effort ? [state.effort] : []);
-    if (state.models) parts.push(choices("model", "Model", state.models.map((m) => m.id), model, state.model), choices("effort", "Effort", takes, effort, state.effort));
+    if (state.models) {
+      const { main, earlier } = split(state.models.map((m) => m.id));
+      parts.push(choices("model", "Model", main, model, state.model));
+      if (earlier.length) parts.push(choices("model", "Earlier models", earlier, model, state.model));
+      if (takes.length) parts.push(choices("effort", "Effort", takes, effort, state.effort));
+    }
     else parts.push(make("div", "st-line", [model(state.model), effort(state.effort)].filter(Boolean).join(", ")));
     if (note) { const n = make("p", "st-note", note); n.setAttribute("role", "status"); parts.push(n); }
+    if (context.left !== undefined) parts.push(make("hr"), meter("This conversation's context", context, "When it runs out, the conversation is compacted: summed up, and carried on."));
     if (usage.week || usage.session) parts.push(make("hr"), make("div", "menu-h", "Usage"));
     if (usage.week) parts.push(meter("This week", usage.week));
     if (usage.session) parts.push(meter("This session (5 hours)", usage.session));

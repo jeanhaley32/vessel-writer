@@ -89,7 +89,7 @@ class AssistantStatusTest(unittest.TestCase):
         self.assertEqual(self.change({"effort": "low"}, pane("draft")), (409, []))
         self.assertEqual(self.change({"effort": "low"}, pane(), role="guest"), (403, []))
 
-    def test_the_list_follows_the_models_file_newest_of_each_family_first(self):
+    def test_the_list_is_every_model_in_the_file_newest_first(self):
         file, all_ = self.dir / "models.json", list(status.EFFORTS)
         file.write_text(json.dumps({"models": [
             {"id": "claude-opus-5-6", "name": "Claude Opus 5.6", "created": "2026-12-21", "efforts": all_},
@@ -99,12 +99,14 @@ class AssistantStatusTest(unittest.TestCase):
             {"id": "claude-x; rm -rf", "created": "2027-03-01", "efforts": all_}, "junk"]}))
         with mock.patch.object(status, "MODELS_FILE", str(file)), mock.patch.object(status, "running", lambda: {"model": "claude-opus-5-5"}):
             listed = status.models()
-            self.assertEqual([m["id"] for m in listed], ["claude-nova-6", "claude-opus-5-6", "claude-opus-5-5"])      # the one in use stays
+            self.assertEqual([m["id"] for m in listed], ["claude-nova-6", "claude-opus-5-6", "claude-opus-5-5", "claude-haiku-4-5"])
             self.assertEqual(listed[0]["efforts"], ["low", "high"])
             self.assertEqual(self.change({"model": "claude-nova-6"}, pane(), pane(notice="  Set model to Nova 6"))[1], ["/model claude-nova-6", "Enter"])
-            self.assertEqual(self.change({"model": "claude-haiku-4-5"}, pane()), (400, []))
+            self.assertEqual(listed[-1]["efforts"], [])
         with mock.patch.object(status, "MODELS_FILE", str(self.dir / "missing.json")):
             self.assertEqual([m["id"] for m in status.models()], [m["id"] for m in status.FALLBACK])
+            with mock.patch.object(status, "running", lambda: {"model": "claude-old-3"}):
+                self.assertEqual(status.models()[-1], {"id": "claude-old-3", "name": "", "efforts": list(status.EFFORTS)})   # a way back
 
     def test_no_answer_is_said_to_be_no_answer(self):
         self.assertEqual(self.change({"model": "claude-sonnet-5-6"}, pane(), "Switch model?\n❯ 1. Yes\n")[0], 504)
@@ -126,9 +128,17 @@ class AssistantStatusTest(unittest.TestCase):
                          "session 76% left, week 59% left\n")
         self.assertEqual(status.usage(), {"session": {"left": 76, "resets_at": "2025-02-01T16:00:00+00:00"}, "week": {"left": 59, "resets_at": None}})
         kept = file.read_text()
-        for nothing in ("{}", "not json", '{"rate_limits": {"five_hour": {}}}'):
+        for nothing in ("{}", "not json", '{"rate_limits": {"five_hour": {}}}', '{"context_window": {"used_percentage": null}}'):
             line(nothing)
             self.assertEqual(file.read_text(), kept, nothing)
+        self.assertEqual(status.context(), {})
+        self.assertEqual(line('{"context_window": {"used_percentage": 8, "remaining_percentage": 92}}'), "context 92% left\n")
+        self.assertEqual((status.context(), status.usage()["week"]["left"]), ({"left": 92}, 59))        # the plan's figures stay
+        line('{"context_window": {"used_percentage": null}}')
+        self.assertEqual((status.context(), status.usage()["week"]["left"]), ({}, 59))                  # not known is not none left
+        file.unlink()
+        line('{"context_window": {"used_percentage": 100}}')
+        self.assertEqual((status.context(), status.usage()), ({"left": 0}, {}))                         # a login without a plan
 
 
 if __name__ == "__main__":

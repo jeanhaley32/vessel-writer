@@ -2,8 +2,8 @@
 .wren .st-btn { display: inline-flex; gap: .5em; white-space: nowrap; }
 .wren .st-btn[hidden] { display: none; }
 .wren .st-btn span + span::before { content: "·"; margin-right: .5em; color: var(--ink-3); }
-.wren .st-btn.low .st-left { color: var(--bad); font-weight: 600; }
-.wren .st-menu { position: fixed; top: auto; width: min(340px, calc(100vw - 16px)); padding: var(--s-3); z-index: 420; }
+.wren .st-btn.low .st-left, .wren .st-btn.low-context .st-context { color: var(--bad); font-weight: 600; }
+.wren .st-menu { position: fixed; top: auto; width: min(340px, calc(100vw - 16px)); max-height: calc(100vh - 80px); overflow-y: auto; padding: var(--s-3); z-index: 420; }
 .wren .st-menu[hidden] { display: none; }
 .wren .st-menu .menu-h { padding-left: 0; }
 .wren .st-choices { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: var(--s-2); }
@@ -22,4 +22,4 @@
 .wren .st-meter small { color: var(--ink-3); }
 @media (any-pointer: coarse) { .wren .st-choice { min-height: 44px; } }
 @media (max-width: 900px) { .wren .st-btn .st-effort { display: none; } }
-@media (max-width: 520px) { .wren .st-btn .st-left { display: none; } }
+@media (max-width: 520px) { .wren .st-btn .st-left, .wren .st-btn .st-context { display: none; } }

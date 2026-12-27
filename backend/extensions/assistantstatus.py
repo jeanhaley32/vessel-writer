@@ -4,6 +4,8 @@ the plan's usage.
 The model and effort are read from the last answer in the assistant's own transcript (transcript.py), so they are what is
 in use, not what a settings file says. Usage comes from the file WRITER_USAGE_FILE names, which something else on the
 machine keeps (tools/statusline_usage.py, for one): {"session": {"used": 2.0, "resets_at": iso time}, "week": {...}, "at": epoch}. Neither needs the other.
+The same file may say how full the session's context is, {"context": {"used": 8, "at": epoch}}, with a time of its own: a
+session on an API key has a context and no plan.
 
 The model and effort can be changed too, where WRITER_ASSISTANT_TMUX names the tmux session the assistant's terminal runs
 in (WRITER_ASSISTANT_TMUX_SOCKET too, when it runs on a tmux server of its own, tmux -L): the page picks from the lists this module gives it, and the matching /model or /effort command is typed there. It is typed only at an
@@ -31,9 +33,13 @@ TMUX = os.environ.get("WRITER_ASSISTANT_TMUX", "").strip()
 TMUX_SOCKET = os.environ.get("WRITER_ASSISTANT_TMUX_SOCKET", "").strip()
 MODELS_FILE = os.path.expanduser(os.environ.get("WRITER_MODELS_FILE", ""))
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-FALLBACK = tuple({"id": i, "name": "", "efforts": list(EFFORTS)} for i in ("claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"))
+_NO_XHIGH = ("low", "medium", "high", "max")
+FALLBACK = tuple({"id": i, "name": "", "efforts": list(efforts)} for i, efforts in (       # newest first
+    ("claude-opus-5-6", EFFORTS), ("claude-sonnet-5-6", EFFORTS), ("claude-fable-5-2", EFFORTS), ("claude-haiku-5-5", EFFORTS),
+    ("claude-sonnet-5-5", EFFORTS), ("claude-opus-5-5", EFFORTS), ("claude-fable-5-1", EFFORTS), ("claude-opus-5", EFFORTS),
+    ("claude-sonnet-5", EFFORTS), ("claude-fable-5", EFFORTS), ("claude-opus-4-8", EFFORTS), ("claude-opus-4-7", EFFORTS),
+    ("claude-sonnet-4-6", _NO_XHIGH), ("claude-opus-4-6", _NO_XHIGH)))
 MODEL_ID = re.compile(r"claude-[a-z0-9-]{1,60}")
-FAMILY = re.compile(r"claude-([a-z]+)-")
 _typing = asyncio.Lock()
 _seen = (None, None, {})          # (path, mtime, answer): a poll that finds nothing new reads nothing
 
@@ -71,25 +77,21 @@ def running() -> dict:
 
 
 def models() -> list[dict]:
-    """What can be chosen: the newest model of each family from WRITER_MODELS_FILE ({"models": [{"id", "name", "created",
+    """What can be chosen, newest first: every model in WRITER_MODELS_FILE ({"models": [{"id", "name", "created",
     "efforts"}]}, which something else on the machine keeps up to date), so a model that comes out is on the list without a
-    change here. The one in use is always on it. Without the file, a short list that will go stale."""
+    change here. Without the file, a built-in list that will go stale. The one in use is always on it, so that there is a
+    way back to it. A model that takes no effort setting has no efforts."""
     try:
         listed = [m for m in json.loads(Path(MODELS_FILE).read_text())["models"]
                   if isinstance(m, dict) and isinstance(m.get("id"), str) and MODEL_ID.fullmatch(m["id"])] if MODELS_FILE else []
     except (OSError, ValueError, KeyError, TypeError):
         listed = []
     listed = sorted(listed, key=lambda m: str(m.get("created", "")), reverse=True) or list(FALLBACK)
-    now, seen, out = running().get("model"), set(), []
-    for m in listed:
-        family = FAMILY.match(m["id"]).group(1) if FAMILY.match(m["id"]) else m["id"]
-        if family in seen and m["id"] != now:
-            continue
-        seen.add(family)
-        efforts = [e for e in EFFORTS if e in (m.get("efforts") or [])]
-        if efforts:                         # one that takes no effort setting is not one this session can run on
-            out.append({"id": m["id"], "name": m.get("name") if isinstance(m.get("name"), str) else "", "efforts": efforts})
-    return out
+    now = running().get("model")
+    if now and MODEL_ID.fullmatch(now) and now not in {m["id"] for m in listed}:
+        listed.append({"id": now, "efforts": EFFORTS})
+    return [{"id": m["id"], "name": m.get("name") if isinstance(m.get("name"), str) else "",
+             "efforts": [e for e in EFFORTS if e in (m.get("efforts") or [])]} for m in listed]
 
 
 def _available() -> None:
@@ -97,23 +99,42 @@ def _available() -> None:
         raise HTTPException(404, "this writer does not follow an assistant's session")
 
 
-def usage() -> dict:
-    if not USAGE_FILE:
-        return {}
+def _kept() -> dict:
     try:
-        kept = json.loads(Path(USAGE_FILE).read_text())
-        if time.time() - kept["at"] > STALE_S:
-            return {}
-        return {name: {"left": max(0, round(100 - kept[name]["used"])), "resets_at": kept[name].get("resets_at")}
-                for name in ("session", "week") if isinstance(kept.get(name), dict)}
-    except (OSError, ValueError, KeyError, TypeError):
+        kept = json.loads(Path(USAGE_FILE).read_text()) if USAGE_FILE else {}
+    except (OSError, ValueError):
         return {}
+    return kept if isinstance(kept, dict) else {}
+
+
+def _left(reading) -> int | None:
+    used = reading.get("used") if isinstance(reading, dict) else None
+    return max(0, round(100 - used)) if isinstance(used, (int, float)) else None
+
+
+def _fresh(reading: dict) -> bool:
+    return isinstance(reading.get("at"), (int, float)) and time.time() - reading["at"] <= STALE_S
+
+
+def usage() -> dict:
+    kept = _kept()
+    if not _fresh(kept):
+        return {}
+    return {name: {"left": _left(kept[name]), "resets_at": kept[name].get("resets_at")}
+            for name in ("session", "week") if _left(kept.get(name)) is not None}
+
+
+def context() -> dict:
+    """{"left": percent} of the session's context, or {} when it is not known (a new session, or one just compacted)."""
+    reading = _kept().get("context")
+    left = _left(reading)
+    return {"left": left} if left is not None and _fresh(reading) else {}
 
 
 @router.get("/api/assistant/status")
 def get_status():
     _available()
-    return {**running(), "usage": usage(), **({"models": models()} if TMUX else {})}
+    return {**running(), "usage": usage(), "context": context(), **({"models": models()} if TMUX else {})}
 
 
 def _tmux(*args: str) -> str:
