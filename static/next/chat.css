@@ -1,7 +1,6 @@
 /* The next writer's chat pane (chat.js). */
 .chat { position: relative; display: flex; flex-direction: column; height: 100%; background: var(--bg); }
-.chat header { display: flex; align-items: center; gap: var(--s-2); flex: none; min-height: 40px; padding: 0 var(--s-4); border-bottom: 1px solid var(--rule); font-weight: 600; }
-.chat .state { font-weight: 400; font-size: var(--fs-1); color: var(--ink-3); }
+.chat .state { flex: none; padding: var(--s-1) var(--s-4); border-bottom: 1px solid var(--rule); font-size: var(--fs-1); color: var(--ink-3); }
 .chat .state::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: var(--s-2); border-radius: 50%; background: var(--warn); }
 .chat[data-state="open"] .state::before { background: var(--ok); }
 .chat[data-state="offline"] .state { color: var(--bad); }
@@ -55,4 +54,3 @@
 .images span { display: flex; align-items: flex-start; }
 .images img { height: 48px; max-width: 90px; object-fit: cover; border: 1px solid var(--rule); border-radius: var(--r); }
 .quoted button, .images button { border: 0; background: none; padding: 0 var(--s-1); color: var(--ink-3); font: var(--fs-3)/1 var(--ui); cursor: pointer; }
-.top .unread { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }

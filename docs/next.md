@@ -32,3 +32,18 @@ the width ruler, keyboard shortcut help, diagrams from the chat.
 Step 4: phone and iPad, books, the journal's own bar.
 
 Last: Lessons and the Board, which stay on the current page until then.
+
+## Adding a part
+
+- A module in `static/next/` with one job, plain ES modules, no build step. What talks to the server or keeps state is kept
+  apart from what draws, as `conversation.js` is from `chat.js`. No globals; `next.js` creates the parts and hands them
+  what they need.
+- Popups, menus, dialogs, tabs, trees, switches, sliders and resizing come from ui-sdk's elements (`<ui-…>`, loaded by
+  themselves when their tags appear; the reference is https://ui-sdk.dev/docs/web-components/llms.txt). Write no own version.
+- A part beside the document is a tab of the side pane: its tab, panel and top bar button are in `next.html`, hidden until
+  `side.add(name, …)` (`side.js`).
+- Style in the part's own stylesheet, with the writer's tokens (`tokens.css`: `--ink`, `--rule`, `--s-1…6`, `--fs-1…6`) and no colours of
+  its own, so every theme works. Text from the server or a person is put in as text, never as HTML, unless markdown.js cleaned it.
+- A changed file gets a new `?v=` wherever it is loaded, then `python3 tests/test_static_versions.py --write`.
+- A browser test, `tests/next_<part>.test.mjs`, with a scratch server of its own. The current page's keys in localStorage are
+  read and written the same way where both pages should agree, and new ones start with `vwn_`.

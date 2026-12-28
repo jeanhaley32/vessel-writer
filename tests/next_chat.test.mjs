@@ -125,11 +125,11 @@ try {
 
   // hidden: a reply leaves a mark on the button; Ctrl J brings the chat back at its end
   await page.click("#title"); await page.keyboard.press("Control+j"); await pause(300);
-  same("Ctrl J hides the chat", await page.getAttribute("#chat-btn", "aria-pressed"), "false");
+  same("Ctrl J hides the chat", await page.getAttribute('.top [data-part="chat"]', "aria-pressed"), "false");
   reply("Anyone there?");
-  same("a reply marks the button", await page.waitForSelector("#chat-btn .unread:not([hidden])", { timeout: 3000 }).then(() => true, () => false), true);
+  same("a reply marks the button", await page.waitForSelector('.top [data-part="chat"] .unread:not([hidden])', { timeout: 3000 }).then(() => true, () => false), true);
   await page.keyboard.press("Control+j"); await pause(400);
-  same("shown again, at the end and unmarked", [await atEnd(), await page.locator("#chat-btn .unread").isVisible()], [true, false]);
+  same("shown again, at the end and unmarked", [await atEnd(), await page.locator('.top [data-part="chat"] .unread').isVisible()], [true, false]);
 
   // the relay goes away: said so, nothing sent into nowhere, the draft kept, and what was missed arrives
   await page.fill(".chat textarea", "a draft");

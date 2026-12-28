@@ -52,6 +52,12 @@ body.next {
 [data-slot="tree-label"]:hover .more, [data-slot="tree-label"][data-current] .more { opacity: 1; }
 @media (hover: none) { .more { opacity: 1; } }
 
+#side { height: 100%; }
+#side > ui-tabs-list { flex: none; height: 40px; padding: 0 var(--s-2); }
+#side ui-tabs-tab > button { height: 100%; }
+#side > ui-tabs-panel { flex: 1; min-height: 0; padding: 0; }
+.top .unread { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+
 .next main { position: relative; display: flex; flex-direction: column; height: 100%; background: var(--surface); }
 .page-bar { display: flex; align-items: baseline; gap: var(--s-1); flex: none; padding: var(--s-2) var(--s-5); border-bottom: 1px solid var(--rule); white-space: nowrap; overflow: hidden; }
 #where { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; flex-shrink: 100; }
