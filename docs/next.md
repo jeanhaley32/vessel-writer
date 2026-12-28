@@ -6,7 +6,8 @@ and never loaded from its own site). The page at `/` is unchanged. `/next` answe
 does what the current page does.
 
 `static/next/`: `session.js` is one open document and how its text reaches the server, `documents.js` is which one is open
-and the way from one to the next, `files.js` the list, `appearance.js` the theme and type, `conversation.js` and `chat.js` the talk with the
+and the way from one to the next, `files.js` the list, `download.js` its downloads, `appearance.js` the theme and type,
+`conversation.js` and `chat.js` the talk with the
 assistant and its pane, `comment-store.js`, `comment-marks.js` and `comments.js` the comments (what they are, where they
 are in the text, the pane), `reading.js` the rendered view and earlier versions, `tables.js` its tables, `rebase.js` carrying typing from one copy
 of a text to another, `side.js` the pane beside the document, `workspace-store.js` and `workspaces.js` the workspaces and

@@ -199,5 +199,12 @@ body.next.full { grid-template-rows: minmax(0, 1fr); }      /* the bars are gone
 .name .hint { margin: 0; color: var(--ink-3); font-size: var(--fs-1); }
 .name .row { display: flex; justify-content: flex-end; gap: var(--s-2); }
 
+.move { width: min(420px, calc(100vw - 32px)); display: grid; gap: var(--s-3); }
+.move .choices { display: grid; max-height: 50dvh; overflow-y: auto; }
+.move .choices button { padding: var(--s-2) var(--s-3); border: 0; border-radius: var(--r); background: none; color: var(--ink); font: var(--fs-3) var(--ui);
+  text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.move .choices button:is(:hover, :focus-visible) { background: var(--bg); }
+@media (hover: none) { .move .choices button { min-height: 44px; } }
+
 @media (max-width: 640px) { #save-now, #connection:not([data-state="offline"]), #connection span:last-child { display: none; } #connection { margin-right: 0; } }
 @media (max-width: 760px) { .top .wordmark, .top #classic, .top .tool span, ui-dialog-shortcut { display: none; } }

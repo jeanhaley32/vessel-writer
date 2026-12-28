@@ -185,6 +185,28 @@ class HistoryWordsTest(unittest.TestCase):
         self.assertEqual(self.vfs.history_with_words("nothing.md"), [])
 
 
+class HeadingsTest(unittest.TestCase):
+    def setUp(self):
+        self.vfs = VFS(tempfile.mkdtemp())
+        self.addCleanup(self.vfs.close)
+
+    def headings(self):
+        return {d["path"]: d.get("heading") for d in self.vfs.structure_with(headings=True)["documents"]}
+
+    def test_a_markdown_document_carries_its_first_heading(self):
+        self.vfs.save("a.md", "intro\n\n## The first one ##\n\n# Not this\n")
+        self.vfs.save("fenced.md", "```sh\n# a comment\n```\n#tag\n#   \n  # Real C#\r\n")
+        self.vfs.save("none.md", "just words\n")
+        self.vfs.save("a.py", "# a comment\n")
+        self.assertEqual(self.headings(), {"a.md": "The first one", "fenced.md": "Real C#", "none.md": None, "a.py": None})
+
+    def test_it_follows_the_text_and_is_asked_for(self):
+        self.vfs.save("a.md", "# Old\n")
+        self.vfs.save("a.md", "# New\n")
+        self.assertEqual(self.headings(), {"a.md": "New"})
+        self.assertNotIn("heading", self.vfs.structure_with(words=True)["documents"][0])
+
+
 class BlobStoreTest(unittest.TestCase):
     def test_a_digest_that_is_not_a_digest_never_becomes_a_path(self):
         store = BlobStore(tempfile.mkdtemp())
