@@ -398,6 +398,7 @@ loopback-only install behaves as before.
 | `WRITER_HOST` / `WRITER_PORT` | `127.0.0.1` / `8791` | bind address (`run.sh`) |
 | `WRITER_TOKEN` / `WRITER_TOKEN_FILE` | unset / `<state>/token` | owner token; auth is off without one |
 | `WRITER_OWNER_NAME` / `WRITER_ASSISTANT_NAME` | `You` / `Assistant` | what the page and the assistant's messages call each of you |
+| `WRITER_SECURE_ORIGIN` | unset | where this writer is served over HTTPS (`https://host`, no path); the page at `/next` moves itself there from plain HTTP, whose six connections per site two of its tabs would use up |
 | `WRITER_RELAY_CHAT` | unset | base URL of a chat relay (`<base>/stream` SSE, `<base>/send` POST); unset hides the chat pane and active listening |
 | `WRITER_CLIENTLOG` | `./data/client.log` | browser errors, capped at 2 MB |
 | `INGEST_PG_DSN` | unset | enables recall ingestion |

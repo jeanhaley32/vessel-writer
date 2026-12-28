@@ -110,6 +110,12 @@ GUEST_TICKETS = GUEST and TICKETS
 BD_BINARY = os.environ.get("WRITER_BD", "").strip() or "bd"
 
 
+# Where this writer is served over HTTPS, as "https://host" with no path. Over plain HTTP a browser gives one site six
+# connections for all its tabs, and each tab of the page holds three or four open for live edits, comments, activity and
+# chat: two tabs stall each other. HTTP/2 has no such limit, so the next page moves itself to this origin.
+SECURE_ORIGIN = os.environ.get("WRITER_SECURE_ORIGIN", "").strip().rstrip("/")
+
+
 def browser_config() -> dict:
     """What the page needs to know, injected into index.html."""
     shown = {"owner": OWNER_NAME, "assistant": ASSISTANT_NAME, "relay": RELAY_CHAT}

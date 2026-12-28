@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Writer (next)</title>
 <script>window.vesselConfig = /*{{config}}*/null;</script>
+<script>
+  // Plain http gives a browser six connections to this server for all its tabs, which two tabs of this page use up. Where
+  // the writer has a secure address, the page moves there (HTTP/2 has no such limit); ?http keeps it here.
+  (() => {
+    const secure = (window.vesselConfig || {}).secure;
+    if (secure && location.protocol === "http:" && !new URLSearchParams(location.search).has("http")) location.replace(secure + location.pathname + location.search + location.hash);
+  })();
+</script>
 <link rel="stylesheet" href="static/vendor/ui-sdk/web.css">
 <link rel="stylesheet" href="static/tokens.css?v=nc2">
 <link rel="stylesheet" href="static/style.css?v=slow2">

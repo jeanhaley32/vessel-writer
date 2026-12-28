@@ -1387,7 +1387,10 @@ def next_page():
     own instance only, until it does what the current page does."""
     if siteconfig.GUEST or school.enabled():
         raise HTTPException(404)
-    config = json.dumps(siteconfig.browser_config()).replace("</", "<\\/")
+    shown = siteconfig.browser_config()
+    if siteconfig.SECURE_ORIGIN:
+        shown["secure"] = siteconfig.SECURE_ORIGIN      # the page moves itself there: see next.html
+    config = json.dumps(shown).replace("</", "<\\/")
     return HTMLResponse((STATIC / "next" / "next.html").read_text().replace("/*{{config}}*/null", config))
 
 

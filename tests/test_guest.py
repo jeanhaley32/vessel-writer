@@ -112,6 +112,14 @@ class GuestPageTest(unittest.TestCase):
         finally:
             owner.stop()
 
+    def test_the_next_page_is_told_its_secure_address_where_there_is_one(self):
+        for env, told in (({}, False), ({"WRITER_SECURE_ORIGIN": "https://writer.example/"}, True)):
+            server = Server(env_extra=env)
+            try:
+                self.assertEqual('"secure": "https://writer.example"' in server.request("GET", "/next")[1], told, env)
+            finally:
+                server.stop()
+
     def test_the_next_page_is_the_owners_only(self):
         for env, status in (({}, 200), ({"WRITER_GUEST": "1"}, 404)):
             server = Server(env_extra=env)
