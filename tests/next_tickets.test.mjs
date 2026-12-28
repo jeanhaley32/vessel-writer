@@ -308,6 +308,40 @@ try {
   same("New ticket is a command", await seen('.t-new:not([hidden])'), true);
   await page.click('.t-new [data-do="cancel"]');
 
+  // ---- the label filter follows the workspace ----
+  const label = () => value('[data-pick="label"]');
+  const space = async (name, tag) => (await (await fetch(base + "api/workspaces", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, label: tag, items: [] }) })).json()).id;
+  const lab = await space("Lab", "goal:lab"), bare = await space("Bare", "nothing-carries-this");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const pick = async (name) => {
+    await page.click(".ws-pick");
+    await page.locator("#ws-menu ui-menu-content").getByText(name, { exact: true }).click();
+    await page.keyboard.press("Escape");      // choosing leaves the menu open, and the next press would only close it
+    await pause(300);
+  };
+  await page.click('[data-do="back"]');
+  await pick("Lab");
+  same("entering a workspace starts the list on its label", [await label(), (await listed()).sort()], ["l:goal:lab", [blocker, made].sort()]);
+  await choose('[data-pick="label"]', "any");
+  await page.click('[data-do="reload"]');
+  await page.evaluate((id) => fetch("api/workspaces/" + id, { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"name":"Lab 2"}' }), lab);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await pause(500);
+  same("Any label shows the rest, and stays through a reread and a rename", [await label(), (await listed()).includes(outside)], ["any", true]);
+  await pick("Bare");
+  same("a label no ticket carries leaves them all on show", [await label(), (await listed()).includes(outside)], ["any", true]);
+  await pick("Lab 2");
+  same("coming back in starts on the label again", await label(), "l:goal:lab");
+  await pick("Everything");
+  same("leaving the workspace returns to all labels", [await label(), (await listed()).includes(outside)], ["any", true]);
+  await pick("Lab 2");
+  await page.reload({ waitUntil: "load" });
+  await seen(row(blocker));
+  same("tickets opened while in a workspace start on its label", [await label(), (await listed()).sort()], ["l:goal:lab", [blocker, made].sort()]);
+  await pick("Everything");
+  await openTicket(made);
+
   // ---- nothing in a ticket's text can run ----
   await page.click('[data-do="back"]');
   await page.click('[data-do="reload"]');

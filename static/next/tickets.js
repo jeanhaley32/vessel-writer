@@ -1,6 +1,6 @@
 // The tickets pane: the list or board with its filters, one ticket, and the form for a new one, each in turn. What is
 // known and how it changes is in tickets-data.js. Ticket text only ever goes in as text.
-import { PRIORITY_LABEL, SORTS, STATUSES, STATUS_LABEL, TYPES } from "./tickets-data.js?v=n1";
+import { PRIORITY_LABEL, SORTS, STATUSES, STATUS_LABEL, TYPES } from "./tickets-data.js?v=n2";
 
 const POLL_MS = 30000, CLOSED_SHOWN = 30;      // the board's closed column shows that many
 

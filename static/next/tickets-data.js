@@ -42,6 +42,8 @@ export class Tickets extends EventTarget {
   filter = { priority: "", label: "", q: "" };
   #listing = 0;
   #writes = new Map();      // id → edits answered, so that an older read does not undo a newer edit
+  #workspace = "";          // the one the list follows, as its id and label
+  #home = "";               // its label, while that is still to be put on the filter
   #written = 0;
 
   #tell(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
@@ -68,6 +70,7 @@ export class Tickets extends EventTarget {
     this.loaded = true;
     this.unreachable = false;
     this.#dropUnusedLabel();
+    this.#goHome();
     this.#named(this.rows);
     this.#tell("list");
     // the chosen ticket changed elsewhere (the CLI, say), or is gone
@@ -189,8 +192,26 @@ export class Tickets extends EventTarget {
   }
 
   narrow(changes) {
+    if ("label" in changes && changes.label !== this.filter.label) this.#home = "";      // a choice by hand stands
     Object.assign(this.filter, changes);
     this.#tell("list");
+  }
+
+  // In a workspace the list starts on the tickets that carry its label, as soon as any does; `null` is no workspace.
+  follow(workspace) {
+    const key = workspace ? `${workspace.id} ${workspace.label}` : "";
+    if (key === this.#workspace) return;      // the workspaces change for other reasons too
+    this.#workspace = key;
+    this.#home = workspace?.label || "";
+    this.filter.label = "";
+    this.#goHome();
+    this.#tell("list");
+  }
+
+  #goHome() {
+    if (!this.#home || !this.labels().includes(this.#home)) return;
+    this.filter.label = this.#home;
+    this.#home = "";
   }
 
   labels() { return [...new Set(this.rows.flatMap((t) => t.labels))].sort(); }
