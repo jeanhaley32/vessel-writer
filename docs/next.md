@@ -7,10 +7,10 @@ does what the current page does.
 
 `static/next/`: `session.js` is one open document and how its text reaches the server, `documents.js` is which one is open
 and the way from one to the next, `files.js` the list, `appearance.js` the theme and type, `conversation.js` and `chat.js` the talk with the
-assistant and its pane, `next.js` the wiring.
+assistant and its pane, `tickets-data.js` and `tickets.js` the beads tracker and its pane, `next.js` the wiring.
 The editor bundle, the outbox and the editor extensions (links, journal marks, code, pictures, who wrote what) are shared
 with the current page. `tests/next_page.test.mjs` covers the text's safety,
-`tests/next_chat.test.mjs` the chat.
+`tests/next_chat.test.mjs` the chat, `tests/next_tickets.test.mjs` the tickets.
 
 ## What the current page does, and where the next one is
 
@@ -26,8 +26,12 @@ Step 2, begun: chat is in (replies as markdown, diagrams, answers to pick, pictu
 the transcript kept, one transcript with the current page). Still to come: comments, workspaces, preview, earlier versions, the assistant's activity and connection, the "sees your
 edits" switch, model and context in the status bar.
 
-Step 3: tickets, terminal, parts in their own windows, full screen and focus, the features window, downloading everything,
-the width ruler, keyboard shortcut help, diagrams from the chat.
+Step 3, begun: tickets are in (list or board with filters and sorting; one ticket with its notes, comments and
+dependencies; new, rename, status, priority, labels, close and reopen; open by title or id from Ctrl K). They are a tab
+of the side pane, so the list and the ticket take turns where the current page has both and a divider between them. The
+list is rows sorted from a menu, not a table with headings to click. A list that starts on a workspace's label comes
+with workspaces. Still to come: terminal, parts in their own windows, full screen and focus, the features window,
+downloading everything, the width ruler, keyboard shortcut help, diagrams from the chat.
 
 Step 4: phone and iPad, books, the journal's own bar.
 

@@ -13,6 +13,8 @@ import { Conversation } from "./conversation.js?v=n1";
 import { Documents } from "./documents.js?v=n2";
 import { Files, titleOf } from "./files.js?v=n2";
 import { SidePane } from "./side.js?v=n1";
+import { TicketsPane } from "./tickets.js?v=n1";
+import { Tickets } from "./tickets-data.js?v=n1";
 
 const $ = (selector) => document.querySelector(selector);
 const LAST_KEY = "vwn_last";
@@ -156,30 +158,56 @@ function setUpChat() {
   });
 }
 
+// ---- tickets ----
+let tickets = null, ticketsPane = null;
+function setUpTickets() {
+  tickets = new Tickets();
+  tickets.addEventListener("names", fillPalette);
+  ticketsPane = new TicketsPane($(".tickets"), tickets, { dialog: $("#close-anyway"), notice, shown: () => side.shows("tickets") });
+  side.add("tickets", { onShow: () => ticketsPane.show(), focus: () => ticketsPane.focus() });
+  tickets.refreshNames();      // for the palette
+}
+function showTicket(id) {
+  side.show("tickets");
+  if (id) ticketsPane?.open(id); else ticketsPane?.startCreate();
+}
+
 // ---- the palette ----
 const COMMANDS = {
   "New document": () => files.create("document"),
   "New folder": () => files.create("folder"),
   "Show or hide the document list": toggleList,
   ...(CONFIG.relay && { "Show or hide the chat": () => side.toggle("chat") }),
+  ...(CONFIG.tickets && { "Show or hide the tickets": () => side.toggle("tickets"), "New ticket": () => showTicket(null) }),
   "Larger text": () => resizeText(1),
   "Smaller text": () => resizeText(-1),
   "Save now": () => documents.active?.save(),
   "Open the current writer": () => $("#classic").click(),
 };
-function fillPalette({ documents: listed }) {
+// Open tickets first, the latest touched on top.
+function ticketItems() {
+  const order = (a, b) => (a.status === "closed") - (b.status === "closed") || (b.updated_at || "").localeCompare(a.updated_at || "");
+  return [...(tickets?.names || [])].sort(order).map(({ id, title, status }) => ({
+    value: "ticket:" + id, label: `${title}  ·  ${id}${status === "closed" ? "  ·  closed" : ""}`, keywords: [id] }));
+}
+function fillPalette() {
   $("#palette ui-command").items = [
-    { type: "group", label: "Documents", items: listed.map(({ path }) => ({
+    { type: "group", label: "Documents", items: files.list.documents.map(({ path }) => ({
       value: "open:" + path, label: titleOf(path) + (path.includes("/") ? "  ·  " + path.slice(0, path.lastIndexOf("/")) : ""), keywords: [path] })) },
+    ...(tickets?.names.length ? [{ type: "group", label: "Tickets", items: ticketItems() }] : []),
     { type: "group", label: "Commands", items: Object.keys(COMMANDS).map((label) => ({ value: "run:" + label, label })) },
   ];
 }
 $("#palette ui-command").addEventListener("action", ({ detail: { value } }) => {
   $("#palette").open = false;
   const target = value.slice(value.indexOf(":") + 1);
-  if (value.startsWith("open:")) documents.open(target); else COMMANDS[target]();
+  if (value.startsWith("open:")) documents.open(target); else if (value.startsWith("ticket:")) showTicket(target); else COMMANDS[target]();
 });
-$("#palette").addEventListener("openchange", (e) => { if (e.detail.value) $("#palette ui-command").api.setQuery(""); });
+$("#palette").addEventListener("openchange", (e) => {
+  if (!e.detail.value) return;
+  $("#palette ui-command").api.setQuery("");
+  tickets?.refreshNames();      // made or renamed elsewhere since
+});
 
 document.addEventListener("keydown", (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
@@ -203,8 +231,11 @@ window.vesselWriter = {
 
 setUpAppearance($("#appearance"));
 showTitle(null);
-await Promise.all(["ui-tree", "ui-resizable", "ui-menu", "ui-tabs"].map((tag) => customElements.whenDefined(tag)));
+await Promise.all(["ui-tree", "ui-resizable", "ui-menu", "ui-tabs",
+  ...(CONFIG.tickets ? ["ui-select", "ui-toggle-group", "ui-segmented-control", "ui-alert-dialog"] : [])].map((tag) => customElements.whenDefined(tag)));
+// The side pane's parts are added in one go: it remembers the tab on show as soon as it settles.
 if (CONFIG.relay) setUpChat();
+if (CONFIG.tickets) setUpTickets();
 await files.sync();
 const wanted = [new URLSearchParams(location.search).get("doc"), localStorage.getItem(LAST_KEY)].find((path) => path && files.has(path));
 if (wanted) documents.open(wanted);
