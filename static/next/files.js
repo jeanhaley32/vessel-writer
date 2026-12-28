@@ -1,0 +1,213 @@
+// The document list: the server's folders and documents as a ui-sdk tree, kept up to date by polling, with the row
+// menu, dragging into folders, and the operations behind them.
+import { api } from "./api.js?v=n1";
+
+const POLL_MS = 3000;
+const parentOf = (path) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+export const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1);
+export const titleOf = (path) => nameOf(path).replace(/\.md$/, "");
+const join = (folder, name) => (folder ? folder + "/" : "") + name;
+const isFolder = (value) => value.startsWith("d:");      // a folder and a document may share a path, so values say which
+
+function make(tag, attributes = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) el.setAttribute(name, value);
+  el.append(...children);
+  return el;
+}
+
+const icon = (id) => {
+  const holder = document.createElement("template");
+  holder.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+  return holder.content;
+};
+
+// [{ value, label, path, children }], folders first, each in name order.
+export function treeItems({ folders, documents }) {
+  const roots = [], byPath = new Map([["", roots]]);
+  const folder = (path) => {
+    if (byPath.has(path)) return byPath.get(path);
+    const children = [];
+    byPath.set(path, children);
+    folder(parentOf(path)).push({ value: "d:" + path, label: nameOf(path), path, children });
+    return children;
+  };
+  for (const path of folders) folder(path);
+  for (const { path } of documents) folder(parentOf(path)).push({ value: "f:" + path, label: titleOf(path), path });
+  const order = (a, b) => (!!b.children - !!a.children) || a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: "base" });
+  for (const children of byPath.values()) children.sort(order);
+  return roots;
+}
+
+export class Files {
+  #tree; #menu; #documents; #askName; #notice;
+  #etag = null; #busy = false; #dragged = null;
+  list = { folders: [], documents: [] };
+
+  // askName({ title, value, action }) resolves with a name or null; notice(text, action, run) offers an undo.
+  constructor({ tree, menu, documents, askName, notice, onList }) {
+    this.#tree = tree; this.#menu = menu; this.#documents = documents; this.#askName = askName; this.#notice = notice;
+    this.onList = onList;
+    tree.addEventListener("action", (e) => { if (!isFolder(e.detail.value)) documents.open(e.detail.value.slice(2)); });
+    tree.addEventListener("expandedchange", () => queueMicrotask(() => this.#remember()));
+    tree.addEventListener("contextmenu", (e) => {
+      const item = e.target.closest("ui-tree-item");
+      if (!item) return;
+      e.preventDefault();
+      this.#openMenu(item, { x: e.clientX, y: e.clientY });
+    });
+    tree.addEventListener("click", (e) => {
+      const more = e.target.closest(".more");
+      if (more) { e.stopPropagation(); e.preventDefault(); this.#openMenu(more.closest("ui-tree-item"), more); }
+    }, true);
+    menu.addEventListener("action", (e) => this.#run(e.detail.value, menu.api.getPayload()));
+    this.#acceptDrops();
+    setInterval(() => { if (!document.hidden) this.sync(); }, POLL_MS);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) this.sync(); });
+  }
+
+  async sync() {
+    if (this.#busy) return;
+    this.#busy = true;
+    try {
+      const r = await fetch("api/structure", { headers: this.#etag ? { "If-None-Match": this.#etag } : {} });
+      if (r.status === 200) {
+        this.#etag = r.headers.get("ETag");
+        this.list = await r.json();
+        this.#draw();
+        this.onList(this.list);
+      }
+    } catch { /* the next poll asks again */ } finally { this.#busy = false; }
+  }
+
+  has(path) { return this.list.documents.some((d) => d.path === path); }
+
+  showCurrent(path) { this.#tree.current = path ? "f:" + path : null; }
+
+  // ---- the rows ----
+  #draw() {
+    const items = treeItems(this.list), open = this.#tree.children.length ? this.#tree.api.getExpanded() : this.#remembered();
+    const focused = document.activeElement?.closest?.("ui-tree-item")?.getAttribute("value");
+    this.#tree.replaceChildren(...items.map((item) => this.#row(item)));
+    this.#tree.items = items;
+    this.#tree.api.setExpanded(open);
+    if (focused) [...this.#tree.querySelectorAll("ui-tree-item")].find((el) => el.getAttribute("value") === focused)?.focus();
+  }
+
+  #row(item) {
+    const label = make("ui-tree-item-label", { draggable: "true", title: item.path });
+    if (item.children) label.append(make("ui-tree-item-indicator"));
+    label.append(make("span", { class: "row-name" }, item.label), make("button", { type: "button", class: "more", tabindex: "-1", "aria-label": `Actions for ${item.label}` }, icon("dots")));
+    const row = make("ui-tree-item", { value: item.value, label: item.label }, label);
+    if (item.children) row.append(make("ui-tree-group", {}, ...item.children.map((child) => this.#row(child))));
+    return row;
+  }
+
+  #remember() { localStorage.setItem("vwn_expanded", JSON.stringify(this.#tree.api.getExpanded())); }
+  #remembered() { try { return JSON.parse(localStorage.getItem("vwn_expanded")) || []; } catch { return []; } }
+
+  // ---- the row menu ----
+  #openMenu(item, anchor) {
+    const value = item.getAttribute("value");
+    for (const el of this.#menu.querySelectorAll("[data-for]")) el.hidden = (el.dataset.for === "folder") !== isFolder(value);
+    this.#menu.api.open({ payload: value, anchor });
+  }
+
+  #run(action, value) {
+    const path = value.slice(2);
+    return {
+      open: () => this.#documents.open(path),
+      rename: () => this.rename(value),
+      download: () => { location.href = `api/export?${isFolder(value) ? "folder" : "path"}=${encodeURIComponent(path)}`; },
+      "new-document": () => this.create("document", path),
+      "new-folder": () => this.create("folder", path),
+      delete: () => this.remove(value),
+    }[action]();
+  }
+
+  // ---- operations ----
+  async #attempt(what, work) {
+    try { await work(); } catch (e) { this.#notice(`Could not ${what}: ${reason(e)}`); }
+    await this.sync();
+  }
+
+  async create(kind, folder = "") {
+    const name = await this.#askName({ title: kind === "folder" ? "New folder" : "New document", value: "", action: "Create", where: folder });
+    if (!name) return;
+    const path = join(folder, kind === "folder" ? name : window.vesselWriter.documentName(name));
+    await this.#attempt(`create “${name}”`, async () => {
+      if (kind === "folder") { await api("POST", "api/mkdir", { path }); return; }
+      if (this.has(path)) throw new Error("there is already a document with that name");
+      await api("PUT", "api/doc", { path, content: "" });
+    });
+    if (folder) this.#tree.api.expand("d:" + folder);
+    if (kind === "document" && this.has(path)) this.#documents.open(path);
+  }
+
+  async rename(value) {
+    const path = value.slice(2), folder = isFolder(value);
+    const name = await this.#askName({ title: "Rename", value: folder ? nameOf(path) : titleOf(path), action: "Rename", where: parentOf(path) });
+    if (name) await this.move(value, join(parentOf(path), folder ? name : window.vesselWriter.documentName(name)));
+  }
+
+  // The open document follows by itself: the server tells its live session where it went.
+  async move(value, to) {
+    const from = value.slice(2);
+    if (from === to) return;
+    await this.#attempt(`move “${nameOf(from)}”`, () => api("POST", "api/move", { old: from, new: to, kind: isFolder(value) ? "folder" : "document" }));
+  }
+
+  async remove(value) {
+    const path = value.slice(2), folder = isFolder(value), open = this.#documents.path;
+    if (open && (open === path || (folder && open.startsWith(path + "/"))) && !await this.#documents.leave()) {
+      this.#notice(`“${titleOf(open)}” has changes that are not saved yet, so nothing was deleted.`);
+      return;
+    }
+    await this.#attempt(`delete “${nameOf(path)}”`, async () => {
+      if (!folder) {
+        await api("POST", "api/delete", { path });
+        this.#notice(`Deleted “${titleOf(path)}”`, "Undo", () => this.#attempt("undo", () => api("POST", "api/undelete", { path })));
+        return;
+      }
+      const { deleted_docs: documents = [], workspace_items: places = [] } = await api("POST", "api/rmdir", { path, recursive: true });
+      this.#notice(`Deleted folder “${nameOf(path)}”`, "Undo", () => this.#attempt("undo", async () => {
+        await api("POST", "api/mkdir", { path });
+        for (const document of documents) await api("POST", "api/undelete", { path: document });
+        for (const { id, add, at } of places) await api("POST", "api/workspaces/" + id, { add, at });
+      }));
+    });
+  }
+
+  // ---- dragging a row into a folder, or onto the empty part of the list for the top level ----
+  #acceptDrops() {
+    const zone = this.#tree.parentElement;
+    const folderAt = (target) => {
+      const item = target.closest("ui-tree-item");
+      if (!item) return "";
+      const value = item.getAttribute("value");
+      return isFolder(value) ? value.slice(2) : parentOf(value.slice(2));
+    };
+    const allowed = (folder) => this.#dragged && parentOf(this.#dragged.slice(2)) !== folder
+      && !(isFolder(this.#dragged) && (folder + "/").startsWith(this.#dragged.slice(2) + "/"));
+    const light = (el) => { zone.querySelector(".drop")?.classList.remove("drop"); el?.classList.add("drop"); };
+    zone.addEventListener("dragstart", (e) => { this.#dragged = e.target.closest?.("ui-tree-item")?.getAttribute("value") ?? null; });
+    zone.addEventListener("dragover", (e) => {
+      const folder = folderAt(e.target);
+      if (!allowed(folder)) { light(null); return; }
+      e.preventDefault();
+      light(folder ? [...zone.querySelectorAll("ui-tree-item")].find((el) => el.getAttribute("value") === "d:" + folder)?.firstElementChild : null);
+    });
+    zone.addEventListener("drop", (e) => {
+      const folder = folderAt(e.target), value = this.#dragged;
+      if (!allowed(folder)) return;
+      e.preventDefault();
+      this.move(value, join(folder, nameOf(value.slice(2))));
+    });
+    zone.addEventListener("dragend", () => { this.#dragged = null; light(null); });
+  }
+}
+
+// FastAPI's errors are {"detail": "..."}.
+function reason(e) {
+  try { return JSON.parse(e.message).detail; } catch { return e.message; }
+}

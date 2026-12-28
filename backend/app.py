@@ -1377,6 +1377,16 @@ def index(request: Request):
     return HTMLResponse(features.trim(page))
 
 
+@app.get("/next")
+def next_page():
+    """The rewrite of the page on ui-sdk (static/next), beside the current one and on the same documents. The owner's
+    own instance only, until it does what the current page does."""
+    if siteconfig.GUEST or school.enabled():
+        raise HTTPException(404)
+    config = json.dumps(siteconfig.browser_config()).replace("</", "<\\/")
+    return HTMLResponse((STATIC / "next" / "next.html").read_text().replace("/*{{config}}*/null", config))
+
+
 class VersionedStatic(StaticFiles):
     """StaticFiles that lets the browser keep a file for good when it was asked for with a ?v= version. The
     pages change the version whenever the file changes, so that URL never names different bytes. Files asked

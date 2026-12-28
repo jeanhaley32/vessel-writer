@@ -262,6 +262,7 @@ class StudentReachTest(unittest.TestCase):
     def test_the_student_gets_the_lessons_page_and_its_assets(self):
         self.assertEqual(self.student("GET", "/lessons")[0], 200)
         self.assertEqual(self.student("GET", "/static/lessons.js")[0], 200)
+        self.assertEqual(self.student("GET", "/next")[0], 404)
         self.assertEqual(self.student("GET", "/api/lessons/status")[0], 200)
 
     def test_the_wren_lessons_page_takes_the_shared_bar_and_sends_the_student_to_his_own_writer(self):

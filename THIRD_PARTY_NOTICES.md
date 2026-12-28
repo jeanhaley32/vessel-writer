@@ -15,6 +15,9 @@ the copyright lines are theirs.
 | [xterm.js](https://github.com/xtermjs/xterm.js) and `@xterm/addon-fit` | 5.5.0 / 0.10.0 | Copyright (c) 2017-2019, The xterm.js authors; Copyright (c) 2014-2016, SourceLair Private Company; Copyright (c) 2012-2013, Christopher Jeffrey | `static/vendor/xterm/` |
 | [EB Garamond](https://github.com/octaviopardo/EBGaramond12) (via @fontsource/eb-garamond 5.1.0) | 1.0 | Copyright 2017 The EB Garamond Project Authors; SIL Open Font License 1.1 (`OFL-EB-Garamond.txt`) | `static/vendor/fonts/` |
 
+[ui-sdk](https://github.com/vercel-labs/ui) (`@ui-sdk/web` 0.1.0-beta.26, its `browser` folder unchanged) is under the Apache
+License 2.0, included as `static/vendor/ui-sdk/LICENSE`, and is used by the page at `/next` only.
+
 The retro themes' faces are self-hosted in `static/vendor/fonts/`, each with its licence beside it. They are not MIT:
 
 | Font | Copyright and licence | Source | Where |

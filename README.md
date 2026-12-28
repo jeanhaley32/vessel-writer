@@ -344,6 +344,7 @@ backend/
     uploads.py        pasted images
     resources.py      the launcher page's list
 static/             the browser app, no build step
+static/next/        its rewrite on ui-sdk, at /next beside it (docs/next.md)
 cmd/writer-mcp/     the MCP adapter (Go)
 tests/              storage, auth and export tests (and browser tests, *.test.mjs)
 ```

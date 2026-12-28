@@ -112,6 +112,14 @@ class GuestPageTest(unittest.TestCase):
         finally:
             owner.stop()
 
+    def test_the_next_page_is_the_owners_only(self):
+        for env, status in (({}, 200), ({"WRITER_GUEST": "1"}, 404)):
+            server = Server(env_extra=env)
+            try:
+                self.assertEqual(server.request("GET", "/next")[0], status, env)
+            finally:
+                server.stop()
+
     def test_guest_page_hides_the_rail_and_owner_page_does_not(self):
         guest = Server(env_extra={"WRITER_GUEST": "1"})
         try:

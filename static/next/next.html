@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Writer (next)</title>
+<script>window.vesselConfig = /*{{config}}*/null;</script>
+<link rel="stylesheet" href="static/vendor/ui-sdk/web.css">
+<link rel="stylesheet" href="static/tokens.css?v=nc2">
+<link rel="stylesheet" href="static/style.css?v=slow2">
+<link rel="stylesheet" href="static/code.css?v=cf1">
+<link rel="stylesheet" href="static/wren/m12-type.css?v=meas2">
+<link rel="stylesheet" href="static/wren/m17-journal.css?v=bj1">
+<link rel="stylesheet" href="static/wren/m19-links.css?v=dl2">
+<link rel="stylesheet" href="static/next/next.css?v=n3">
+<script type="module" src="static/vendor/ui-sdk/web.js"></script>
+</head>
+<body class="wren next">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></symbol>
+    <symbol id="i-half" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11M8 5.5h3.8M8 8h5M8 10.5h3.8"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 16 16"><path d="M4 2h5.5L12 4.5V14H4zM6 7h4M6 9.5h4"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4.5h4l1.5 1.5H14v6.5H2z"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 16 16"><path d="M3.5 8h.01M8 8h.01M12.5 8h.01" stroke-width="2.2"/></symbol>
+    <symbol id="i-side" viewBox="0 0 16 16"><path d="M2.5 3.5h11v9h-11zM6 3.5v9"/></symbol>
+  </svg>
+
+  <header class="top">
+    <button type="button" class="tool" id="side-btn" aria-label="Show or hide the document list" title="Document list (Ctrl \)"><svg class="i" aria-hidden="true"><use href="#i-side"/></svg></button>
+    <span class="wordmark">Writer</span>
+    <ui-dialog id="palette">
+      <ui-dialog-trigger shortcut="mod+k">
+        <button type="button" class="find"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span>Go to a document or command</span><ui-dialog-shortcut></ui-dialog-shortcut></button>
+      </ui-dialog-trigger>
+      <ui-dialog-backdrop hidden></ui-dialog-backdrop>
+      <ui-dialog-content class="palette" hidden>
+        <ui-dialog-title class="unseen">Go to a document or command</ui-dialog-title>
+        <ui-command>
+          <ui-command-input><input aria-label="Search documents and commands" placeholder="Type a document's name, or a command"></ui-command-input>
+          <ui-command-empty>Nothing by that name.</ui-command-empty>
+          <ui-command-list></ui-command-list>
+        </ui-command>
+      </ui-dialog-content>
+    </ui-dialog>
+    <ui-menu id="appearance">
+      <ui-menu-trigger><button type="button" class="tool"><svg class="i" aria-hidden="true"><use href="#i-half"/></svg><span>Appearance</span></button></ui-menu-trigger>
+      <ui-menu-content align="end"></ui-menu-content>
+    </ui-menu>
+    <a class="tool" id="classic" href="./">Current writer</a>
+  </header>
+
+  <ui-resizable id="panes" auto-save-id="vwn_panes">
+    <ui-resizable-panel id="docs-pane" default-size="240px" min-size="160px" max-size="480px" collapsible>
+      <aside class="docs" aria-label="Documents">
+        <div class="docs-top">
+          <span>Documents</span>
+          <button type="button" class="tool" id="new-folder" title="New folder"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg><span>Folder</span></button>
+          <button type="button" class="tool" id="new-doc" title="New document"><svg class="i" aria-hidden="true"><use href="#i-doc"/></svg><span>Doc</span></button>
+        </div>
+        <div class="docs-list"><ui-tree id="tree" aria-label="Documents" mode="none"></ui-tree></div>
+      </aside>
+    </ui-resizable-panel>
+    <ui-resizable-handle aria-label="Resize the document list"></ui-resizable-handle>
+    <ui-resizable-panel min-size="320px">
+      <main>
+        <div class="page-bar"><span id="where"></span><h1 id="title">No document open</h1></div>
+        <div id="editor"></div>
+        <p id="empty">Pick a document from the list, or press <kbd>Ctrl K</kbd>.</p>
+      </main>
+    </ui-resizable-panel>
+  </ui-resizable>
+
+  <footer class="status"><span id="save" role="status" data-kind="saved"></span><span id="words"></span></footer>
+
+  <ui-menu id="row-menu">
+    <ui-menu-content>
+      <ui-menu-item value="open" data-for="document">Open</ui-menu-item>
+      <ui-menu-item value="new-document" data-for="folder">New document here</ui-menu-item>
+      <ui-menu-item value="new-folder" data-for="folder">New folder here</ui-menu-item>
+      <ui-menu-item value="rename">Rename…</ui-menu-item>
+      <ui-menu-item value="download">Download</ui-menu-item>
+      <ui-menu-separator></ui-menu-separator>
+      <ui-menu-item value="delete" destructive>Delete</ui-menu-item>
+    </ui-menu-content>
+  </ui-menu>
+
+  <ui-dialog id="name">
+    <ui-dialog-backdrop hidden></ui-dialog-backdrop>
+    <ui-dialog-content class="name" hidden>
+      <form>
+        <ui-dialog-title></ui-dialog-title>
+        <p class="hint"></p>
+        <input aria-label="Name" autocomplete="off" spellcheck="false" required>
+        <div class="row"><ui-dialog-close><button type="button" class="tool boxed">Cancel</button></ui-dialog-close><button type="submit" class="tool boxed primary"></button></div>
+      </form>
+    </ui-dialog-content>
+  </ui-dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="static/vendor/marked/marked.min.js"></script>
+  <script src="static/markdown.js?v=md2"></script>
+  <script type="module" src="static/next/next.js?v=n1"></script>
+</body>
+</html>

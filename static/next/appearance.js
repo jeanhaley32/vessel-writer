@@ -1,0 +1,53 @@
+// Theme, typeface, page width and text size, under the same keys as the current writer, so both look alike.
+import { storedTheme } from "../theme.js?v=th2";
+
+const CHOICES = {
+  theme: { label: "Theme", key: "vw_theme", options: { system: "Match the system", light: "Light", sepia: "Sepia", dark: "Dark", night: "Night", rose: "Rosé Pine",
+    green: "Green screen", amber: "Amber screen", wordperfect: "WordPerfect", turbo: "Turbo", mac: "Classic Mac", norton: "Norton" } },
+  font: { label: "Typeface", key: "vw_font", options: { book: "Book serif", modern: "Modern serif", sans: "Sans", mono: "Monospace" } },
+  width: { label: "Width", key: "vw_width", options: { centered: "Centred column", full: "Full width" } },
+};
+const SMALLEST = 12, LARGEST = 32;
+
+const chosen = () => ({ theme: storedTheme(), font: localStorage.getItem("vw_font") || "book", width: localStorage.getItem("vw_width") || "centered" });
+
+function apply() {
+  const root = document.documentElement, { theme, font, width } = chosen();
+  if (theme === "system") delete root.dataset.theme; else root.dataset.theme = theme;
+  root.dataset.font = font;
+  root.dataset.width = width;
+  const size = Number(localStorage.getItem("vw_editor_fs"));
+  root.toggleAttribute("data-efs", size > 0);
+  if (size > 0) root.style.setProperty("--editor-fs", size + "px"); else root.style.removeProperty("--editor-fs");
+}
+
+export function resizeText(by) {
+  const scroller = document.querySelector(".cm-scroller");
+  const now = Number(localStorage.getItem("vw_editor_fs")) || (scroller ? Math.round(parseFloat(getComputedStyle(scroller).fontSize)) : 18);
+  localStorage.setItem("vw_editor_fs", String(Math.min(LARGEST, Math.max(SMALLEST, now + by))));
+  apply();
+}
+
+export function setUpAppearance(menu) {
+  apply();
+  const now = chosen(), content = menu.querySelector("ui-menu-content");
+  content.innerHTML = Object.entries(CHOICES).map(([kind, { label, options }]) => `
+    <ui-menu-sub>
+      <ui-menu-sub-trigger>${label}</ui-menu-sub-trigger>
+      <ui-menu-sub-content>
+        <ui-menu-radio-group data-kind="${kind}" value="${now[kind]}" aria-label="${label}">
+          ${Object.entries(options).map(([value, name]) => `<ui-menu-radio-item value="${value}" close-on-select="false"><ui-menu-item-indicator></ui-menu-item-indicator>${name}</ui-menu-radio-item>`).join("")}
+        </ui-menu-radio-group>
+      </ui-menu-sub-content>
+    </ui-menu-sub>`).join("") + `
+    <ui-menu-separator></ui-menu-separator>
+    <ui-menu-item value="larger" close-on-select="false">Larger text</ui-menu-item>
+    <ui-menu-item value="smaller" close-on-select="false">Smaller text</ui-menu-item>`;
+  for (const group of content.querySelectorAll("ui-menu-radio-group"))
+    group.addEventListener("valuechange", (e) => { localStorage.setItem(CHOICES[group.dataset.kind].key, e.detail.value); apply(); });
+  menu.addEventListener("action", (e) => {
+    if (e.detail.value === "larger") resizeText(1);
+    if (e.detail.value === "smaller") resizeText(-1);
+  });
+  window.addEventListener("storage", apply);      // changed in the other writer
+}
