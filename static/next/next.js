@@ -12,7 +12,7 @@ import { resizeText, setUpAppearance } from "./appearance.js?v=n4R";
 import { AssistantStatus } from "./assistant-status.js?v=n1";
 import { Assistant } from "./assistant.js?v=n1";
 import { clientLog } from "./api.js?v=n2";
-import { asker } from "./ask.js?v=n1";
+import { asker, chooser } from "./ask.js?v=n3";
 import { Books } from "./book-store.js?v=n1";
 import { BookBar } from "./books.js?v=n1";
 import { Arrivals } from "./arrivals.js?v=n1";
@@ -23,8 +23,9 @@ import { CommentsPane } from "./comments.js?v=n9";
 import { CommentPeek } from "./comment-peek.js?v=n1";
 import { Conversation } from "./conversation.js?v=n3";
 import { Documents } from "./documents.js?v=n5";
+import { download } from "./download.js?v=n1";
 import { paragraphInHand } from "./focus.js?v=n1";
-import { Files, titleOf } from "./files.js?v=n7";
+import { Files, titleOf } from "./files.js?v=n9";
 import { Journal } from "./journal.js?v=n1";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
@@ -36,7 +37,7 @@ import { SidePane } from "./side.js?v=n7";
 import { SmallScreen } from "./small.js?v=s2";
 import { TerminalPane } from "./terminal.js?v=n1";
 import { setUpTools } from "./tools.js?v=n3";
-import { View } from "./view.js?v=n4r";
+import { View } from "./view.js?v=n6";
 import { Workspaces } from "./workspace-store.js?v=n2";
 import { WorkspacePicker } from "./workspaces.js?v=n3";
 import { TicketsPane } from "./tickets.js?v=n4";
@@ -46,6 +47,8 @@ const $ = (selector) => document.querySelector(selector);
 const CONFIG = window.vesselConfig || {};
 const parts = new Parts(), solo = parts.mine;      // `solo`: this window is one part alone
 const LAST_KEY = "vwn_last";
+const RECENT_KEY = "vwn_recent", RECENT = 8;      // the documents opened last, newest first
+const recent = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY)) || []; } catch { return []; } };
 
 window.addEventListener("error", (e) => clientLog("error", `next: ${e.message} @${e.filename}:${e.lineno} ${e.error?.stack || ""}`));
 window.addEventListener("unhandledrejection", (e) => clientLog("error", "next: unhandled " + (e.reason?.stack || e.reason)));
@@ -131,6 +134,7 @@ const documents = new Documents({
     if (!path) return;
     countWords(documents.active.view.state);
     localStorage.setItem(LAST_KEY, path);
+    localStorage.setItem(RECENT_KEY, JSON.stringify([path, ...recent().filter((p) => p !== path)].slice(0, RECENT)));
     workspaces.opened(path);
     history.replaceState(null, "", "?doc=" + encodeURIComponent(path));
     files.sync();
@@ -176,8 +180,8 @@ const picker = new WorkspacePicker(workspaces, { bar: $(".ws-bar"), menu: $("#ws
   confirm: $("#ws-delete"), addMenu: $("#ws-add") }, { ask, notice, tickets: !!CONFIG.tickets && !(CONFIG.off || []).includes("tickets") });
 const books = new Books();
 const bookBar = new BookBar(books, $(".book-bar"), { documents, ask, notice, onAdded: () => files.sync() });
-const files = new Files({ tree: $("#tree"), menu: $("#row-menu"), documents, askName, notice, workspaces, entry: (row) => picker.entryFor(row),
-  more: (row) => bookBar.entries(row), onList() { fillPalette(); books.load().catch(() => {}); } });
+const files = new Files({ tree: $("#tree"), menu: $("#row-menu"), documents, askName, choose: chooser($("#move")), notice, workspaces,
+  entry: (row) => picker.entryFor(row), more: (row) => bookBar.entries(row), onList() { fillPalette(); books.load().catch(() => {}); } });
 new Journal($("#today"), { documents, notice, here: solo !== "documents", async onOpen(path) { await files.sync(); files.reveal(path); } });
 // Coming into a workspace opens the document it was last on.
 let inWorkspace = workspaces.chosen;
@@ -200,6 +204,7 @@ $("#side-btn").onclick = toggleList;
 $("#save-now").onclick = () => documents.active?.save();
 $("#leave-full").onclick = () => view.set("full", false);
 $("#title button").onclick = () => { if (documents.path) files.rename("f:" + documents.path); };
+$("#download").onclick = (e) => { e.preventDefault(); download(e.currentTarget.getAttribute("href").split("?")[1], notice); };
 // What Features has switched off here. The server stops answering for those parts; the page leaves them out.
 const OFF = new Set(CONFIG.off || []);
 const hasChat = !!CONFIG.relay && !OFF.has("chat"), hasTerminal = !!CONFIG.relay && !OFF.has("activity"), hasTickets = !!CONFIG.tickets && !OFF.has("tickets");
@@ -328,7 +333,7 @@ const COMMANDS = {
   "Whole screen": () => view.wholeScreen(),
   "Keyboard shortcuts": () => { $("#keys").open = true; },
   "Tools and Lessons": () => $("#tools-btn").click(),
-  "Download everything": () => { location.href = "api/export?all=1"; },
+  "Download everything": () => download("all=1", notice),
   ...(hasChat && { "Show or hide the chat": () => side.toggle("chat") }),
   "Show or hide the comments": () => side.toggle("comments"),
   ...(hasTerminal && { "Show or hide the terminal": () => side.toggle("terminal") }),
@@ -345,10 +350,18 @@ function ticketItems() {
   return [...(tickets?.names || [])].sort(order).map(({ id, title, status }) => ({
     value: "ticket:" + id, label: `${title}  ·  ${id}${status === "closed" ? "  ·  closed" : ""}`, keywords: [id] }));
 }
+// The documents opened lately come first. A first heading that says more than the name is shown, so it is found too.
+function documentItems() {
+  const last = recent(), rank = ({ path }) => last.indexOf(path) + 1 || RECENT + 1;
+  return [...files.list.documents].sort((a, b) => rank(a) - rank(b)).map(({ path, heading }) => {
+    const name = titleOf(path), title = heading?.toLowerCase() === name.toLowerCase() ? "" : heading;
+    const folder = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+    return { value: "open:" + path, label: [name, title, folder].filter(Boolean).join("  ·  "), keywords: [path] };
+  });
+}
 function fillPalette() {
   $("#palette ui-command").items = [
-    { type: "group", label: "Documents", items: files.list.documents.map(({ path }) => ({
-      value: "open:" + path, label: titleOf(path) + (path.includes("/") ? "  ·  " + path.slice(0, path.lastIndexOf("/")) : ""), keywords: [path] })) },
+    { type: "group", label: "Documents", items: documentItems() },
     ...(tickets?.names.length ? [{ type: "group", label: "Tickets", items: ticketItems() }] : []),
     { type: "group", label: "Commands", items: Object.keys(COMMANDS).filter((label) => !(slide.held && label.startsWith("Fold")))
       .map((label) => ({ value: "run:" + label, label })) },
@@ -361,7 +374,10 @@ $("#palette ui-command").addEventListener("action", ({ detail: { value } }) => {
 });
 $("#palette").addEventListener("openchange", (e) => {
   if (!e.detail.value) return;
-  $("#palette ui-command").api.setQuery("");
+  fillPalette();      // what was opened since goes to the top
+  const command = $("#palette ui-command");
+  command.api.setQuery("");
+  command.api.setValue(command.items[0].items[0]?.value ?? null);      // and Enter takes the top one, not the last time's
   tickets?.refreshNames();      // made or renamed elsewhere since
 });
 

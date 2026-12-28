@@ -1,5 +1,7 @@
 // The View menu: how much of the writer is on the page (the list and its details, the whole page for the document, Focus,
 // the whole screen), the features that are switched on, the keyboard shortcuts, and a download of everything.
+import { download } from "./download.js?v=n1";
+
 const KEPT = { full: "vwn_full", focus: "vwn_focus" };
 
 export class View {
@@ -17,7 +19,7 @@ export class View {
       screen: () => this.wholeScreen(),
       features: () => this.#openFeatures(),
       keys: () => { els.keys.open = true; },
-      everything: () => { location.href = "api/export?all=1"; },
+      everything: () => { download("all=1", notice); },
     })[e.detail.value]?.());
     els.menu.addEventListener("action", (e) => { if (e.detail.value.startsWith("window:")) this.onWindow(e.detail.value.slice(7)); });
     els.features.querySelector("form").addEventListener("submit", (e) => { e.preventDefault(); this.#saveFeatures(); });

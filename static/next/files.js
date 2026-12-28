@@ -1,6 +1,8 @@
 // The document list: the server's folders and documents as a ui-sdk tree, kept up to date by polling, with the row
-// menu, dragging into folders, and the operations behind them.
+// menu, moving into folders (by dragging or from the menu), and the operations behind them.
+import { codeLanguage } from "../code.js?v=cf1";
 import { api } from "./api.js?v=n2";
+import { download } from "./download.js?v=n1";
 
 const POLL_MS = 3000;
 const DETAILS = "vwn_details";      // "1": each document's row says when it changed and how many words it has
@@ -38,6 +40,14 @@ function shortDate(seconds, now = new Date()) {
 const detailsOf = ({ updated_at, words }) => [updated_at && shortDate(updated_at),
   words != null && `${words.toLocaleString("en-GB")} ${words === 1 ? "word" : "words"}`].filter(Boolean).join(" · ");
 
+// A renamed document stays the kind of file it was: it keeps its ending unless one is typed, or the name is one that code
+// goes by (Makefile). One without an ending stays without.
+function renamed(name, old) {
+  if (name === titleOf(old)) return old;
+  if (/\.(?=\w*[a-z])\w{1,12}$/i.test(name) || codeLanguage(name)) return name;
+  return name + (/.(\.(?=[^.\s]*[a-z])[^.\s]+)$/i.exec(old)?.[1] ?? "");
+}
+
 // [{ value, label, path, children }], folders first, each in name order.
 export function treeItems({ folders, documents }) {
   const roots = [], byPath = new Map([["", roots]]);
@@ -66,17 +76,17 @@ function find(items, value) {
 }
 
 export class Files {
-  #tree; #menu; #documents; #askName; #notice; #workspaces; #entry; #more;
+  #tree; #menu; #documents; #askName; #choose; #notice; #workspaces; #entry; #more;
   #etag = null; #busy = false; #dragged = null; #waiting = null;
   #noted = {};      // path → how many open comments it has
   #details = localStorage.getItem(DETAILS) === "1"; #dated = null; #day = "";      // #dated: path → document, while details show
   list = { folders: [], documents: [] };
 
-  // askName({ title, value, action }) resolves with a name or null; notice(text, action, run) offers an undo. `workspaces`
-  // is the store, `entry(row)` what the row menu offers about them ({ label, run(anchor) } or null), and `more(row)` the
-  // other parts' entries for a row ([{ label, run() }]).
-  constructor({ tree, menu, documents, askName, notice, onList, workspaces, entry, more = () => [] }) {
-    this.#tree = tree; this.#menu = menu; this.#documents = documents; this.#askName = askName; this.#notice = notice;
+  // askName({ title, value, action }) resolves with a name or null, and choose({ title, choices }) with one of the choices'
+  // values or null; notice(text, action, run) offers an undo. `workspaces` is the store, `entry(row)` what the row menu offers
+  // about them ({ label, run(anchor) } or null), and `more(row)` the other parts' entries for a row ([{ label, run() }]).
+  constructor({ tree, menu, documents, askName, choose, notice, onList, workspaces, entry, more = () => [] }) {
+    this.#tree = tree; this.#menu = menu; this.#documents = documents; this.#askName = askName; this.#choose = choose; this.#notice = notice;
     this.#workspaces = workspaces; this.#entry = entry; this.#more = more;
     workspaces.addEventListener("changed", () => this.#draw());
     this.onList = onList;
@@ -87,6 +97,12 @@ export class Files {
       if (!item) return;
       e.preventDefault();
       this.#openMenu(item, { x: e.clientX, y: e.clientY });
+    });
+    tree.addEventListener("keydown", (e) => {
+      const item = e.key === "F2" && e.target.closest("ui-tree-item");
+      if (!item || item.hasAttribute("data-missing")) return;
+      e.preventDefault();
+      this.rename(item.getAttribute("value"));
     });
     tree.addEventListener("click", (e) => {
       const more = e.target.closest(".more");
@@ -104,7 +120,7 @@ export class Files {
     if (this.#busy) return;
     this.#busy = true;
     try {
-      const r = await fetch(this.#details ? "api/structure?words=1" : "api/structure", { headers: this.#etag ? { "If-None-Match": this.#etag } : {} });
+      const r = await fetch("api/structure?headings=1" + (this.#details ? "&words=1" : ""), { headers: this.#etag ? { "If-None-Match": this.#etag } : {} });
       if (r.status === 200) {
         this.#etag = r.headers.get("ETag");
         this.list = await r.json();
@@ -195,7 +211,8 @@ export class Files {
       workspace: () => { this.#then = () => about.run(anchor); },
       open: () => this.#documents.open(path),
       rename: () => this.rename(value),
-      download: () => { location.href = `api/export?${isFolder(value) ? "folder" : "path"}=${encodeURIComponent(path)}`; },
+      move: () => { this.#then = () => this.moveTo(value); },
+      download: () => { download(`${isFolder(value) ? "folder" : "path"}=${encodeURIComponent(path)}`, this.#notice); },
       "new-document": () => this.create("document", path),
       "new-folder": () => this.create("folder", path),
       delete: () => this.remove(value),
@@ -231,8 +248,28 @@ export class Files {
   async rename(value) {
     const path = value.slice(2), folder = isFolder(value);
     const name = await this.#askName({ title: "Rename", value: folder ? nameOf(path) : titleOf(path), action: "Rename", where: parentOf(path) });
-    if (name) await this.move(value, join(parentOf(path), folder ? name : window.vesselWriter.documentName(name)));
+    if (name) await this.move(value, join(parentOf(path), folder ? name : renamed(name, nameOf(path))));
   }
+
+  // What a drop does, with the folder chosen from a list: for a touch screen and the keyboard.
+  async moveTo(value) {
+    const path = value.slice(2), folders = [""];
+    const walk = (items) => { for (const item of items) if (item.children) { folders.push(item.path); walk(item.children); } };
+    walk(treeItems(this.list));
+    const choices = folders.filter((folder) => this.#fits(value, folder))
+      .map((folder) => ({ value: folder, label: folder.replaceAll("/", " / ") || "Top level" }));
+    const title = `Move “${isFolder(value) ? nameOf(path) : titleOf(path)}” to`;
+    const to = await this.#choose({ title, choices, none: "There is no other folder to move it to." });
+    if (to !== null) await this.#moveInto(value, to);
+  }
+
+  // Whether a row can go into a folder: not the one it is in, and a folder not into itself.
+  #fits(value, folder) {
+    const path = value.slice(2);
+    return parentOf(path) !== folder && !(isFolder(value) && (folder + "/").startsWith(path + "/"));
+  }
+
+  #moveInto(value, folder) { return this.move(value, join(folder, nameOf(value.slice(2)))); }
 
   async move(value, to) {
     const from = value.slice(2);
@@ -275,8 +312,7 @@ export class Files {
       const value = item.getAttribute("value");
       return isFolder(value) ? value.slice(2) : parentOf(value.slice(2));
     };
-    const allowed = (folder) => this.#dragged && parentOf(this.#dragged.slice(2)) !== folder
-      && !(isFolder(this.#dragged) && (folder + "/").startsWith(this.#dragged.slice(2) + "/"));
+    const allowed = (folder) => this.#dragged && this.#fits(this.#dragged, folder);
     const light = (el) => { zone.querySelector(".drop")?.classList.remove("drop"); el?.classList.add("drop"); };
     zone.addEventListener("dragstart", (e) => { this.#dragged = e.target.closest?.("ui-tree-item")?.getAttribute("value") ?? null; });
     zone.addEventListener("dragover", (e) => {
@@ -290,7 +326,7 @@ export class Files {
       if (!allowed(folder)) return;
       e.preventDefault();
       this.#dragged = null; light(null);
-      this.move(value, join(folder, nameOf(value.slice(2))));
+      this.#moveInto(value, folder);
     });
     zone.addEventListener("dragend", () => { this.#dragged = null; light(null); });
   }

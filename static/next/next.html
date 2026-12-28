@@ -23,7 +23,7 @@
 <link rel="stylesheet" href="static/wren/m12-type.css?v=meas2">
 <link rel="stylesheet" href="static/wren/m17-journal.css?v=bj1">
 <link rel="stylesheet" href="static/wren/m19-links.css?v=dl2">
-<link rel="stylesheet" href="static/next/next.css?v=n22">
+<link rel="stylesheet" href="static/next/next.css?v=n23">
 <link rel="stylesheet" href="static/next/chat.css?v=n6">
 <link rel="stylesheet" href="static/next/status.css?v=n1">
 <link rel="stylesheet" href="static/next/comments.css?v=n6R">
@@ -361,6 +361,7 @@
       <ui-menu-item value="new-document" data-for="folder">New document here</ui-menu-item>
       <ui-menu-item value="new-folder" data-for="folder">New folder here</ui-menu-item>
       <ui-menu-item value="rename">Rename…</ui-menu-item>
+      <ui-menu-item value="move">Move to…</ui-menu-item>
       <ui-menu-item value="download">Download</ui-menu-item>
       <ui-menu-item value="workspace" hidden></ui-menu-item>
       <ui-menu-group class="more-entries" hidden></ui-menu-group>
@@ -386,6 +387,15 @@
         <div class="fields"></div>
         <div class="row"><ui-dialog-close><button type="button" class="tool boxed">Cancel</button></ui-dialog-close><button type="submit" class="tool boxed primary"></button></div>
       </form>
+    </ui-dialog-content>
+  </ui-dialog>
+
+  <ui-dialog id="move">
+    <ui-dialog-backdrop hidden></ui-dialog-backdrop>
+    <ui-dialog-content class="move" hidden>
+      <ui-dialog-title></ui-dialog-title>
+      <div class="choices"></div>
+      <div class="row"><ui-dialog-close><button type="button" class="tool boxed">Cancel</button></ui-dialog-close></div>
     </ui-dialog-content>
   </ui-dialog>
 
@@ -459,6 +469,7 @@
         <dt>New document</dt><dd><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>N</kbd></dd>
         <dt>Save now</dt><dd><kbd>Ctrl</kbd> <kbd>S</kbd></dd>
         <dt>Document list</dt><dd><kbd>Ctrl</kbd> <kbd>\</kbd></dd>
+        <dt>Rename the focused row</dt><dd><kbd>F2</kbd></dd>
         <dt>Only the page (Esc leaves)</dt><dd><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>F</kbd></dd>
         <dt>Focus on the paragraph</dt><dd><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd></dd>
       </dl>
@@ -476,6 +487,6 @@
   <script src="static/markdown.js?v=md3"></script>
   <script src="static/diagrams.js?v=slow1"></script>
   <script src="static/typst-figures.js?v=tf3"></script>
-  <script type="module" src="static/next/next.js?v=n44"></script>
+  <script type="module" src="static/next/next.js?v=n45"></script>
 </body>
 </html>

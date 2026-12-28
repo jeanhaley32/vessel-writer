@@ -25,3 +25,26 @@ export function asker(dialog) {
     return new Promise((resolve) => { answer = resolve; });
   };
 }
+
+// Choosing one of a list in a dialog. Resolves with the value picked, or null.
+export function chooser(dialog) {
+  const list = dialog.querySelector(".choices");
+  let answer = null;
+  const done = (value) => { const tell = answer; answer = null; tell?.(value); };
+  dialog.addEventListener("openchange", (e) => { if (!e.detail.value) done(null); });
+
+  // { title, choices: [{ value, label }], none } → a value; `none` is said where there is nothing to choose
+  return function choose({ title, choices, none }) {
+    done(null);
+    dialog.querySelector("ui-dialog-title").textContent = title;
+    list.replaceChildren(...choices.map(({ value, label }) => {
+      const button = Object.assign(document.createElement("button"), { type: "button", textContent: label });
+      button.onclick = () => { done(value); dialog.open = false; };
+      return button;
+    }));
+    if (!choices.length) list.textContent = none;
+    dialog.open = true;
+    requestAnimationFrame(() => list.querySelector("button")?.focus());
+    return new Promise((resolve) => { answer = resolve; });
+  };
+}

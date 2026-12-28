@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -52,6 +53,10 @@ CREATE TABLE IF NOT EXISTS folders (
 VERSION_CADENCE_S = 30
 RETENTION_VERSIONS = 12 * 3600 // VERSION_CADENCE_S   # 12h work / 30s = 1440
 
+
+# A markdown heading line and its words, and the fence around code, whose "#" lines are not headings.
+HEADING = re.compile(r" {0,3}#{1,6}[ \t]+(.*)")
+FENCE = re.compile(r" {0,3}(```|~~~)")
 
 MAX_PATH_CHARS = 512
 MAX_PATH_SEGMENTS = 24
@@ -104,6 +109,7 @@ class VFS:
         self._lock = threading.RLock()
         self.blobs = BlobStore(self.root)
         self._words = functools.lru_cache(maxsize=4096)(self._count_words)   # blobs never change, so a count never goes stale
+        self._heading = functools.lru_cache(maxsize=4096)(self._first_heading)
         self.db = sqlite3.connect(self.root / "index.sqlite", check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -139,11 +145,15 @@ class VFS:
         (including empty ones) + live documents."""
         return {"folders": self.folders(), "documents": self.tree()}
 
-    def structure_with_words(self) -> dict:
-        """structure() with each document's word count, for the list's details. Counted outside the lock, as the history's are."""
+    def structure_with(self, words: bool = False, headings: bool = False) -> dict:
+        """structure() with what has to be read from each document: its word count, for the list's details, and a markdown
+        document's first heading, for going to it by title. Read outside the lock, as the history's counts are."""
         listed = self.structure()
         for document in listed["documents"]:
-            document["words"] = self._words(document["current_hash"])
+            if words:
+                document["words"] = self._words(document["current_hash"])
+            if headings and document["path"].endswith(".md"):
+                document["heading"] = self._heading(document["current_hash"])
         return listed
 
     @_locked
@@ -193,6 +203,24 @@ class VFS:
             return len(self.blobs.get(digest).decode("utf-8", "replace").split())
         except (OSError, ValueError):
             return None
+
+    def _first_heading(self, digest: str) -> str | None:
+        try:
+            text = self.blobs.get(digest).decode("utf-8", "replace")
+        except (OSError, ValueError):
+            return None
+        fenced = False
+        for line in text.split("\n"):
+            if FENCE.match(line):
+                fenced = not fenced
+            elif not fenced and (found := HEADING.match(line)):
+                words = found[1].strip()
+                open_end = words.rstrip("#")      # a closing run of "#" is dropped; done here, as a pattern for it backtracks badly
+                if not open_end or open_end[-1] in " \t":
+                    words = open_end.rstrip()
+                if words:
+                    return words[:200]
+        return None
 
     def history_with_words(self, path: str) -> list[dict]:
         """The versions of history() with each one's word count, for the page's list of earlier versions. The
