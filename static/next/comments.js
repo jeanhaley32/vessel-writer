@@ -24,6 +24,8 @@ function arrange(box, nodes) {
   for (let i = still + 1; i < nodes.length; i++) if (nodes[i - 1].nextSibling !== nodes[i]) nodes[i - 1].after(nodes[i]);
 }
 
+const FOLDED = "vwn_comments_folded";
+
 export class CommentsPane {
   #root; #store; #marks; #reading; #documents; #preview; #options;
   #cards = new Map();        // comment id → its thread
@@ -42,6 +44,7 @@ export class CommentsPane {
     store.addEventListener("change", () => this.draw());
     store.addEventListener("renamed", ({ detail }) => this.#renamed(detail));
     root.querySelector(".notes h2").textContent = `${assistant}’s notes`;
+    for (const button of root.querySelectorAll(".fold-all button")) button.onclick = () => this.foldAll(!!button.dataset.fold);
     root.querySelector(".show-resolved ui-switch").addEventListener("checkedchange", (e) => {
       this.#showResolved = e.detail.value;
       this.draw();
@@ -73,15 +76,37 @@ export class CommentsPane {
     this.#drawNotes();
     this.#drawResolved();
     this.#root.querySelector(".none").hidden = !!(open.length || this.#composing);
+    this.#root.querySelector(".fold-all").hidden = open.length < 2;
     const none = "No comments on this document. To write one, select some text and press Ctrl Alt M.";
     this.#root.querySelector(".none").textContent = store.path ? none : "No document is open.";
     this.#options.onCount(open.length);
     if (this.#signature() !== this.#marked) this.rendered();
   }
 
+  // ---- folding: a thread down to one line, with a dot when it holds a message that has not been read ----
+  // Kept per thread in this browser: how many of its messages had been seen when it was folded.
+  #folded() { try { return JSON.parse(localStorage.getItem(FOLDED)) || {}; } catch { return {}; } }
+
+  #fold(id, fold) {
+    const folded = this.#folded(), comment = this.#store.comments.get(id);
+    if (fold) folded[id] = 1 + (comment?.replies.length ?? 0); else delete folded[id];
+    localStorage.setItem(FOLDED, JSON.stringify(folded));
+    this.draw();
+  }
+
+  foldAll(fold) {
+    const folded = fold ? Object.fromEntries([...this.#store.comments.values()].map((c) => [c.id, 1 + c.replies.length])) : {};
+    localStorage.setItem(FOLDED, JSON.stringify(folded));
+    this.draw();
+  }
+
   #card(id) {
+    const fold = make("button", { type: "button", className: "fold" });
+    fold.onclick = (e) => { e.stopPropagation(); this.#fold(id, !card.classList.contains("folded")); };
     const card = make("article", { className: "thread" },
-      make("div", { className: "about" }, make("button", { type: "button", className: "quote", title: "Show this in the document" }), make("span", { className: "kind" })),
+      make("div", { className: "about" }, fold, make("button", { type: "button", className: "quote", title: "Show this in the document" }), make("span", { className: "kind" }),
+        make("span", { className: "unread", title: "A message here that you have not read", hidden: true })),
+      make("p", { className: "folded-line" }),
       make("p", { className: "lost", textContent: "Its text is not in the document." }),
       make("div", { className: "messages" }));
     card.dataset.thread = id;
@@ -110,6 +135,16 @@ export class CommentsPane {
     quote.hidden = !comment.quote;
     card.querySelector(".kind").textContent = KINDS[comment.kind] ?? comment.kind ?? "";
     card.querySelector(".lost").hidden = !(loose && comment.quote);
+    const fold = card.querySelector(".fold");
+    if (fold) {      // a resolved one has no fold
+      const seen = this.#folded()[comment.id], count = 1 + comment.replies.length, folded = seen !== undefined;
+      card.classList.toggle("folded", folded);
+      fold.textContent = folded ? "▸" : "▾";
+      fold.title = folded ? "Unfold this thread" : "Fold this thread";
+      fold.setAttribute("aria-expanded", String(!folded));
+      card.querySelector(".folded-line").textContent = `${short(comment.text, 70)}  ·  ${count} ${count === 1 ? "message" : "messages"}`;
+      card.querySelector(".unread").hidden = !(folded && [comment, ...comment.replies].slice(seen).some((m) => m.author !== "jean"));
+    }
     const messages = card.querySelector(".messages"), there = new Set([...messages.children].map((m) => m.dataset.message));
     for (const message of [comment, ...comment.replies]) {
       if (there.has(message.id)) continue;

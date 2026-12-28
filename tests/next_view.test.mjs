@@ -102,6 +102,12 @@ try {
   same("a switch is saved by the server, and the page loads again", (await send("GET", "api/features")).features[0].on, !first.on);
   await page.waitForFunction(() => window.vesselNext);
   await page.click("#save-now");
+  // the list's own text size, from Appearance
+  const listSize = () => page.locator("#tree ui-tree-item-label").first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  const sizeBefore = await listSize();
+  await page.click("#appearance button"); await page.click('#appearance [value="list-larger"]'); await page.keyboard.press("Escape"); await pause(200);
+  same("the list's text can be made larger, and it is kept", [await listSize() > sizeBefore, await page.evaluate(() => localStorage.getItem("vw_docs_fs"))], [true, "115"]);
+
   same("no page errors", errors, []);
 } finally {
   await browser?.close();

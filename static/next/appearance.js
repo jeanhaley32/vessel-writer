@@ -8,6 +8,7 @@ const CHOICES = {
   width: { label: "Width", key: "vw_width", options: { centered: "Centred column", full: "Full width" } },
 };
 const SMALLEST = 12, LARGEST = 32;
+const LIST_SIZE = "vw_docs_fs", LIST_STEPS = [85, 100, 115, 130, 150, 175];      // the list's text, as a share of its own size
 
 const chosen = () => ({ theme: storedTheme(), font: localStorage.getItem("vw_font") || "book", width: localStorage.getItem("vw_width") || "centered" });
 
@@ -17,8 +18,17 @@ function apply() {
   root.dataset.font = font;
   root.dataset.width = width;
   const size = Number(localStorage.getItem("vw_editor_fs"));
+  document.body.style.setProperty("--docs-scale", listSize() / 100);
   root.toggleAttribute("data-efs", size > 0);
   if (size > 0) root.style.setProperty("--editor-fs", size + "px"); else root.style.removeProperty("--editor-fs");
+}
+
+const listSize = () => (LIST_STEPS.includes(Number(localStorage.getItem(LIST_SIZE))) ? Number(localStorage.getItem(LIST_SIZE)) : 100);
+
+export function resizeList(by) {
+  const at = LIST_STEPS.indexOf(listSize());
+  localStorage.setItem(LIST_SIZE, String(LIST_STEPS[Math.min(LIST_STEPS.length - 1, Math.max(0, at + by))]));
+  apply();
 }
 
 export function resizeText(by) {
@@ -42,12 +52,16 @@ export function setUpAppearance(menu) {
     </ui-menu-sub>`).join("") + `
     <ui-menu-separator></ui-menu-separator>
     <ui-menu-item value="larger" close-on-select="false">Larger text</ui-menu-item>
-    <ui-menu-item value="smaller" close-on-select="false">Smaller text</ui-menu-item>`;
+    <ui-menu-item value="smaller" close-on-select="false">Smaller text</ui-menu-item>
+    <ui-menu-item value="list-larger" close-on-select="false">Larger text in the list</ui-menu-item>
+    <ui-menu-item value="list-smaller" close-on-select="false">Smaller text in the list</ui-menu-item>`;
   for (const group of content.querySelectorAll("ui-menu-radio-group"))
     group.addEventListener("valuechange", (e) => { localStorage.setItem(CHOICES[group.dataset.kind].key, e.detail.value); apply(); });
   menu.addEventListener("action", (e) => {
     if (e.detail.value === "larger") resizeText(1);
     if (e.detail.value === "smaller") resizeText(-1);
+    if (e.detail.value === "list-larger") resizeList(1);
+    if (e.detail.value === "list-smaller") resizeList(-1);
   });
   window.addEventListener("storage", apply);      // changed in the other writer
 }

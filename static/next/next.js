@@ -8,7 +8,7 @@ import { linkExtensions } from "../doclinks.js?v=cf1";
 import { authorshipExtension } from "../authorship.js?v=cf1";
 import { ActivityLine } from "./activity-line.js?v=n1";
 import { Activity } from "./activity.js?v=n1";
-import { resizeText, setUpAppearance } from "./appearance.js?v=n2";
+import { resizeText, setUpAppearance } from "./appearance.js?v=n3";
 import { AssistantStatus } from "./assistant-status.js?v=n1";
 import { Assistant } from "./assistant.js?v=n1";
 import { clientLog } from "./api.js?v=n2";
@@ -16,11 +16,11 @@ import { asker } from "./ask.js?v=n1";
 import { ChatPane } from "./chat.js?v=n6";
 import { CommentMarks } from "./comment-marks.js?v=n2";
 import { CommentStore } from "./comment-store.js?v=n1";
-import { CommentsPane } from "./comments.js?v=n3";
+import { CommentsPane } from "./comments.js?v=n4";
 import { Conversation } from "./conversation.js?v=n2";
 import { Documents } from "./documents.js?v=n5";
 import { paragraphInHand } from "./focus.js?v=n1";
-import { Files, titleOf } from "./files.js?v=n3";
+import { Files, titleOf } from "./files.js?v=n4";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
 import { Parts } from "./parts.js?v=n1";
@@ -204,6 +204,7 @@ const comments = new CommentsPane($(".comments"), {
   onCount(count) {
     const badge = $('.top [data-part="comments"] .count');
     badge.textContent = count; badge.hidden = !count;
+    files.countComments();
   },
 });
 commentStore.addEventListener("news", () => side.mark("comments"));

@@ -24,6 +24,14 @@
 .comments .thread[data-kind="praise"] { --c: var(--ok); }
 .comments .thread[data-kind="flag"] { --c: var(--bad); }
 .comments .thread.flash { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.comments .fold-all { display: flex; gap: var(--s-1); margin-left: calc(-1 * var(--s-2)); font-size: var(--fs-1); }
+.comments .fold { flex: none; width: 20px; padding: 0; border: 0; background: none; color: var(--ink-3); font: inherit; cursor: pointer; }
+.comments .about { display: flex; align-items: flex-start; gap: var(--s-1); }
+.comments .unread { flex: none; width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: var(--accent); }
+.comments .folded-line { display: none; margin: 0; color: var(--ink-2); font-size: var(--fs-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.comments .thread.folded { gap: var(--s-1); padding-block: var(--s-2); }
+.comments .thread.folded > :not(.about, .folded-line) { display: none; }
+.comments .thread.folded .folded-line { display: block; }
 .comments .threads { display: grid; gap: var(--s-4); }
 .comments .threads:empty { display: none; }
 .comments .about { display: flex; align-items: flex-start; gap: var(--s-2); }

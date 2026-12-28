@@ -52,6 +52,7 @@ function find(items, value) {
 export class Files {
   #tree; #menu; #documents; #askName; #notice; #workspaces; #entry;
   #etag = null; #busy = false; #dragged = null;
+  #noted = {};      // path → how many open comments it has
   list = { folders: [], documents: [] };
 
   // askName({ title, value, action }) resolves with a name or null; notice(text, action, run) offers an undo. `workspaces`
@@ -90,11 +91,20 @@ export class Files {
         this.list = await r.json();
         this.#draw();
         this.onList(this.list);
+        this.countComments();
       }
     } catch { /* the next poll asks again */ } finally { this.#busy = false; }
   }
 
   has(path) { return this.list.documents.some((d) => d.path === path); }
+
+  // How many open comments each document has, for the mark on its row. Asked again when the comments of the open one change.
+  async countComments() {
+    const counts = await api("GET", "api/comments/counts").then((r) => r.counts, () => null);
+    if (!counts || JSON.stringify(counts) === JSON.stringify(this.#noted)) return;
+    this.#noted = counts;
+    this.#draw();
+  }
 
   showCurrent(path) { this.#tree.current = path ? "f:" + path : null; }
 
@@ -113,7 +123,9 @@ export class Files {
     const label = make("ui-tree-item-label", { draggable: "true", title: item.path });
     if (item.children) label.append(make("ui-tree-item-indicator"));
     if (item.missing) label.classList.add("missing");
-    label.append(make("span", { class: "row-name" }, item.label), ...(item.missing ? [make("small", {}, "missing")] : []), make("button", { type: "button", class: "more", tabindex: "-1", "aria-label": `Actions for ${item.label}` }, icon("dots")));
+    const noted = !item.children && this.#noted[item.path];
+    label.append(make("span", { class: "row-name" }, item.label), ...(item.missing ? [make("small", {}, "missing")] : []),
+      ...(noted ? [make("span", { class: "noted", title: `${noted} open ${noted === 1 ? "comment" : "comments"}` }, String(noted))] : []), make("button", { type: "button", class: "more", tabindex: "-1", "aria-label": `Actions for ${item.label}` }, icon("dots")));
     const row = make("ui-tree-item", { value: item.value, label: item.label, ...(item.missing && { "data-missing": "" }) }, label);
     if (item.children) row.append(make("ui-tree-group", {}, ...item.children.map((child) => this.#row(child))));
     return row;

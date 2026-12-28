@@ -288,6 +288,32 @@ try {
   await page.waitForSelector("#preview h1");
   await pause(600);
   same("and nothing in it runs", [await page.evaluate(() => window.hit), await page.locator(".comments img, .comments script").count()], [undefined, 0]);
+  // folding: a thread goes down to one line, and says when it holds something unread
+  {
+    const text = await page.evaluate(() => window.vesselWriter.getContent());
+    const quote = text.split("\n").find((line) => line.trim().length > 8).trim().slice(0, 8);
+    const made = await send("POST", "api/comments", { path: await page.evaluate(() => window.vesselNext.documents.path), quote, text: "Fold me", author: "jean", kind: "note" });
+    const id = made.id ?? made.comment?.id;
+    const card = page.locator(`.thread[data-thread="${id}"]`);
+    if (await page.getAttribute('.top [data-part="comments"]', "aria-pressed") !== "true") await page.click('.top [data-part="comments"]');
+    await card.waitFor({ state: "visible", timeout: 8000 });
+    same("a new thread starts unfolded", await card.locator(".fold").getAttribute("aria-expanded"), "true");
+    await card.locator(".fold").click();
+    same("a folded thread is one line", [await card.locator(".messages").isVisible(), (await card.locator(".folded-line").innerText()).includes("1 message"), await card.locator(".unread").isVisible()], [false, true, false]);
+    await send("POST", "api/comments/reply", { path: await page.evaluate(() => window.vesselNext.documents.path), id, text: "An answer", author: "rodin" });
+    same("a reply to it shows as unread", await card.locator(".unread").waitFor({ state: "visible", timeout: 8000 }).then(() => true, () => false), true);
+    await page.reload({ waitUntil: "load" }); await page.waitForFunction(() => window.vesselNext?.documents.path);
+    if (await page.getAttribute('.top [data-part="comments"]', "aria-pressed") !== "true") await page.click('.top [data-part="comments"]');
+    await card.waitFor({ state: "visible", timeout: 8000 });
+    same("folding and the unread mark are kept through a reload", [await card.locator(".messages").isVisible(), await card.locator(".unread").isVisible()], [false, true]);
+    await card.locator(".fold").click();
+    same("unfolded, it is all there and read", [await card.locator(".message").count(), await card.locator(".unread").isVisible()], [2, false]);
+  }
+
+  // the list says which documents have open comments, and how many
+  await page.waitForSelector("ui-tree-item .noted", { timeout: 8000 }).catch(() => {});
+  same("a row in the list carries its count of open comments", await page.locator("ui-tree-item .noted").first().innerText().then((t) => Number(t) > 0, () => false), true);
+
   same("no page errors", errors, []);
 } finally {
   await browser?.close();

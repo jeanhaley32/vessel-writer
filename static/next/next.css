@@ -64,8 +64,11 @@ body.next {
 .docs-top > span { flex: 1; }
 .docs-list { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: var(--s-6); }
 .docs-list ui-tree { padding: 0; }
-.docs-list [data-slot="tree-label"] { position: relative; min-height: 28px; padding-right: var(--s-1); border-radius: 0; color: var(--ink-2); font: var(--fs-3)/1.4 var(--text); }
-.docs-list [data-slot="tree-label"][data-branch] { color: var(--ink-3); font: var(--fs-1)/1.4 var(--ui); }
+.docs-list [data-slot="tree-label"] { position: relative; min-height: 28px; padding-right: var(--s-1); border-radius: 0; color: var(--ink-2);
+  font: calc(var(--fs-3) * var(--docs-scale, 1))/1.4 var(--text); }
+.docs-list [data-slot="tree-label"][data-branch] { color: var(--ink-3); font: calc(var(--fs-1) * var(--docs-scale, 1))/1.4 var(--ui); }
+.docs-list .noted { flex: none; margin-left: var(--s-1); padding: 0 var(--s-1); border-radius: var(--r); background: var(--mark); box-shadow: inset 0 -1px 0 var(--mark-line); color: var(--ink);
+  font: 600 var(--fs-1)/1.5 var(--ui); }
 .docs-list [data-slot="tree-label"]:hover { color: var(--ink); background: none; }
 .docs-list [data-slot="tree-label"][data-current] { color: var(--ink); background: var(--surface); box-shadow: inset 2px 0 0 var(--accent); font-weight: 400; }
 .docs-list [data-slot="tree-label"].drop { background: var(--surface); outline: 1px dashed var(--accent); outline-offset: -1px; }
