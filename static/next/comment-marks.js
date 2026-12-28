@@ -8,6 +8,7 @@ import { placeIn } from "./rebase.js?v=n2";
 const IDLE_MS = 700;       // how long typing must have stopped before an arrival is put in
 const NEAR = 500;          // how far from where its text was a deleted passage is looked for
 const FLASH_MS = 1600;
+const RUN_LEAST = 3;       // a shorter piece of a selection is found almost anywhere, and would point nowhere
 
 const setItems = StateEffect.define(), setFlash = StateEffect.define();
 const kindClass = (kind) => "vw-comment-" + (/^[a-z]+$/.test(kind) ? kind : "note");
@@ -28,6 +29,31 @@ function findQuote(text, quote, start = 0) {
   }
   const needle = quote.replace(/\s+/g, " ").trim(), found = needle ? flat.indexOf(needle) : -1;
   return found < 0 ? null : { from: places[found], to: places[found + needle.length - 1] + 1 };
+}
+
+// The longest piece of `quote` that is in `text`, any run of white space counting as one space; "" when none is long enough.
+function longestRun(text, quote) {
+  const flat = text.replace(/\s+/g, " "), needle = Array.from(quote.replace(/\s+/g, " "));      // by whole characters, never half an emoji
+  let best = "";
+  for (let from = 0, to = 1; to <= needle.length;) {
+    const run = needle.slice(from, to).join("");
+    if (flat.includes(run)) {
+      if (run.trim().length > best.length) best = run.trim();
+      to++;
+    } else if (++from === to) to++;
+  }
+  return best.length < RUN_LEAST ? "" : best;
+}
+
+// What a comment on text selected in the rendered view is anchored by: { quote, line } in the document's source. A
+// selection across formatting does not read that way there, so its longest run that does stands for it. Null with none.
+export function inSource(text, selected) {
+  let quote = selected, at = findQuote(text, quote);
+  if (!at) {
+    quote = longestRun(text, selected);
+    at = quote ? findQuote(text, quote) : null;
+  }
+  return at && { quote, line: text.slice(0, at.from).split("\n").length };
 }
 
 // The span a comment is about when it arrives: its quote, from its line; without one, the line.

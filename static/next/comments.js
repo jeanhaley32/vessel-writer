@@ -1,7 +1,7 @@
 // The comments pane: the threads in document order, the box for a new comment, the resolved ones and the assistant's notes.
 // What the comments are is in comment-store.js, where they are in the text in comment-marks.js. Comments, replies and notes
 // are other people's text and go in as text. Only what you do here takes the focus; nothing that arrives does.
-import { markRendered } from "./comment-marks.js?v=n2";
+import { inSource, markRendered } from "./comment-marks.js?v=n3";
 
 const KINDS = { note: "", praise: "Praise", flag: "Flag" };
 const LIT_MS = 1600;
@@ -267,10 +267,18 @@ export class CommentsPane {
     if (this.#reading.version) return null;
     if (!this.#reading.preview) return this.#marks.selection();
     const selection = getSelection(), quote = selection.toString().trim().slice(0, 500);
-    return quote && this.#preview.contains(selection.anchorNode) ? { quote, line: null, rendered: true } : null;
+    return quote && this.#preview.contains(selection.anchorNode) ? { quote, rendered: true } : null;      // compose() finds its line
   }
 
   compose({ quote, line, rendered = false }) {
+    if (rendered) {
+      const found = inSource(this.#documents.active.content, quote);
+      if (!found) {
+        this.#options.notice("No comment made: the selected text is not in the document as written, so it would point nowhere.");
+        return;
+      }
+      ({ quote, line } = found);
+    }
     const unfinished = this.#composing?.posting ? null : this.#composing;      // one on its way is not written again
     this.#composing = { kind: "note", text: "", ...unfinished, quote, line, rendered, posting: false };
     this.#fillComposer();

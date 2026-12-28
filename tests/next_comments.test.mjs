@@ -260,8 +260,9 @@ try {
   await page.waitForFunction(() => document.activeElement?.matches(".comments .composer textarea"));
   await page.keyboard.type("From the reading view");
   await page.keyboard.press("Control+Enter");
-  const fromPreview = await becomes(async () => (await listed("Again.md")).filter((c) => c.text === "From the reading view").map((c) => [c.quote, c.line]), [["Filler paragraph 7.", null]]);
-  same("a comment can be written there", fromPreview, [["Filler paragraph 7.", null]]);
+  const seventh = (await text()).split("\n").indexOf("Filler paragraph 7.") + 1;
+  const fromPreview = await becomes(async () => (await listed("Again.md")).filter((c) => c.text === "From the reading view").map((c) => [c.quote, c.line]), [["Filler paragraph 7.", seventh]]);
+  same("a comment can be written there, on its line", fromPreview, [["Filler paragraph 7.", seventh]]);
   await shot("preview");
   await thread(across).locator(".resolve").click();
   same("a resolved one loses its mark there", await becomes(() => rendered(across), ""), "");
@@ -337,6 +338,30 @@ try {
   // the list says which documents have open comments, and how many
   await page.waitForSelector("ui-tree-item .noted", { timeout: 8000 }).catch(() => {});
   same("a row in the list carries its count of open comments", await page.locator("ui-tree-item .noted").first().innerText().then((t) => Number(t) > 0, () => false), true);
+
+  // ---- from the rendered view, across formatting ----
+  await send("PUT", "api/doc", { path: "Format.md", content: "# Format\n\nA **bold** start, then a plain tail to hold on to.\n\nx**y**z**w**\n\nsoft wrapped\nover two lines\n" });
+  await load("Format.md");
+  await page.click("#preview-toggle button");
+  await page.waitForSelector("#preview h1");
+  const onPreview = async (has, note) => {
+    await page.locator("#preview p", { hasText: has }).click({ clickCount: 3 });
+    await page.keyboard.press("Control+Alt+m");
+    await page.waitForFunction(() => document.activeElement?.matches(".comments .composer textarea"));
+    await page.keyboard.type(note);
+    await page.keyboard.press("Control+Enter");
+    return becomes(async () => (await listed("Format.md")).filter((c) => c.text === note).length, 1).then(async () => (await listed("Format.md")).find((c) => c.text === note));
+  };
+  const spans = await onPreview("start, then", "Across the bold");
+  same("a selection across formatting is anchored by its longest run", [spans.quote, spans.line], ["start, then a plain tail to hold on to.", 3]);
+  same("its thread appears with that quote", await becomes(quotes, [spans.quote]), [spans.quote]);
+  same("and its mark shows in Preview", await becomes(() => rendered(spans.id), spans.quote), spans.quote);
+  const wrapped = await onPreview("soft wrapped", "Over a line break");
+  same("a selection over a line break is found where it starts", [wrapped.quote.replace(/\s+/g, " "), wrapped.line], ["soft wrapped over two lines", 7]);
+  await page.locator("#preview p", { hasText: "xyzw" }).click({ clickCount: 3 });
+  await page.keyboard.press("Control+Alt+m");
+  same("one that is nowhere in the source is refused with a notice", [await page.locator("#toast").innerText().then((t) => t.startsWith("No comment made")),
+    await page.locator(".composer").isVisible()], [true, false]);
 
   same("no page errors", errors, []);
 } finally {

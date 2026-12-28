@@ -16,9 +16,9 @@ import { asker } from "./ask.js?v=n1";
 import { Books } from "./book-store.js?v=n1";
 import { BookBar } from "./books.js?v=n1";
 import { ChatPane } from "./chat.js?v=n6";
-import { CommentMarks } from "./comment-marks.js?v=n2";
+import { CommentMarks } from "./comment-marks.js?v=n3";
 import { CommentStore } from "./comment-store.js?v=n1";
-import { CommentsPane } from "./comments.js?v=n5";
+import { CommentsPane } from "./comments.js?v=n6";
 import { Conversation } from "./conversation.js?v=n2";
 import { Documents } from "./documents.js?v=n5";
 import { paragraphInHand } from "./focus.js?v=n1";
@@ -37,8 +37,8 @@ import { setUpTools } from "./tools.js?v=n2";
 import { View } from "./view.js?v=n4r";
 import { Workspaces } from "./workspace-store.js?v=n2";
 import { WorkspacePicker } from "./workspaces.js?v=n3";
-import { TicketsPane } from "./tickets.js?v=n1";
-import { Tickets } from "./tickets-data.js?v=n1";
+import { TicketsPane } from "./tickets.js?v=n2";
+import { Tickets } from "./tickets-data.js?v=n2";
 
 const $ = (selector) => document.querySelector(selector);
 const CONFIG = window.vesselConfig || {};
@@ -285,6 +285,9 @@ function setUpTickets() {
   tickets.addEventListener("names", fillPalette);
   ticketsPane = new TicketsPane($(".tickets"), tickets, { dialog: $("#close-anyway"), notice, shown: () => solo === "tickets" || side.shows("tickets") });
   beside("tickets", { onShow: () => ticketsPane.show(), focus: () => ticketsPane.focus() });
+  const follow = () => tickets.follow(workspaces.current);
+  workspaces.addEventListener("changed", follow);
+  follow();
   tickets.refreshNames();      // for the palette
 }
 function showTicket(id) {
