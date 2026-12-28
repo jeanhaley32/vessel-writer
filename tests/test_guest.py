@@ -120,6 +120,23 @@ class GuestPageTest(unittest.TestCase):
             finally:
                 server.stop()
 
+    def test_the_next_page_can_be_the_page_and_the_old_one_stays_at_classic(self):
+        server = Server(env_extra={"WRITER_PAGE": "next"})
+        try:
+            self.assertIn("static/next/next.js", server.request("GET", "/")[1])
+            self.assertIn('"classic": "classic"', server.request("GET", "/")[1])
+            for old in ("/classic", "/?ui=classic", "/write"):
+                page = server.request("GET", old)[1]
+                self.assertNotIn("static/next/next.js", page, old)
+                self.assertIn("static/app.js", page, old)
+        finally:
+            server.stop()
+        guest = Server(env_extra={"WRITER_PAGE": "next", "WRITER_GUEST": "1"})
+        try:
+            self.assertNotIn("static/next/next.js", guest.request("GET", "/")[1])
+        finally:
+            guest.stop()
+
     def test_the_next_page_is_the_owners_only(self):
         for env, status in (({}, 200), ({"WRITER_GUEST": "1"}, 404)):
             server = Server(env_extra=env)

@@ -101,7 +101,7 @@ function showTitle(path) {
   $("#title button").textContent = path ? titleOf(path) : "No document open";
   $("#title button").disabled = !path;
   $("#where").textContent = path?.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "";
-  document.title = path ? `${titleOf(path)} · Writer (next)` : "Writer (next)";
+  document.title = path ? `${titleOf(path)} · Writer` : "Writer";
   $("#empty").hidden = !!path;
   $(".page-tools").hidden = !path;
   if (path) $("#download").href = "api/export?path=" + encodeURIComponent(path);
