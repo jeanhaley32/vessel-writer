@@ -16,7 +16,7 @@ import { asker } from "./ask.js?v=n1";
 import { ChatPane } from "./chat.js?v=n4";
 import { CommentMarks } from "./comment-marks.js?v=n2";
 import { CommentStore } from "./comment-store.js?v=n1";
-import { CommentsPane } from "./comments.js?v=n2";
+import { CommentsPane } from "./comments.js?v=n3";
 import { Conversation } from "./conversation.js?v=n1";
 import { Documents } from "./documents.js?v=n5";
 import { paragraphInHand } from "./focus.js?v=n1";
@@ -24,8 +24,10 @@ import { Files, titleOf } from "./files.js?v=n3";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n1";
 import { Reading, versionRows } from "./reading.js?v=n2";
-import { SidePane } from "./side.js?v=n2";
-import { View } from "./view.js?v=n1";
+import { SlidingList } from "./slide.js?v=n2";
+import { SidePane } from "./side.js?v=n3";
+import { TerminalPane } from "./terminal.js?v=n1";
+import { View } from "./view.js?v=n2";
 import { Workspaces } from "./workspace-store.js?v=n2";
 import { WorkspacePicker } from "./workspaces.js?v=n2";
 import { TicketsPane } from "./tickets.js?v=n1";
@@ -172,7 +174,8 @@ $("#new-doc").onclick = () => files.create("document");
 $("#new-folder").onclick = () => files.create("folder");
 
 const panes = $("#panes");
-const view = new View({ menu: $("#view"), features: $("#features"), keys: $("#keys") }, { panes, notice, settle: () => documents.active?.settle() });
+const slide = new SlidingList({ list: $(".docs"), home: $("#docs-pane"), drawer: $("#drawer"), edge: $("#list-edge"), panes });
+const view = new View({ menu: $("#view"), features: $("#features"), keys: $("#keys") }, { panes, notice, settle: () => documents.active?.settle(), slide });
 const toggleList = () => view.toggle("list");
 $("#side-btn").onclick = toggleList;
 $("#save-now").onclick = () => documents.active?.save();
@@ -268,6 +271,7 @@ const COMMANDS = {
   "New document": () => files.create("document"),
   "New folder": () => files.create("folder"),
   "Show or hide the document list": toggleList,
+  "Fold the list into the side": () => view.toggle("slide"),
   "Only the page": () => view.toggle("full"),
   "Focus on the paragraph": () => view.toggle("focus"),
   "Whole screen": () => view.wholeScreen(),
@@ -275,6 +279,7 @@ const COMMANDS = {
   "Download everything": () => { location.href = "api/export?all=1"; },
   ...(CONFIG.relay && { "Show or hide the chat": () => side.toggle("chat") }),
   "Show or hide the comments": () => side.toggle("comments"),
+  ...(CONFIG.relay && { "Show or hide the terminal": () => side.toggle("terminal") }),
   ...(CONFIG.tickets && { "Show or hide the tickets": () => side.toggle("tickets"), "New ticket": () => showTicket(null) }),
   "Larger text": () => resizeText(1),
   "Smaller text": () => resizeText(-1),
@@ -344,6 +349,12 @@ side.add("comments", { focus: () => comments.focus() });
 $('.top [data-part="comments"]').title = "Comments (to write one, select text and press Ctrl Alt M)";
 setUpPassageMenu();
 if (CONFIG.tickets) setUpTickets();
+if (CONFIG.relay) {      // where there is an assistant, there is its terminal
+  const terminal = new TerminalPane($(".terminal"), { assistant: CONFIG.assistant });
+  side.add("terminal", { onShow: () => terminal.show(), onHide: () => terminal.hide(), focus: () => terminal.focus() });
+  $('.top [data-part="terminal"]').title = `${CONFIG.assistant}'s live terminal, to step in when it needs it`;
+}
+slide.start();
 side.finish();
 await Promise.all([files.sync(), Promise.race([workspaces.refresh(), new Promise((ok) => setTimeout(ok, 4000))])]);
 const wanted = [new URLSearchParams(location.search).get("doc"), workspaces.opening(), localStorage.getItem(LAST_KEY)].find((path) => path && files.has(path));

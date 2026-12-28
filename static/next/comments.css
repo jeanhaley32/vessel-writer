@@ -48,6 +48,7 @@
 .comments button:disabled { opacity: .5; cursor: default; }
 .comments .failed { color: var(--bad); font-size: var(--fs-1); }
 .comments .resolved { display: grid; gap: var(--s-2); }
-.comments .resolved-row { display: flex; align-items: flex-start; gap: var(--s-2); padding: var(--s-2) 0; border-bottom: 1px solid var(--rule); color: var(--ink-2); }
-.comments .resolved-row > div { flex: 1; min-width: 0; }
-.comments .resolved-row small { display: block; overflow: hidden; color: var(--ink-3); text-overflow: ellipsis; white-space: nowrap; }
+.comments .resolved-row { opacity: .8; }
+.comments .resolved-row .quote { color: var(--ink-3); font-size: var(--fs-1); }
+.comments .resolved-row .row { justify-content: space-between; align-items: center; margin-top: var(--s-2); }
+.comments .resolved-row small { color: var(--ink-3); }

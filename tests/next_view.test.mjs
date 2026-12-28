@@ -40,6 +40,27 @@ try {
   await page.keyboard.press("Control+\\"); await pause(250);
   same("and brought back with Ctrl \\", await visible("#tree"), true);
 
+  // folded into the side: out when the mouse reaches the left edge, back when it leaves, and it still works out there
+  await page.click("#view button"); await page.click('#view [value="slide"]'); await page.keyboard.press("Escape"); await pause(400);
+  const drawerOut = () => page.evaluate(() => getComputedStyle(document.querySelector("#drawer")).visibility === "visible");
+  const editorLeft = () => page.evaluate(() => Math.round(document.querySelector("main").getBoundingClientRect().left));
+  same("folded, the list is away and the page has its room", [await drawerOut(), await editorLeft()], [false, 0]);
+  await page.mouse.move(400, 300); await page.mouse.move(3, 300); await pause(350);
+  same("the mouse at the left edge brings it out", await drawerOut(), true);
+  await page.click('#drawer ui-tree-item[value="f:Page.md"] ui-tree-item-label', { button: "right" });
+  await pause(250); await page.mouse.move(800, 300); await pause(700);
+  same("it stays out while its menu is open", [await drawerOut(), await page.locator('#row-menu ui-menu-item[value="rename"]').isVisible()], [true, true]);
+  await page.keyboard.press("Escape"); await pause(200);
+  await page.mouse.move(820, 320); await pause(700);
+  same("and goes back when the mouse has left", await drawerOut(), false);
+  await page.click("#list-edge"); await pause(300);
+  same("its tab brings it out too", await drawerOut(), true);
+  await page.click('#drawer ui-tree-item[value="f:Page.md"] ui-tree-item-label'); await pause(300);
+  await page.reload({ waitUntil: "load" }); await page.waitForFunction(() => window.vesselNext?.documents.path === "Page.md");
+  same("folding is kept through a reload", [await page.evaluate(() => document.body.classList.contains("slide")), await page.locator("#drawer ui-tree-item").count() > 0], [true, true]);
+  await page.click("#view button"); await page.click('#view [value="slide"]'); await page.keyboard.press("Escape"); await pause(400);
+  same("unfolded, the list is back in its place", [await visible("#docs-pane #tree"), await editorLeft() > 100], [true, true]);
+
   // only the page
   await page.click(".cm-content");
   await page.keyboard.press("Control+Alt+f"); await pause(250);

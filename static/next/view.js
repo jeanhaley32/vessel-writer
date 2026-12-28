@@ -6,8 +6,8 @@ export class View {
   #menu; #panes; #notice; #features = null;
 
   // els: menu, features (the dialog), keys (the dialog). `settle()` resolves when what is typed is on the server.
-  constructor(els, { panes, notice, settle }) {
-    this.#menu = els.menu; this.#panes = panes; this.#notice = notice;
+  constructor(els, { panes, notice, settle, slide }) {
+    this.#menu = els.menu; this.#panes = panes; this.#notice = notice; this.slide = slide;
     this.features = els.features; this.settle = settle;
     for (const item of els.menu.querySelectorAll("ui-menu-checkbox-item")) {
       item.addEventListener("checkedchange", (e) => queueMicrotask(() => this.set(item.getAttribute("value"), e.detail.value === true)));
@@ -31,10 +31,17 @@ export class View {
     }).catch(() => {});
   }
 
-  is(what) { return what === "list" ? !this.#panes.api.isCollapsed(0) : document.body.classList.contains(what); }
+  // While the list is folded into the side, showing it means sliding it out.
+  is(what) {
+    if (what === "slide") return this.slide.on;
+    if (what === "list") return this.slide.on ? this.slide.out : !this.#panes.api.isCollapsed(0);
+    return document.body.classList.contains(what);
+  }
 
   set(what, on) {
-    if (what === "list") { if (on) this.#panes.api.expand(0); else this.#panes.api.collapse(0); }
+    if (what === "slide") this.slide.set(on);
+    else if (what === "list" && this.slide.on) this.slide.show(on);
+    else if (what === "list") { if (on) this.#panes.api.expand(0); else this.#panes.api.collapse(0); }
     else {
       document.body.classList.toggle(what, on);
       localStorage.setItem(KEPT[what], on ? "1" : "0");

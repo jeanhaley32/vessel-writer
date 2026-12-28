@@ -160,6 +160,17 @@ try {
   same("a refused one comes back to the box", await page.inputValue(".chat textarea"), "refused");
   relay.sends = "ok";
 
+  // the terminal: its frame is there only while its tab is on show, and it says so when it cannot connect
+  await context.route("**/term/", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<body style='background:#000;color:#fff'>terminal</body>" }));
+  await page.click('.top [data-part="terminal"]');
+  same("the terminal opens in its tab", await page.waitForSelector('.terminal[data-state="live"] iframe', { timeout: 5000 }).then(() => true, () => false), true);
+  await page.click('.top [data-part="chat"]'); await pause(300);
+  same("and lets go when the tab is left", await page.locator(".terminal iframe").count(), 0);
+  await context.unroute("**/term/");
+  await page.click('.top [data-part="terminal"]');
+  same("a terminal that is not there says so", await page.waitForSelector('.terminal[data-state="unavailable"] .retry', { timeout: 5000 }).then(() => true, () => false), true);
+  await page.click('.top [data-part="chat"]');
+
   // a second page on the same browser, then a reload: one transcript, nothing twice
   const second = await openPage();
   await pause(300);

@@ -145,14 +145,20 @@ export class CommentsPane {
     label.hidden = !resolved.length;
     label.querySelector("span").textContent = `Show resolved (${resolved.length})`;
     list.hidden = !(this.#showResolved && resolved.length);
-    list.replaceChildren(...(list.hidden ? [] : resolved.map((comment) => {
-      const restore = make("button", { type: "button", className: "tool boxed", textContent: "Restore" });
-      restore.onclick = () => this.#store.restore(comment.id).catch(() => this.#options.notice("Not restored: the server refused or could not be reached."));
-      const row = make("div", { className: "resolved-row" },
-        make("div", {}, make("p", { textContent: short(comment.text, 140) }), make("small", { textContent: short(comment.quote || "", 60) })), restore);
-      row.dataset.resolved = comment.id;
-      return row;
-    })));
+    list.replaceChildren(...(list.hidden ? [] : resolved.map((comment) => this.#resolvedCard(comment))));
+  }
+
+  // A resolved comment, whole: what was said about which text, and a way back.
+  #resolvedCard(comment) {
+    const card = make("article", { className: "thread resolved-row" },
+      make("div", { className: "about" }, make("span", { className: "quote" }), make("span", { className: "kind" })),
+      make("p", { className: "lost" }), make("div", { className: "messages" }));
+    card.dataset.resolved = comment.id;
+    this.#fill(card, { ...comment, replies: comment.replies || [] }, false);
+    const restore = make("button", { type: "button", className: "tool boxed", textContent: "Restore" });
+    restore.onclick = () => this.#store.restore(comment.id).catch(() => this.#options.notice("Not restored: the server refused or could not be reached."));
+    card.append(make("div", { className: "row" }, make("small", { textContent: "Resolved" }), restore));
+    return card;
   }
 
   // ---- showing where ----

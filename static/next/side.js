@@ -10,11 +10,11 @@ export class SidePane {
     tabs.addEventListener("valuechange", () => this.#settle());
   }
 
-  // Takes a part in. `onShow` runs each time it comes into view, `focus` when it was asked for. Its tab, panel and button
+  // Takes a part in. `onShow` runs each time it comes into view, `onHide` when it leaves it, `focus` when it was asked for. Its tab, panel and button
   // are in next.html, hidden until now.
-  add(name, { onShow = () => {}, focus = () => {} } = {}) {
+  add(name, { onShow = () => {}, onHide = () => {}, focus = () => {} } = {}) {
     const button = document.querySelector(`.top [data-part="${name}"]`);
-    this.#parts.set(name, { button, onShow, focus, shown: false });
+    this.#parts.set(name, { button, onShow, onHide, focus, shown: false });
     this.#tabs.querySelector(`ui-tabs-tab[value="${name}"]`).hidden = false;
     button.hidden = false;
     button.onclick = () => this.toggle(name);
@@ -56,6 +56,7 @@ export class SidePane {
           localStorage.setItem("vwn_side", name);
           part.onShow();
         }
+        if (!shown && part.shown) part.onHide();
         part.shown = shown;
       }
     });

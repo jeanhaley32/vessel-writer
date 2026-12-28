@@ -196,7 +196,12 @@ try {
   same("resolve takes it off the page", [await becomes(() => thread(far).count(), 0), await becomes(() => marks(far), "")], [0, ""]);
   same("which is not shown until asked", [await page.locator(".resolved").isVisible(), await page.locator(".show-resolved span").textContent()], [false, "Show resolved (1)"]);
   await page.click(".show-resolved ui-switch");
-  same("the switch shows it", await page.locator(`.resolved [data-resolved="${far}"] p`).textContent(), "Right at the end");
+  same("the switch shows it", await page.locator(`.resolved [data-resolved="${far}"] .message p`).first().textContent(), "Right at the end");
+  const within = await page.evaluate((id) => {
+    const pane = document.querySelector(".comments").getBoundingClientRect(), button = document.querySelector(`.resolved [data-resolved="${id}"] button`).getBoundingClientRect();
+    return button.right <= pane.right && button.width > 20;
+  }, far);
+  same("with its Restore button in reach", within, true);
   await page.locator(`.resolved [data-resolved="${far}"] button`).click();
   same("restore brings it back", [await becomes(() => thread(far).count(), 1), await becomes(() => marks(far), "The last words"), (await listed("Note.md", 1)).length], [1, "The last words", 0]);
   await send("POST", "api/comments/resolve", { path: "Note.md", id: far });
