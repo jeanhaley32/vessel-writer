@@ -171,6 +171,22 @@ try {
   same("a terminal that is not there says so", await page.waitForSelector('.terminal[data-state="unavailable"] .retry', { timeout: 5000 }).then(() => true, () => false), true);
   await page.click('.top [data-part="chat"]');
 
+  // the right side folded away: out at the right edge, kept out while the chat is being typed in, back when the mouse has left
+  await page.click("#view button"); await page.click('#view [value="slide-right"]'); await page.keyboard.press("Escape"); await pause(400);
+  const sideOut = () => page.evaluate(() => getComputedStyle(document.querySelector("#drawer-right")).visibility === "visible");
+  same("folded, the right side is away and the page is wider", [await sideOut(), await page.evaluate(() => Math.round(innerWidth - document.querySelector("main").getBoundingClientRect().right))], [false, 0]);
+  await page.mouse.move(700, 400); await page.mouse.move(1437, 400); await pause(350);
+  same("the mouse at the right edge brings it out", await sideOut(), true);
+  await page.click("#drawer-right .chat textarea"); await page.mouse.move(500, 400); await pause(700);
+  same("it stays while the chat is being typed in", await sideOut(), true);
+  await page.click(".cm-content"); await page.mouse.move(520, 420); await pause(700);
+  same("and goes back when the mouse has left", await sideOut(), false);
+  await page.keyboard.press("Control+j"); await pause(300);
+  same("Ctrl J brings the chat out", [await sideOut(), await page.evaluate(() => document.activeElement.matches(".chat textarea"))], [true, true]);
+  reply("Folded reply"); await pause(300);
+  await page.click("#view button"); await page.click('#view [value="slide-right"]'); await page.keyboard.press("Escape"); await pause(400);
+  same("unfolded, it is back beside the page with what was said", [await page.locator('#side-pane .said:has-text("Folded reply")').count(), await sideOut()], [1, false]);
+
   // a second page on the same browser, then a reload: one transcript, nothing twice
   const second = await openPage();
   await pause(300);

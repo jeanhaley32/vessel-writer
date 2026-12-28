@@ -7,6 +7,7 @@ export class SidePane {
   // window of its own is asked for.
   constructor(panes, place, tabs, whenOut = () => {}) {
     this.#panes = panes; this.#place = place; this.#tabs = tabs; this.#whenOut = whenOut;
+    this.fold = null;      // the SlidingPane that folds this pane into the side, once there is one
     panes.addEventListener("layoutchange", () => this.#settle());
     tabs.addEventListener("valuechange", () => this.#settle());
   }
@@ -31,7 +32,9 @@ export class SidePane {
     pane.remove();
   }
 
-  get open() { return !this.#panes.api.isCollapsed(this.#place); }
+  // Folded into the side, it is open while it is out.
+  get open() { return this.fold?.on ? this.fold.out : !this.#panes.api.isCollapsed(this.#place); }
+  foldWith(fold) { this.fold = fold; fold.addEventListener("change", () => this.#settle()); }
   shows(name) { return this.open && this.#tabs.value === name && !this.#parts.get(name)?.out; }
 
   // The part went to a window of its own, or came back.
@@ -51,12 +54,12 @@ export class SidePane {
   show(name) {
     if (this.#parts.get(name).out) { this.#whenOut(name); return; }
     this.#tabs.value = name;
-    if (!this.open) this.#panes.api.expand(this.#place);
+    if (this.fold?.on) this.fold.show(true); else if (!this.open) this.#panes.api.expand(this.#place);
     this.#settle();
     requestAnimationFrame(() => this.#parts.get(name).focus());
   }
 
-  hide() { this.#panes.api.collapse(this.#place); }
+  hide() { if (this.fold?.on) this.fold.show(false); else this.#panes.api.collapse(this.#place); }
   toggle(name) { if (this.shows(name)) this.hide(); else this.show(name); }
 
   // Something new in a part that is not on show.

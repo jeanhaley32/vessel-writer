@@ -1,43 +1,52 @@
-// The document list folded into the left side: it comes out when the mouse reaches the left edge (or its tab there is
-// pressed) and goes back when the mouse leaves it. It stays out while something in it is in use: a menu, a name being
-// typed, a row being dragged. The choice is this browser's own, under the current page's key.
-const KEPT = "vw_docs_auto", NEAR_PX = 28, EDGE_PX = 10, IN_MS = 90, OUT_MS = 380;
+// A pane folded into its side of the window: it comes out when the mouse reaches that edge (or its tab there is
+// pressed) and goes back when the mouse leaves it. It stays out while something in it is in use: a menu, something being
+// typed, a row being dragged. The choice is this browser's own.
+const NEAR_PX = 28, EDGE_PX = 10, IN_MS = 90, OUT_MS = 380;
 
-export class SlidingList {
-  #list; #home; #drawer; #edge; #panes; #timer = null; #going = null; #dragging = false;
+export class SlidingPane extends EventTarget {
+  #list; #home; #drawer; #edge; #panes; #place; #right; #kept; #name; #timer = null; #going = null; #dragging = false;
   on = false;
 
-  // `list` is the list itself, `home` the pane it lives in, `drawer` where it goes while folded, `edge` its tab.
-  constructor({ list, home, drawer, edge, panes }) {
-    this.#list = list; this.#home = home; this.#drawer = drawer; this.#edge = edge; this.#panes = panes;
+  // `content` is what folds, `home` the pane it lives in (the `place`th of `panes`), `drawer` where it goes while folded
+  // and `edge` its tab. `name` is the class the body carries while it is folded (and `name`-out while it is out), `kept`
+  // the key the choice is kept under. Tells "change" when it folds, unfolds, comes out or goes back.
+  constructor({ content, home, drawer, edge, panes, place, side = "left", name, kept }) {
+    super();
+    this.#list = content; this.#home = home; this.#drawer = drawer; this.#edge = edge; this.#panes = panes;
+    this.#place = place; this.#right = side === "right"; this.#name = name; this.#kept = kept;
     edge.onclick = () => this.show(true);
     document.addEventListener("pointermove", (e) => this.#moved(e), { passive: true });
     document.addEventListener("dragstart", (e) => { this.#dragging = drawer.contains(e.target); });
     document.addEventListener("dragend", () => { this.#dragging = false; });
-    document.addEventListener("pointerdown", (e) => { if (this.out && e.pointerType === "touch" && !e.target.closest('#drawer, #list-edge, [data-slot$="-content"]')) this.show(false); }, true);
+    document.addEventListener("pointerdown", (e) => {
+      if (this.out && e.pointerType === "touch" && !drawer.contains(e.target) && !edge.contains(e.target) && !e.target.closest('[data-slot$="-content"]')) this.show(false);
+    }, true);
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && this.out && !this.#busy()) { this.show(false); edge.focus(); } });
   }
 
   // Once the panes are ready: as it was left.
-  start() { if (localStorage.getItem(KEPT) === "1") this.set(true); }
+  start() { if (localStorage.getItem(this.#kept) === "1") this.set(true); }
 
-  get out() { return document.body.classList.contains("slide-out"); }
+  get out() { return document.body.classList.contains(this.#name + "-out"); }
 
   set(on) {
     if (on === this.on) return;
     this.on = on;
-    localStorage.setItem(KEPT, on ? "1" : "0");
+    localStorage.setItem(this.#kept, on ? "1" : "0");
     this.#cancel();
-    document.body.classList.toggle("slide", on);
-    document.body.classList.remove("slide-out");
+    document.body.classList.toggle(this.#name, on);
+    document.body.classList.remove(this.#name + "-out");
     (on ? this.#drawer : this.#home).append(this.#list);
-    if (on) this.#panes.api.collapse(0); else this.#panes.api.expand(0);
+    if (on) this.#panes.api.collapse(this.#place); else this.#panes.api.expand(this.#place);
+    this.dispatchEvent(new Event("change"));
   }
 
   show(yes) {
     this.#cancel();
-    document.body.classList.toggle("slide-out", yes && this.on);
+    const was = this.out;
+    document.body.classList.toggle(this.#name + "-out", yes && this.on);
     this.#edge.setAttribute("aria-expanded", String(this.out));
+    if (was !== this.out) this.dispatchEvent(new Event("change"));
   }
 
   #cancel() { clearTimeout(this.#timer); this.#timer = null; this.#going = null; }
@@ -57,9 +66,12 @@ export class SlidingList {
 
   #moved(e) {
     if (!this.on || e.pointerType === "touch" || document.body.classList.contains("full")) return;
+    const box = this.#drawer.getBoundingClientRect();
+    const atEdge = this.#right ? e.clientX >= innerWidth - EDGE_PX : e.clientX <= EDGE_PX;
+    const over = this.#right ? e.clientX >= box.left - NEAR_PX : e.clientX <= box.right + NEAR_PX;
     if (!this.out) {
-      if (!e.buttons && e.clientX <= EDGE_PX) this.#soon(true); else if (this.#going === true) this.#cancel();
-    } else if (e.clientX <= this.#drawer.getBoundingClientRect().right + NEAR_PX) { if (this.#going === false) this.#cancel(); }
+      if (!e.buttons && atEdge) this.#soon(true); else if (this.#going === true) this.#cancel();
+    } else if (over) { if (this.#going === false) this.#cancel(); }
     else if (!this.#busy()) this.#soon(false);
   }
 }

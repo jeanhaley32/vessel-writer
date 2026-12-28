@@ -25,10 +25,10 @@ import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n1";
 import { Parts } from "./parts.js?v=n1";
 import { Reading, versionRows } from "./reading.js?v=n2";
-import { SlidingList } from "./slide.js?v=n2";
-import { SidePane } from "./side.js?v=n4";
+import { SlidingPane } from "./slide.js?v=n3";
+import { SidePane } from "./side.js?v=n5";
 import { TerminalPane } from "./terminal.js?v=n1";
-import { View } from "./view.js?v=n3";
+import { View } from "./view.js?v=n4";
 import { Workspaces } from "./workspace-store.js?v=n2";
 import { WorkspacePicker } from "./workspaces.js?v=n2";
 import { TicketsPane } from "./tickets.js?v=n1";
@@ -176,8 +176,10 @@ $("#new-doc").onclick = () => files.create("document");
 $("#new-folder").onclick = () => files.create("folder");
 
 const panes = $("#panes");
-const slide = new SlidingList({ list: $(".docs"), home: $("#docs-pane"), drawer: $("#drawer"), edge: $("#list-edge"), panes });
-const view = new View({ menu: $("#view"), features: $("#features"), keys: $("#keys") }, { panes, notice, settle: () => documents.active?.settle(), slide });
+const slide = new SlidingPane({ content: $(".docs"), home: $("#docs-pane"), drawer: $("#drawer"), edge: $("#list-edge"), panes, place: 0, name: "slide", kept: "vw_docs_auto" });
+const slideRight = new SlidingPane({ content: $("#side"), home: $("#side-pane"), drawer: $("#drawer-right"), edge: $("#side-edge"), panes, place: 2, side: "right",
+  name: "slide-right", kept: "vwn_side_auto" });
+const view = new View({ menu: $("#view"), features: $("#features"), keys: $("#keys") }, { panes, notice, settle: () => documents.active?.settle(), slide, slideRight });
 const toggleList = () => view.toggle("list");
 $("#side-btn").onclick = toggleList;
 $("#save-now").onclick = () => documents.active?.save();
@@ -282,6 +284,7 @@ const COMMANDS = {
   "New folder": () => files.create("folder"),
   "Show or hide the document list": toggleList,
   "Fold the list into the side": () => view.toggle("slide"),
+  "Fold the right side away": () => view.toggle("slide-right"),
   "Only the page": () => view.toggle("full"),
   "Focus on the paragraph": () => view.toggle("focus"),
   "Whole screen": () => view.wholeScreen(),
@@ -370,8 +373,11 @@ if (CONFIG.relay && (!solo || solo === "terminal")) {      // where there is an 
   beside("terminal", { onShow: () => terminal.show(), onHide: () => terminal.hide(), focus: () => terminal.focus() });
   $('.top [data-part="terminal"]').title = `${CONFIG.assistant}'s live terminal, to step in when it needs it`;
 }
-if (!solo) slide.start();
 side.finish();
+if (!solo) {
+  slide.start();
+  if ($("#side-pane")) { side.foldWith(slideRight); slideRight.start(); } else for (const el of document.querySelectorAll(".needs-side")) el.remove();
+}
 if (!CONFIG.tickets) for (const el of document.querySelectorAll(".needs-tickets")) el.remove();
 view.onWindow = (name) => parts.open(name);
 // A part that is in a window of its own is left out here, and comes back when that window closes.
