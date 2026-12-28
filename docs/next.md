@@ -35,7 +35,8 @@ links, rename and delete, the row menu's add and remove, new things going into t
 saying so. The View menu has the list, only the page, Focus, the whole screen, Features, the keyboard shortcuts and a
 download of everything; Save now is in the bottom bar, and the title in the bar renames the document.
 The list can fold into the left side and come out when the mouse reaches the edge (`slide.js`), and the assistant's
-live terminal is a tab beside the document (`terminal.js`). Comments are in: marks that follow the text (here and in the rendered view), threads in the side pane with replies,
+live terminal is a tab beside the document (`terminal.js`). The list, the chat, the tickets and the terminal can each
+go to a window of their own (`parts.js`), which the writer's window then leaves out until it closes. Comments are in: marks that follow the text (here and in the rendered view), threads in the side pane with replies,
 resolve and restore, the assistant's notes, and writing one on a selection with a kind. Without the current page's margin
 beside the text, its count of open comments on each row of the list, and its comments on boards.
 

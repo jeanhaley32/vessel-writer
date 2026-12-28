@@ -106,6 +106,16 @@ body.next {
 .next .status { display: flex; align-items: center; justify-content: space-between; padding: 0 var(--s-4) env(safe-area-inset-bottom, 0px); border-top: 1px solid var(--rule); color: var(--ink-3); font-size: var(--fs-1); }
 #save:is([data-kind="failed"], [data-kind="waiting"]) { color: var(--bad); font-weight: 600; }
 
+/* ---- a part in a window of its own (parts.js) ---- */
+#solo { display: none; }
+body.next.part { grid-template-rows: minmax(0, 1fr); }
+.part #solo { display: block; grid-row: 1; min-height: 0; height: 100dvh; background: var(--bg); }
+.part #solo > * { height: 100%; }
+.part :is(.top, #panes, .status, #drawer, #list-edge, #leave-full) { display: none; }
+.part .chat :is(.talk, form, .state) { width: min(100%, 820px); margin-inline: auto; }
+.top [data-out] { opacity: .6; }
+.top [data-out]::after { content: "↗"; }
+
 /* ---- the terminal (terminal.js) ---- */
 .terminal { display: flex; flex-direction: column; height: 100%; }
 .terminal .warn { flex: none; margin: 0; padding: var(--s-1) var(--s-4); border-bottom: 1px solid var(--rule); color: var(--warn); font-size: var(--fs-1); }

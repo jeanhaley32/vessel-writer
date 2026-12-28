@@ -1,11 +1,12 @@
 // The pane beside the document. Each part in it (the chat, tickets, …) is a tab with a button in the top bar: the button
 // shows the part, or hides the pane when the part is already on show, and carries a mark for news while it is not.
 export class SidePane {
-  #panes; #place; #tabs; #parts = new Map();
+  #panes; #place; #tabs; #parts = new Map(); #whenOut;
 
-  // `panes` is the ui-resizable the pane is in and `place` its index there.
-  constructor(panes, place, tabs) {
-    this.#panes = panes; this.#place = place; this.#tabs = tabs;
+  // `panes` is the ui-resizable the pane is in and `place` its index there. `whenOut(name)` runs when a part that is in a
+  // window of its own is asked for.
+  constructor(panes, place, tabs, whenOut = () => {}) {
+    this.#panes = panes; this.#place = place; this.#tabs = tabs; this.#whenOut = whenOut;
     panes.addEventListener("layoutchange", () => this.#settle());
     tabs.addEventListener("valuechange", () => this.#settle());
   }
@@ -31,9 +32,24 @@ export class SidePane {
   }
 
   get open() { return !this.#panes.api.isCollapsed(this.#place); }
-  shows(name) { return this.open && this.#tabs.value === name; }
+  shows(name) { return this.open && this.#tabs.value === name && !this.#parts.get(name)?.out; }
+
+  // The part went to a window of its own, or came back.
+  setOut(name, out) {
+    const part = this.#parts.get(name);
+    if (!part || part.out === out) return;
+    part.out = out;
+    this.#tabs.querySelector(`ui-tabs-tab[value="${name}"]`).hidden = out;
+    part.button.toggleAttribute("data-out", out);
+    if (out && this.#tabs.value === name) {
+      const other = [...this.#parts].find(([, p]) => !p.out);
+      if (other) this.#tabs.value = other[0]; else this.hide();
+    }
+    this.#settle();
+  }
 
   show(name) {
+    if (this.#parts.get(name).out) { this.#whenOut(name); return; }
     this.#tabs.value = name;
     if (!this.open) this.#panes.api.expand(this.#place);
     this.#settle();

@@ -19,6 +19,7 @@ export class View {
       keys: () => { els.keys.open = true; },
       everything: () => { location.href = "api/export?all=1"; },
     })[e.detail.value]?.());
+    els.menu.addEventListener("action", (e) => { if (e.detail.value.startsWith("window:")) this.onWindow(e.detail.value.slice(7)); });
     els.features.querySelector("form").addEventListener("submit", (e) => { e.preventDefault(); this.#saveFeatures(); });
     for (const kind of ["full", "focus"]) if (localStorage.getItem(KEPT[kind]) === "1") document.body.classList.add(kind);
     document.addEventListener("keydown", (e) => {

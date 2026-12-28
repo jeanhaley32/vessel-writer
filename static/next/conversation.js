@@ -65,6 +65,14 @@ export class Conversation extends EventTarget {
     };
   }
 
+  // The chat is in a window of its own, which has the stream; this one lets go of it until connect() is called again.
+  pause() {
+    clearTimeout(this.#timer);
+    this.#stream?.close();
+    this.#stream = null;
+    this.#seen = Math.max(this.#seen, Number(read(SEEN, 0)) || 0);
+  }
+
   #sawUpTo(id) {
     if (id <= this.#seen) return;
     this.#seen = id;

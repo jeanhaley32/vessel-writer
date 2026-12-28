@@ -12,7 +12,7 @@
 <link rel="stylesheet" href="static/wren/m12-type.css?v=meas2">
 <link rel="stylesheet" href="static/wren/m17-journal.css?v=bj1">
 <link rel="stylesheet" href="static/wren/m19-links.css?v=dl2">
-<link rel="stylesheet" href="static/next/next.css?v=n14">
+<link rel="stylesheet" href="static/next/next.css?v=n15">
 <link rel="stylesheet" href="static/next/chat.css?v=n3">
 <link rel="stylesheet" href="static/next/status.css?v=n1">
 <link rel="stylesheet" href="static/next/comments.css?v=n2">
@@ -64,6 +64,15 @@
         <ui-menu-checkbox-item value="full" shortcut="mod+alt+f"><ui-menu-item-indicator keep-mounted></ui-menu-item-indicator>Only the page</ui-menu-checkbox-item>
         <ui-menu-checkbox-item value="focus" shortcut="mod+shift+f"><ui-menu-item-indicator keep-mounted></ui-menu-item-indicator>Focus on the paragraph</ui-menu-checkbox-item>
         <ui-menu-item value="screen">Whole screen</ui-menu-item>
+        <ui-menu-sub>
+          <ui-menu-sub-trigger>In a window of its own</ui-menu-sub-trigger>
+          <ui-menu-sub-content>
+            <ui-menu-item value="window:documents">Document list</ui-menu-item>
+            <ui-menu-item value="window:chat" class="needs-relay">Chat</ui-menu-item>
+            <ui-menu-item value="window:tickets" class="needs-tickets">Tickets</ui-menu-item>
+            <ui-menu-item value="window:terminal" class="needs-relay">Terminal</ui-menu-item>
+          </ui-menu-sub-content>
+        </ui-menu-sub>
         <ui-menu-separator></ui-menu-separator>
         <ui-menu-item value="features" hidden>Features…</ui-menu-item>
         <ui-menu-item value="keys">Keyboard shortcuts</ui-menu-item>
@@ -80,6 +89,7 @@
   <button type="button" class="tool" id="leave-full">Show everything <kbd>Esc</kbd></button>
   <div id="drawer"></div>
   <button type="button" id="list-edge" title="Documents" aria-label="Show the document list" aria-expanded="false"></button>
+  <div id="solo"></div>
   <ui-resizable id="panes" auto-save-id="vwn_panes">
     <ui-resizable-panel id="docs-pane" default-size="240px" min-size="160px" max-size="480px" collapsible>
       <aside class="docs" aria-label="Documents">
@@ -417,6 +427,6 @@
   <script src="static/markdown.js?v=md3"></script>
   <script src="static/diagrams.js?v=slow1"></script>
   <script src="static/typst-figures.js?v=tf3"></script>
-  <script type="module" src="static/next/next.js?v=n21"></script>
+  <script type="module" src="static/next/next.js?v=n22"></script>
 </body>
 </html>

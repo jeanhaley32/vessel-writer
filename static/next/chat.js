@@ -49,6 +49,13 @@ export class ChatPane {
     conversation.connect();
   }
 
+  // What was said in another window is in the kept transcript: show it again from there.
+  reload() {
+    this.#list.replaceChildren();
+    this.#rows.clear();
+    for (const message of this.#talk.history()) this.#show(message);
+  }
+
   // ---- the transcript ----
   #show(message) {
     const row = make("article", { className: `said ${message.role === "user" ? "you" : "them"}` });

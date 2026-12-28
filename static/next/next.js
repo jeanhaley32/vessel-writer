@@ -13,21 +13,22 @@ import { AssistantStatus } from "./assistant-status.js?v=n1";
 import { Assistant } from "./assistant.js?v=n1";
 import { clientLog } from "./api.js?v=n2";
 import { asker } from "./ask.js?v=n1";
-import { ChatPane } from "./chat.js?v=n4";
+import { ChatPane } from "./chat.js?v=n5";
 import { CommentMarks } from "./comment-marks.js?v=n2";
 import { CommentStore } from "./comment-store.js?v=n1";
 import { CommentsPane } from "./comments.js?v=n3";
-import { Conversation } from "./conversation.js?v=n1";
+import { Conversation } from "./conversation.js?v=n2";
 import { Documents } from "./documents.js?v=n5";
 import { paragraphInHand } from "./focus.js?v=n1";
 import { Files, titleOf } from "./files.js?v=n3";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n1";
+import { Parts } from "./parts.js?v=n1";
 import { Reading, versionRows } from "./reading.js?v=n2";
 import { SlidingList } from "./slide.js?v=n2";
-import { SidePane } from "./side.js?v=n3";
+import { SidePane } from "./side.js?v=n4";
 import { TerminalPane } from "./terminal.js?v=n1";
-import { View } from "./view.js?v=n2";
+import { View } from "./view.js?v=n3";
 import { Workspaces } from "./workspace-store.js?v=n2";
 import { WorkspacePicker } from "./workspaces.js?v=n2";
 import { TicketsPane } from "./tickets.js?v=n1";
@@ -35,6 +36,7 @@ import { Tickets } from "./tickets-data.js?v=n1";
 
 const $ = (selector) => document.querySelector(selector);
 const CONFIG = window.vesselConfig || {};
+const parts = new Parts(), solo = parts.mine;      // `solo`: this window is one part alone
 const LAST_KEY = "vwn_last";
 
 window.addEventListener("error", (e) => clientLog("error", `next: ${e.message} @${e.filename}:${e.lineno} ${e.error?.stack || ""}`));
@@ -184,7 +186,12 @@ $("#title button").onclick = () => { if (documents.path) files.rename("f:" + doc
 if (!CONFIG.relay) for (const el of document.querySelectorAll(".needs-relay")) el.remove();
 
 // ---- beside the document ----
-const side = new SidePane(panes, 2, $("#side"));
+const side = new SidePane(panes, 2, $("#side"), (name) => parts.open(name));
+// A part of the side pane: beside the document, or alone in a window of its own (`solo`).
+const beside = (name, hooks = {}) => {
+  if (!solo) side.add(name, hooks);
+  else if (solo === name) { hooks.onShow?.(); requestAnimationFrame(() => hooks.focus?.()); }
+};
 
 // ---- comments ----
 const commentStore = new CommentStore();
@@ -215,8 +222,10 @@ function setUpChat() {
   conversation.addEventListener("state", showConnection);
   connection.onclick = () => { if (conversation.state === "offline") conversation.connect(); };
   showConnection();
-  chat = new ChatPane($(".chat"), conversation, { assistant: name, notice, onReply: () => side.mark("chat") });
-  side.add("chat", { focus: () => chat.focus() });
+  chat = new ChatPane($(".chat"), conversation, { assistant: name, notice, onReply: () => { if (!solo) side.mark("chat"); } });
+  beside("chat", { focus: () => chat.focus() });
+  parts.addEventListener("out", (e) => { if (e.detail.part === "chat") conversation.pause(); });
+  parts.addEventListener("back", (e) => { if (e.detail.part === "chat") { chat.reload(); conversation.connect(); } });
   $('.top [data-part="chat"]').title = `Chat with ${name} (Ctrl J)`;
   $('#passage-menu [value="ask"]').textContent = `Ask ${name} about this`;
 }
@@ -258,8 +267,8 @@ let tickets = null, ticketsPane = null;
 function setUpTickets() {
   tickets = new Tickets();
   tickets.addEventListener("names", fillPalette);
-  ticketsPane = new TicketsPane($(".tickets"), tickets, { dialog: $("#close-anyway"), notice, shown: () => side.shows("tickets") });
-  side.add("tickets", { onShow: () => ticketsPane.show(), focus: () => ticketsPane.focus() });
+  ticketsPane = new TicketsPane($(".tickets"), tickets, { dialog: $("#close-anyway"), notice, shown: () => solo === "tickets" || side.shows("tickets") });
+  beside("tickets", { onShow: () => ticketsPane.show(), focus: () => ticketsPane.focus() });
   tickets.refreshNames();      // for the palette
 }
 function showTicket(id) {
@@ -345,19 +354,35 @@ setUpAppearance($("#appearance"));
 showTitle(null);
 await Promise.all(["ui-tree", "ui-resizable", "ui-menu", "ui-tabs", "ui-popover", "ui-switch",
   ...(CONFIG.tickets ? ["ui-select", "ui-toggle-group", "ui-segmented-control", "ui-alert-dialog"] : [])].map((tag) => customElements.whenDefined(tag)));
-if (CONFIG.relay) { setUpChat(); setUpStatus(); }
-side.add("comments", { focus: () => comments.focus() });
+if (solo) {      // one part alone: it has the window, and nothing else is set up
+  document.body.classList.add("part");
+  $("#solo").append($({ documents: ".docs", chat: ".chat", tickets: ".tickets", terminal: ".terminal" }[solo]));
+  documents.open = (path) => parts.openDocument(path);      // a document chosen here opens in the writer's own window
+}
+if (CONFIG.relay && (!solo || solo === "chat")) setUpChat();
+if (CONFIG.relay && !solo) setUpStatus();
+beside("comments", { focus: () => comments.focus() });
 $('.top [data-part="comments"]').title = "Comments (to write one, select text and press Ctrl Alt M)";
 setUpPassageMenu();
-if (CONFIG.tickets) setUpTickets();
-if (CONFIG.relay) {      // where there is an assistant, there is its terminal
+if (CONFIG.tickets && (!solo || solo === "tickets")) setUpTickets();
+if (CONFIG.relay && (!solo || solo === "terminal")) {      // where there is an assistant, there is its terminal
   const terminal = new TerminalPane($(".terminal"), { assistant: CONFIG.assistant });
-  side.add("terminal", { onShow: () => terminal.show(), onHide: () => terminal.hide(), focus: () => terminal.focus() });
+  beside("terminal", { onShow: () => terminal.show(), onHide: () => terminal.hide(), focus: () => terminal.focus() });
   $('.top [data-part="terminal"]').title = `${CONFIG.assistant}'s live terminal, to step in when it needs it`;
 }
-slide.start();
+if (!solo) slide.start();
 side.finish();
+if (!CONFIG.tickets) for (const el of document.querySelectorAll(".needs-tickets")) el.remove();
+view.onWindow = (name) => parts.open(name);
+// A part that is in a window of its own is left out here, and comes back when that window closes.
+const setOut = (part, out) => {
+  if (part !== "documents") side.setOut(part, out);
+  else if (!slide.on) view.set("list", !out);
+};
+parts.addEventListener("out", (e) => setOut(e.detail.part, true));
+parts.addEventListener("back", (e) => setOut(e.detail.part, false));
+parts.addEventListener("open", (e) => { documents.open(e.detail.path); window.focus(); });
 await Promise.all([files.sync(), Promise.race([workspaces.refresh(), new Promise((ok) => setTimeout(ok, 4000))])]);
 const wanted = [new URLSearchParams(location.search).get("doc"), workspaces.opening(), localStorage.getItem(LAST_KEY)].find((path) => path && files.has(path));
-if (wanted) documents.open(wanted);
-window.vesselNext = { documents, files };      // for the browser tests
+if (wanted && !solo) documents.open(wanted);
+window.vesselNext = { documents, files, parts };      // for the browser tests
