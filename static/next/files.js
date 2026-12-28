@@ -50,16 +50,17 @@ function find(items, value) {
 }
 
 export class Files {
-  #tree; #menu; #documents; #askName; #notice; #workspaces; #entry;
+  #tree; #menu; #documents; #askName; #notice; #workspaces; #entry; #more;
   #etag = null; #busy = false; #dragged = null;
   #noted = {};      // path → how many open comments it has
   list = { folders: [], documents: [] };
 
   // askName({ title, value, action }) resolves with a name or null; notice(text, action, run) offers an undo. `workspaces`
-  // is the store, and `entry(row)` what the row menu offers about them ({ label, run(anchor) } or null).
-  constructor({ tree, menu, documents, askName, notice, onList, workspaces, entry }) {
+  // is the store, `entry(row)` what the row menu offers about them ({ label, run(anchor) } or null), and `more(row)` the
+  // other parts' entries for a row ([{ label, run() }]).
+  constructor({ tree, menu, documents, askName, notice, onList, workspaces, entry, more = () => [] }) {
     this.#tree = tree; this.#menu = menu; this.#documents = documents; this.#askName = askName; this.#notice = notice;
-    this.#workspaces = workspaces; this.#entry = entry;
+    this.#workspaces = workspaces; this.#entry = entry; this.#more = more;
     workspaces.addEventListener("changed", () => this.#draw());
     this.onList = onList;
     tree.addEventListener("action", (e) => { if (!isFolder(e.detail.value)) documents.open(e.detail.value.slice(2)); });
@@ -108,6 +109,9 @@ export class Files {
 
   showCurrent(path) { this.#tree.current = path ? "f:" + path : null; }
 
+  // Opens the folders over a document, so that its row shows.
+  reveal(path) { for (let p = parentOf(path); p; p = parentOf(p)) this.#tree.api.expand("d:" + p); }
+
   // ---- the rows ----
   #draw() {
     const all = treeItems(this.list), items = this.#workspaces.tops(all, (value) => find(all, value));
@@ -141,12 +145,17 @@ export class Files {
     for (const el of this.#menu.querySelectorAll("ui-menu-item, ui-menu-separator")) el.hidden = missing || (!!el.dataset.for && (el.dataset.for === "folder") !== isFolder(value));
     entry.hidden = !about;
     entry.textContent = about?.label ?? "";
-    this.#menu.api.open({ payload: { value, anchor, about }, anchor });
+    const more = missing ? [] : this.#more({ kind: isFolder(value) ? "folder" : "doc", path: value.slice(2) });
+    const group = this.#menu.querySelector(".more-entries");
+    group.hidden = !more.length;
+    group.replaceChildren(make("ui-menu-separator"), ...more.map(({ label }, i) => make("ui-menu-item", { value: "more:" + i }, label)));
+    this.#menu.api.open({ payload: { value, anchor, about, more }, anchor });
   }
 
   #then = null;      // what waits for the row menu to have closed, so that a second menu can open where it was
-  #run(action, { value, anchor, about }) {
+  #run(action, { value, anchor, about, more }) {
     const path = value.slice(2);
+    if (action.startsWith("more:")) { this.#then = more[action.slice(5)].run; return; }      // it may ask something, which the menu would take focus from
     return {
       workspace: () => { this.#then = () => about.run(anchor); },
       open: () => this.#documents.open(path),

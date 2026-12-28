@@ -31,7 +31,7 @@ export class WorkspacePicker {
 
   #draw() {
     const store = this.#store, now = store.current, content = this.#menu.querySelector("ui-menu-content");
-    this.#bar.hidden = !store.usable;
+    this.#menu.hidden = !store.usable;      // the line it is on has other things too
     this.#bar.querySelector(".ws-name").textContent = now ? now.name : "Everything";
     this.#bar.classList.toggle("on", !!now);
     const group = make("ui-menu-radio-group", { ariaLabel: "Workspace" });
