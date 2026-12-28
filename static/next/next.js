@@ -29,6 +29,7 @@ import { Files, titleOf } from "./files.js?v=n9";
 import { Journal } from "./journal.js?v=n1";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
+import { noteExtensions } from "./notes.js?v=n1";
 import { Parts } from "./parts.js?v=n2";
 import { Reading, versionRows } from "./reading.js?v=n6";
 import { Ruler } from "./ruler.js?v=n3";
@@ -99,7 +100,8 @@ function extensions(path, text, authorship) {
   $("#editor").classList.toggle("code", !!code);
   return [
     ...(code ? codeExtensions(code)
-      : [...linkExtensions(path), ...bujoExtensions(path), EditorView.lineWrapping, markdown(), syntaxHighlighting(ink), headings, imageExtensions(notice)]),
+      : [...linkExtensions(path), ...bujoExtensions(path), EditorView.lineWrapping, markdown(), syntaxHighlighting(ink), headings, imageExtensions(notice),
+        ...noteExtensions(notice)]),
     authorshipExtension(authorship),
     paragraphInHand,
     marks.extension(),

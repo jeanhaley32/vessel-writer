@@ -1,0 +1,2 @@
+/* Notes, markdown's comments: greyed in the editor. */
+.next .cm-note, .next .cm-note * { color: var(--ink-soft); font-style: italic; }
