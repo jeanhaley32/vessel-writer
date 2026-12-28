@@ -100,6 +100,7 @@
   .next #drawer-right > #side > ui-tabs-list { display: none; }
   .next .chat .send > span { visibility: hidden; }      /* a phone's keyboard has no Shift Enter */
   .next .toast { bottom: calc(var(--tab-h) + var(--status-h) + var(--s-2)); }
+  .next .arrival { bottom: calc(var(--tab-h) + var(--status-h) + var(--s-2)); }
 
   /* the keyboard: the tab bar steps aside, and the page and what is over it end where the keyboard starts */
   body.next.kb-open:not(.part) { height: calc(100dvh - var(--kb, 0px)); }

@@ -93,14 +93,17 @@ export class CommentStore extends EventTarget {
     }
     if (!this.path || (event.path ?? event.comment?.path) !== this.path) return;
     if (this.#held) { this.#held.push(event); return; }
-    let news = false;
+    let news = false, arrived = null;      // what arrived from the assistant, for the notice of it
     if (event.type === "comment") {
       const { comment } = event;
       news = !event.restored && comment.author === "rodin" && !this.comments.has(comment.id);
+      arrived = { id: comment.id, text: comment.text, quote: comment.quote };
       this.resolved.delete(comment.id);
       this.comments.set(comment.id, { replies: [], ...this.comments.get(comment.id), ...comment });
-    } else if (event.type === "reply") news = this.#addReply(event.id, event.reply) && event.reply.author === "rodin";
-    else if (event.type === "anchor") {
+    } else if (event.type === "reply") {
+      news = this.#addReply(event.id, event.reply) && event.reply.author === "rodin";
+      arrived = { id: event.id, text: event.reply.text, quote: this.comments.get(event.id)?.quote };
+    } else if (event.type === "anchor") {
       const comment = this.comments.get(event.id);
       if (comment) this.comments.set(event.id, { ...comment, quote: event.quote, line: event.line, detached_at: undefined });
     } else if (event.type === "resolve") {
@@ -111,7 +114,7 @@ export class CommentStore extends EventTarget {
       news = !!(this.notes.summary || this.notes.thinking);
     } else return;
     this.#changed();
-    if (news) this.#tell("news");
+    if (news) this.#tell("news", arrived);
   }
 
   #addReply(id, reply) {

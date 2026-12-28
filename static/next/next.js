@@ -15,9 +15,10 @@ import { clientLog } from "./api.js?v=n2";
 import { asker } from "./ask.js?v=n1";
 import { Books } from "./book-store.js?v=n1";
 import { BookBar } from "./books.js?v=n1";
+import { Arrivals } from "./arrivals.js?v=n1";
 import { ChatPane } from "./chat.js?v=n7";
 import { CommentMarks } from "./comment-marks.js?v=n3";
-import { CommentStore } from "./comment-store.js?v=n1";
+import { CommentStore } from "./comment-store.js?v=n2";
 import { CommentsPane } from "./comments.js?v=n8";
 import { Conversation } from "./conversation.js?v=n3";
 import { Documents } from "./documents.js?v=n5";
@@ -224,7 +225,13 @@ const comments = new CommentsPane($(".comments"), {
     files.countComments();
   },
 });
-commentStore.addEventListener("news", () => side.mark("comments"));
+const arrivals = new Arrivals($("#arrival"));
+commentStore.addEventListener("news", ({ detail }) => {
+  side.mark("comments");
+  if (detail && !side.shows("comments") && !solo) {
+    arrivals.tell({ from: "comments", who: CONFIG.assistant || "Assistant", text: detail.text, quote: detail.quote, open: () => comments.open(detail.id) });
+  }
+});
 
 // ---- the chat ----
 let chat = null;
@@ -242,8 +249,14 @@ function setUpChat() {
   conversation.addEventListener("state", showConnection);
   connection.onclick = () => { if (conversation.state === "offline") conversation.connect(); };
   showConnection();
-  chat = new ChatPane($(".chat"), conversation, { assistant: name, notice, onReply: () => { if (!solo) side.mark("chat"); } });
-  beside("chat", { focus: () => chat.focus() });
+  chat = new ChatPane($(".chat"), conversation, { assistant: name, notice, onReply: (message) => {
+    if (solo) return;
+    side.mark("chat");
+    if (!side.shows("chat") && !parts.isOut("chat") && !/^\s*✓ handled:/.test(message.text)) {
+      arrivals.tell({ from: "chat", who: name, text: message.text, open: () => side.show("chat") });
+    }
+  } });
+  beside("chat", { onShow: () => arrivals.seen("chat"), focus: () => chat.focus() });
   parts.addEventListener("out", (e) => { if (e.detail.part === "chat") conversation.pause(); });
   parts.addEventListener("back", (e) => { if (e.detail.part === "chat") { chat.reload(); conversation.connect(); } });
   $('.top [data-part="chat"]').title = `Chat with ${name} (Ctrl J)`;
@@ -406,7 +419,7 @@ if (solo) {      // one part alone: it has the window, and nothing else is set u
 }
 if (hasChat && (!solo || solo === "chat")) setUpChat();
 if (CONFIG.relay && !solo) setUpStatus();      // each of its parts hides itself where the server does not answer for it
-beside("comments", { focus: () => comments.focus() });
+beside("comments", { onShow: () => arrivals.seen("comments"), focus: () => comments.focus() });
 $('.top [data-part="comments"]').title = "Comments (to write one, select text and press Ctrl Alt M)";
 setUpPassageMenu();
 if (hasTickets && (!solo || solo === "tickets")) setUpTickets();

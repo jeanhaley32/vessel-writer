@@ -121,6 +121,22 @@ try {
   same("a passage goes with its question", [relay.sent.at(-1).text, relay.sent.at(-1).quote], ["Is this right?", "The quick brown fox."]);
   same("and is not left behind", await page.locator(".quoted").isVisible(), false);
 
+  // a reply that arrives while the chat is out of sight is announced, quietly, and a click opens the chat
+  await page.click('.top [data-part="comments"]'); await pause(200);
+  const typedAt = await page.evaluate(() => { document.querySelector(".cm-content").focus(); return document.activeElement.className; });
+  reply("While you were **away**:\n\n```go\nx := 1\n```\nsecond line");
+  await page.waitForSelector("#arrival:not([hidden])");
+  same("an arrival says who and how it starts, without the markdown, and leaves the caret alone",
+    [await page.locator("#arrival b").innerText(), (await page.locator("#arrival span").innerText()).startsWith("While you were away: [code]"), await page.evaluate(() => document.activeElement.className)],
+    ["Rodin", true, typedAt]);
+  reply("And another");
+  await pause(200);
+  same("two arrivals share the notice", await page.locator("#arrival b").innerText(), "2 new from Rodin");
+  await page.click("#arrival .open"); await pause(300);
+  same("a click opens the chat and puts the notice away", [await page.getAttribute('.top [data-part="chat"]', "aria-pressed"), await page.locator("#arrival").isVisible()], ["true", false]);
+  reply("Seen at once"); await pause(300);
+  same("nothing is announced while the chat is on screen", await page.locator("#arrival").isVisible(), false);
+
   // reading back is not interrupted
   for (let i = 0; i < 12; i++) reply(`Filler ${i}\n\nline\n\nline\n\nline`);
   await pause(400);
