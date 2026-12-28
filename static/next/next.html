@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="static/next/chat.css?v=n3">
 <link rel="stylesheet" href="static/next/status.css?v=n1">
 <link rel="stylesheet" href="static/next/comments.css?v=n1">
+<link rel="stylesheet" href="static/next/tickets.css?v=n1">
 <script type="module" src="static/vendor/ui-sdk/web.js"></script>
 </head>
 <body class="wren next">
@@ -159,7 +160,114 @@
             </div>
           </section>
         </ui-tabs-panel>
-        <ui-tabs-panel value="tickets" keep-mounted><section class="tickets" aria-label="Tickets"></section></ui-tabs-panel>
+        <ui-tabs-panel value="tickets" keep-mounted>
+          <section class="tickets" aria-label="Tickets">
+            <div class="t-browse">
+              <div class="t-head">
+                <span class="t-count"></span>
+                <button type="button" class="tool" data-do="reload" title="Reload from bd">Refresh</button>
+                <button type="button" class="tool boxed primary" data-do="new">New ticket</button>
+              </div>
+              <div class="t-filters">
+                <ui-toggle-group class="t-statuses" multiple aria-label="Status"></ui-toggle-group>
+                <input type="search" class="t-search" aria-label="Search tickets" placeholder="Search tickets">
+                <div class="t-row">
+                  <ui-select data-pick="priority">
+                    <ui-select-trigger><button type="button" aria-label="Priority"><ui-select-value></ui-select-value></button></ui-select-trigger>
+                    <ui-select-content></ui-select-content>
+                  </ui-select>
+                  <ui-select data-pick="label">
+                    <ui-select-trigger><button type="button" aria-label="Label"><ui-select-value></ui-select-value></button></ui-select-trigger>
+                    <ui-select-content></ui-select-content>
+                  </ui-select>
+                  <ui-select data-pick="sort">
+                    <ui-select-trigger><button type="button" aria-label="Sort by"><ui-select-value></ui-select-value></button></ui-select-trigger>
+                    <ui-select-content></ui-select-content>
+                  </ui-select>
+                  <button type="button" class="tool boxed" data-do="dir" aria-label="Reverse the order"></button>
+                  <ui-segmented-control class="t-layout" aria-label="Layout">
+                    <ui-segmented-control-indicator></ui-segmented-control-indicator>
+                    <ui-segmented-control-item value="list">List</ui-segmented-control-item>
+                    <ui-segmented-control-item value="board">Board</ui-segmented-control-item>
+                  </ui-segmented-control>
+                </div>
+              </div>
+              <div class="t-main"></div>
+            </div>
+
+            <div class="t-ticket" hidden>
+              <button type="button" class="tool" data-do="back">← Tickets</button>
+              <p class="t-loading t-empty">Loading…</p>
+              <div class="t-body" hidden>
+                <p class="t-id"><span data-field="id"></span><span data-field="issue_type"></span></p>
+                <h2 class="t-title" tabindex="0" title="Click to rename"></h2>
+                <input class="t-rename" aria-label="Title" maxlength="200" autocomplete="off" hidden>
+                <div class="t-fields">
+                  <div class="t-field"><span>Status</span>
+                    <ui-select data-set="status">
+                      <ui-select-trigger><button type="button" aria-label="Status"><ui-select-value></ui-select-value></button></ui-select-trigger>
+                      <ui-select-content></ui-select-content>
+                    </ui-select>
+                    <span class="t-status" data-status="closed">Closed</span>
+                  </div>
+                  <div class="t-field"><span>Priority</span>
+                    <ui-select data-set="priority">
+                      <ui-select-trigger><button type="button" aria-label="Priority"><ui-select-value></ui-select-value></button></ui-select-trigger>
+                      <ui-select-content></ui-select-content>
+                    </ui-select>
+                  </div>
+                </div>
+                <dl class="t-facts"></dl>
+                <div class="t-chips"><span class="t-has"></span><input class="t-add-label" aria-label="Add label" placeholder="Add label" maxlength="40"></div>
+                <div class="t-actions" data-when="open">
+                  <input class="t-reason" aria-label="Close reason" placeholder="Reason (optional)" maxlength="500">
+                  <button type="button" class="tool boxed" data-do="close">Close ticket</button>
+                </div>
+                <div class="t-actions" data-when="closed"><p class="t-why"></p><button type="button" class="tool boxed" data-do="reopen">Reopen</button></div>
+                <section><h3>Description</h3><div class="t-text" data-text="description"></div></section>
+                <section>
+                  <h3>Notes</h3><div class="t-text" data-text="notes"></div>
+                  <textarea rows="3" data-verb="note" aria-label="Add a note" placeholder="Add a note" maxlength="20000"></textarea>
+                  <div class="t-add"><span>Appended to the notes, as bd note does.</span>
+                    <button type="button" class="tool boxed" data-add="note">Add</button></div>
+                </section>
+                <section data-if="design"><h3>Design</h3><div class="t-text" data-text="design"></div></section>
+                <section data-if="acceptance_criteria"><h3>Acceptance</h3><div class="t-text" data-text="acceptance_criteria"></div></section>
+                <section data-links="dependencies"><h3>Blocked by</h3><ul></ul></section>
+                <section data-links="dependents"><h3>Blocks</h3><ul></ul></section>
+                <section>
+                  <h3>Comments (<span data-field="comments">0</span>)</h3><div class="t-comments"></div>
+                  <textarea rows="3" data-verb="comment" aria-label="Add a comment" placeholder="Add a comment" maxlength="20000"></textarea>
+                  <div class="t-add"><button type="button" class="tool boxed" data-add="comment">Add</button></div>
+                </section>
+              </div>
+            </div>
+
+            <form class="t-new" hidden>
+              <h2>New ticket</h2>
+              <input name="title" aria-label="Title" placeholder="Title" maxlength="200" autocomplete="off" required>
+              <textarea name="description" rows="6" aria-label="Description" placeholder="Description" maxlength="20000"></textarea>
+              <div class="t-fields">
+                <div class="t-field"><span>Priority</span>
+                  <ui-select data-new="priority">
+                    <ui-select-trigger><button type="button" aria-label="Priority"><ui-select-value></ui-select-value></button></ui-select-trigger>
+                    <ui-select-content></ui-select-content>
+                  </ui-select>
+                </div>
+                <div class="t-field"><span>Type</span>
+                  <ui-select data-new="type">
+                    <ui-select-trigger><button type="button" aria-label="Type"><ui-select-value></ui-select-value></button></ui-select-trigger>
+                    <ui-select-content></ui-select-content>
+                  </ui-select>
+                </div>
+              </div>
+              <input name="labels" aria-label="Labels" placeholder="Labels, separated by commas">
+              <div class="t-actions">
+                <button type="submit" class="tool boxed primary">Create</button><button type="button" class="tool boxed" data-do="cancel">Cancel</button>
+              </div>
+            </form>
+          </section>
+        </ui-tabs-panel>
       </ui-tabs>
     </ui-resizable-panel>
   </ui-resizable>
@@ -245,6 +353,18 @@
     </ui-alert-dialog-content>
   </ui-alert-dialog>
 
+  <ui-alert-dialog id="close-anyway">
+    <ui-alert-dialog-backdrop hidden></ui-alert-dialog-backdrop>
+    <ui-alert-dialog-content class="confirm" hidden>
+      <ui-alert-dialog-title></ui-alert-dialog-title>
+      <ui-alert-dialog-description></ui-alert-dialog-description>
+      <div class="row">
+        <ui-alert-dialog-close><button type="button" class="tool boxed">Cancel</button></ui-alert-dialog-close>
+        <ui-alert-dialog-close value="confirm"><button type="button" class="tool boxed primary">Close anyway</button></ui-alert-dialog-close>
+      </div>
+    </ui-alert-dialog-content>
+  </ui-alert-dialog>
+
   <ui-dialog id="features">
     <ui-dialog-backdrop hidden></ui-dialog-backdrop>
     <ui-dialog-content class="features" hidden>
@@ -283,6 +403,6 @@
   <script src="static/markdown.js?v=md3"></script>
   <script src="static/diagrams.js?v=slow1"></script>
   <script src="static/typst-figures.js?v=tf3"></script>
-  <script type="module" src="static/next/next.js?v=n16"></script>
+  <script type="module" src="static/next/next.js?v=n17"></script>
 </body>
 </html>

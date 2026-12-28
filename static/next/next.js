@@ -28,6 +28,8 @@ import { SidePane } from "./side.js?v=n2";
 import { View } from "./view.js?v=n1";
 import { Workspaces } from "./workspace-store.js?v=n2";
 import { WorkspacePicker } from "./workspaces.js?v=n2";
+import { TicketsPane } from "./tickets.js?v=n1";
+import { Tickets } from "./tickets-data.js?v=n1";
 
 const $ = (selector) => document.querySelector(selector);
 const CONFIG = window.vesselConfig || {};
@@ -247,6 +249,20 @@ function setUpStatus() {
   new ListeningSwitch($(".status .listening"), listening, { assistant });
 }
 
+// ---- tickets ----
+let tickets = null, ticketsPane = null;
+function setUpTickets() {
+  tickets = new Tickets();
+  tickets.addEventListener("names", fillPalette);
+  ticketsPane = new TicketsPane($(".tickets"), tickets, { dialog: $("#close-anyway"), notice, shown: () => side.shows("tickets") });
+  side.add("tickets", { onShow: () => ticketsPane.show(), focus: () => ticketsPane.focus() });
+  tickets.refreshNames();      // for the palette
+}
+function showTicket(id) {
+  side.show("tickets");
+  if (id) ticketsPane?.open(id); else ticketsPane?.startCreate();
+}
+
 // ---- the palette ----
 const COMMANDS = {
   "New document": () => files.create("document"),
@@ -259,25 +275,37 @@ const COMMANDS = {
   "Download everything": () => { location.href = "api/export?all=1"; },
   ...(CONFIG.relay && { "Show or hide the chat": () => side.toggle("chat") }),
   "Show or hide the comments": () => side.toggle("comments"),
+  ...(CONFIG.tickets && { "Show or hide the tickets": () => side.toggle("tickets"), "New ticket": () => showTicket(null) }),
   "Larger text": () => resizeText(1),
   "Smaller text": () => resizeText(-1),
   "Save now": () => documents.active?.save(),
   "Preview or write": () => reading.setPreview(!reading.preview),
   "Open the current writer": () => $("#classic").click(),
 };
-function fillPalette({ documents: listed }) {
+// Open tickets first, the latest touched on top.
+function ticketItems() {
+  const order = (a, b) => (a.status === "closed") - (b.status === "closed") || (b.updated_at || "").localeCompare(a.updated_at || "");
+  return [...(tickets?.names || [])].sort(order).map(({ id, title, status }) => ({
+    value: "ticket:" + id, label: `${title}  ·  ${id}${status === "closed" ? "  ·  closed" : ""}`, keywords: [id] }));
+}
+function fillPalette() {
   $("#palette ui-command").items = [
-    { type: "group", label: "Documents", items: listed.map(({ path }) => ({
+    { type: "group", label: "Documents", items: files.list.documents.map(({ path }) => ({
       value: "open:" + path, label: titleOf(path) + (path.includes("/") ? "  ·  " + path.slice(0, path.lastIndexOf("/")) : ""), keywords: [path] })) },
+    ...(tickets?.names.length ? [{ type: "group", label: "Tickets", items: ticketItems() }] : []),
     { type: "group", label: "Commands", items: Object.keys(COMMANDS).map((label) => ({ value: "run:" + label, label })) },
   ];
 }
 $("#palette ui-command").addEventListener("action", ({ detail: { value } }) => {
   $("#palette").open = false;
   const target = value.slice(value.indexOf(":") + 1);
-  if (value.startsWith("open:")) documents.open(target); else COMMANDS[target]();
+  if (value.startsWith("open:")) documents.open(target); else if (value.startsWith("ticket:")) showTicket(target); else COMMANDS[target]();
 });
-$("#palette").addEventListener("openchange", (e) => { if (e.detail.value) $("#palette ui-command").api.setQuery(""); });
+$("#palette").addEventListener("openchange", (e) => {
+  if (!e.detail.value) return;
+  $("#palette ui-command").api.setQuery("");
+  tickets?.refreshNames();      // made or renamed elsewhere since
+});
 
 document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "p") { e.preventDefault(); reading.setPreview(!reading.preview); }
@@ -309,11 +337,13 @@ window.vesselWriter = {
 
 setUpAppearance($("#appearance"));
 showTitle(null);
-await Promise.all(["ui-tree", "ui-resizable", "ui-menu", "ui-tabs", "ui-popover", "ui-switch"].map((tag) => customElements.whenDefined(tag)));
+await Promise.all(["ui-tree", "ui-resizable", "ui-menu", "ui-tabs", "ui-popover", "ui-switch",
+  ...(CONFIG.tickets ? ["ui-select", "ui-toggle-group", "ui-segmented-control", "ui-alert-dialog"] : [])].map((tag) => customElements.whenDefined(tag)));
 if (CONFIG.relay) { setUpChat(); setUpStatus(); }
 side.add("comments", { focus: () => comments.focus() });
 $('.top [data-part="comments"]').title = "Comments (to write one, select text and press Ctrl Alt M)";
 setUpPassageMenu();
+if (CONFIG.tickets) setUpTickets();
 side.finish();
 await Promise.all([files.sync(), Promise.race([workspaces.refresh(), new Promise((ok) => setTimeout(ok, 4000))])]);
 const wanted = [new URLSearchParams(location.search).get("doc"), workspaces.opening(), localStorage.getItem(LAST_KEY)].find((path) => path && files.has(path));
