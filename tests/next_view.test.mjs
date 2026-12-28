@@ -55,9 +55,24 @@ try {
   same("and goes back when the mouse has left", await drawerOut(), false);
   await page.click("#list-edge"); await pause(300);
   same("its tab brings it out too", await drawerOut(), true);
+  // folded, it has a width of its own, set by dragging its inner edge
+  const drawerWidth = () => page.evaluate(() => Math.round(document.querySelector("#drawer").getBoundingClientRect().width));
+  same("folded, the list starts at its usual width", await drawerWidth(), 300);
+  const grip = await page.locator("#drawer .drawer-grip").boundingBox();
+  await page.mouse.move(grip.x + 3, 400); await page.mouse.down(); await page.mouse.move(460, 400, { steps: 4 }); await pause(600);
+  same("dragging its edge widens it, and it stays out meanwhile", [await drawerWidth(), await drawerOut()], [460, true]);
+  await page.mouse.up();
+  await page.mouse.move(40, 400); await page.mouse.down(); await page.mouse.up();
+  await page.focus("#drawer .drawer-grip"); await page.keyboard.press("ArrowLeft");
+  same("an arrow key narrows it a step", await drawerWidth(), 436);
   await page.click('#drawer ui-tree-item[value="f:Page.md"] ui-tree-item-label'); await pause(300);
   await page.reload({ waitUntil: "load" }); await page.waitForFunction(() => window.vesselNext?.documents.path === "Page.md");
   same("folding is kept through a reload", [await page.evaluate(() => document.body.classList.contains("slide")), await page.locator("#drawer ui-tree-item").count() > 0], [true, true]);
+  await page.click("#list-edge"); await pause(300);
+  same("and so is its width, until a double click puts the usual one back", await drawerWidth(), 436);
+  await page.dblclick("#drawer .drawer-grip"); await pause(100);
+  same("the usual width again", [await drawerWidth(), await page.evaluate(() => localStorage.getItem("vw_docs_auto_w"))], [300, null]);
+  await page.mouse.move(700, 400); await pause(600);
   await page.click("#view button"); await page.click('#view [value="slide"]'); await page.keyboard.press("Escape"); await pause(400);
   same("unfolded, the list is back in its place", [await visible("#docs-pane #tree"), await editorLeft() > 100], [true, true]);
 

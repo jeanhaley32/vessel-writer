@@ -2,9 +2,10 @@
 // pressed) and goes back when the mouse leaves it. It stays out while something in it is in use: a menu, something being
 // typed, a row being dragged. The choice is this browser's own.
 const NEAR_PX = 28, EDGE_PX = 10, IN_MS = 90, OUT_MS = 380;
+const NARROWEST = 220, WIDEST = 0.8, STEP_PX = 24;      // a folded pane's own width: no narrower, no more of the window, a key's step
 
 export class SlidingPane extends EventTarget {
-  #list; #home; #drawer; #edge; #panes; #place; #right; #kept; #name; #timer = null; #going = null; #dragging = false;
+  #list; #home; #drawer; #edge; #panes; #place; #right; #kept; #name; #timer = null; #going = null; #dragging = false; #grip;
   on = false;
   held = false;
 
@@ -16,6 +17,7 @@ export class SlidingPane extends EventTarget {
     this.#list = content; this.#home = home; this.#drawer = drawer; this.#edge = edge; this.#panes = panes;
     this.#place = place; this.#right = side === "right"; this.#name = name; this.#kept = kept;
     edge.onclick = () => this.show(true);
+    this.#sizing();
     document.addEventListener("pointermove", (e) => this.#moved(e), { passive: true });
     document.addEventListener("dragstart", (e) => { this.#dragging = drawer.contains(e.target); });
     document.addEventListener("dragend", () => { this.#dragging = false; });
@@ -25,6 +27,42 @@ export class SlidingPane extends EventTarget {
     }, true);
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && this.out && !this.held && !this.#busy()) { this.show(false); edge.focus(); }
+    });
+  }
+
+  // While folded the pane is as wide as it was last dragged, by the grip on its inner side. Kept apart from its width as a
+  // column, which the panes keep themselves.
+  #sizing() {
+    const grip = this.#grip = Object.assign(document.createElement("div"), { className: "drawer-grip", tabIndex: 0, title: "Drag to set the width. Double-click for the usual one." });
+    grip.setAttribute("role", "separator"); grip.setAttribute("aria-orientation", "vertical"); grip.setAttribute("aria-label", "Width of this pane while folded");
+    this.#drawer.append(grip);
+    const key = this.#kept + "_w";
+    const apply = (px) => {
+      if (px) this.#drawer.style.setProperty("--drawer-w", px + "px"); else this.#drawer.style.removeProperty("--drawer-w");
+    };
+    const keep = (px) => {
+      const width = Math.round(Math.min(innerWidth * WIDEST, Math.max(NARROWEST, px)));
+      localStorage.setItem(key, String(width));
+      apply(width);
+    };
+    apply(Number(localStorage.getItem(key)) || 0);
+    grip.addEventListener("pointerdown", (e) => {
+      if (e.button) return;
+      e.preventDefault();
+      grip.setPointerCapture(e.pointerId);
+      this.#dragging = true;      // it stays out while it is being sized
+      const move = (m) => keep(this.#right ? innerWidth - m.clientX : m.clientX);
+      const done = () => { this.#dragging = false; grip.removeEventListener("pointermove", move); };
+      grip.addEventListener("pointermove", move);
+      grip.addEventListener("pointerup", done, { once: true });
+      grip.addEventListener("pointercancel", done, { once: true });
+    });
+    grip.addEventListener("dblclick", () => { localStorage.removeItem(key); apply(0); });
+    grip.addEventListener("keydown", (e) => {
+      const wider = e.key === (this.#right ? "ArrowLeft" : "ArrowRight"), narrower = e.key === (this.#right ? "ArrowRight" : "ArrowLeft");
+      if (!wider && !narrower) return;
+      e.preventDefault();
+      keep(this.#drawer.getBoundingClientRect().width + (wider ? STEP_PX : -STEP_PX));
     });
   }
 
@@ -44,6 +82,7 @@ export class SlidingPane extends EventTarget {
   hold(held) {
     if (held === this.held) return;
     this.held = held;
+    this.#grip.hidden = held;
     const on = held || localStorage.getItem(this.#kept) === "1";
     this.#fold(on, !held && on ? "collapse" : null);      // coming out of a hold, a pane that was closed here stays closed
   }
