@@ -1,0 +1,18 @@
+/* The next writer's tables in the rendered view (tables.js). Their shape is style.css's, as on the current page; this undoes
+   what next.css sets for a bare table, and dresses the controls and the popover in the writer's tokens. */
+.next #preview .table-scroll > table { display: table; max-width: none; overflow: visible; }
+
+.next .table-wrap { margin-block: 0 var(--s-5); }
+.next .table-ctl { opacity: 1; gap: 0 var(--s-1); min-height: 0; margin-bottom: var(--s-1); font: var(--fs-1)/1.2 var(--ui); }
+.next .table-ctl .table-modes { display: inline-flex; gap: 0 var(--s-1); padding: 0; border: 0; background: none; }
+.next .table-ctl :is(button, .table-mode-btn) { flex: none; height: auto; padding: var(--s-1) var(--s-2); border: 0; border-radius: var(--r);
+  background: none; color: var(--ink-3); font: inherit; cursor: pointer; }
+.next .table-ctl :is(button, .table-mode-btn):hover { color: var(--ink); background: none; }
+.next .table-ctl .table-mode-btn[data-checked] { background: var(--bg); color: var(--ink); }
+.next .table-ctl .table-wide-btn { margin-left: var(--s-2); }
+.next .table-ctl .table-wide-btn[aria-pressed="true"] { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.next .table-ctl :is(button, .table-mode-btn):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (pointer: coarse), (max-width: 760px) { .next .table-ctl :is(button, .table-mode-btn) { padding: var(--s-2) var(--s-3); } }
+
+.next .table-pop { display: block; width: max-content; padding: var(--s-3) var(--s-4); background: var(--surface); border-color: var(--rule);
+  border-radius: var(--r); font: var(--fs-2)/1.55 var(--ui); white-space: pre-wrap; }
