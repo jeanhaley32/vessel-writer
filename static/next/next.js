@@ -14,13 +14,13 @@ import { Assistant } from "./assistant.js?v=n1";
 import { clientLog } from "./api.js?v=n2";
 import { asker, chooser } from "./ask.js?v=n3";
 import { Books } from "./book-store.js?v=n1";
-import { BookBar } from "./books.js?v=n1";
+import { BookBar } from "./books.js?v=n2";
 import { Arrivals } from "./arrivals.js?v=n1";
-import { ChatPane } from "./chat.js?v=n8";
-import { CommentMarks } from "./comment-marks.js?v=n3";
+import { ChatPane } from "./chat.js?v=n9";
+import { CommentMarks } from "./comment-marks.js?v=n4";
 import { CommentStore } from "./comment-store.js?v=n2";
-import { CommentsPane } from "./comments.js?v=n9";
-import { CommentPeek } from "./comment-peek.js?v=n1";
+import { CommentsPane } from "./comments.js?v=n10";
+import { CommentPeek } from "./comment-peek.js?v=n2";
 import { Conversation } from "./conversation.js?v=n3";
 import { Documents } from "./documents.js?v=n6";
 import { download } from "./download.js?v=n1";
@@ -29,8 +29,9 @@ import { Files, titleOf } from "./files.js?v=n9";
 import { Journal } from "./journal.js?v=n1";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
+import { noteExtensions } from "./notes.js?v=n2";
 import { Parts } from "./parts.js?v=n2";
-import { Reading, versionRows } from "./reading.js?v=n6";
+import { Reading, versionRows } from "./reading.js?v=n7";
 import { Ruler } from "./ruler.js?v=n3";
 import { SlidingPane } from "./slide.js?v=n6";
 import { SidePane } from "./side.js?v=n7";
@@ -99,7 +100,8 @@ function extensions(path, text, authorship) {
   $("#editor").classList.toggle("code", !!code);
   return [
     ...(code ? codeExtensions(code)
-      : [...linkExtensions(path), ...bujoExtensions(path), EditorView.lineWrapping, markdown(), syntaxHighlighting(ink), headings, imageExtensions(notice)]),
+      : [...linkExtensions(path), ...bujoExtensions(path), EditorView.lineWrapping, markdown(), syntaxHighlighting(ink), headings, imageExtensions(notice),
+        ...noteExtensions(notice)]),
     authorshipExtension(authorship),
     paragraphInHand,
     marks.extension(),
@@ -159,9 +161,12 @@ const docState = new DocumentState({ saved: $("#save"), slow: $("#still-opening"
 const reading = new Reading({ article: $("#preview"), bar: $("#version-bar"), documents, notice, onChange() {
   $("#editor").hidden = reading.covering;
   $("#preview-toggle").pressed = reading.preview;
+  $("#notes-toggle").hidden = !reading.notable;
+  $("#notes-toggle").pressed = reading.notes;
   comments.rendered();
 } });
 $("#preview-toggle").addEventListener("pressedchange", (e) => queueMicrotask(() => reading.setPreview(e.detail.value === true)));
+$("#notes-toggle").addEventListener("pressedchange", (e) => queueMicrotask(() => reading.setNotes(e.detail.value === true)));
 $("#versions").addEventListener("openchange", async (e) => {
   if (!e.detail.value) return;
   const list = $("#versions .versions");

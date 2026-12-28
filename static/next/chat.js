@@ -1,7 +1,7 @@
 // The chat pane: the transcript, the box to write in, and pictures to send along. What is said and how it travels is in
 // conversation.js. Replies are markdown, cleaned by markdown.js; what you write is plain text.
 import { imageFiles, uploadImage } from "../images.js?v=cf1";
-import { drawFigures } from "./figures.js?v=n3";
+import { drawFigures } from "./figures.js?v=n4";
 
 const NEAR_END_PX = 40, DRAFT = "vwn_chat_draft";
 const PICTURE_LINE = /^!\[\]\((api\/upload\/[0-9a-f]{20}\.(?:png|jpg|gif|webp))\)$/;

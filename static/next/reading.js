@@ -4,31 +4,49 @@ import { codeBlock, codeLanguage } from "../code.js?v=cf1";
 import { drawMarks } from "../bujo.js?v=cf1";
 import { drawLinks } from "../doclinks.js?v=cf1";
 import { api } from "./api.js?v=n2";
-import { drawFigures } from "./figures.js?v=n3";
+import { drawFigures } from "./figures.js?v=n4";
+import { PreviewNotes } from "./preview-notes.js?v=n1";
 import { placeIn } from "./rebase.js?v=n2";
+import { mapBlocks, stamp } from "./source-map.js?v=n1";
 import { Tables } from "./tables.js?v=n1";
 import { isTaskMark, taskMark } from "./tasks.js?v=n1";
 
 const RENDER_AFTER_MS = 300;
+const NOTES_KEY = "vwn_notes";
 const when = (at) => new Date(at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 export class Reading {
-  #article; #bar; #documents; #notice; #onChange; #tables;
+  #article; #bar; #documents; #notice; #onChange; #tables; #notes;
   #timer = null; #asked = 0;
   #drawn = "";       // the text the rendered view was drawn from
   preview = false;      // the rendered view is wanted
   version = null;       // the earlier version on show: { hash, at, content }
+  notes = localStorage.getItem(NOTES_KEY) === "1";      // the Notes switch
 
   // `article` shows what is read and `bar` names an earlier version; `onChange()` is told when what is on show changes.
   constructor({ article, bar, documents, notice, onChange }) {
     this.#article = article; this.#bar = bar; this.#documents = documents; this.#notice = notice; this.#onChange = onChange;
     this.#tables = new Tables(article);
+    this.#notes = new PreviewNotes(article, { documents, notice, redraw: () => this.#draw() });
     bar.querySelector(".back").onclick = () => this.back();
     bar.querySelector(".restore").onclick = () => this.restore();
     article.addEventListener("click", (e) => { if (e.target.matches("input[data-task]") && !this.#tick(e.target)) e.preventDefault(); });
   }
 
   get covering() { return this.preview || !!this.version; }
+  // Whether what is on show can have notes: the rendered view of a markdown document.
+  get notable() {
+    const session = this.#documents.active;
+    return this.preview && !this.version && !!session && !codeLanguage(session.path, session.content);
+  }
+
+  setNotes(on) {
+    if (on === this.notes) return;
+    this.notes = on;
+    localStorage.setItem(NOTES_KEY, on ? "1" : "0");
+    this.#notes.drop();
+    this.#draw();
+  }
 
   setPreview(on) {
     const was = this.preview;
@@ -55,8 +73,8 @@ export class Reading {
   #draw() {
     clearTimeout(this.#timer);
     const session = this.#documents.active, article = this.#article;
-    // A redraw would take the table from under a column being dragged. It can wait: the width is kept as it moves.
-    if (this.preview && !this.version && this.#tables.dragging && article.dataset.path === session?.path) {
+    // A redraw would take the table from under a column being dragged, or a note's box from under its typing. It can wait.
+    if (this.preview && !this.version && (this.#tables.dragging || this.#notes.busy) && article.dataset.path === session?.path) {
       this.#timer = setTimeout(() => this.#draw(), RENDER_AFTER_MS);
       return;
     }
@@ -80,12 +98,14 @@ export class Reading {
     if (code) article.replaceChildren(codeBlock(text, code));
     else {
       article.innerHTML = window.vesselMarkdown.sanitize(window.marked.parse(text, { gfm: true }));      // others write these documents too
+      const source = text.replace(/\r\n?/g, "\n"), blocks = this.notes ? mapBlocks(article, source) : null;      // before more is drawn
       // markdown's own boxes arrive disabled and now work; one written as HTML has no line to tick
       article.querySelectorAll('input[type="checkbox"]').forEach((box, n) => { box.dataset.task = n; box.disabled = !box.disabled; });
       drawMarks(article, path);
       drawLinks(article);
       this.#tables.draw(path);
       drawFigures(article);
+      if (blocks && stamp(article, blocks)) this.#notes.draw(source);      // where the lines cannot be told, none are shown or added
     }
     article.scrollTop = top;
     if (held) article.querySelector(`input[data-task="${held}"]`)?.focus({ preventScroll: true });

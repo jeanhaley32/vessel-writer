@@ -1,6 +1,6 @@
 // A pointer that rests on a comment's highlight, in the editor or in the rendered view, is shown the last message of its
 // thread. It never takes the focus or the click, which opens the thread as before. A finger gets none of this.
-import { said, when } from "./comments.js?v=n9";
+import { said, when } from "./comments.js?v=n10";
 
 const REST_MS = 500;
 const LEAVE_MS = 250;      // long enough to cross from the highlight to the card

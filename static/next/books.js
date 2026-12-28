@@ -2,7 +2,7 @@
 // page after, and the contents, where pages are put in order and new ones added), and the EPUB download. What a book is
 // and in what order its pages come is in book-store.js; the file is made by book-epub.js.
 import { api } from "./api.js?v=n2";
-import { makeBook } from "./book-epub.js?v=n1";
+import { makeBook } from "./book-epub.js?v=n2";
 import { dirOf, nameOf, pageTitle } from "./book-store.js?v=n1";
 
 const count = (pages) => `${pages.length} ${pages.length === 1 ? "page" : "pages"}`;

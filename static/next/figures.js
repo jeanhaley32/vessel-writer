@@ -20,6 +20,7 @@ export async function drawFigures(box, { withSource = false } = {}) {
     const open = () => diagrams.openViewer(drawn, view);
     view.onclick = open;
     view.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
+    Object.assign(view.dataset, pre.dataset);      // the lines it was drawn from (source-map.js)
     if (!withSource) { pre.replaceWith(view); continue; }
     const source = code.textContent.replace(/\n$/, ""), block = "```mermaid\n" + source + "\n```";
     const said = (button, text) => { const was = button.textContent; button.textContent = text; setTimeout(() => { button.textContent = was; }, 1400); };

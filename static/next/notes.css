@@ -1,0 +1,30 @@
+/* Notes, markdown's comments: greyed in the editor. */
+.next .cm-note, .next .cm-note * { color: var(--ink-soft); font-style: italic; }
+
+/* In the rendered view with the Notes switch on (preview-notes.js): set apart from the document's own words. */
+.next #preview :is(.next-note, .note-box) { border: 1px dashed var(--rule); border-radius: var(--r); font: var(--fs-2)/1.5 var(--ui); text-align: left; }
+.next #preview .next-note { display: inline-block; max-width: 100%; margin: 0 2px; padding: 0 var(--s-2); background: none; color: var(--ink-soft);
+  font-style: italic; letter-spacing: normal; text-transform: none; text-indent: 0; white-space: pre-wrap; overflow-wrap: anywhere;
+  cursor: text; }
+.next #preview .next-note::before { content: "Note: "; font-style: normal; font-weight: 600; }
+.next #preview .next-note[data-empty]::after { content: "empty"; }
+.next #preview .next-note:is(:hover, :focus-visible) { border-color: var(--ink-soft); color: var(--ink); }
+.next #preview .next-note.block { display: block; width: 100%; margin: 0 auto var(--s-4); padding: var(--s-1) var(--s-3); }
+.next #preview .note-box { display: block; box-sizing: border-box; width: 100%; margin-bottom: var(--s-4); padding: var(--s-1) var(--s-3);
+  border-style: solid; border-color: var(--accent); background: var(--surface); color: var(--ink); }
+
+/* The line between two blocks: it takes no room, and is there when pointed at. */
+.next #preview .note-gap { position: relative; height: 0; }
+.next #preview .note-gap button { position: absolute; top: calc(-1 * var(--s-4)); left: 0; display: flex; align-items: center; gap: var(--s-2);
+  width: 100%; height: var(--s-4); padding: 0; border: 0; background: none; color: var(--ink-soft); font: var(--fs-1)/1 var(--ui);
+  opacity: 0; cursor: pointer; }
+.next #preview .note-gap button::before { content: "+ note"; }
+.next #preview .note-gap button::after { content: ""; flex: 1; border-top: 1px solid var(--rule); }
+.next #preview .note-gap button:is(:hover, :focus-visible) { opacity: 1; }
+/* a finger cannot point without pressing, so there it is always on show */
+@media (any-pointer: coarse), (max-width: 760px) {
+  .next #preview .note-gap { height: auto; }
+  .next #preview .note-gap button { position: static; height: 40px; margin-block: calc(-1 * var(--s-3)); opacity: .75; }
+  .next #preview .next-note { min-height: 40px; }
+  .next #preview .note-box { min-height: 40px; font-size: 16px; }      /* under 16px an iPhone zooms in */
+}

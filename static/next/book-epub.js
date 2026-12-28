@@ -2,6 +2,7 @@
 // the same chapters, marks and figures.
 import { api } from "./api.js?v=n2";
 import { pageTitle } from "./book-store.js?v=n1";
+import { withoutNotes } from "./notes.js?v=n2";
 
 const AT_ONCE = 8;
 const BOARD_FENCE = /^ {0,3}(```|~~~)board\b/m;
@@ -23,6 +24,14 @@ async function picture(src) {
   return { type: r.headers.get("Content-Type").split(";")[0], bytes: new Uint8Array(await r.arrayBuffer()) };
 }
 
+// No comment reaches the file, not one the text left open either.
+function uncommented(html) {
+  const page = new DOMParser().parseFromString(html, "text/html"), comments = page.createTreeWalker(page.body, NodeFilter.SHOW_COMMENT), found = [];
+  while (comments.nextNode()) found.push(comments.currentNode);
+  found.forEach((node) => node.remove());
+  return page.body.innerHTML;
+}
+
 // `book` is what the server keeps of it ({ id, title, author }; the id may be empty), `pages` its documents in order.
 export async function makeBook(book, pages) {
   const [{ makeEpub, headingOf }, { drawMarks }, { plainLinks }, { figure }] = await Promise.all(
@@ -30,7 +39,7 @@ export async function makeBook(book, pages) {
   const chapters = [];
   for (let i = 0; i < pages.length; i += AT_ONCE) {
     chapters.push(...await Promise.all(pages.slice(i, i + AT_ONCE).map(async (page) => {
-      const md = (await api("GET", "api/doc?collab=1&path=" + encodeURIComponent(page.path))).content;
+      const md = withoutNotes((await api("GET", "api/doc?collab=1&path=" + encodeURIComponent(page.path))).content);      // notes are not the book's
       return { path: page.path, md, title: headingOf(md) || pageTitle(page) };
     })));
   }
@@ -39,7 +48,7 @@ export async function makeBook(book, pages) {
   const random = () => [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, "0")).join("");
   const id = book.id || "00000000-0000-4000-8000-" + random();
   return makeEpub({ ...book, id, chapters }, {
-    parse: (md) => window.vesselMarkdown.sanitize(window.marked.parse(md, { gfm: true })),
+    parse: (md) => uncommented(window.vesselMarkdown.sanitize(window.marked.parse(md, { gfm: true }))),
     marks: (root, path) => { drawMarks(root, path); plainLinks(root); },
     figure, fetchImage: picture,
   });
