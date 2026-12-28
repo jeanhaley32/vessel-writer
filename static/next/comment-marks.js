@@ -236,7 +236,7 @@ export function markRendered(article, comments) {
   for (const { id, kind, quote } of comments) {
     if (!quote) continue;
     // a note drawn among them (preview-notes.js) is not the document's words
-    const own = (n) => (n.parentElement.closest(".next-note, .note-box") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+    const own = (n) => (n.parentElement.closest(".next-note, .note-box, .note-gap") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
     const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT, own), nodes = [];
     while (walker.nextNode()) nodes.push(walker.currentNode);
     const span = findQuote(nodes.map((n) => n.data).join(""), quote);

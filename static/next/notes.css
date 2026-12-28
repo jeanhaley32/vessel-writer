@@ -21,6 +21,11 @@
   font: var(--fs-1)/1 var(--ui); white-space: nowrap; cursor: pointer; }
 .next #preview .note-gap button:is(:hover, :focus-visible) { color: var(--accent); }
 .next #preview .note-gap:is(:hover, :focus-within) { opacity: 1; }
+.next #preview li.item-gap { list-style: none; margin-left: -1.2em; }
+.next #preview li.item-gap::marker { content: ""; }
+.next #preview li.item-gap button { top: calc(-1 * var(--s-2)); }
+.next #preview li.item-gap::after { margin-top: 0; align-self: center; }
+.next #preview :is(ul, ol) > .note-box { margin: var(--s-1) 0; }
 .next #preview .text-box { font: inherit; color: var(--ink); resize: vertical; }
 /* a finger cannot point without pressing, so there it is always on show */
 @media (any-pointer: coarse), (max-width: 760px) {

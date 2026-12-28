@@ -185,6 +185,23 @@ try {
   await page.locator(".cm-content").evaluate(() => {});
   await page.evaluate(() => { const v = window.vesselNext.documents.active.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: "Alpha.\n\nBeta.\n" } }); });
   await becomes(() => gaps.count(), 3);
+
+  // inside a list: an item between two others, and after the last, written as its neighbours are
+  const LIST = "Shopping:\n\n- [ ] eggs\n- [x] milk\n\n1. one\n2. two\n\nEnd.\n";
+  await show("List.md", LIST);
+  const itemGaps = page.locator("#preview li.item-gap button");
+  same("a list has a line between its items and after the last", await becomes(() => itemGaps.count(), 4), 4);
+  await itemGaps.nth(0).click();
+  await page.locator("#preview .text-box").fill("bread"); await page.keyboard.press("Enter");
+  await becomes(() => page.evaluate(() => window.vesselWriter.getContent().includes("bread")), true);
+  await itemGaps.nth(4).click();      // after "two", now that the first list has one more line
+  await page.locator("#preview .text-box").fill("three"); await page.keyboard.press("Enter");
+  same("an item is added as its neighbours are written: a task box unticked, the next number",
+    await becomes(() => page.evaluate(() => window.vesselWriter.getContent()), "Shopping:\n\n- [ ] eggs\n- [ ] bread\n- [x] milk\n\n1. one\n2. two\n3. three\n\nEnd.\n"),
+    "Shopping:\n\n- [ ] eggs\n- [ ] bread\n- [x] milk\n\n1. one\n2. two\n3. three\n\nEnd.\n");
+  same("and the boxes still tick the right lines", await page.locator('#preview input[type="checkbox"]').count(), 3);
+  await show("Two.md", "Alpha.\n\nBeta.\n");
+  await becomes(() => gaps.count(), 3);
   await add("Beta.", "hello there");
   same("Enter writes the note on a line of its own", await text(), "Alpha.\n\n<!-- hello there -->\n\nBeta.\n");
   same("it is drawn, and stored", [await becomes(chips, ["hello there"]), await becomes(() => stored("Two.md"), "Alpha.\n\n<!-- hello there -->\n\nBeta.\n")], [["hello there"], "Alpha.\n\n<!-- hello there -->\n\nBeta.\n"]);

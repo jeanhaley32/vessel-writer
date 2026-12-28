@@ -28,11 +28,26 @@ function blocksOf(text) {
     if (start < 0 || !quiet(gap)) return null;
     line += breaks(gap);
     const from = line + breaks(/^\s*/.exec(token.raw)[0]), to = line + breaks(token.raw.trimEnd());
-    for (const tag of drawn(token)) blocks.push({ from, to, tag });
+    const tags = drawn(token);
+    for (const tag of tags) blocks.push({ from, to, tag });
+    if (token.type === "list" && tags.length === 1) blocks.at(-1).items = itemLines(token, line);
     line += breaks(token.raw);
     at = start + token.raw.length;
   }
   return quiet(source.slice(at)) ? blocks : null;
+}
+
+// The line each item of a list starts on, or null when its items cannot all be found in it in turn.
+function itemLines(list, line) {
+  const lines = [];
+  let at = 0;
+  for (const item of list.items) {
+    const start = list.raw.indexOf(item.raw, at);
+    if (start < 0) return null;
+    lines.push(line + breaks(list.raw.slice(0, start)));
+    at = start + item.raw.length;
+  }
+  return lines;
 }
 
 // The blocks of `article`, as markdown alone has just drawn it from `text`; null when they are not the ones its tokens say.
@@ -44,6 +59,11 @@ export function mapBlocks(article, text) {
 // Puts each block's lines on its element. False, with nothing put, where something has since drawn a block more or fewer.
 export function stamp(article, blocks) {
   if (article.children.length !== blocks.length) return false;
-  blocks.forEach(({ from, to }, i) => Object.assign(article.children[i].dataset, { from, to }));
+  blocks.forEach(({ from, to, items }, i) => {
+    const el = article.children[i];
+    Object.assign(el.dataset, { from, to });
+    const drawnItems = [...el.children].filter((child) => child.tagName === "LI");
+    if (items?.length === drawnItems.length) items.forEach((line, n) => { drawnItems[n].dataset.line = line; });      // a list's own items, one level down
+  });
   return true;
 }

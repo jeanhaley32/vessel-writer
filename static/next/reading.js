@@ -5,9 +5,9 @@ import { drawMarks } from "../bujo.js?v=cf1";
 import { drawLinks } from "../doclinks.js?v=cf1";
 import { api } from "./api.js?v=n2";
 import { drawFigures } from "./figures.js?v=n4";
-import { PreviewNotes } from "./preview-notes.js?v=n2";
+import { PreviewNotes } from "./preview-notes.js?v=n3";
 import { placeIn } from "./rebase.js?v=n2";
-import { mapBlocks, stamp } from "./source-map.js?v=n1";
+import { mapBlocks, stamp } from "./source-map.js?v=n2";
 import { Tables } from "./tables.js?v=n1";
 import { isTaskMark, taskMark } from "./tasks.js?v=n1";
 

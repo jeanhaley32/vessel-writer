@@ -5,6 +5,7 @@ import { change, noteSpans } from "./notes.js?v=n2";
 import { placeIn } from "./rebase.js?v=n2";
 
 const QUOTE = /^[ \t]*(?:>[ \t]*)+/;
+const MARKER = /^([ \t]*)(?:([-*+])|(\d+)([.)]))([ \t]+)(\[[ xX]\][ \t]+)?/;      // how an item of a list begins: its indent, bullet or number, and task box
 const squash = (text) => text.replace(/[\s>]/g, "");      // a note reads so both in the source and in the drawn page
 const firstLine = (text) => text.split("\n", 1)[0];
 const lastWritten = (text) => text.trimEnd().slice(text.trimEnd().lastIndexOf("\n") + 1);
@@ -71,6 +72,12 @@ export class PreviewNotes {
     for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) starts.push(i + 1);
     for (const block of blocks) article.insertBefore(this.#gap(starts[block.dataset.from - 1]), block);
     article.append(this.#gap(text.length));
+    // inside a list: a line between its items, and after the last, that adds an item written as its neighbours are
+    for (const list of blocks) {
+      const items = [...list.children].filter((li) => li.dataset.line);
+      items.forEach((li, n) => { if (n) list.insertBefore(this.#itemGap(starts[li.dataset.line - 1], li.dataset.line - 1), li); });
+      if (items.length) list.append(this.#itemGap(starts[list.dataset.to] ?? text.length, items.at(-1).dataset.line - 1, 1));
+    }
   }
 
   // Within a block, where the parser left the comment; otherwise between the blocks around it.
@@ -109,6 +116,38 @@ export class PreviewNotes {
     };
     gap.append(offer("+ text", "Add text here", "text", (value) => this.#add(at, value, false)), offer("+ note", "Add a note here", "note", (value) => this.#add(at, value, true)));
     return gap;
+  }
+
+  // `at` is the start of the line the new item goes on; `like` the line (from 0) of the item it is written like, and
+  // `step` how far on its number is from that one's.
+  #itemGap(at, like, step = 0) {
+    const gap = make("li", "note-gap item-gap"), add = make("button", "", { type: "button", "aria-label": "Add an item here" });
+    add.textContent = "+ item";
+    add.onclick = () => {
+      const box = this.#open("", "Add an item here", (value) => this.#addItem(at, value, like, step), () => box.remove(), "text");
+      if (box) { gap.after(box); box.focus(); }
+    };
+    gap.append(add);
+    return gap;
+  }
+
+  #addItem(at, value, like, step) {
+    const view = this.#view, said = value.trim(), was = this.#text;
+    if (!said) return true;
+    if (!view) return this.#refuse("Not written: the document is not ready.");
+    const mark = MARKER.exec(was.split("\n")[like] ?? "");
+    if (!mark) return this.#refuse("Not written: the list is not written the way it looked.");
+    const [, indent, bullet, number, stop, space, task] = mark;
+    const lead = indent + (bullet ?? `${+number + step}${stop}`) + space + (task ? "[ ] " : "");
+    const item = lead + said.replace(/\n/g, "\n" + " ".repeat(lead.length - (task ? 4 : 0)));
+    const now = view.state.doc.toString(), here = at >= was.length ? now.length : placeIn(was, now, at);
+    const same = firstLine(now.slice(here)) === firstLine(was.slice(at)) && lastWritten(now.slice(0, here)) === lastWritten(was.slice(0, at));
+    if (!same || (here > 0 && here < now.length && now[here - 1] !== "\n")) {
+      return this.#refuse("Not written: the document changed there. Copy what you wrote, press Escape and add it again.");
+    }
+    const before = here > 0 && now[here - 1] !== "\n" ? "\n" : "";      // the last line of a text with no line end
+    change(view, { changes: { from: here, insert: before + item + "\n" } });
+    return true;
   }
 
   #edit(chip, span) {
