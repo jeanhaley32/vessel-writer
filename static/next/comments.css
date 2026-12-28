@@ -1,11 +1,19 @@
 /* The next writer's comments: the pane (comments.js) and the marks (comment-marks.js). A mark may only colour text that is
-   already there: no padding, margin or inserted box, which would reflow the line under the caret. */
+   already there: no padding, margin or inserted box, which would reflow the line under the caret. The words a proposal
+   would add are the exception: they arrive in a pause, as the mark does. */
 .next :is(.cm-comment-mark, mark.next-comment-mark) { --c: var(--mark-line); color: inherit; background: color-mix(in srgb, var(--c) 18%, transparent);
   box-shadow: inset 0 -2px 0 var(--c); }
 .next :is(.cm-comment-mark, mark.next-comment-mark).vw-comment-praise { --c: var(--ok); }
 .next :is(.cm-comment-mark, mark.next-comment-mark).vw-comment-flag { --c: var(--bad); }
 .next :is(.cm-comment-mark, mark.next-comment-mark).flash { background: color-mix(in srgb, var(--c) 50%, transparent); }
 .next mark.next-comment-mark { cursor: pointer; }
+.next :is(.cm-proposed, del.next-struck) { text-decoration: line-through; }
+.next :is(.cm-comment-mark.cm-proposed-gone, del.next-struck.gone) { color: var(--ink-3); background: color-mix(in srgb, var(--bad) 22%, transparent); box-shadow: inset 0 -2px 0 var(--bad);
+  text-decoration: line-through var(--bad); }
+/* the new words: not the document's, so they are not selected or copied with it */
+.next :is(.cm-proposal, ins.next-proposal) { margin-left: var(--s-1); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; text-decoration: none;
+  background: color-mix(in srgb, var(--ok) 18%, transparent); box-shadow: inset 0 -2px 0 var(--ok); box-decoration-break: clone; -webkit-box-decoration-break: clone;
+  cursor: pointer; user-select: none; }
 
 .top .count { font-weight: 600; color: var(--accent); }
 
@@ -57,6 +65,17 @@
 .comments .composer ui-select button { width: auto; min-width: 7em; }
 .comments button:disabled { opacity: .5; cursor: default; }
 .comments .failed { color: var(--bad); font-size: var(--fs-1); }
+.comments .propose { display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-1); cursor: pointer; }
+.comments .propose[hidden], .comments ui-select[hidden], .comments .decide[hidden], .comments.past .decide { display: none; }
+.comments .decide { justify-content: flex-end; }
+/* the thread says both sides in full below */
+.comments .thread.proposal:not(.folded) .about .quote { display: none; }
+.comments .thread.proposal:not(.folded) .about .kind { margin-left: var(--s-1); margin-right: auto; }
+.proposed-change { display: grid; gap: var(--s-1); max-height: 14em; overflow-y: auto; }
+.proposed-change :is(del, ins) { padding: var(--s-1) var(--s-2); border-radius: var(--r); font: var(--fs-2)/1.45 var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.proposed-change del { color: var(--ink-3); background: color-mix(in srgb, var(--bad) 10%, transparent); }
+.proposed-change ins { background: color-mix(in srgb, var(--ok) 14%, transparent); text-decoration: none; }
+.proposed-change ins:empty::after { content: "(deleted)"; color: var(--ink-3); font-style: italic; }
 .comments .resolved { display: grid; gap: var(--s-2); }
 .comments .resolved-row { opacity: .8; }
 .comments .resolved-row .quote { color: var(--ink-3); font-size: var(--fs-1); }
@@ -73,4 +92,5 @@
 .comment-peek .reply { min-width: 0; }
 .comment-peek .reply :is(img, .picture) { max-width: 100%; height: auto; }
 .comment-peek small { color: var(--ink-3); font: var(--fs-1) var(--ui); }
-@media (pointer: coarse), (max-width: 760px) { .comments .fold { width: 40px; height: 40px; margin: -10px 0 -10px -10px; } }
+@media (pointer: coarse), (max-width: 760px) { .comments .fold { width: 40px; height: 40px; margin: -10px 0 -10px -10px; }
+  .comments .decide button { min-width: 88px; min-height: 40px; } }

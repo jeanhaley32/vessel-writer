@@ -15,18 +15,38 @@ type pathArgs struct {
 type noArgs struct{}
 
 type commentArgs struct {
-	Path    string `json:"path" jsonschema:"the document the comment is about"`
-	Text    string `json:"text" jsonschema:"the comment itself"`
-	Quote   string `json:"quote,omitempty" jsonschema:"the exact text in the document this is about; the browser resolves it to a span. Prefer this over line."`
-	Line    int    `json:"line,omitempty" jsonschema:"1-indexed line to anchor to when there is no quote; the comment then marks the whole line"`
-	Kind    string `json:"kind,omitempty" jsonschema:"short label for the comment type, default note"`
-	Board   string `json:"board,omitempty" jsonschema:"anchor to a board element instead: the board's name (omit for main), with element"`
-	Element string `json:"element,omitempty" jsonschema:"anchor to a board element instead: a node or zone id, or link:<seq> for a link (the seq of the op that drew it). Replaces quote and line"`
+	Path  string `json:"path" jsonschema:"the document the comment is about"`
+	Text  string `json:"text" jsonschema:"the comment itself"`
+	Quote string `json:"quote,omitempty" jsonschema:"the exact text in the document this is about; the browser resolves it to a span. Prefer this over line."`
+	Line  int    `json:"line,omitempty" jsonschema:"1-indexed line to anchor to when there is no quote; the comment then marks the whole line"`
+	Kind  string `json:"kind,omitempty" jsonschema:"short label for the comment type, default note"`
+	// A pointer: absent is an ordinary comment, and "" proposes deleting the quote.
+	Replacement *string `json:"replacement,omitempty" jsonschema:"propose a change: the text to put in place of quote, which must appear exactly once in the document. An empty string proposes deleting it. Use it to suggest a specific rewording the owner can accept with one click, instead of editing their text directly; text then says why"`
+	Board       string  `json:"board,omitempty" jsonschema:"anchor to a board element instead: the board's name (omit for main), with element"`
+	Element     string  `json:"element,omitempty" jsonschema:"anchor to a board element instead: a node or zone id, or link:<seq> for a link (the seq of the op that drew it). Replaces quote and line"`
 }
 
 type commentListArgs struct {
-	Path  string `json:"path" jsonschema:"the document the comments are on"`
-	Board string `json:"board,omitempty" jsonschema:"list the comments on this board's elements instead of the document's own; each carries its anchor, and gone: true when its element is no longer on the board"`
+	Path     string `json:"path" jsonschema:"the document the comments are on"`
+	Board    string `json:"board,omitempty" jsonschema:"list the comments on this board's elements instead of the document's own; each carries its anchor, and gone: true when its element is no longer on the board"`
+	Resolved bool   `json:"resolved,omitempty" jsonschema:"list the resolved comments instead of the open ones; a decided proposal is among them, with its decision"`
+}
+
+type decideArgs struct {
+	Path     string `json:"path" jsonschema:"the document the proposal is on"`
+	ID       string `json:"id" jsonschema:"the id of the comment that carries the proposal"`
+	Decision string `json:"decision" jsonschema:"accepted or rejected"`
+
+	DetachComments bool `json:"detach_comments,omitempty" jsonschema:"go ahead although accepting removes text another open comment is anchored to; without it such a call is refused and nothing is applied"`
+}
+
+type decideOut struct {
+	OK               bool              `json:"ok"`
+	ID               string            `json:"id"`
+	Decision         string            `json:"decision"`
+	Hash             string            `json:"hash,omitempty"`
+	DetachedComments []detachedComment `json:"detached_comments,omitempty"`
+	MovedComments    []detachedComment `json:"moved_comments,omitempty"`
 }
 
 type resolveArgs struct {
@@ -175,6 +195,9 @@ func postComment(ctx context.Context, c *Client, in commentArgs) (*mcp.CallToolR
 	if in.Element != "" && (in.Quote != "" || in.Line != 0) {
 		return nil, postOut{}, fmt.Errorf("a comment is anchored to a board element or to text, not both: drop quote and line, or drop element")
 	}
+	if in.Replacement != nil && in.Quote == "" {
+		return nil, postOut{}, fmt.Errorf("a replacement needs the quote it would replace")
+	}
 	body := map[string]any{"path": path, "text": in.Text}
 	if in.Quote != "" {
 		body["quote"] = in.Quote
@@ -184,6 +207,9 @@ func postComment(ctx context.Context, c *Client, in commentArgs) (*mcp.CallToolR
 	}
 	if in.Kind != "" {
 		body["kind"] = in.Kind
+	}
+	if in.Replacement != nil {
+		body["proposal"] = *in.Replacement
 	}
 	if in.Element != "" {
 		body["element"] = in.Element
@@ -196,6 +222,28 @@ func postComment(ctx context.Context, c *Client, in commentArgs) (*mcp.CallToolR
 	return nil, out, err
 }
 
+// decideProposal accepts or rejects a proposed change. No editor is making the edit here, so the writer is
+// asked to (apply).
+func decideProposal(ctx context.Context, c *Client, in decideArgs) (*mcp.CallToolResult, decideOut, error) {
+	path, err := cleanPath(in.Path)
+	if err != nil {
+		return nil, decideOut{}, err
+	}
+	if in.ID == "" {
+		return nil, decideOut{}, fmt.Errorf("id is required")
+	}
+	if in.Decision != "accepted" && in.Decision != "rejected" {
+		return nil, decideOut{}, fmt.Errorf("decision must be accepted or rejected")
+	}
+	body := map[string]any{"path": path, "id": in.ID, "decision": in.Decision, "by": "rodin", "apply": true}
+	if in.DetachComments {
+		body["detach_comments"] = true
+	}
+	var out decideOut
+	err = c.do(ctx, "POST", "/api/comments/decide", body, &out)
+	return nil, out, err
+}
+
 // listComments lists a document's own comments, or with a board the comments on that board's elements.
 func listComments(ctx context.Context, c *Client, in commentListArgs) (*mcp.CallToolResult, commentsOut, error) {
 	path, err := cleanPath(in.Path)
@@ -205,6 +253,9 @@ func listComments(ctx context.Context, c *Client, in commentListArgs) (*mcp.Call
 	params := map[string]string{"path": path}
 	if in.Board != "" {
 		params["board"] = in.Board
+	}
+	if in.Resolved {
+		params["archived"] = "1"
 	}
 	var out commentsOut
 	err = c.do(ctx, "GET", query("/api/comments", params), nil, &out)
@@ -448,7 +499,9 @@ func registerTools(s *mcp.Server, c *Client, snap *Snapshotter) []string {
 		Name: "comment_post",
 		Description: "Leave an inline comment on a document. It is the way to say something about " +
 			"someone's draft: a comment is additive and dismissible. Anchor with quote where " +
-			"possible so the mark lands on the exact span.",
+			"possible so the mark lands on the exact span. To suggest a specific rewording, give it as " +
+			"replacement: the owner sees it beside their text and can accept it with one click, which " +
+			"is better than editing their text directly.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in commentArgs) (*mcp.CallToolResult, postOut, error) {
 		return postComment(ctx, c, in)
 	})
@@ -456,9 +509,19 @@ func registerTools(s *mcp.Server, c *Client, snap *Snapshotter) []string {
 	mcp.AddTool(s, add(&mcp.Tool{
 		Name: "comment_list",
 		Description: "List the comments currently anchored on a document. Comments on a board's " +
-			"elements are not in this list; pass board to list those.",
+			"elements are not in this list; pass board to list those. A comment with a proposal is a " +
+			"proposed change of its quote to that text; pass resolved to see what was decided.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in commentListArgs) (*mcp.CallToolResult, commentsOut, error) {
 		return listComments(ctx, c, in)
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name: "comment_decide",
+		Description: "Accept or reject a change the owner proposed to you (a comment with a proposal). " +
+			"Accepting replaces the quoted text in the document; it is refused, and nothing changes, when " +
+			"that text is no longer there exactly once. Your own proposals are for the owner to accept.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in decideArgs) (*mcp.CallToolResult, decideOut, error) {
+		return decideProposal(ctx, c, in)
 	})
 
 	mcp.AddTool(s, add(&mcp.Tool{

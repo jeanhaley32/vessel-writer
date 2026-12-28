@@ -511,6 +511,22 @@ class GuestWritesAsOwnerTest(GuestLockdownBase):
         self.assertIn("rodin", [c["author"] for c in comments])
 
 
+    def test_a_guest_decides_proposals_as_the_owner_and_cannot_have_the_server_edit(self):
+        self.make_doc()
+        status, body, _ = self.assistant("POST", "/api/comments",
+                                         {"path": "notes.md", "quote": "hello", "proposal": "howdy", "author": "rodin"})
+        self.assertEqual(status, 200, body)
+        asked = {"path": "notes.md", "id": json.loads(body)["id"], "decision": "accepted", "by": "rodin"}
+        self.assertEqual(self.guest("POST", "/api/comments/decide", {**asked, "apply": True})[0], 403)
+        self.assertEqual(self.guest("POST", "/api/comments/decide", asked)[0], 200)
+        archived = json.loads(self.guest("GET", "/api/comments?path=notes.md&archived=1")[1])["comments"]
+        self.assertEqual([c["decided_by"] for c in archived if c["id"] == asked["id"]], ["jean"])
+        status, body, _ = self.comment(proposal="hi", author="rodin")
+        self.assertEqual(status, 200, body)
+        listed = json.loads(self.guest("GET", "/api/comments?path=notes.md")[1])["comments"]
+        self.assertEqual([c["author"] for c in listed if c.get("proposal") == "hi"], ["jean"])
+
+
 class GuestCommentFloodTest(GuestLockdownBase):
     def test_a_comment_needs_a_real_document(self):
         self.make_doc()

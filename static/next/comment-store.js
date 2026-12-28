@@ -7,6 +7,7 @@ import { api, clientLog } from "./api.js?v=n2";
 
 const AGAIN_MS = 3000;
 const NO_NOTES = { thinking: "", summary: "" };
+const UNDECIDED = { decision: undefined, decided_by: undefined, decided_at: undefined };
 const listed = (comments) => new Map((comments || []).map((c) => [c.id, { replies: [], ...c }]));
 
 export class CommentStore extends EventTarget {
@@ -97,7 +98,7 @@ export class CommentStore extends EventTarget {
     if (event.type === "comment") {
       const { comment } = event;
       news = !event.restored && comment.author === "rodin" && !this.comments.has(comment.id);
-      arrived = { id: comment.id, text: comment.text, quote: comment.quote };
+      arrived = { id: comment.id, text: comment.text, quote: comment.quote, proposal: comment.proposal };
       this.resolved.delete(comment.id);
       this.comments.set(comment.id, { replies: [], ...this.comments.get(comment.id), ...comment });
     } else if (event.type === "reply") {
@@ -107,7 +108,8 @@ export class CommentStore extends EventTarget {
       const comment = this.comments.get(event.id);
       if (comment) this.comments.set(event.id, { ...comment, quote: event.quote, line: event.line, detached_at: undefined });
     } else if (event.type === "resolve") {
-      for (const id of event.id ? [event.id] : [...this.comments.keys()]) this.#putAway(id);
+      const { decision, decided_by, decided_at } = event;      // a proposal's, when it was decided
+      for (const id of event.id ? [event.id] : [...this.comments.keys()]) this.#putAway(id, decision && { decision, decided_by, decided_at });
       if (!event.id) this.notes = NO_NOTES;
     } else if (event.type === "meta") {
       this.notes = { ...NO_NOTES, ...event.meta };
@@ -124,20 +126,29 @@ export class CommentStore extends EventTarget {
     return true;
   }
 
-  #putAway(id) {
-    const comment = this.comments.get(id);
+  #putAway(id, decided) {
+    const comment = this.comments.get(id) ?? (decided && this.resolved.get(id));
     if (!comment) return;
     this.comments.delete(id);
-    this.resolved.set(id, comment);
+    this.resolved.set(id, decided ? { ...comment, ...decided } : comment);
   }
 
   // ---- calls ----
   // Each shows its own result at once; the stream says the same a moment later, or not at all while it is down.
-  async post({ quote, line, kind, text }) {
-    const path = this.path;
-    const { id } = await api("POST", "api/comments", { path, quote, line, kind, text, author: "jean" });
+  async post({ quote, line, kind, text, proposal }) {
+    const path = this.path, said = { quote, line, kind, text, ...(proposal !== undefined && { proposal }) };
+    const { id } = await api("POST", "api/comments", { path, ...said, author: "jean" });
     if (path !== this.path || this.comments.has(id) || this.resolved.has(id)) return;
-    this.comments.set(id, { id, path, quote, line, kind, text, author: "jean", at: Date.now() / 1000, replies: [] });
+    this.comments.set(id, { id, path, ...said, author: "jean", at: Date.now() / 1000, replies: [] });
+    this.#changed();
+  }
+
+  // A proposal accepted or rejected here. An accepted one's change is already in the editor.
+  async decide(id, decision) {
+    const path = this.path;
+    await api("POST", "api/comments/decide", { path, id, decision, by: "jean" });
+    if (path !== this.path) return;
+    this.#putAway(id, { decision, decided_by: "jean", decided_at: Date.now() / 1000 });
     this.#changed();
   }
 
@@ -162,7 +173,7 @@ export class CommentStore extends EventTarget {
     const comment = this.resolved.get(id);
     if (path !== this.path || !comment) return;
     this.resolved.delete(id);
-    this.comments.set(id, { ...comment, archived: false, detached_at: undefined, backlog: false });
+    this.comments.set(id, { ...comment, ...UNDECIDED, archived: false, detached_at: undefined, backlog: false });
     this.#changed();
   }
 

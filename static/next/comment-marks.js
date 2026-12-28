@@ -1,8 +1,9 @@
 // Where the comments are in the text: marks in the editor that follow every edit, and in the rendered view.
 //
 // Nothing here may take the focus, move the caret or reflow the text while the writer types. So a comment is a mark, which
-// styles text already there, never a widget; a dispatch carries effects only; and what arrives waits for a pause.
-import { Decoration, EditorView, StateEffect, StateField } from "../vendor/editor/vessel-editor.bundle.mjs?v=ed2";
+// styles text already there; a dispatch carries effects only; and what arrives waits for a pause. A proposal also has its
+// new words put beside the old, as a widget, and is the one thing here that changes the text: when it is accepted.
+import { Decoration, EditorView, StateEffect, StateField, WidgetType } from "../vendor/editor/vessel-editor.bundle.mjs?v=ed2";
 import { placeIn } from "./rebase.js?v=n2";
 
 const IDLE_MS = 700;       // how long typing must have stopped before an arrival is put in
@@ -10,7 +11,7 @@ const NEAR = 500;          // how far from where its text was a deleted passage 
 const FLASH_MS = 1600;
 const RUN_LEAST = 3;       // a shorter piece of a selection is found almost anywhere, and would point nowhere
 
-const setItems = StateEffect.define(), setFlash = StateEffect.define();
+const setItems = StateEffect.define(), setFlash = StateEffect.define(), dropItem = StateEffect.define();
 const kindClass = (kind) => "vw-comment-" + (/^[a-z]+$/.test(kind) ? kind : "note");
 
 // Where `quote` is in `text`, at or after `start` if it is there. A quote taken from the rendered view has its line breaks
@@ -29,6 +30,24 @@ function findQuote(text, quote, start = 0) {
   }
   const needle = quote.replace(/\s+/g, " ").trim(), found = needle ? flat.indexOf(needle) : -1;
   return found < 0 ? null : { from: places[found], to: places[found + needle.length - 1] + 1 };
+}
+
+// Whether the span still says what was quoted, so that a proposal made about it may take its place.
+const spaced = (text) => text.replace(/\s+/g, " ");
+const reads = (doc, from, to, quote) => to > from && !!quote && spaced(doc.sliceString(from, to)) === spaced(quote);
+
+// The passage from `from` to `to`, widened by words until it reads that way nowhere else in `text`, or is longer than
+// `most`. A proposal is stored by its quote and line, and one that could mean two places would be made in the wrong one.
+function unmistakable(text, from, to, most = 2000) {
+  const repeats = () => { const part = text.slice(from, to), first = text.indexOf(part); return text.indexOf(part, first + 1) >= 0; };
+  const gap = (i) => /\s/.test(text[i]);
+  while (to - from <= most && (from > 0 || to < text.length) && repeats()) {
+    while (from > 0 && gap(from - 1)) from--;
+    while (from > 0 && !gap(from - 1)) from--;
+    while (to < text.length && gap(to)) to++;
+    while (to < text.length && !gap(to)) to++;
+  }
+  return { from, to };
 }
 
 // The longest piece of `quote` that is in `text`, any run of white space counting as one space; "" when none is long enough.
@@ -56,10 +75,11 @@ export function inSource(text, selected) {
   return at && { quote, line: text.slice(0, at.from).split("\n").length };
 }
 
-// The span a comment is about when it arrives: its quote, from its line; without one, the line.
-function anchorOf(doc, { quote, line }) {
+// The span a comment is about when it arrives: its quote, from its line; without one, the line. A proposal is about its
+// quote and nothing else.
+function anchorOf(doc, { quote, line, proposal }) {
   const at = line ? doc.line(Math.min(line, doc.lines)) : null;
-  const span = (quote && findQuote(doc.toString(), quote, at?.from)) || (at && { from: at.from, to: at.to });
+  const span = (quote && findQuote(doc.toString(), quote, at?.from)) || (at && proposal === undefined && { from: at.from, to: at.to });
   return span && span.to > span.from ? span : null;
 }
 
@@ -89,7 +109,7 @@ function movedTo(item, from, to, doc) {
 
 // A comment as the editor holds it. A `loose` one's text was not there when it came: it is about the document.
 function itemOf(doc, comment, span) {
-  return { id: comment.id, kind: comment.kind, quoted: comment.quote, text: span ? doc.sliceString(span.from, span.to) : "",
+  return { id: comment.id, kind: comment.kind, quoted: comment.quote, proposal: comment.proposal, text: span ? doc.sliceString(span.from, span.to) : "",
     from: span?.from ?? 0, to: span?.to ?? 0, loose: !span, hidden: false, awaiting: false };
 }
 
@@ -101,16 +121,38 @@ function reworded(doc, item, comment) {
   return found({ ...next, awaiting: true }, doc);
 }
 
-function decorate(items, flash) {
-  return Decoration.set(items.filter((c) => !c.hidden && !c.loose).map((c) => Decoration.mark({
-    class: `cm-comment-mark ${kindClass(c.kind)}${c.id === flash ? " flash" : ""}`, attributes: { "data-comment": c.id }, inclusive: false,
-  }).range(c.from, c.to)), true);
+// The words a proposal would put there. Drawn as text, never as markup.
+class Proposed extends WidgetType {
+  constructor(id, text) { super(); this.id = id; this.text = text; }
+  eq(other) { return other.id === this.id && other.text === this.text; }
+  toDOM() {
+    const el = Object.assign(document.createElement("span"), { className: "cm-proposal", textContent: this.text });
+    el.dataset.comment = this.id;
+    return el;
+  }
+  ignoreEvent() { return false; }      // a click on it opens the thread, as one on the mark does
+}
+
+function decorate(items, flash, doc) {
+  const ranges = [];
+  for (const c of items) {
+    if (c.hidden || c.loose) continue;
+    const proposed = c.proposal !== undefined && reads(doc, c.from, c.to, c.quoted);
+    const struck = proposed ? ` cm-proposed${c.proposal ? "" : " cm-proposed-gone"}` : "";
+    ranges.push(Decoration.mark({
+      class: `cm-comment-mark ${kindClass(c.kind)}${struck}${c.id === flash ? " flash" : ""}`, attributes: { "data-comment": c.id }, inclusive: false,
+    }).range(c.from, c.to));
+    if (proposed && c.proposal) ranges.push(Decoration.widget({ widget: new Proposed(c.id, c.proposal), side: -1 }).range(c.to));
+  }
+  return Decoration.set(ranges, true);
 }
 
 const field = StateField.define({
   create: () => ({ items: [], flash: null, decorations: Decoration.none }),
   update(value, tr) {
     let { items, flash } = value;
+    // one that is accepted goes before its own change can move it
+    for (const effect of tr.effects) if (effect.is(dropItem)) items = items.filter((c) => c.id !== effect.value);
     if (tr.docChanged) {
       items = items.map((c) => {
         if (c.loose) return c;
@@ -122,7 +164,7 @@ const field = StateField.define({
       if (effect.is(setItems)) items = effect.value;
       if (effect.is(setFlash)) flash = effect.value;
     }
-    return items === value.items && flash === value.flash ? value : { items, flash, decorations: decorate(items, flash) };
+    return items === value.items && flash === value.flash ? value : { items, flash, decorations: decorate(items, flash, tr.state.doc) };
   },
   provide: (f) => EditorView.decorations.from(f, (v) => v.decorations),
 });
@@ -220,28 +262,67 @@ export class CommentMarks {
     this.#flashTimer = setTimeout(() => view.dispatch({ effects: setFlash.of(null) }), FLASH_MS);
   }
 
-  // What a comment on the selection is anchored by: { quote, line }, or null with nothing selected.
+  // What a comment on the selection is anchored by: { quote, line }, or null with nothing selected. `span` is where the
+  // whole of it is, for a proposal.
   selection() {
     if (!this.#view) return null;
-    const { doc, selection: { main } } = this.#view.state, text = doc.sliceString(main.from, main.to), quote = text.trim().slice(0, 500);
-    return quote ? { quote, line: doc.lineAt(main.from + text.length - text.trimStart().length).number } : null;
+    const { doc, selection: { main } } = this.#view.state, text = doc.sliceString(main.from, main.to), whole = text.trim();
+    if (!whole) return null;
+    const from = main.from + text.length - text.trimStart().length;
+    return { quote: whole.slice(0, 500), line: doc.lineAt(from).number, span: { from, to: from + whole.length } };
+  }
+
+  // What a proposal on that span would replace: { quote, line }.
+  passage({ from, to }) {
+    const { doc } = this.#view.state, wide = unmistakable(doc.toString(), from, to);
+    return { quote: doc.sliceString(wide.from, wide.to), line: doc.lineAt(wide.from).number };
+  }
+
+  // Where an accepted proposal goes: where its mark is, if that still reads as quoted. One with no mark is only placed
+  // where there is no mistaking it.
+  #passageOf(id, quote) {
+    const { doc } = this.#view.state, item = this.items.find((c) => c.id === id);
+    if (item && !item.loose) return !item.hidden && reads(doc, item.from, item.to, quote) ? item : null;
+    const text = doc.toString(), at = findQuote(text, quote);
+    return at && !findQuote(text.slice(at.from + 1), quote) ? at : null;
+  }
+
+  // Puts a proposal in the place of its quote, as one edit of the editor's own. Null when the quoted text is not there to
+  // replace; else a function that takes the change back, and answers false once something else has changed since.
+  replace(id, quote, proposal) {
+    const view = this.#view, span = view && this.#passageOf(id, quote);
+    if (!span) return null;
+    const { from, to } = span, old = view.state.sliceDoc(from, to), insert = view.state.toText(proposal);
+    view.dispatch({ changes: { from, to, insert }, effects: dropItem.of(id), userEvent: "input.proposal" });
+    const made = view.state.doc;
+    return () => {
+      if (this.#view !== view || view.state.doc !== made) return false;
+      view.dispatch({ changes: { from, to: from + insert.length, insert: old }, userEvent: "input.proposal" });
+      this.#sync();
+      return true;
+    };
   }
 }
 
 // ---- the rendered view ----
 // The quoted text of each comment, marked where it first reads that way; a match across elements is marked piece by piece.
+// A proposal's is struck out, with its new words after it, as they are written: not drawn as markdown, and never as markup.
 export function markRendered(article, comments) {
-  for (const mark of article.querySelectorAll("mark.next-comment-mark")) mark.replaceWith(...mark.childNodes);
+  for (const added of article.querySelectorAll("ins.next-proposal")) added.remove();
+  for (const el of article.querySelectorAll("del.next-struck, mark.next-comment-mark")) el.replaceWith(...el.childNodes);
   article.normalize();
-  for (const { id, kind, quote } of comments) {
+  for (const { id, kind, quote, line, proposal } of comments) {
     if (!quote) continue;
-    // a note drawn among them (preview-notes.js) is not the document's words
-    const own = (n) => (n.parentElement.closest(".next-note, .note-box, .note-gap") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+    // a note drawn among them (preview-notes.js) is not the document's words, and nor are another proposal's
+    const own = (n) => (n.parentElement.closest(".next-note, .note-box, .note-gap, ins.next-proposal") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
     const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT, own), nodes = [];
     while (walker.nextNode()) nodes.push(walker.currentNode);
-    const span = findQuote(nodes.map((n) => n.data).join(""), quote);
+    // a proposal is looked for from its line's block, so that of two copies the one it would change is struck
+    const block = proposal !== undefined && line && [...article.children].find((el) => Number(el.dataset.to) >= line);
+    const before = block ? nodes.slice(0, Math.max(0, nodes.findIndex((n) => block.contains(n)))) : [];
+    const span = findQuote(nodes.map((n) => n.data).join(""), quote, before.reduce((sum, n) => sum + n.length, 0));
     if (!span) continue;
-    let start = 0;
+    let start = 0, last = null;
     for (let node of nodes) {
       const from = Math.max(0, span.from - start), to = Math.min(node.length, span.to - start);
       start += node.length;
@@ -253,7 +334,18 @@ export function markRendered(article, comments) {
       mark.className = `next-comment-mark ${kindClass(kind)}`;
       mark.dataset.comment = id;
       node.replaceWith(mark);
-      mark.append(node);
+      if (proposal === undefined) mark.append(node);
+      else {
+        const struck = Object.assign(document.createElement("del"), { className: `next-struck${proposal ? "" : " gone"}` });
+        struck.append(node);
+        mark.append(struck);
+      }
+      last = mark;
+    }
+    if (proposal && last) {      // beside the mark, not in it, so that the strike does not reach the new words
+      const added = Object.assign(document.createElement("ins"), { className: "next-proposal", textContent: proposal });
+      added.dataset.comment = id;
+      last.after(added);
     }
   }
 }

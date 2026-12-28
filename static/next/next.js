@@ -17,10 +17,10 @@ import { Books } from "./book-store.js?v=n1";
 import { BookBar } from "./books.js?v=n2";
 import { Arrivals } from "./arrivals.js?v=n1";
 import { ChatPane } from "./chat.js?v=n9";
-import { CommentMarks } from "./comment-marks.js?v=n5";
-import { CommentStore } from "./comment-store.js?v=n2";
-import { CommentsPane } from "./comments.js?v=n11";
-import { CommentPeek } from "./comment-peek.js?v=n3";
+import { CommentMarks } from "./comment-marks.js?v=n6";
+import { CommentStore } from "./comment-store.js?v=n3";
+import { CommentsPane, proposes } from "./comments.js?v=n12";
+import { CommentPeek } from "./comment-peek.js?v=n4";
 import { Conversation } from "./conversation.js?v=n3";
 import { Documents } from "./documents.js?v=n6";
 import { download } from "./download.js?v=n1";
@@ -247,7 +247,8 @@ const arrivals = new Arrivals($("#arrival"));
 commentStore.addEventListener("news", ({ detail }) => {
   side.mark("comments");
   if (detail && !side.shows("comments") && !solo) {
-    arrivals.tell({ from: "comments", who: CONFIG.assistant || "Assistant", text: detail.text, quote: detail.quote, open: () => comments.open(detail.id) });
+    const said = detail.proposal === undefined ? { text: detail.text, quote: detail.quote } : { text: proposes(detail, 60) };
+    arrivals.tell({ from: "comments", who: CONFIG.assistant || "Assistant", ...said, open: () => comments.open(detail.id) });
   }
 });
 new CommentPeek([$("#editor"), $("#preview")], { store: commentStore, assistant: CONFIG.assistant || "Assistant" });

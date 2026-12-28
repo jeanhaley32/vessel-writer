@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -88,7 +89,7 @@ func TestTheExpectedToolsAreAllRegistered(t *testing.T) {
 	for _, want := range []string{
 		"doc_read", "doc_list", "doc_edit", "doc_create", "doc_delete", "doc_move", "folder_move", "folder_create",
 		"doc_replace", "doc_search", "doc_history", "doc_version", "doc_restore", "deleted_list", "folder_delete", "comment_orphans",
-		"comment_post", "comment_list", "comment_resolve",
+		"comment_post", "comment_list", "comment_resolve", "comment_decide",
 		"listening_get", "listening_set",
 		"board_append", "board_undo", "board_read", "board_snapshot", "board_list",
 		"lesson_start", "lesson_narrate", "lesson_say", "lesson_panels", "lesson_sheet",
@@ -99,8 +100,8 @@ func TestTheExpectedToolsAreAllRegistered(t *testing.T) {
 			t.Errorf("tool %q is not registered", want)
 		}
 	}
-	if len(got) != 39 {
-		t.Errorf("expected exactly 39 tools, got %d: %v", len(got), names)
+	if len(got) != 40 {
+		t.Errorf("expected exactly 40 tools, got %d: %v", len(got), names)
 	}
 }
 
@@ -390,6 +391,95 @@ func TestCommentListWithABoardAsksForThatBoardsComments(t *testing.T) {
 	}
 	if _, _, err := listComments(context.Background(), c, commentListArgs{Path: "a.md"}); err != nil || got != "path=a.md" {
 		t.Fatalf("without a board the query must not name one, got %q (%v)", got, err)
+	}
+}
+
+func TestCommentPostSendsAReplacementAsTheProposalEvenWhenEmpty(t *testing.T) {
+	var got map[string]any
+	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
+		got = nil
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"id":"abc"}`))
+	})
+	t.Cleanup(srv.Close)
+	for _, replacement := range []string{"  better words\n", ""} {
+		in := commentArgs{Path: "a.md", Text: "why", Quote: "old words", Replacement: &replacement}
+		if _, _, err := postComment(context.Background(), c, in); err != nil {
+			t.Fatal(err)
+		}
+		if sent, ok := got["proposal"]; !ok || sent != replacement {
+			t.Fatalf("proposal = %v (sent: %v), want %q", sent, ok, replacement)
+		}
+	}
+	if _, _, err := postComment(context.Background(), c, commentArgs{Path: "a.md", Text: "why", Quote: "old words"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, sent := got["proposal"]; sent {
+		t.Fatalf("an ordinary comment must carry no proposal: %v", got)
+	}
+}
+
+func TestCommentPostRefusesAReplacementWithNoQuote(t *testing.T) {
+	c := toolsOnDeadWriter(t)
+	replacement := "x"
+	_, _, err := postComment(context.Background(), c, commentArgs{Path: "a.md", Text: "why", Line: 1, Replacement: &replacement})
+	if err == nil || !strings.Contains(err.Error(), "needs the quote") {
+		t.Fatalf("a replacement of nothing should be refused locally, got: %v", err)
+	}
+}
+
+func TestCommentListShowsAProposalAndItsDecision(t *testing.T) {
+	var asked string
+	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.RawQuery
+		_, _ = w.Write([]byte(`{"comments":[{"id":"abc","quote":"old","proposal":"new","decision":"rejected","decided_by":"jean"}],"meta":{}}`))
+	})
+	t.Cleanup(srv.Close)
+	_, out, err := listComments(context.Background(), c, commentListArgs{Path: "a.md", Resolved: true})
+	if err != nil || len(out.Comments) != 1 {
+		t.Fatalf("listing the resolved comments failed: %v", err)
+	}
+	if asked != "archived=1&path=a.md" {
+		t.Fatalf("query = %q, want the resolved ones", asked)
+	}
+	if out.Comments[0]["proposal"] != "new" || out.Comments[0]["decision"] != "rejected" {
+		t.Fatalf("the proposal and its decision did not reach the model: %v", out.Comments[0])
+	}
+}
+
+func TestCommentDecideAsksTheWriterToApplyAsTheAssistant(t *testing.T) {
+	var got map[string]any
+	var where string
+	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
+		where = r.Method + " " + r.URL.Path
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"id":"abc","decision":"accepted","hash":"h"}`))
+	})
+	t.Cleanup(srv.Close)
+	_, out, err := decideProposal(context.Background(), c, decideArgs{Path: "/a.md", ID: "abc", Decision: "accepted"})
+	if err != nil || out.Decision != "accepted" || out.Hash != "h" {
+		t.Fatalf("deciding failed: %+v %v", out, err)
+	}
+	want := map[string]any{"path": "a.md", "id": "abc", "decision": "accepted", "by": "rodin", "apply": true}
+	if where != "POST /api/comments/decide" || !reflect.DeepEqual(got, want) {
+		t.Fatalf("sent %s %v, want %v", where, got, want)
+	}
+}
+
+func TestCommentDecideRefusesAnIncompleteCallLocally(t *testing.T) {
+	c := toolsOnDeadWriter(t)
+	for want, in := range map[string]decideArgs{
+		"path is required": {ID: "abc", Decision: "accepted"},
+		"id is required":   {Path: "a.md", Decision: "accepted"},
+		"accepted or":      {Path: "a.md", ID: "abc", Decision: "yes"},
+	} {
+		if _, _, err := decideProposal(context.Background(), c, in); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want error containing %q, got %v", want, err)
+		}
 	}
 }
 

@@ -293,6 +293,12 @@ class StudentReachTest(unittest.TestCase):
         self.assertIn("#rail, #board-btn, #board-pane, #wren-view-board, #wren-view-terminal, "
                       "#wren-panel-terminal, #wren-tab-terminal, #wren-activity, #wren-board { display: none !important; }", page)
 
+    def test_a_student_has_no_comments_or_proposals(self):
+        for method, path, body in (("GET", "/api/comments?path=notes.md", None),
+                                   ("POST", "/api/comments", {"path": "notes.md", "quote": "a", "proposal": "b"}),
+                                   ("POST", "/api/comments/decide", {"path": "notes.md", "id": "x", "decision": "accepted"})):
+            self.assertEqual(self.student(method, path, body)[0], 404, path)
+
     def test_a_student_cannot_save_as_the_assistant_or_externally(self):
         headers = {"Cf-Access-Jwt-Assertion": sign(self.key)}
         for extra in ({"author": "assistant"}, {"external": True}):
