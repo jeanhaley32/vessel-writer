@@ -1,0 +1,10 @@
+/* What is said about the open document (state.js): the bars over the text, and the line over a page still opening. */
+.state-bar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2) var(--s-4); flex: none; padding: var(--s-2) var(--s-5);
+  border-bottom: 1px solid var(--rule); border-left: 2px solid var(--bad); background: var(--bg); color: var(--ink); }
+.state-bar span { flex: 1; min-width: 12em; overflow-wrap: anywhere; }
+#still-opening { position: relative; z-index: 5; height: 0; }      /* lies over the dimmed page without moving it */
+#still-opening p { position: absolute; top: var(--s-4); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: var(--s-3);
+  width: max-content; max-width: calc(100% - var(--s-5)); margin: 0; padding: var(--s-2) var(--s-4); border: 1px solid var(--rule); border-radius: var(--r);
+  background: var(--surface); box-shadow: 0 10px 28px var(--shadow); color: var(--ink); }
+#still-opening span { min-width: 0; overflow-wrap: anywhere; }
+main:has(> #open-failed:not([hidden])) > #empty { display: none; }

@@ -20,7 +20,7 @@ import { CommentMarks } from "./comment-marks.js?v=n3";
 import { CommentStore } from "./comment-store.js?v=n1";
 import { CommentsPane } from "./comments.js?v=n7";
 import { Conversation } from "./conversation.js?v=n3";
-import { Documents } from "./documents.js?v=n5";
+import { Documents } from "./documents.js?v=n6S";
 import { paragraphInHand } from "./focus.js?v=n1";
 import { Files, titleOf } from "./files.js?v=n7";
 import { Journal } from "./journal.js?v=n1";
@@ -32,6 +32,7 @@ import { Ruler } from "./ruler.js?v=n1";
 import { SlidingPane } from "./slide.js?v=n6";
 import { SidePane } from "./side.js?v=n7";
 import { SmallScreen } from "./small.js?v=s2";
+import { DocumentState } from "./state.js?v=n1S";
 import { TerminalPane } from "./terminal.js?v=n1";
 import { setUpTools } from "./tools.js?v=n3";
 import { View } from "./view.js?v=n4r";
@@ -112,16 +113,19 @@ function showTitle(path) {
   $(".page-tools").hidden = !path;
   if (path) $("#download").href = "api/export?path=" + encodeURIComponent(path);
 }
-function showStatus(text, kind) { $("#save").textContent = text; $("#save").dataset.kind = kind; }
+function showStatus(text, kind) { docState.status(text, kind); }
 
 const documents = new Documents({
   mount: $("#editor"),
   extensions,
   onStatus: showStatus,
   onNotice: notice,
-  onOpening(path) { small?.away(); showTitle(path); files.showCurrent(path); showStatus("opening…", "saving"); $("#editor").classList.add("opening"); },
+  onOpening(path) {
+    small?.away(); showTitle(path); files.showCurrent(path); docState.opening(path); showStatus("opening…", "saving"); $("#editor").classList.add("opening");
+  },
   onOpened(path, reopened) {
     $("#editor").classList.remove("opening");
+    docState.opened();
     showTitle(path); files.showCurrent(path);
     commentStore.open(path, reopened); marks.attach(documents.active?.view ?? null, reopened);
     reading.opened();
@@ -133,7 +137,8 @@ const documents = new Documents({
     history.replaceState(null, "", "?doc=" + encodeURIComponent(path));
     files.sync();
   },
-  onFailed(path, message) { notice(`Could not open “${titleOf(path)}”: ${message}`, "Retry", () => documents.open(path)); },
+  onFailed(path, message) { docState.failed(path, message); },
+  onChosen() { docState.chosen(); },
   onClosed() {
     commentStore.open(null); marks.attach(null);
     reading.opened(); showTitle(null); files.showCurrent(null); showStatus("", "saved"); $("#words").textContent = "";
@@ -141,6 +146,8 @@ const documents = new Documents({
     history.replaceState(null, "", location.pathname);
   },
 });
+const docState = new DocumentState({ saved: $("#save"), slow: $("#still-opening"), failed: $("#open-failed"), unsaved: $("#not-saved") },
+  { documents, titleOf, wait: Number(new URLSearchParams(location.search).get("unsaved-wait")) || undefined });      // the wait: for the browser test
 
 // ---- reading: the rendered view and earlier versions ----
 const reading = new Reading({ article: $("#preview"), bar: $("#version-bar"), documents, notice, onChange() {

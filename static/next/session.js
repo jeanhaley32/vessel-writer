@@ -56,6 +56,8 @@ export class DocumentSession {
   #refused = false;        // the server will not take this text (too large, or a guest out of room)
   #closed = false;
   #settling = null;
+  #failure = null;         // the error of the last write, until one succeeds
+  #heldStatus = null;      // what the server said to the last update that is held back; null: the network
 
   // `loaded` is GET /api/doc?collab=1. `extensions(path, text, authorship)` are the editor's own, and
   // `onEnded(session, maybeDeleted)` asks for the document to be opened again.
@@ -64,6 +66,8 @@ export class DocumentSession {
     this.synced = loaded.content;      // the text this tab last had in common with the server
     this.dirty = false;
     this.over = false;                 // the live session has ended; the text is this tab's own from there on
+    this.storedAt = null;              // when this page last stored it
+    this.changedAt = loaded.updated_at ? loaded.updated_at * 1000 : null;      // and when the server had last done, as it was opened
     this.onStatus = onStatus; this.onNotice = onNotice; this.onEnded = onEnded;
     this.id = loaded.ysession || null;
 
@@ -94,6 +98,8 @@ export class DocumentSession {
   // Whether this tab wrote something the server may not have stored.
   get unsaved() { return this.dirty || (!this.over && this.unsent) || this.#behind !== this.#storedBehind; }
   get refused() { return this.#refused; }
+  // What is in the way of storing the text, for the page to say: an error, or a status (null: the network). Nothing: null.
+  get trouble() { return this.#failure ?? (this.#outbox.waiting() ? { status: this.#heldStatus } : null); }
   get sends() { return this.#sends; }
   // Resolves once no move of this document is under way.
   async ready() { while (this.#gate) await this.#gate; }
@@ -113,7 +119,10 @@ export class DocumentSession {
         this.#behind++;
         this.#end();
       },
-      onWaiting: (status) => this.onStatus(status === null ? "offline, will resend…" : "server busy, will resend…", "waiting"),
+      onWaiting: (status) => {
+        this.#heldStatus = status;
+        this.onStatus(status === null ? "offline, will resend…" : "server busy, will resend…", "waiting");
+      },
       onDelivered: () => { this.#behind++; this.#edited(); },
     });
     this.#ydoc.on("update", (update, origin) => { if (origin !== "remote" && origin !== "seed") this.#outbox.push(update); });
@@ -280,6 +289,7 @@ export class DocumentSession {
     } catch (e) {
       if (this.#closed) return false;
       this.dirty = true;
+      this.#failure = e;
       this.#refused = e.status === 413 || e.status === 507;
       this.onStatus("save failed", "failed");
       clientLog("warn", `next: save of ${this.path} failed: ${e.message}`);
@@ -288,6 +298,7 @@ export class DocumentSession {
       return false;
     }
     clearTimeout(this.#retryTimer); this.#retryDelay = 0;
+    this.#failure = null; this.storedAt = Date.now();
     this.synced = content;
     this.#storedBehind = behind;
     this.dirty = this.#edits !== edits;
