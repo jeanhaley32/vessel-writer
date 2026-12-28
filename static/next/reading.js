@@ -4,7 +4,7 @@ import { codeBlock, codeLanguage } from "../code.js?v=cf1";
 import { drawMarks } from "../bujo.js?v=cf1";
 import { drawLinks } from "../doclinks.js?v=cf1";
 import { api } from "./api.js?v=n2";
-import { drawFigures } from "./figures.js?v=n2";
+import { drawFigures } from "./figures.js?v=n3";
 import { Tables } from "./tables.js?v=n1";
 
 const RENDER_AFTER_MS = 300;

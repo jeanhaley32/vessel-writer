@@ -95,6 +95,11 @@ try {
   // a diagram in a reply
   reply("Here:\n\n```mermaid\ngraph TD; A-->B;\n```");
   same("a diagram in a reply is drawn", await page.waitForSelector(".said.them .diagram", { timeout: 15000 }).then(() => true, () => false), true);
+  await page.click(".cm-content"); await page.keyboard.press("Control+End");
+  await page.locator(".said.them .diagram-actions button", { hasText: "Insert into document" }).last().click();
+  await pause(300);
+  same("its source can be put into the document", await page.evaluate(() => window.vesselWriter.getContent().endsWith("```mermaid\ngraph TD; A-->B;\n```\n")), true);
+  await page.keyboard.press("Control+z");
 
   // answers
   reply("Which one do you want?\n\n1. The first\n2. The second");

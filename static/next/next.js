@@ -15,10 +15,10 @@ import { clientLog } from "./api.js?v=n2";
 import { asker } from "./ask.js?v=n1";
 import { Books } from "./book-store.js?v=n1";
 import { BookBar } from "./books.js?v=n1";
-import { ChatPane } from "./chat.js?v=n6";
+import { ChatPane } from "./chat.js?v=n7";
 import { CommentMarks } from "./comment-marks.js?v=n3";
 import { CommentStore } from "./comment-store.js?v=n1";
-import { CommentsPane } from "./comments.js?v=n7";
+import { CommentsPane } from "./comments.js?v=n8";
 import { Conversation } from "./conversation.js?v=n3";
 import { Documents } from "./documents.js?v=n5";
 import { paragraphInHand } from "./focus.js?v=n1";
@@ -27,7 +27,7 @@ import { Journal } from "./journal.js?v=n1";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
 import { Parts } from "./parts.js?v=n2";
-import { Reading, versionRows } from "./reading.js?v=n4";
+import { Reading, versionRows } from "./reading.js?v=n5";
 import { Ruler } from "./ruler.js?v=n1";
 import { SlidingPane } from "./slide.js?v=n6";
 import { SidePane } from "./side.js?v=n7";
@@ -380,6 +380,16 @@ window.vesselWriter = {
   createFile: (path) => files.make("document", path),
   currentPath: () => documents.path,
   getContent: () => (documents.path ? documents.active.content : ""),
+  // A block put where the caret is (over the selection), on a line of its own; it travels and is stored like typing. False
+  // where there is nowhere to put it: nothing open, or an earlier version on show.
+  insertBlock(text) {
+    const session = documents.active;
+    if (!session || reading.version || session.view.dom.inert) return false;
+    const { state } = session.view, { from, to } = state.selection.main;
+    const insert = (from > state.doc.lineAt(from).from ? "\n" : "") + text.replace(/\n*$/, "\n");
+    session.view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true });
+    return true;
+  },
   notify: notice,
   documentName,
 };
