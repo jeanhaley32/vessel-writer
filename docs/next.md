@@ -10,7 +10,9 @@ and the way from one to the next, `files.js` the list, `appearance.js` the theme
 assistant and its pane, `comment-store.js`, `comment-marks.js` and `comments.js` the comments (what they are, where they
 are in the text, the pane), `reading.js` the rendered view and earlier versions, `rebase.js` carrying typing from one copy
 of a text to another, `side.js` the pane beside the document, `workspace-store.js` and `workspaces.js` the workspaces and
-their picker, `ask.js` the dialog that asks for a name, `tickets-data.js` and `tickets.js` the beads tracker and its pane, `view.js` the View menu and `focus.js` the paragraph in hand. In
+their picker, `ask.js` the dialog that asks for a name, `book-store.js`, `books.js` and `book-epub.js` books (which folders
+are one and the order of their pages, the page bar and row menu entries, the EPUB), `journal.js` the Today button,
+`tickets-data.js` and `tickets.js` the beads tracker and its pane, `view.js` the View menu and `focus.js` the paragraph in hand. In
 the bottom bar, `assistant.js` and `assistant-status.js` are what the assistant runs on, `listening.js` and
 `listening-switch.js` whether it sees your edits, `activity.js` and `activity-line.js` what it is doing. `next.js` is the wiring.
 The editor bundle, the outbox and the editor extensions (links, journal marks, code, pictures, who wrote what) are shared
@@ -47,7 +49,8 @@ list is rows sorted from a menu, not a table with headings to click. A list that
 with workspaces. Still to come: terminal, parts in their own windows, full screen and focus, the features window,
 downloading everything, the width ruler, keyboard shortcut help, diagrams from the chat.
 
-Step 4: phone and iPad, books, the journal's own bar.
+Step 4, begun: books are in (a folder's row menu, the page bar with its contents, the EPUB), and the journal's Today
+button. Still to come: phone and iPad.
 
 Last: Lessons and the Board, which stay on the current page until then.
 

@@ -13,6 +13,8 @@ import { AssistantStatus } from "./assistant-status.js?v=n1";
 import { Assistant } from "./assistant.js?v=n1";
 import { clientLog } from "./api.js?v=n2";
 import { asker } from "./ask.js?v=n1";
+import { Books } from "./book-store.js?v=n1";
+import { BookBar } from "./books.js?v=n1";
 import { ChatPane } from "./chat.js?v=n6";
 import { CommentMarks } from "./comment-marks.js?v=n2";
 import { CommentStore } from "./comment-store.js?v=n1";
@@ -20,7 +22,8 @@ import { CommentsPane } from "./comments.js?v=n3";
 import { Conversation } from "./conversation.js?v=n2";
 import { Documents } from "./documents.js?v=n5";
 import { paragraphInHand } from "./focus.js?v=n1";
-import { Files, titleOf } from "./files.js?v=n3";
+import { Files, titleOf } from "./files.js?v=n4";
+import { Journal } from "./journal.js?v=n1";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
 import { Parts } from "./parts.js?v=n1";
@@ -30,7 +33,7 @@ import { SidePane } from "./side.js?v=n5";
 import { TerminalPane } from "./terminal.js?v=n1";
 import { View } from "./view.js?v=n4";
 import { Workspaces } from "./workspace-store.js?v=n2";
-import { WorkspacePicker } from "./workspaces.js?v=n2";
+import { WorkspacePicker } from "./workspaces.js?v=n3";
 import { TicketsPane } from "./tickets.js?v=n1";
 import { Tickets } from "./tickets-data.js?v=n1";
 
@@ -44,7 +47,7 @@ window.addEventListener("unhandledrejection", (e) => clientLog("error", "next: u
 
 // ---- a word at the bottom of the page, with an action when there is one ----
 let toastTimer = null;
-function notice(text, action, run) {
+function notice(text, action, run, ms = 8000) {
   const toast = $("#toast");
   toast.replaceChildren(text);
   if (action) {
@@ -55,7 +58,7 @@ function notice(text, action, run) {
   }
   toast.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { toast.hidden = true; }, 8000);
+  toastTimer = setTimeout(() => { toast.hidden = true; }, ms);
 }
 
 // ---- the editor's own extensions ----
@@ -118,6 +121,7 @@ const documents = new Documents({
     showTitle(path); files.showCurrent(path);
     commentStore.open(path, reopened); marks.attach(documents.active?.view ?? null, reopened);
     reading.opened();
+    bookBar.show(path);
     if (!path) return;
     countWords(documents.active.view.state);
     localStorage.setItem(LAST_KEY, path);
@@ -129,6 +133,7 @@ const documents = new Documents({
   onClosed() {
     commentStore.open(null); marks.attach(null);
     reading.opened(); showTitle(null); files.showCurrent(null); showStatus("", "saved"); $("#words").textContent = "";
+    bookBar.show(null);
     history.replaceState(null, "", location.pathname);
   },
 });
@@ -163,7 +168,11 @@ async function askName({ title, value, action, where }) {
 const workspaces = new Workspaces();
 const picker = new WorkspacePicker(workspaces, { bar: $(".ws-bar"), menu: $("#ws-menu"), links: $(".ws-links"), empty: $(".ws-empty"), choose: $("#ws-choose"),
   confirm: $("#ws-delete"), addMenu: $("#ws-add") }, { ask, notice, tickets: !!CONFIG.tickets });
-const files = new Files({ tree: $("#tree"), menu: $("#row-menu"), documents, askName, notice, onList: fillPalette, workspaces, entry: (row) => picker.entryFor(row) });
+const books = new Books();
+const bookBar = new BookBar(books, $(".book-bar"), { documents, ask, notice, onAdded: () => files.sync() });
+const files = new Files({ tree: $("#tree"), menu: $("#row-menu"), documents, askName, notice, workspaces, entry: (row) => picker.entryFor(row),
+  more: (row) => bookBar.entries(row), onList() { fillPalette(); books.load().catch(() => {}); } });
+new Journal($("#today"), { documents, notice, here: solo !== "documents", async onOpen(path) { await files.sync(); files.reveal(path); } });
 // Coming into a workspace opens the document it was last on.
 let inWorkspace = workspaces.chosen;
 workspaces.addEventListener("changed", () => {
