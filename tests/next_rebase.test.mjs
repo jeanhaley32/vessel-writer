@@ -21,6 +21,13 @@ same("mine inside what they replaced", carry("one two three", "one twwo three", 
 same("a caret ahead of the change stays", placeIn("alpha beta", "alpha beta\nEND", 3), 3);
 same("a caret behind it moves along", placeIn("alpha beta", "NEW\nalpha beta", 10), 14);
 same("a caret inside it goes to its end", placeIn("one two three", "one 2 three", 6), 5);
+same("a caret between two changes stays by its words", placeIn("alpha beta gamma", "NEW alpha beta gamma END", 10), 14);
+same("a character of two halves is not cut", apply("a😀", stretch("a😀", "a😁😀")), "a😁😀");
+same("nor at its end", [...apply("😀b", stretch("😀b", "😀😁b"))].length, 3);
+for (const [a, b] of [["a😀", "a😁😀"], ["😀b", "😀😁b"], ["x😀y", "x😁y"], ["😀", "😀😀"]]) {
+  const { from, to } = stretch(a, b), whole = (text, at) => !(at > 0 && at < text.length && text.charCodeAt(at) >= 0xdc00 && text.charCodeAt(at) <= 0xdfff);
+  same(`cuts fall between characters (${a} → ${b})`, [whole(a, from), whole(a, to)], [true, true]);
+}
 
 // Any two changes that do not touch give the text with both, whichever way round.
 const words = ["", "x", "yz", "\n", "long word "];

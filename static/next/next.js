@@ -12,16 +12,20 @@ import { resizeText, setUpAppearance } from "./appearance.js?v=n2";
 import { AssistantStatus } from "./assistant-status.js?v=n1";
 import { Assistant } from "./assistant.js?v=n1";
 import { clientLog } from "./api.js?v=n2";
+import { asker } from "./ask.js?v=n1";
 import { ChatPane } from "./chat.js?v=n4";
 import { Conversation } from "./conversation.js?v=n1";
-import { Documents } from "./documents.js?v=n3";
-import { Files, titleOf } from "./files.js?v=n2";
+import { Documents } from "./documents.js?v=n4";
+import { Files, titleOf } from "./files.js?v=n3";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n1";
 import { Reading, versionRows } from "./reading.js?v=n2";
 import { SidePane } from "./side.js?v=n2";
+import { Workspaces } from "./workspace-store.js?v=n2";
+import { WorkspacePicker } from "./workspaces.js?v=n2";
 
 const $ = (selector) => document.querySelector(selector);
+const CONFIG = window.vesselConfig || {};
 const LAST_KEY = "vwn_last";
 
 window.addEventListener("error", (e) => clientLog("error", `next: ${e.message} @${e.filename}:${e.lineno} ${e.error?.stack || ""}`));
@@ -101,6 +105,7 @@ const documents = new Documents({
     if (!path) return;
     countWords(documents.active.view.state);
     localStorage.setItem(LAST_KEY, path);
+    workspaces.opened(path);
     history.replaceState(null, "", "?doc=" + encodeURIComponent(path));
     files.sync();
   },
@@ -127,33 +132,28 @@ $("#versions").addEventListener("openchange", async (e) => {
 });
 
 // ---- asking for a name ----
-const nameDialog = $("#name");
-let answerName = null;
-function askName({ title, value, action, where }) {
-  const field = nameDialog.querySelector("input");
-  nameDialog.querySelector("ui-dialog-title").textContent = title;
-  nameDialog.querySelector(".hint").textContent = where ? `In ${where}` : "At the top level";
-  nameDialog.querySelector("[type=submit]").textContent = action;
-  field.value = value;
-  nameDialog.open = true;
-  requestAnimationFrame(() => { field.focus(); field.select(); });
-  return new Promise((resolve) => { answerName = resolve; });
+const ask = asker($("#name"));
+async function askName({ title, value, action, where }) {
+  const asked = await ask({ title, action, hint: where ? `In ${where}` : "At the top level", fields: [{ label: "Name", value }] });
+  return asked && asked[0].replace(/^\/+|\/+$/g, "");
 }
-nameDialog.querySelector("form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const name = nameDialog.querySelector("input").value.trim().replace(/^\/+|\/+$/g, "");
-  if (!name) return;
-  answerName?.(name); answerName = null;
-  nameDialog.open = false;
-});
-nameDialog.addEventListener("openchange", (e) => { if (!e.detail.value) { answerName?.(null); answerName = null; } });
 
 // ---- the list ----
-const files = new Files({ tree: $("#tree"), menu: $("#row-menu"), documents, askName, notice, onList: fillPalette });
+const workspaces = new Workspaces();
+const picker = new WorkspacePicker(workspaces, { bar: $(".ws-bar"), menu: $("#ws-menu"), links: $(".ws-links"), empty: $(".ws-empty"), choose: $("#ws-choose"),
+  confirm: $("#ws-delete"), addMenu: $("#ws-add") }, { ask, notice, tickets: !!CONFIG.tickets });
+const files = new Files({ tree: $("#tree"), menu: $("#row-menu"), documents, askName, notice, onList: fillPalette, workspaces, entry: (row) => picker.entryFor(row) });
+// Coming into a workspace opens the document it was last on.
+let inWorkspace = workspaces.chosen;
+workspaces.addEventListener("changed", () => {
+  if (workspaces.chosen === inWorkspace) return;
+  inWorkspace = workspaces.chosen;
+  const path = workspaces.opening();
+  if (path && path !== documents.path) documents.open(path);
+});
 $("#new-doc").onclick = () => files.create("document");
 $("#new-folder").onclick = () => files.create("folder");
 
-const CONFIG = window.vesselConfig || {};
 const panes = $("#panes");
 const toggleList = () => (panes.api.isCollapsed(0) ? panes.api.expand(0) : panes.api.collapse(0));
 $("#side-btn").onclick = toggleList;
@@ -243,7 +243,7 @@ showTitle(null);
 await Promise.all(["ui-tree", "ui-resizable", "ui-menu", "ui-tabs", "ui-popover", "ui-switch"].map((tag) => customElements.whenDefined(tag)));
 if (CONFIG.relay) { setUpChat(); setUpStatus(); }
 side.finish();
-await files.sync();
-const wanted = [new URLSearchParams(location.search).get("doc"), localStorage.getItem(LAST_KEY)].find((path) => path && files.has(path));
+await Promise.all([files.sync(), Promise.race([workspaces.refresh(), new Promise((ok) => setTimeout(ok, 4000))])]);
+const wanted = [new URLSearchParams(location.search).get("doc"), workspaces.opening(), localStorage.getItem(LAST_KEY)].find((path) => path && files.has(path));
 if (wanted) documents.open(wanted);
 window.vesselNext = { documents, files };      // for the browser tests

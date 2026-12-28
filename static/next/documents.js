@@ -2,10 +2,11 @@
 // then, and if the next one does not arrive, it stays as it was.
 import { latestWins, wasAborted } from "../latest.js?v=slow1";
 import { api, clientLog } from "./api.js?v=n2";
-import { carry, placeIn } from "./rebase.js?v=n1";
+import { carry, placeIn } from "./rebase.js?v=n2";
 import { DocumentSession } from "./session.js?v=n3";
 
 const REOPEN_AFTER_MS = 3000, LOAD_TIMEOUT_MS = 30000;
+const nothingFocused = () => !document.activeElement || document.activeElement === document.body;      // focus is given back only where nothing took it
 const CARRY_TRIES = 3;      // rounds a reopen makes with the editor free before it holds it for one
 
 export class Documents {
@@ -112,13 +113,13 @@ export class Documents {
       this.#reopenTimer = setTimeout(() => { if (here()) this.#reopen(session); }, REOPEN_AFTER_MS);
     } finally {
       this.#reopening = false;
-      if (held && session === this.active) { session.hold(false); session.focus(); }
+      if (held && session === this.active) { session.hold(false); if (focused && nothingFocused()) session.focus(); }
     }
   }
 
   // The new session takes the old one's place: what was typed and not yet sent, the caret and the scroll go along.
   #swap(before, loaded, typed, focused) {
-    const { state, scrollDOM } = before.view, hasFocus = focused || before.view.hasFocus, { anchor, head } = state.selection.main, top = scrollDOM.scrollTop;
+    const { state, scrollDOM } = before.view, hasFocus = before.view.hasFocus || (focused && nothingFocused()), { anchor, head } = state.selection.main, top = scrollDOM.scrollTop;
     const was = before.content;
     this.active = null;      // #show closes what is open; this one is closed here
     before.close();
@@ -169,9 +170,16 @@ export class Documents {
     return true;
   }
 
-  // Runs a move, and takes the open document along if it was moved.
-  async moving(newPath, work) {
-    const session = this.active, to = session && newPath(session.path);
-    return to ? session.whileMoving(to, work) : work();
+  // Runs a move, and takes the open document along if it was moved. One move at a time: each has to know where the last
+  // one left the document.
+  #moves = Promise.resolve();
+  moving(newPath, work) {
+    const run = () => {
+      const session = this.active, to = session && newPath(session.path);
+      return to ? session.whileMoving(to, work) : work();
+    };
+    const done = this.#moves.then(run, run);
+    this.#moves = done.catch(() => {});
+    return done;
   }
 }

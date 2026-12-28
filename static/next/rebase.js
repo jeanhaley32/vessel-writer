@@ -3,12 +3,17 @@
 // for anything else: when the two stretches touch the same part of the text there is no answer here, and the caller
 // lets the server merge instead.
 
+const HIGH = (code) => code >= 0xd800 && code <= 0xdbff, LOW = (code) => code >= 0xdc00 && code <= 0xdfff;
+const CONTEXT = 24;      // characters ahead of a place that are looked for to find it again
+
 // The one stretch of `a` that `b` replaces: { from, to, insert }, in `a`'s positions.
 export function stretch(a, b) {
   const most = Math.min(a.length, b.length);
   let from = 0, tail = 0;
   while (from < most && a[from] === b[from]) from++;
+  if (from && HIGH(a.charCodeAt(from - 1))) from--;      // never between the two halves of one character
   while (tail < most - from && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  if (tail && LOW(a.charCodeAt(a.length - tail))) tail--;
   return { from, to: a.length - tail, insert: b.slice(from, b.length - tail) };
 }
 
@@ -24,10 +29,17 @@ export function carry(base, mine, theirs) {
   return false;
 }
 
-// Where a place in `before` is in `after`: unmoved ahead of what changed, moved along behind it, and at its end inside it.
+// Where a place in `before` is in `after`: unmoved ahead of what changed, moved along behind it. Inside it, where the
+// text just ahead of the place is found again nearest to where it was, and failing that at the end of what changed.
 export function placeIn(before, after, position) {
   const { from, to, insert } = stretch(before, after);
   if (position <= from) return position;
   if (position >= to) return position + insert.length - (to - from);
-  return from + insert.length;
+  const ahead = before.slice(Math.max(from, position - CONTEXT), position);
+  let best = -1;
+  for (let at = ahead ? insert.indexOf(ahead) : -1; at >= 0; at = insert.indexOf(ahead, at + 1)) {
+    const found = from + at + ahead.length;
+    if (best < 0 || Math.abs(found - position) < Math.abs(best - position)) best = found;
+  }
+  return best >= 0 ? best : from + insert.length;
 }

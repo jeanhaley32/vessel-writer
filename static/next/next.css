@@ -38,6 +38,27 @@ body.next {
 #panes > ui-resizable-handle:is(:hover, :focus-visible, [data-dragging]) { background: var(--accent); }
 
 .docs { display: flex; flex-direction: column; height: 100%; }
+.ws-bar { flex: none; padding: var(--s-2) var(--s-2) 0 var(--s-3); }
+.ws-pick { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); width: 100%; padding: var(--s-1) var(--s-2); border: 1px solid var(--rule); border-radius: var(--r);
+  background: var(--surface); color: var(--ink-2); font: inherit; cursor: pointer; }
+.ws-bar.on .ws-pick { color: var(--ink); font-weight: 600; border-color: var(--accent); }
+.ws-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-links { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-3); padding: 0 var(--s-4); font-size: var(--fs-1); }
+.ws-links:not(:empty) { padding-top: var(--s-2); }
+.ws-links a { color: var(--accent); }
+.ws-empty { margin: 0; padding: var(--s-3) var(--s-4); color: var(--ink-3); }
+.ws-empty .tool { margin-top: var(--s-2); }
+.docs-list [data-slot="tree-label"].missing { color: var(--ink-3); cursor: default; }
+.docs-list [data-slot="tree-label"].missing .row-name { text-decoration: line-through; flex: 0 1 auto; }
+.docs-list [data-slot="tree-label"] small { margin-left: var(--s-2); color: var(--ink-3); font: var(--fs-1) var(--ui); }
+.ws-choose { width: min(520px, calc(100vw - 32px)); display: grid; gap: var(--s-3); }
+.ws-choose input[type="search"], .name .fields input { padding: var(--s-2) var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); color: var(--ink); font: var(--fs-3) var(--ui); }
+.name .fields { display: grid; gap: var(--s-2); }
+.ws-choose .choices { display: grid; max-height: 50dvh; overflow-y: auto; }
+.ws-choose label { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-1) var(--s-2); border-radius: var(--r); cursor: pointer; }
+.ws-choose label:hover { background: var(--bg); }
+.ws-choose .folder { color: var(--ink-2); }
+.next .row { display: flex; justify-content: flex-end; gap: var(--s-2); }
 .docs-top { display: flex; align-items: center; min-height: 40px; padding: 0 var(--s-2) 0 var(--s-4); color: var(--ink-3); font-size: var(--fs-1); }
 .docs-top > span { flex: 1; }
 .docs-list { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: var(--s-6); }
@@ -94,7 +115,6 @@ body.next {
 .name { width: min(380px, calc(100vw - 32px)); }
 .name form { display: grid; gap: var(--s-3); }
 .name .hint { margin: 0; color: var(--ink-3); font-size: var(--fs-1); }
-.name input { padding: var(--s-2) var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); color: var(--ink); font: var(--fs-3) var(--ui); }
 .name .row { display: flex; justify-content: flex-end; gap: var(--s-2); }
 
 @media (max-width: 760px) { .top .wordmark, .top #classic, .top .tool span, ui-dialog-shortcut { display: none; } }

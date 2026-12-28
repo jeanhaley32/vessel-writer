@@ -12,7 +12,7 @@
 <link rel="stylesheet" href="static/wren/m12-type.css?v=meas2">
 <link rel="stylesheet" href="static/wren/m17-journal.css?v=bj1">
 <link rel="stylesheet" href="static/wren/m19-links.css?v=dl2">
-<link rel="stylesheet" href="static/next/next.css?v=n5">
+<link rel="stylesheet" href="static/next/next.css?v=n6">
 <link rel="stylesheet" href="static/next/chat.css?v=n3">
 <link rel="stylesheet" href="static/next/status.css?v=n1">
 <script type="module" src="static/vendor/ui-sdk/web.js"></script>
@@ -62,11 +62,19 @@
   <ui-resizable id="panes" auto-save-id="vwn_panes">
     <ui-resizable-panel id="docs-pane" default-size="240px" min-size="160px" max-size="480px" collapsible>
       <aside class="docs" aria-label="Documents">
+        <div class="ws-bar" hidden>
+          <ui-menu id="ws-menu">
+            <ui-menu-trigger><button type="button" class="ws-pick" title="Choose a workspace"><span class="ws-name">Everything</span><span aria-hidden="true">▾</span></button></ui-menu-trigger>
+            <ui-menu-content align="start"></ui-menu-content>
+          </ui-menu>
+        </div>
+        <div class="ws-links"></div>
         <div class="docs-top">
           <span>Documents</span>
           <button type="button" class="tool" id="new-folder" title="New folder"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg><span>Folder</span></button>
           <button type="button" class="tool" id="new-doc" title="New document"><svg class="i" aria-hidden="true"><use href="#i-doc"/></svg><span>Doc</span></button>
         </div>
+        <p class="ws-empty" hidden>This workspace is empty. <button type="button" class="tool boxed">Choose what's in it</button></p>
         <div class="docs-list"><ui-tree id="tree" aria-label="Documents" mode="none"></ui-tree></div>
       </aside>
     </ui-resizable-panel>
@@ -146,6 +154,7 @@
       <ui-menu-item value="new-folder" data-for="folder">New folder here</ui-menu-item>
       <ui-menu-item value="rename">Rename…</ui-menu-item>
       <ui-menu-item value="download">Download</ui-menu-item>
+      <ui-menu-item value="workspace" hidden></ui-menu-item>
       <ui-menu-separator></ui-menu-separator>
       <ui-menu-item value="delete" destructive>Delete</ui-menu-item>
     </ui-menu-content>
@@ -161,11 +170,35 @@
       <form>
         <ui-dialog-title></ui-dialog-title>
         <p class="hint"></p>
-        <input aria-label="Name" autocomplete="off" spellcheck="false" required>
+        <div class="fields"></div>
         <div class="row"><ui-dialog-close><button type="button" class="tool boxed">Cancel</button></ui-dialog-close><button type="submit" class="tool boxed primary"></button></div>
       </form>
     </ui-dialog-content>
   </ui-dialog>
+
+  <ui-menu id="ws-add"><ui-menu-content></ui-menu-content></ui-menu>
+
+  <ui-dialog id="ws-choose">
+    <ui-dialog-backdrop hidden></ui-dialog-backdrop>
+    <ui-dialog-content class="ws-choose" hidden>
+      <ui-dialog-title></ui-dialog-title>
+      <input type="search" placeholder="Find a folder or document" aria-label="Find a folder or document">
+      <div class="choices"></div>
+      <div class="row"><ui-dialog-close><button type="button" class="tool boxed primary">Done</button></ui-dialog-close></div>
+    </ui-dialog-content>
+  </ui-dialog>
+
+  <ui-alert-dialog id="ws-delete">
+    <ui-alert-dialog-backdrop hidden></ui-alert-dialog-backdrop>
+    <ui-alert-dialog-content hidden>
+      <ui-alert-dialog-title></ui-alert-dialog-title>
+      <ui-alert-dialog-description>Your documents stay where they are.</ui-alert-dialog-description>
+      <div class="row">
+        <ui-alert-dialog-close><button type="button" class="tool boxed">Cancel</button></ui-alert-dialog-close>
+        <ui-alert-dialog-close value="confirm"><button type="button" class="tool boxed primary">Delete it</button></ui-alert-dialog-close>
+      </div>
+    </ui-alert-dialog-content>
+  </ui-alert-dialog>
 
   <div id="toast" class="toast" role="status" hidden></div>
 
@@ -173,6 +206,6 @@
   <script src="static/markdown.js?v=md3"></script>
   <script src="static/diagrams.js?v=slow1"></script>
   <script src="static/typst-figures.js?v=tf3"></script>
-  <script type="module" src="static/next/next.js?v=n10"></script>
+  <script type="module" src="static/next/next.js?v=n13"></script>
 </body>
 </html>

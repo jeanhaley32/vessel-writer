@@ -39,14 +39,27 @@ export function treeItems({ folders, documents }) {
   return roots;
 }
 
+// The row with this value ("d:<path>" or "f:<path>") in a tree of items.
+function find(items, value) {
+  for (const item of items) {
+    if (item.value === value) return item;
+    const below = item.children && value.slice(2).startsWith(item.path + "/") && find(item.children, value);
+    if (below) return below;
+  }
+  return null;
+}
+
 export class Files {
-  #tree; #menu; #documents; #askName; #notice;
+  #tree; #menu; #documents; #askName; #notice; #workspaces; #entry;
   #etag = null; #busy = false; #dragged = null;
   list = { folders: [], documents: [] };
 
-  // askName({ title, value, action }) resolves with a name or null; notice(text, action, run) offers an undo.
-  constructor({ tree, menu, documents, askName, notice, onList }) {
+  // askName({ title, value, action }) resolves with a name or null; notice(text, action, run) offers an undo. `workspaces`
+  // is the store, and `entry(row)` what the row menu offers about them ({ label, run(anchor) } or null).
+  constructor({ tree, menu, documents, askName, notice, onList, workspaces, entry }) {
     this.#tree = tree; this.#menu = menu; this.#documents = documents; this.#askName = askName; this.#notice = notice;
+    this.#workspaces = workspaces; this.#entry = entry;
+    workspaces.addEventListener("changed", () => this.#draw());
     this.onList = onList;
     tree.addEventListener("action", (e) => { if (!isFolder(e.detail.value)) documents.open(e.detail.value.slice(2)); });
     tree.addEventListener("expandedchange", () => queueMicrotask(() => this.#remember()));
@@ -61,6 +74,7 @@ export class Files {
       if (more) { e.stopPropagation(); e.preventDefault(); this.#openMenu(more.closest("ui-tree-item"), more); }
     }, true);
     menu.addEventListener("action", (e) => this.#run(e.detail.value, menu.api.getPayload()));
+    menu.addEventListener("openchangecomplete", (e) => { if (!e.detail.value && this.#then) { const then = this.#then; this.#then = null; then(); } });
     this.#acceptDrops();
     setInterval(() => { if (!document.hidden) this.sync(); }, POLL_MS);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) this.sync(); });
@@ -86,7 +100,8 @@ export class Files {
 
   // ---- the rows ----
   #draw() {
-    const items = treeItems(this.list), open = this.#tree.children.length ? this.#tree.api.getExpanded() : this.#remembered();
+    const all = treeItems(this.list), items = this.#workspaces.tops(all, (value) => find(all, value));
+    const open = this.#tree.children.length ? this.#tree.api.getExpanded() : this.#remembered();
     const focused = document.activeElement?.closest?.("ui-tree-item")?.getAttribute("value");
     this.#tree.replaceChildren(...items.map((item) => this.#row(item)));
     this.#tree.items = items;
@@ -97,8 +112,9 @@ export class Files {
   #row(item) {
     const label = make("ui-tree-item-label", { draggable: "true", title: item.path });
     if (item.children) label.append(make("ui-tree-item-indicator"));
-    label.append(make("span", { class: "row-name" }, item.label), make("button", { type: "button", class: "more", tabindex: "-1", "aria-label": `Actions for ${item.label}` }, icon("dots")));
-    const row = make("ui-tree-item", { value: item.value, label: item.label }, label);
+    if (item.missing) label.classList.add("missing");
+    label.append(make("span", { class: "row-name" }, item.label), ...(item.missing ? [make("small", {}, "missing")] : []), make("button", { type: "button", class: "more", tabindex: "-1", "aria-label": `Actions for ${item.label}` }, icon("dots")));
+    const row = make("ui-tree-item", { value: item.value, label: item.label, ...(item.missing && { "data-missing": "" }) }, label);
     if (item.children) row.append(make("ui-tree-group", {}, ...item.children.map((child) => this.#row(child))));
     return row;
   }
@@ -108,14 +124,19 @@ export class Files {
 
   // ---- the row menu ----
   #openMenu(item, anchor) {
-    const value = item.getAttribute("value");
-    for (const el of this.#menu.querySelectorAll("[data-for]")) el.hidden = (el.dataset.for === "folder") !== isFolder(value);
-    this.#menu.api.open({ payload: value, anchor });
+    const value = item.getAttribute("value"), missing = item.hasAttribute("data-missing");
+    const about = this.#entry({ kind: isFolder(value) ? "folder" : "doc", path: value.slice(2) }), entry = this.#menu.querySelector('[value="workspace"]');
+    for (const el of this.#menu.querySelectorAll("ui-menu-item, ui-menu-separator")) el.hidden = missing || (!!el.dataset.for && (el.dataset.for === "folder") !== isFolder(value));
+    entry.hidden = !about;
+    entry.textContent = about?.label ?? "";
+    this.#menu.api.open({ payload: { value, anchor, about }, anchor });
   }
 
-  #run(action, value) {
+  #then = null;      // what waits for the row menu to have closed, so that a second menu can open where it was
+  #run(action, { value, anchor, about }) {
     const path = value.slice(2);
     return {
+      workspace: () => { this.#then = () => about.run(anchor); },
       open: () => this.#documents.open(path),
       rename: () => this.rename(value),
       download: () => { location.href = `api/export?${isFolder(value) ? "folder" : "path"}=${encodeURIComponent(path)}`; },
@@ -132,9 +153,11 @@ export class Files {
   }
 
   async create(kind, folder = "") {
+    folder ||= this.#workspaces.home();      // in a workspace, new things go into it
     const name = await this.#askName({ title: kind === "folder" ? "New folder" : "New document", value: "", action: "Create", where: folder });
     if (!name) return;
-    await this.make(kind, join(folder, kind === "folder" ? name : window.vesselWriter.documentName(name)));
+    const path = join(folder, kind === "folder" ? name : window.vesselWriter.documentName(name));
+    if (await this.make(kind, path)) await this.#workspaces.created(path, kind === "folder")?.catch(() => {});
     if (folder) this.#tree.api.expand("d:" + folder);
   }
 
@@ -142,10 +165,11 @@ export class Files {
   async make(kind, path) {
     let made = null;
     await this.#attempt(`create “${nameOf(path)}”`, async () => {
-      if (kind === "folder") await api("POST", "api/mkdir", { path });
+      if (kind === "folder") made = (await api("POST", "api/mkdir", { path })).path ?? path;
       else made = (await api("PUT", "api/doc", { path, content: "", create: true })).path;
     });
-    if (made) this.#documents.open(made);
+    if (made && kind === "document") this.#documents.open(made);
+    return made;
   }
 
   async rename(value) {
@@ -160,6 +184,7 @@ export class Files {
     const newPath = (path) => (path === from ? to : isFolder(value) && path.startsWith(from + "/") ? to + path.slice(from.length) : null);
     await this.#attempt(`move “${nameOf(from)}”`, () => this.#documents.moving(newPath, () =>
       api("POST", "api/move", { old: from, new: to, kind: isFolder(value) ? "folder" : "document" })));
+    this.#workspaces.refresh();      // a workspace follows what is renamed
   }
 
   async remove(value) {
@@ -175,10 +200,12 @@ export class Files {
         return;
       }
       const { deleted_docs: documents = [], workspace_items: places = [] } = await api("POST", "api/rmdir", { path, recursive: true });
+      this.#workspaces.refresh();
       this.#notice(`Deleted folder “${nameOf(path)}”`, "Undo", () => this.#attempt("undo", async () => {
         await api("POST", "api/mkdir", { path });
         for (const document of documents) await api("POST", "api/undelete", { path: document });
         for (const { id, add, at } of places) await api("POST", "api/workspaces/" + id, { add, at });
+        this.#workspaces.refresh();
       }));
     });
   }
