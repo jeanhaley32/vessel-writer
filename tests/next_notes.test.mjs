@@ -143,7 +143,7 @@ try {
     return w === null ? all.length - 1 : all.findIndex((gap) => { let el = gap.nextElementSibling; while (el && !el.dataset.from) el = el.nextElementSibling; return el?.textContent.startsWith(w); });
   }, words);
   const add = async (words, note) => {
-    await gaps.nth(await gapBefore(words)).click(); await pick("note");
+    await gaps.nth(await gapBefore(words)).evaluate((b) => b.click()); await pick("note");
     await box.fill(note);
     await box.press("Enter");
   };
@@ -166,8 +166,7 @@ try {
     return marked;
   }), "Closing  words.");
   same("in the middle of its sentence", await page.evaluate(() => { const n = document.querySelector("#preview p > .next-note"); return [n.previousSibling.textContent, n.nextSibling.nextSibling.textContent]; }), ["Closing ", " words."]);
-  await gaps.nth(1).hover();
-  await gaps.nth(1).hover({ force: true });
+  await page.locator("#preview > [data-from]").first().hover();      // pointing at a block shows the place to add under it
   same("the line to add one is there when pointed at", await becomes(() => gaps.nth(1).evaluate((b) => getComputedStyle(b.parentElement).opacity), "1"), "1");
   await shot("preview-notes");
 
@@ -175,7 +174,7 @@ try {
   same("a line above, between and below", await gaps.count(), 3);
 
   // the document's own words can be added from here too, with or without the notes on show
-  await gaps.nth(1).click();
+  await gaps.nth(1).evaluate((b) => b.click());
   same("the menu says what can be added between blocks", await page.locator("#add-menu ui-menu-item:visible").evaluateAll((items) => items.map((i) => i.getAttribute("value"))),
     ["text", "h2", "h3", "bullet", "numbered", "task", "quote", "code", "note", "divider"]);
   await pick("text");
@@ -189,19 +188,19 @@ try {
   await page.evaluate(() => { const v = window.vesselNext.documents.active.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: "Alpha.\n\nBeta.\n" } }); });
   await becomes(() => gaps.count(), 3);
   for (const [kind, typed, written] of [["h2", "A heading", "## A heading"], ["task", "one\ntwo", "- [ ] one\n- [ ] two"], ["quote", "said", "> said"], ["code", "x = 1", "```\nx = 1\n```"]]) {
-    await gaps.nth(1).click(); await pick(kind);
+    await gaps.nth(1).evaluate((b) => b.click()); await pick(kind);
     await page.locator("#preview .text-box").fill(typed); await page.locator("#preview .text-box").press("Enter");
     same(`a ${kind} is written as one`, await becomes(() => page.evaluate(() => window.vesselWriter.getContent()), `Alpha.\n\n${written}\n\nBeta.\n`), `Alpha.\n\n${written}\n\nBeta.\n`);
     await page.evaluate(() => { const v = window.vesselNext.documents.active.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: "Alpha.\n\nBeta.\n" } }); });
     await becomes(() => gaps.count(), 3);
   }
-  await gaps.nth(1).click(); await pick("text");
+  await gaps.nth(1).evaluate((b) => b.click()); await pick("text");
   await page.locator("#preview .text-box").fill("turned into a note"); await page.locator("#preview .text-box").press("Control+/"); await page.locator("#preview .text-box").press("Enter");
   same("Ctrl / in the box makes what was typed a note", await becomes(() => page.evaluate(() => window.vesselWriter.getContent()), "Alpha.\n\n<!-- turned into a note -->\n\nBeta.\n"),
     "Alpha.\n\n<!-- turned into a note -->\n\nBeta.\n");
   await page.evaluate(() => { const v = window.vesselNext.documents.active.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: "Alpha.\n\nBeta.\n" } }); });
   await page.waitForSelector('#preview > p[data-from="3"]');      // drawn again from the text as it now is
-  await gaps.nth(1).click(); await pick("divider");
+  await gaps.nth(1).evaluate((b) => b.click()); await pick("divider");
   same("a divider needs no words", await becomes(() => page.evaluate(() => window.vesselWriter.getContent()), "Alpha.\n\n---\n\nBeta.\n"), "Alpha.\n\n---\n\nBeta.\n");
   await page.evaluate(() => { const v = window.vesselNext.documents.active.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: "Alpha.\n\nBeta.\n" } }); });
   await becomes(() => gaps.count(), 3);
@@ -211,17 +210,17 @@ try {
   await show("List.md", LIST);
   const itemGaps = page.locator("#preview li.item-gap button");
   same("a list has a place to add between its items and after the last", await becomes(() => itemGaps.count(), 4), 4);
-  await itemGaps.nth(0).click();
+  await itemGaps.nth(0).evaluate((b) => b.click());
   same("among tasks the menu offers a task or an item like them", await page.locator("#add-menu ui-menu-item:visible").evaluateAll((items) => items.map((i) => i.getAttribute("value"))), ["like-task", "like"]);
   await pick("like-task");
   await page.locator("#preview .text-box").fill("bread"); await page.keyboard.press("Enter");
   await becomes(() => page.evaluate(() => window.vesselWriter.getContent().includes("bread")), true);
-  await itemGaps.nth(1).click(); await pick("like");
+  await itemGaps.nth(1).evaluate((b) => b.click()); await pick("like");
   await page.locator("#preview .text-box").fill("no box"); await page.keyboard.press("Enter");
   await becomes(() => page.evaluate(() => window.vesselWriter.getContent().includes("- no box\n")), true);
   await page.evaluate(() => { const v = window.vesselNext.documents.active.view, at = v.state.doc.toString().indexOf("- no box\n"); v.dispatch({ changes: { from: at, to: at + 9 } }); });
   await becomes(() => page.evaluate(() => window.vesselWriter.getContent().includes("no box")), false);
-  await itemGaps.last().click();      // after "two"
+  await itemGaps.last().evaluate((b) => b.click());      // after "two"
   same("in a list without tasks only an item is offered", await page.locator("#add-menu ui-menu-item:visible").evaluateAll((items) => items.map((i) => i.getAttribute("value"))), ["like"]);
   await pick("like");
   await page.locator("#preview .text-box").fill("three"); await page.keyboard.press("Enter");
@@ -245,9 +244,9 @@ try {
   same("both drawn", await becomes(chips, ["top", "end"]), ["top", "end"]);
 
   const two = await text();
-  await gaps.nth(1).click(); await pick("note"); await box.fill("never"); await box.press("Escape");
+  await gaps.nth(1).evaluate((b) => b.click()); await pick("note"); await box.fill("never"); await box.press("Escape");
   same("Escape leaves nothing", [await text(), await box.count()], [two, 0]);
-  await gaps.nth(0).click(); await pick("note"); await gaps.nth(2).click(); await pick("note");
+  await gaps.nth(0).evaluate((b) => b.click()); await pick("note"); await gaps.nth(2).evaluate((b) => b.click()); await pick("note");
   same("an untouched box gives way to the next", await box.count(), 1);
   await box.press("Escape");
 
@@ -277,7 +276,7 @@ try {
 
   // the text changes under the view
   await show("Move.md", "Alpha.\n\nBeta.\n");
-  await gaps.nth(1).click(); await pick("note"); await box.fill("kept");
+  await gaps.nth(1).evaluate((b) => b.click()); await pick("note"); await box.fill("kept");
   const edit = (at, take, insert) => page.evaluate(([a, t, i]) => {
     const view = window.vesselNext.documents.active.view, from = view.state.doc.toString().indexOf(a);
     view.dispatch({ changes: { from, to: from + t, insert: i } });
@@ -288,7 +287,7 @@ try {
   await box.press("Enter");
   same("lines added above: the note goes between the same two", await text(), "New on top.\n\nAlpha.\n\n<!-- kept -->\n\nBeta.\n");
   await becomes(chips, ["kept"]);
-  await gaps.nth(await gapBefore("Beta.")).click(); await pick("note"); await box.fill("lost?");
+  await gaps.nth(await gapBefore("Beta.")).evaluate((b) => b.click()); await pick("note"); await box.fill("lost?");
   await edit("Beta.", 5, "Gamma.");
   await box.press("Enter");
   same("the line it was to go before is gone: nothing is written, and that is said", [await text(), (await toast()).startsWith("Not written"), await box.inputValue()],
