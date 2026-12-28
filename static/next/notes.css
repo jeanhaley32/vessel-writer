@@ -13,25 +13,24 @@
 .next #preview .note-box { display: block; box-sizing: border-box; width: 100%; margin-bottom: var(--s-4); padding: var(--s-1) var(--s-3);
   border-style: solid; border-color: var(--accent); background: var(--surface); color: var(--ink); }
 
-/* The line between two blocks: it takes no room, and is there when pointed at. */
-.next #preview .note-gap { position: relative; height: 0; }
-.next #preview .note-gap { display: flex; align-items: center; gap: var(--s-3); opacity: 0; }
-.next #preview .note-gap::after { content: ""; flex: 1; align-self: flex-start; margin-top: calc(-1 * var(--s-2)); border-top: 1px solid var(--rule); }
-.next #preview .note-gap button { position: relative; top: calc(-1 * var(--s-4)); height: var(--s-4); padding: 0; border: 0; background: none; color: var(--ink-soft);
-  font: var(--fs-1)/1 var(--ui); white-space: nowrap; cursor: pointer; }
-.next #preview .note-gap button:is(:hover, :focus-visible) { color: var(--accent); }
-.next #preview .note-gap:is(:hover, :focus-within) { opacity: 1; }
+/* Where something can be added between two blocks. It takes no room. Pointing at a block shows the buttons just under it,
+   and a band over the space between blocks keeps them there while the pointer travels to them. */
+.next #preview .note-gap { position: relative; height: 0; display: flex; align-items: center; gap: var(--s-2); opacity: 0; pointer-events: none; z-index: 2; }
+.next #preview .note-gap::before { content: ""; position: absolute; left: 0; right: 0; top: -14px; height: 28px; pointer-events: auto; }
+.next #preview .note-gap::after { content: ""; flex: 1; border-top: 1px dashed var(--rule); }
+.next #preview .note-gap button { position: relative; height: 24px; padding: 0 var(--s-3); border: 1px solid var(--rule); border-radius: 12px; background: var(--surface);
+  color: var(--ink-2); font: var(--fs-1)/1 var(--ui); white-space: nowrap; cursor: pointer; pointer-events: auto; }
+.next #preview .note-gap button:is(:hover, :focus-visible) { border-color: var(--accent); color: var(--accent); }
+.next #preview .note-gap:is(:hover, :focus-within), .next #preview > [data-from]:hover + .note-gap, .next #preview li[data-line]:hover + li.item-gap { opacity: 1; }
 .next #preview li.item-gap { list-style: none; margin-left: -1.2em; }
 .next #preview li.item-gap::marker { content: ""; }
-.next #preview li.item-gap button { top: calc(-1 * var(--s-2)); }
-.next #preview li.item-gap::after { margin-top: 0; align-self: center; }
 .next #preview :is(ul, ol) > .note-box { margin: var(--s-1) 0; }
 .next #preview .text-box { font: inherit; color: var(--ink); resize: vertical; }
 /* a finger cannot point without pressing, so there it is always on show */
 @media (any-pointer: coarse), (max-width: 760px) {
-  .next #preview .note-gap { height: auto; opacity: .75; }
-  .next #preview .note-gap::after { align-self: center; margin-top: 0; }
-  .next #preview .note-gap button { position: static; height: 40px; min-width: 40px; margin-block: calc(-1 * var(--s-3)); }
+  .next #preview .note-gap { height: auto; opacity: .8; pointer-events: auto; }
+  .next #preview .note-gap::before { content: none; }
+  .next #preview .note-gap button { height: 40px; min-width: 40px; border-radius: 20px; margin-block: var(--s-1); }
   .next #preview .next-note { min-height: 40px; }
   .next #preview .note-box { min-height: 40px; font-size: 16px; }      /* under 16px an iPhone zooms in */
 }

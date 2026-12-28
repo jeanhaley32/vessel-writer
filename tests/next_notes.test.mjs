@@ -190,11 +190,17 @@ try {
   const LIST = "Shopping:\n\n- [ ] eggs\n- [x] milk\n\n1. one\n2. two\n\nEnd.\n";
   await show("List.md", LIST);
   const itemGaps = page.locator("#preview li.item-gap button");
-  same("a list has a line between its items and after the last", await becomes(() => itemGaps.count(), 4), 4);
+  same("a list has a line between its items and after the last, and among tasks a plain item is offered too", await becomes(() => itemGaps.allInnerTexts(), []).then((t) => t.join(" ")),
+    "+ task + plain item + task + plain item + item + item");
   await itemGaps.nth(0).click();
   await page.locator("#preview .text-box").fill("bread"); await page.keyboard.press("Enter");
   await becomes(() => page.evaluate(() => window.vesselWriter.getContent().includes("bread")), true);
-  await itemGaps.nth(4).click();      // after "two", now that the first list has one more line
+  await page.locator('#preview li.item-gap button', { hasText: "+ plain item" }).last().click();
+  await page.locator("#preview .text-box").fill("no box"); await page.keyboard.press("Enter");
+  await becomes(() => page.evaluate(() => window.vesselWriter.getContent().includes("- no box\n")), true);
+  await page.evaluate(() => { const v = window.vesselNext.documents.active.view, at = v.state.doc.toString().indexOf("- no box\n"); v.dispatch({ changes: { from: at, to: at + 9 } }); });
+  await becomes(() => page.evaluate(() => window.vesselWriter.getContent().includes("no box")), false);
+  await page.locator('#preview li.item-gap button', { hasText: "+ item" }).last().click();      // after "two"
   await page.locator("#preview .text-box").fill("three"); await page.keyboard.press("Enter");
   same("an item is added as its neighbours are written: a task box unticked, the next number",
     await becomes(() => page.evaluate(() => window.vesselWriter.getContent()), "Shopping:\n\n- [ ] eggs\n- [ ] bread\n- [x] milk\n\n1. one\n2. two\n3. three\n\nEnd.\n"),

@@ -121,25 +121,31 @@ export class PreviewNotes {
   // `at` is the start of the line the new item goes on; `like` the line (from 0) of the item it is written like, and
   // `step` how far on its number is from that one's.
   #itemGap(at, like, step = 0) {
-    const gap = make("li", "note-gap item-gap"), add = make("button", "", { type: "button", "aria-label": "Add an item here" });
-    add.textContent = "+ item";
-    add.onclick = () => {
-      const box = this.#open("", "Add an item here", (value) => this.#addItem(at, value, like, step), () => box.remove(), "text");
-      if (box) { gap.after(box); box.focus(); }
+    const gap = make("li", "note-gap item-gap"), tasks = !!MARKER.exec(this.#text.split("\n")[like] ?? "")?.[6];
+    const offer = (words, label, boxed) => {
+      const add = make("button", "", { type: "button", "aria-label": label });
+      add.textContent = words;
+      add.onclick = () => {
+        const box = this.#open("", label, (value) => this.#addItem(at, value, like, step, boxed), () => box.remove(), "text");
+        if (box) { gap.after(box); box.focus(); }
+      };
+      return add;
     };
-    gap.append(add);
+    // among tasks, the new one need not be a task
+    if (tasks) gap.append(offer("+ task", "Add a task here", true), offer("+ plain item", "Add an item here", false));
+    else gap.append(offer("+ item", "Add an item here", false));
     return gap;
   }
 
-  #addItem(at, value, like, step) {
+  #addItem(at, value, like, step, boxed) {
     const view = this.#view, said = value.trim(), was = this.#text;
     if (!said) return true;
     if (!view) return this.#refuse("Not written: the document is not ready.");
     const mark = MARKER.exec(was.split("\n")[like] ?? "");
     if (!mark) return this.#refuse("Not written: the list is not written the way it looked.");
     const [, indent, bullet, number, stop, space, task] = mark;
-    const lead = indent + (bullet ?? `${+number + step}${stop}`) + space + (task ? "[ ] " : "");
-    const item = lead + said.replace(/\n/g, "\n" + " ".repeat(lead.length - (task ? 4 : 0)));
+    const lead = indent + (bullet ?? `${+number + step}${stop}`) + space + (boxed && task ? "[ ] " : "");
+    const item = lead + said.replace(/\n/g, "\n" + " ".repeat(lead.length - (boxed && task ? 4 : 0)));
     const now = view.state.doc.toString(), here = at >= was.length ? now.length : placeIn(was, now, at);
     const same = firstLine(now.slice(here)) === firstLine(was.slice(at)) && lastWritten(now.slice(0, here)) === lastWritten(was.slice(0, at));
     if (!same || (here > 0 && here < now.length && now[here - 1] !== "\n")) {
