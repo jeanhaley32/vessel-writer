@@ -606,15 +606,46 @@ async def edit_doc(body: EditBody):
         raise HTTPException(413, f"{len(body.ops)} edits in one request; the limit is {MAX_EDITS}. "
                                  "Send the rest in another request.")
     path = _norm(body.path)
+    return await _with_session(path, lambda session: _edit(path, session, body.ops, body.detach_comments))
+
+
+async def _with_session(path: str, work):
+    """work(session) on the document's live session, held, or work(None) when it has none."""
     while True:
         session = _ysessions.get(path)
         if session is None:
-            return _edit(path, None, body.ops, body.detach_comments)
+            return work(None)
         # A whole-document merge writes as the session's client from a snapshot,
         # so an edit by that client in the meantime would reuse its clocks.
         async with session["lock"]:
             if _ysessions.get(path) is session:
-                return _edit(path, session, body.ops, body.detach_comments)
+                return work(session)
+
+
+async def _apply_proposal(path: str, comment: dict, detach_comments: bool):
+    """A proposal accepted with no editor to make the change: its quote is replaced as POST /api/doc/edit does it.
+    Returns that edit's result, or its refusal."""
+    path = _norm(path)
+
+    def work(session):
+        if comment.get("archived"):
+            raise HTTPException(404, "no such open comment")      # decided while this waited for the session
+        doc = vfs.read(path)
+        if doc is None:
+            raise HTTPException(404, "not found")
+        current = _session_text(session) if session is not None else doc["content"]
+        if len(_occurrences(current, comment["quote"], 2, overlapping=True)) != 1:
+            raise HTTPException(409, "nothing applied: the quoted text is not in the document exactly once")
+        op = EditOp(op="replace", anchor=comment["quote"], text=comment["proposal"])
+        comment["archived"] = True      # the change removes its own quote, which is not to be guarded or followed
+        try:
+            return _edit(path, session, [op], detach_comments)
+        finally:
+            comment.pop("archived")
+    return await _with_session(path, work)
+
+
+comments.bind_editor(_apply_proposal)
 
 
 def _edit(path: str, session: dict | None, ops: list[EditOp], detach_comments: bool = False):

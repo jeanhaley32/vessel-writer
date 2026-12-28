@@ -2,12 +2,22 @@
 // What the comments are is in comment-store.js, where they are in the text in comment-marks.js. Comments, replies and notes
 // are other people's text and go in as text. Only what you do here takes the focus; nothing that arrives does.
 import { drawFigures } from "./figures.js?v=n4";
-import { inSource, markRendered } from "./comment-marks.js?v=n5";
+import { inSource, markRendered } from "./comment-marks.js?v=n6";
 
 const KINDS = { note: "", praise: "Praise", flag: "Flag" };
+const PROPOSAL_CAP = 2000;      // the server's limit on a proposal and its quote
 const LIT_MS = 1600;
 export const when = (at) => new Date(at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const short = (text, most) => (text.length > most ? text.slice(0, most) + "…" : text);
+
+const oneLine = (text) => text.replace(/\s+/g, " ").trim();
+// A proposal in one line, for a folded thread and the notice of its arrival.
+export const proposes = ({ quote, proposal }, most) => `Proposes: ${short(oneLine(quote), most)} → ${proposal ? short(oneLine(proposal), most) : "(deleted)"}`;
+
+// A proposal's words before and after, as they are written.
+export function changeOf({ quote, proposal }) {
+  return make("div", { className: "proposed-change" }, make("del", { textContent: quote }), make("ins", { textContent: proposal }));
+}
 
 function make(tag, props = {}, ...children) {
   const el = Object.assign(document.createElement(tag), props);
@@ -48,6 +58,7 @@ export class CommentsPane {
   #put = new Map();          // path → one left unfinished there
   #showResolved = false;
   #marked = "";              // which comments the rendered view was last marked with
+  #deciding = new Set();     // proposals whose decision is on its way
 
   // `root` is the pane and `preview` the rendered view; `assistant` is its name; `onShow()` brings the pane into view and
   // `onCount(n)` is told how many comments are open on the page.
@@ -63,7 +74,7 @@ export class CommentsPane {
       this.draw();
     });
     preview.addEventListener("click", (e) => {
-      const mark = e.target.closest("mark.next-comment-mark");
+      const mark = e.target.closest("mark.next-comment-mark, ins.next-proposal");
       if (mark && !e.target.closest("a") && !getSelection().toString()) this.open(mark.dataset.comment);
     });
     this.#setUpComposer();
@@ -133,6 +144,13 @@ export class CommentsPane {
       make("p", { className: "lost", textContent: "Its text is not in the document." }),
       make("div", { className: "messages" }));
     card.dataset.thread = id;
+    const accept = make("button", { type: "button", className: "tool boxed primary accept", textContent: "Accept", title: "Puts the change into the document" });
+    const reject = make("button", { type: "button", className: "tool boxed reject", textContent: "Reject", title: "The text stays as it is" });
+    for (const [button, decision] of [[accept, "accepted"], [reject, "rejected"]]) {
+      button.onmousedown = (e) => e.preventDefault();      // the caret stays where it was, so Ctrl Z takes the change back
+      button.onclick = () => this.#decide(id, decision);
+    }
+    card.querySelector(".messages").before(make("div", { className: "row decide", hidden: true }, reject, accept));
     const box = make("textarea", { rows: 1, placeholder: "Reply…", ariaLabel: "Reply to this comment", value: this.#drafts.get(id) ?? "" });
     const reply = make("button", { type: "button", className: "tool boxed reply", textContent: "Reply" });
     const resolve = make("button", { type: "button", className: "tool resolve", textContent: "Resolve", title: "It leaves the page and can be restored" });
@@ -160,7 +178,12 @@ export class CommentsPane {
     const quote = card.querySelector(".quote");
     quote.textContent = short(comment.quote || "", 160);
     quote.hidden = !comment.quote;
-    card.querySelector(".kind").textContent = KINDS[comment.kind] ?? comment.kind ?? "";
+    const proposal = comment.proposal !== undefined;
+    card.querySelector(".kind").textContent = proposal ? "Proposed change" : KINDS[comment.kind] ?? comment.kind ?? "";
+    card.classList.toggle("proposal", proposal);
+    if (proposal && !card.querySelector(".proposed-change")) card.querySelector(".lost").after(changeOf(comment));
+    const decide = card.querySelector(".decide");
+    if (decide) decide.hidden = !proposal;
     card.querySelector(".lost").hidden = !(loose && comment.quote);
     const fold = card.querySelector(".fold");
     if (fold) {      // a resolved one has no fold
@@ -175,19 +198,43 @@ export class CommentsPane {
       fold.textContent = folded ? "▸" : "▾";
       fold.title = folded ? "Unfold this thread" : "Fold this thread";
       fold.setAttribute("aria-expanded", String(!folded));
-      card.querySelector(".folded-line").textContent = `${short(comment.text, 70)}  ·  ${count} ${count === 1 ? "message" : "messages"}`;
+      const gist = proposal ? proposes(comment, 30) : short(comment.text, 70);
+      card.querySelector(".folded-line").textContent = `${gist}  ·  ${count} ${count === 1 ? "message" : "messages"}`;
       card.querySelector(".unread").hidden = !(folded && messages.some((m) => m.author !== "jean" && (m.at || 0) > readTo));
     }
     const messages = card.querySelector(".messages"), there = new Set([...messages.children].map((m) => m.dataset.message));
     for (const message of [comment, ...comment.replies]) {
       if (there.has(message.id)) continue;
-      const who = message.author === "jean" ? "You" : this.#options.assistant;
       const el = make("div", { className: `message ${message.author === "jean" ? "you" : "them"}` },
-        make("div", { className: "who" }, make("b", { textContent: who }), make("time", { textContent: when(message.at) })),
-        said(message.text));
+        make("div", { className: "who" }, make("b", { textContent: this.#who(message.author) }), make("time", { textContent: when(message.at) })),
+        ...(message.text ? [said(message.text)] : []));      // a proposal may come without a word
       el.dataset.message = message.id;
       messages.append(el);
     }
+  }
+
+  #who(author) { return author === "jean" ? "You" : this.#options.assistant; }
+
+  // Accepting edits the open document first, so that the change is the writer's own and can be undone; then it is recorded.
+  async #decide(id, decision) {
+    const comment = this.#store.comments.get(id);
+    if (!comment || this.#deciding.has(id) || this.#reading.version) return;
+    let takeBack = null;
+    if (decision === "accepted") {
+      takeBack = this.#documents.path === this.#store.path && this.#marks.replace(id, comment.quote, comment.proposal);
+      if (!takeBack) {
+        this.#options.notice("Not accepted: the text it would change is no longer there as it was.");
+        return;
+      }
+    }
+    this.#deciding.add(id);
+    try {
+      await this.#store.decide(id, decision);
+    } catch {
+      if (!takeBack) this.#options.notice("Not rejected: the server refused or could not be reached.");
+      else if (takeBack()) this.#options.notice("Not accepted: the server refused or could not be reached. The text is as it was.");
+      else this.#options.notice("The change is in the document, but it could not be recorded as accepted.");
+    } finally { this.#deciding.delete(id); }
   }
 
   async #reply(id, box) {
@@ -225,7 +272,8 @@ export class CommentsPane {
     this.#fill(card, { ...comment, replies: comment.replies || [] }, false);
     const restore = make("button", { type: "button", className: "tool boxed", textContent: "Restore" });
     restore.onclick = () => this.#store.restore(comment.id).catch(() => this.#options.notice("Not restored: the server refused or could not be reached."));
-    card.append(make("div", { className: "row" }, make("small", { textContent: "Resolved" }), restore));
+    const how = comment.decision ? `${comment.decision === "accepted" ? "Accepted" : "Rejected"} by ${this.#who(comment.decided_by)}` : "Resolved";
+    card.append(make("div", { className: "row" }, make("small", { textContent: how }), restore));
     return card;
   }
 
@@ -267,6 +315,7 @@ export class CommentsPane {
 
   // The rendered view was drawn again, or the comments on it changed.
   rendered() {
+    this.#root.classList.toggle("past", !!this.#reading.version);      // nothing is decided over an earlier version
     this.#marked = this.#signature();
     if (!this.#reading.preview || this.#reading.version) return;
     const shown = new Set(JSON.parse(this.#marked).map(([id]) => id));
@@ -282,7 +331,7 @@ export class CommentsPane {
     return quote && this.#preview.contains(selection.anchorNode) ? { quote, rendered: true } : null;      // compose() finds its line
   }
 
-  compose({ quote, line, rendered = false }) {
+  compose({ quote, line, span, rendered = false }) {
     if (rendered) {
       const found = inSource(this.#documents.active.content, quote);
       if (!found) {
@@ -292,7 +341,12 @@ export class CommentsPane {
       ({ quote, line } = found);
     }
     const unfinished = this.#composing?.posting ? null : this.#composing;      // one on its way is not written again
-    this.#composing = { kind: "note", text: "", ...unfinished, quote, line, rendered, posting: false };
+    // what a proposal would replace is found now, while the positions are those of what was selected
+    const passage = span && this.#marks.passage(span);
+    // a change half proposed is kept for the same passage, and dropped for another: its words were about the old one
+    const same = unfinished?.proposal !== undefined && unfinished.passage?.quote === passage?.quote && unfinished.passage?.line === passage?.line;
+    this.#composing = { kind: "note", text: "", ...unfinished, selected: { quote, line }, passage, rendered, posting: false,
+      ...(same ? passage : { quote, line, proposal: undefined }) };
     this.#fillComposer();
     this.draw();
     this.#options.onShow();
@@ -300,30 +354,61 @@ export class CommentsPane {
 
   // The pane was asked for: a comment being written has the focus.
   focus() {
-    if (this.#composing) this.#root.querySelector(".composer textarea").focus({ preventScroll: true });
+    if (this.#composing) this.#root.querySelector(".composer textarea").focus({ preventScroll: true });      // the first box there is
   }
 
   #setUpComposer() {
     const form = this.#root.querySelector(".composer"), box = form.querySelector("textarea");
     box.addEventListener("input", () => { this.#composing.text = box.value; });
-    box.addEventListener("keydown", (e) => {
+    form.addEventListener("keydown", (e) => {
+      if (!e.target.matches("textarea")) return;
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); }
       else if (e.key === "Escape") { e.preventDefault(); this.#cancel(); }
     });
+    form.querySelector(".propose ui-switch").addEventListener("checkedchange", (e) => this.#propose(e.detail.value === true));
     form.querySelector("ui-select").addEventListener("valuechange", (e) => { this.#composing.kind = e.detail.value; });
     form.querySelector(".cancel").onclick = () => this.#cancel();
     form.querySelector("[type=submit]").onmousedown = (e) => e.preventDefault();      // the focus stays in the box until it has gone
     form.addEventListener("submit", (e) => { e.preventDefault(); this.#post(); });
   }
 
+  // The box for the new words is there only while a change is being proposed.
+  #propose(on) {
+    const draft = this.#composing;
+    if (!draft || on === (draft.proposal !== undefined)) return;
+    const fits = draft.passage.quote.length <= PROPOSAL_CAP;
+    Object.assign(draft, on && fits ? { ...draft.passage, proposal: draft.passage.quote } : { ...draft.selected, proposal: undefined });
+    this.#fillComposer();
+    if (draft.proposal !== undefined) this.#root.querySelector(".composer .proposal").focus();
+    else if (on) this.#fail(`A change can be proposed to at most ${PROPOSAL_CAP} characters.`);
+  }
+
+  #fail(text) { Object.assign(this.#root.querySelector(".composer .failed"), { hidden: false, textContent: text }); }
+
   #fillComposer() {
     const form = this.#root.querySelector(".composer"), draft = this.#composing;
     form.hidden = !draft;
     form.querySelector(".failed").hidden = true;
     form.querySelector("[type=submit]").disabled = !!draft?.posting;
+    let change = form.querySelector(".proposal");
+    if (draft?.proposal === undefined) change?.remove();
     if (!draft) return;
+    const proposing = draft.proposal !== undefined, words = form.querySelector("textarea:not(.proposal)");
+    if (proposing) {
+      if (!change) {
+        change = make("textarea", { className: "proposal", rows: 3, ariaLabel: "The text to put in its place" });
+        change.addEventListener("input", () => { this.#composing.proposal = change.value; });
+        words.before(change);
+      }
+      change.value = draft.proposal;
+    }
+    form.querySelector(".propose").hidden = !draft.passage;      // a selection in the rendered view is not the text as written
+    form.querySelector(".propose ui-switch").checked = proposing;
     form.querySelector("blockquote").textContent = short(draft.quote, 200);
-    form.querySelector("textarea").value = draft.text;
+    words.value = draft.text;
+    words.placeholder = proposing ? "Why? (optional)" : "What do you want to ask or say about this?";
+    form.querySelector("ui-select").hidden = proposing;
+    form.querySelector("[type=submit]").textContent = proposing ? "Propose" : "Comment";
     form.querySelector("ui-select").value = draft.kind;
     this.#root.querySelector(".scroll").scrollTop = 0;
   }
@@ -337,17 +422,18 @@ export class CommentsPane {
   }
 
   async #post() {
-    const draft = this.#composing, { quote, line, kind, text = "" } = draft ?? {};
-    if (!text.trim() || draft.posting) return;
+    const draft = this.#composing, { quote, line, kind, proposal, text = "" } = draft ?? {};
+    if (!draft || draft.posting || (proposal === undefined && !text.trim())) return;
+    if (proposal === quote) { this.#fail("Change the text first: what is proposed is what is there."); return; }
     draft.posting = true;
     this.#fillComposer();
     try {
-      await this.#store.post({ quote, line, kind, text: text.trim() });
+      await this.#store.post({ quote, line, kind: proposal === undefined ? kind : "proposal", text: text.trim(), proposal });
     } catch {
       draft.posting = false;
       if (this.#composing !== draft) return;
       this.#fillComposer();
-      Object.assign(this.#root.querySelector(".composer .failed"), { hidden: false, textContent: "Not posted. Try again." });
+      this.#fail("Not posted. Try again.");
       return;
     }
     if (this.#composing === draft) this.#cancel();

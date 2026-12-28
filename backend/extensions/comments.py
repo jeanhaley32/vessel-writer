@@ -14,6 +14,10 @@ marks and notes panel and the reading view, which act on "comment", "reply" and
 "resolve", have nothing to do. The board asks for them with board=<name>. They
 have their own cap, and are archived with their board or their document.
 
+A comment may carry a proposal: the text to put in the place of its quote ("" to delete it). Its quote is
+exactly what would be replaced, so unlike other comments' it never takes new wording. It is accepted or
+rejected at /api/comments/decide, which puts the decision on it and archives it.
+
 Why this endpoint exists at all. relayd already carries annotations, but on its
 loopback-only webhook mux at 127.0.0.1:9210, which a browser cannot reach, and
 its payload is {file, line, text, kind} — a line number with no span, while a
@@ -61,6 +65,8 @@ TEXT_CAP = 2000
 REPLY_CAP = 50
 PATH_CAP = 512
 AUTHORS = ("jean", "rodin")
+DECISIONS = ("accepted", "rejected")
+DECIDED = ("decision", "decided_by", "decided_at")
 # On a guest instance each comment or reply wakes the assistant's session, so they are let through at most
 # this often. What arrives sooner is held and sent together, up to MESSAGE_CAP bytes; past that it is
 # dropped (the comment itself is saved either way). No message to the assistant is longer than MESSAGE_CAP
@@ -82,11 +88,17 @@ _last_post: dict[str, float] = {}
 _subscribers: set[asyncio.Queue] = set()
 _guest_subscribers: set[asyncio.Queue] = set()
 _find_document = None      # set by the app: path -> the document's own path, or None when there is none
+_apply_proposal = None     # set by the app: makes a proposal's change to the stored or live text
 
 
 def bind_documents(lookup):
     global _find_document
     _find_document = lookup
+
+
+def bind_editor(apply):
+    global _apply_proposal
+    _apply_proposal = apply
 
 
 def _persist():
@@ -159,7 +171,8 @@ def moved_quotes(path: str, before: str, after: str, reworded: bool, steps=None)
         for step in steps or [(before, after, None)]:
             now = now and commentfollow.follow(step[0], step[1], now, reworded, step[2])
         if now is None or after[now[0]:now[1]] != before[span[0]:span[1]]:
-            touched.append((comment, now))
+            # following new wording would have an accept replace words the proposal was never made about
+            touched.append((comment, None if "proposal" in comment else now))
     return touched
 
 
@@ -196,7 +209,7 @@ def orphans(text_of, folder: str = "", path: str = "") -> list[dict]:
     for name in sorted(_by_path):
         if (path and name != path) or (folder and not name.startswith(folder + "/")):
             continue
-        lost = [c for c in _by_path[name] if c.get("quote") and "anchor" not in c
+        lost = [c for c in _by_path[name] if c.get("quote") and "anchor" not in c and "decision" not in c
                 and (not c.get("archived") or c.get("detached_at"))]
         text = text_of(name) if lost else None
         if text is not None:
@@ -294,11 +307,22 @@ def _as_listed(comment: dict) -> dict:
     return {**comment, "gone": _live_element(comment) is None} if "anchor" in comment else comment
 
 
+def _proposal_of(body: dict) -> str | None:
+    """The replacement a new comment proposes, exactly as sent: white space matters in it."""
+    proposal = body.get("proposal")
+    if proposal is not None and not isinstance(proposal, str):
+        raise HTTPException(status_code=400, detail="proposal must be a string")
+    if proposal is not None and len(proposal) > TEXT_CAP:
+        raise HTTPException(status_code=413, detail=f"proposal exceeds {TEXT_CAP} characters; propose smaller changes")
+    return proposal
+
+
 @router.post("/api/comments")
 async def post_comment(body: dict, request: Request):
     path = _document_path(_clean_path(body.get("path")))
+    proposal = _proposal_of(body)
     text = _text(body.get("text")).strip()
-    if not text:
+    if not text and proposal is None:
         raise HTTPException(status_code=400, detail="text is required")
     if len(text) > TEXT_CAP:
         raise HTTPException(status_code=413, detail=f"comment text exceeds {TEXT_CAP} characters; split it across multiple comments")
@@ -314,6 +338,11 @@ async def post_comment(body: dict, request: Request):
         raise HTTPException(status_code=429, detail="commenting too fast for this document")
 
     anchor = _board_anchor(path, body)
+    if proposal is not None:
+        if anchor or not _text(body.get("quote")):
+            raise HTTPException(status_code=400, detail="a proposal needs the quote it would replace")
+        if len(_text(body.get("quote"))) > TEXT_CAP:       # never cut: accepting replaces exactly the quote
+            raise HTTPException(status_code=413, detail=f"the quote of a proposal exceeds {TEXT_CAP} characters")
     if _cap_reached(path, bool(anchor)):
         raise HTTPException(status_code=429, detail="too many open comments on this document" + ("'s boards" if anchor else ""))
 
@@ -332,10 +361,12 @@ async def post_comment(body: dict, request: Request):
         "text": text,
         "quote": None if anchor else _text(body.get("quote"))[:TEXT_CAP] or None,
         "line": line,
-        "kind": (_text(body.get("kind")) or "note")[:32],
+        "kind": (_text(body.get("kind")) or ("note" if proposal is None else "proposal"))[:32],
         "at": time.time(),
         "replies": [],
     }
+    if proposal is not None:
+        comment["proposal"] = proposal
     if anchor:
         comment["anchor"] = anchor
     elif comment["quote"] is None and comment["line"] is None:
@@ -382,6 +413,43 @@ async def resolve(body: dict):
     return {"ok": True, "removed": len(targets)}
 
 
+@router.post("/api/comments/decide")
+async def decide(body: dict, request: Request):
+    """Accept or reject a proposal. The decision goes on the comment, which is archived as resolve does. The
+    document is not touched: the page that accepts has already made the change in its editor, where it can be
+    undone and is the owner's. With apply: true there is no such page, and the change is made here."""
+    path = _clean_path(body.get("path"))
+    comment = _find(path, body.get("id"))
+    if comment is None or comment.get("archived"):
+        raise HTTPException(status_code=404, detail="no such open comment")
+    if "proposal" not in comment:
+        raise HTTPException(status_code=400, detail="this comment proposes no change")
+    decision = body.get("decision")
+    if decision not in DECISIONS:
+        raise HTTPException(status_code=400, detail="decision must be accepted or rejected")
+    by = "jean" if _is_guest(request) else _text(body.get("by")).lower()
+    if by not in AUTHORS:
+        raise HTTPException(status_code=400, detail="by must be jean or rodin")
+    if decision == "accepted" and by == "rodin" == comment["author"]:
+        raise HTTPException(status_code=403, detail="the assistant's own proposal is for the owner to accept")
+    edited = {}
+    if decision == "accepted" and body.get("apply"):
+        if _is_guest(request):       # this is /api/doc/edit by another door, which a guest has not got
+            raise HTTPException(status_code=403, detail="accept it in the editor")
+        edited = await _apply_proposal(path, comment, bool(body.get("detach_comments")))
+        if not isinstance(edited, dict):
+            return edited            # refused: nothing changed, and the proposal stays open
+    comment.update(decision=decision, decided_by=by, decided_at=time.time())
+    comment.pop("detached_at", None)      # the page may have seen the text go before it said why
+    _archive(comment)
+    _persist()
+    _publish({"type": "resolve", "path": path, "id": comment["id"], **{key: comment[key] for key in DECIDED}})
+    if by == "jean" and comment["author"] == "rodin":
+        asyncio.get_running_loop().run_in_executor(None, _tell_rodin, _decision_message(path, comment))
+    return {"ok": True, "id": comment["id"], "decision": decision,
+            **{key: edited[key] for key in ("hash", "moved_comments", "detached_comments") if key in edited}}
+
+
 @router.post("/api/comments/detach")
 async def detach(body: dict):
     """The text a comment is anchored to was deleted (detached: true) or came
@@ -407,8 +475,8 @@ async def restore(body: dict):
         raise HTTPException(status_code=404, detail="no such comment")
     if comment.get("archived") and _cap_reached(path, "anchor" in comment):
         raise HTTPException(status_code=429, detail="too many open comments on this document")
-    comment.pop("archived", None)
-    comment.pop("archived_at", None)
+    for key in ("archived", "archived_at", *DECIDED):      # asked back, a proposal is to be decided again
+        comment.pop(key, None)
     _persist()
     _publish({"type": _event("comment", comment), "comment": _as_listed(comment), "restored": True})
     return {"ok": True}
@@ -464,8 +532,17 @@ def _subject(comment: dict) -> list[str]:
     """What the comment is about: the quoted text, or for a comment on a board the element, as the board now has it."""
     anchor = comment.get("anchor")
     if not anchor:
-        return ["", "The text the comment is on:", _words(comment["quote"][:300], 1200)] if comment.get("quote") else []
+        on = ["", "The text the comment is on:", _words(comment["quote"][:300], 1200)] if comment.get("quote") else []
+        return on + _proposed(comment)
     return ["", f'The comment is on the board element {_shown(anchor["element"])}, {_describe(_live_element(comment))}.']
+
+
+def _proposed(comment: dict) -> list[str]:
+    if "proposal" not in comment:
+        return []
+    if not comment["proposal"]:
+        return ["", "The change proposed is to delete that text."]
+    return ["", "The change proposed is to replace it with:", _words(comment["proposal"], 4000)]
 
 
 def _describe(found: dict | None) -> str:
@@ -502,7 +579,7 @@ def _thread_message(path: str, comment: dict, reply: dict) -> str:
 def _thread(path: str, comment: dict, reply: dict, tight: bool) -> str:
     cut = (lambda text, limit: _words(text, limit)) if tight else (lambda text, limit: _words(text, 10 ** 9))
     head = [f'{OWNER} replied in the comment thread on {_place(path, comment)}.', QUOTE_NOTE, *_subject(comment)]
-    first = ["", f'{_name(comment["author"])} wrote the comment:', cut(comment["text"], 1500)]
+    first = ["", f'{_name(comment["author"])} wrote the comment:', cut(comment["text"], 1500)] if comment["text"] else []
     newest = ["", f"{OWNER} has just replied:", cut(reply["text"], 4000)]
     tail = _reply_instructions(path, comment)
     earlier = comment.get("replies", [])[:-1]
@@ -522,9 +599,18 @@ def _thread(path: str, comment: dict, reply: dict, tight: bool) -> str:
 
 
 def _comment_message(path: str, comment: dict) -> str:
-    lines = [f'{OWNER} left an inline comment on {_place(path, comment)}.', QUOTE_NOTE, *_subject(comment),
-             "", f"{OWNER} wrote:", _words(comment["text"], 4000)]
+    did = "proposed a change" if "proposal" in comment else "left an inline comment"
+    lines = [f'{OWNER} {did} on {_place(path, comment)}.', QUOTE_NOTE, *_subject(comment)]
+    if comment["text"]:
+        lines += ["", f"{OWNER} wrote:", _words(comment["text"], 4000)]
+    if "proposal" in comment:
+        lines += ["", f'To accept or reject it, use the comment_decide tool (comment id {comment["id"]}).']
     return "\n".join(lines + _reply_instructions(path, comment))
+
+
+def _decision_message(path: str, comment: dict) -> str:
+    return "\n".join([f'{OWNER} {comment["decision"]} your proposed change on {_place(path, comment)}.', QUOTE_NOTE,
+                      "", "The text it was for:", _words(comment["quote"][:300], 1200)])
 
 
 _tell_lock = threading.Lock()

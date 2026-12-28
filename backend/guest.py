@@ -40,7 +40,7 @@ GET = {"/", "/write", "/favicon.ico",
 POST = {"/api/mkdir", "/api/rmdir", "/api/move", "/api/delete", "/api/undelete", "/api/restore",
         "/api/yupdate", "/api/awareness",
         "/api/comments", "/api/comments/reply", "/api/comments/resolve", "/api/comments/detach",
-        "/api/comments/restore",
+        "/api/comments/restore", "/api/comments/decide",
         "/api/board/append", "/api/board/undo",
         "/api/upload", "/api/clientlog"}
 PUT = {"/api/doc", "/api/listening"}

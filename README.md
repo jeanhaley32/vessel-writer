@@ -441,11 +441,11 @@ to the writer. Build it with `go build -o bin/writer-mcp ./cmd/writer-mcp` and
 register it with your MCP client. Pass `-base` for the writer's URL and
 `-token-file` (or `WRITER_TOKEN`) when auth is on.
 
-It has thirty-nine tools: `doc_read`, `doc_list`, `doc_edit`, `doc_create`,
+It has forty tools: `doc_read`, `doc_list`, `doc_edit`, `doc_create`,
 `doc_delete`, `doc_move`,
 `doc_replace`, `doc_restore`, `deleted_list`, `doc_search`, `doc_history`, `doc_version`,
 `folder_create`, `folder_move`, `folder_delete`,
-`comment_post`, `comment_list`, `comment_resolve`, `comment_orphans`,
+`comment_post`, `comment_list`, `comment_decide`, `comment_resolve`, `comment_orphans`,
 `listening_get`, `listening_set`, the board tools `board_append`, `board_undo`,
 `board_read`, `board_snapshot`, `board_list`, and the lesson tools
 `lesson_start`, `lesson_narrate`, `lesson_say`, `lesson_panels`, `lesson_sheet`,

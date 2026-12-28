@@ -46,7 +46,9 @@ shows in part: dates, always); the width ruler is at the top of the page; Save n
 The list can fold into the left side and come out when the mouse reaches the edge (`slide.js`), and the assistant's
 live terminal is a tab beside the document (`terminal.js`). The list, the chat, the tickets and the terminal can each
 go to a window of their own (`parts.js`), which the writer's window then leaves out until it closes. Comments are in: marks that follow the text (here and in the rendered view), threads in the side pane with replies,
-resolve and restore, the assistant's notes, and writing one on a selection with a kind. Without the current page's margin
+resolve and restore, the assistant's notes, and writing one on a selection with a kind. A comment can propose a change
+(the text to put in place of its quote), which the other accepts or rejects; the current page shows only its words.
+Without the current page's margin
 beside the text, its count of open comments on each row of the list, and its comments on boards.
 
 Step 3, begun: tickets are in (list or board with filters and sorting; one ticket with its notes, comments and

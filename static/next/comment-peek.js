@@ -1,6 +1,6 @@
 // A pointer that rests on a comment's highlight, in the editor or in the rendered view, is shown the last message of its
-// thread. It never takes the focus or the click, which opens the thread as before. A finger gets none of this.
-import { said, when } from "./comments.js?v=n11";
+// thread, under the change it proposes if it proposes one. It never takes the focus or the click, which opens the thread as before. A finger gets none of this.
+import { changeOf, said, when } from "./comments.js?v=n12";
 
 const REST_MS = 500;
 const LEAVE_MS = 250;      // long enough to cross from the highlight to the card
@@ -65,7 +65,7 @@ export class CommentPeek {
     const messages = [comment, ...comment.replies], last = messages.at(-1), mine = last.author === "jean";
     this.#card.classList.toggle("them", !mine);
     this.#card.replaceChildren(make("div", { className: "who" }, make("b", { textContent: mine ? "You" : this.#assistant }), make("time", { textContent: when(last.at) })),
-      said(last.text), ...(messages.length > 1 ? [make("small", { textContent: `${messages.length} messages` })] : []));
+      ...(comment.proposal === undefined ? [] : [changeOf(comment)]), ...(last.text ? [said(last.text)] : []), ...(messages.length > 1 ? [make("small", { textContent: `${messages.length} messages` })] : []));
     return true;
   }
 
