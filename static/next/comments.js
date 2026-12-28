@@ -24,7 +24,8 @@ function arrange(box, nodes) {
   for (let i = still + 1; i < nodes.length; i++) if (nodes[i - 1].nextSibling !== nodes[i]) nodes[i - 1].after(nodes[i]);
 }
 
-const FOLDED = "vwn_comments_folded";
+const THREADS = "vwn_comment_threads";
+const REST_MS = 350;
 
 export class CommentsPane {
   #root; #store; #marks; #reading; #documents; #preview; #options;
@@ -83,20 +84,30 @@ export class CommentsPane {
     if (this.#signature() !== this.#marked) this.rendered();
   }
 
-  // ---- folding: a thread down to one line, with a dot when it holds a message that has not been read ----
-  // Kept per thread in this browser: how many of its messages had been seen when it was folded.
-  #folded() { try { return JSON.parse(localStorage.getItem(FOLDED)) || {}; } catch { return {}; } }
+  // ---- folding: every thread is one line until it is asked for, with a dot when it holds a message that has not been read ----
+  // Kept in this browser: which threads are unfolded, and up to when each has been read. A thread never unfolded here counts
+  // as read up to the first time this was used, so that old threads do not all light up at once.
+  #threads() {
+    let kept = null;
+    try { kept = JSON.parse(localStorage.getItem(THREADS)); } catch { /* not ours, or broken: start again */ }
+    if (!kept || typeof kept !== "object" || !kept.open || !kept.read) {
+      kept = { open: {}, read: {}, since: Date.now() / 1000 };
+      localStorage.setItem(THREADS, JSON.stringify(kept));
+    }
+    return kept;
+  }
 
   #fold(id, fold) {
-    const folded = this.#folded(), comment = this.#store.comments.get(id);
-    if (fold) folded[id] = 1 + (comment?.replies.length ?? 0); else delete folded[id];
-    localStorage.setItem(FOLDED, JSON.stringify(folded));
+    const kept = this.#threads();
+    if (fold) delete kept.open[id]; else kept.open[id] = 1;
+    localStorage.setItem(THREADS, JSON.stringify(kept));
     this.draw();
   }
 
   foldAll(fold) {
-    const folded = fold ? Object.fromEntries([...this.#store.comments.values()].map((c) => [c.id, 1 + c.replies.length])) : {};
-    localStorage.setItem(FOLDED, JSON.stringify(folded));
+    const kept = this.#threads();
+    kept.open = fold ? {} : Object.fromEntries([...this.#store.comments.keys()].map((id) => [id, 1]));
+    localStorage.setItem(THREADS, JSON.stringify(kept));
     this.draw();
   }
 
@@ -125,6 +136,10 @@ export class CommentsPane {
     card.addEventListener("click", (e) => {
       if (!e.target.closest("button:not(.quote), textarea") && !getSelection().toString()) this.#reveal(id);
     });
+    // Resting the mouse on a thread shows where it is in the document. Not at once, or the page would jump as the mouse crosses the list.
+    let resting = 0;
+    card.addEventListener("mouseenter", () => { resting = setTimeout(() => this.#reveal(id), REST_MS); });
+    card.addEventListener("mouseleave", () => clearTimeout(resting));
     return card;
   }
 
@@ -137,13 +152,19 @@ export class CommentsPane {
     card.querySelector(".lost").hidden = !(loose && comment.quote);
     const fold = card.querySelector(".fold");
     if (fold) {      // a resolved one has no fold
-      const seen = this.#folded()[comment.id], count = 1 + comment.replies.length, folded = seen !== undefined;
+      const kept = this.#threads(), messages = [comment, ...comment.replies], count = messages.length, folded = !kept.open[comment.id];
+      const latest = Math.max(...messages.map((m) => m.at || 0));
+      if (!folded && (kept.read[comment.id] || 0) < latest) {      // on show, it is read
+        kept.read[comment.id] = latest;
+        localStorage.setItem(THREADS, JSON.stringify(kept));
+      }
+      const readTo = kept.read[comment.id] ?? kept.since;
       card.classList.toggle("folded", folded);
       fold.textContent = folded ? "▸" : "▾";
       fold.title = folded ? "Unfold this thread" : "Fold this thread";
       fold.setAttribute("aria-expanded", String(!folded));
       card.querySelector(".folded-line").textContent = `${short(comment.text, 70)}  ·  ${count} ${count === 1 ? "message" : "messages"}`;
-      card.querySelector(".unread").hidden = !(folded && [comment, ...comment.replies].slice(seen).some((m) => m.author !== "jean"));
+      card.querySelector(".unread").hidden = !(folded && messages.some((m) => m.author !== "jean" && (m.at || 0) > readTo));
     }
     const messages = card.querySelector(".messages"), there = new Set([...messages.children].map((m) => m.dataset.message));
     for (const message of [comment, ...comment.replies]) {
@@ -198,8 +219,10 @@ export class CommentsPane {
 
   // ---- showing where ----
   // A click on a mark: the thread comes into view and is lit for a moment.
+  // Asked for from its mark in the text: shown, and unfolded.
   open(id) {
     this.#options.onShow();
+    if (this.#store.comments.has(id) && !this.#threads().open[id]) this.#fold(id, false);
     requestAnimationFrame(() => {
       const card = this.#cards.get(id);
       if (!card) return;

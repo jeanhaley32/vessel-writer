@@ -42,6 +42,11 @@ try {
   await send("PUT", "api/doc", { path: "Other.md", content: "Another document.\n" });
   browser = await chromium.launch({ executablePath: chromiumPath });
   const page = await browser.newPage({ viewport: { width: 1440, height: 860 } });
+  // Threads start folded. The steps before the ones about folding are about what is in a thread, so there every thread is
+  // unfolded as it appears.
+  await page.addInitScript(() => {
+    setInterval(() => { if (!localStorage.getItem("test_folds")) document.querySelectorAll(".comments .thread.folded .fold").forEach((b) => b.click()); }, 80);
+  });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const load = async (p = "Note.md") => {
@@ -290,6 +295,8 @@ try {
   same("and nothing in it runs", [await page.evaluate(() => window.hit), await page.locator(".comments img, .comments script").count()], [undefined, 0]);
   // folding: a thread goes down to one line, and says when it holds something unread
   {
+    await page.evaluate(() => { localStorage.setItem("test_folds", "1"); localStorage.removeItem("vwn_comment_threads"); });
+    await page.reload({ waitUntil: "load" }); await page.waitForFunction(() => window.vesselNext?.documents.path);
     const text = await page.evaluate(() => window.vesselWriter.getContent());
     const quote = text.split("\n").find((line) => line.trim().length > 8).trim().slice(0, 8);
     const made = await send("POST", "api/comments", { path: await page.evaluate(() => window.vesselNext.documents.path), quote, text: "Fold me", author: "jean", kind: "note" });
@@ -297,17 +304,34 @@ try {
     const card = page.locator(`.thread[data-thread="${id}"]`);
     if (await page.getAttribute('.top [data-part="comments"]', "aria-pressed") !== "true") await page.click('.top [data-part="comments"]');
     await card.waitFor({ state: "visible", timeout: 8000 });
-    same("a new thread starts unfolded", await card.locator(".fold").getAttribute("aria-expanded"), "true");
-    await card.locator(".fold").click();
-    same("a folded thread is one line", [await card.locator(".messages").isVisible(), (await card.locator(".folded-line").innerText()).includes("1 message"), await card.locator(".unread").isVisible()], [false, true, false]);
+    same("a thread starts folded, as one line, and its own author sees no unread mark",
+      [await card.locator(".fold").getAttribute("aria-expanded"), await card.locator(".messages").isVisible(), (await card.locator(".folded-line").innerText()).includes("1 message"),
+        await card.locator(".unread").isVisible()], ["false", false, true, false]);
     await send("POST", "api/comments/reply", { path: await page.evaluate(() => window.vesselNext.documents.path), id, text: "An answer", author: "rodin" });
     same("a reply to it shows as unread", await card.locator(".unread").waitFor({ state: "visible", timeout: 8000 }).then(() => true, () => false), true);
     await page.reload({ waitUntil: "load" }); await page.waitForFunction(() => window.vesselNext?.documents.path);
     if (await page.getAttribute('.top [data-part="comments"]', "aria-pressed") !== "true") await page.click('.top [data-part="comments"]');
     await card.waitFor({ state: "visible", timeout: 8000 });
-    same("folding and the unread mark are kept through a reload", [await card.locator(".messages").isVisible(), await card.locator(".unread").isVisible()], [false, true]);
+    same("folded and unread still, after a reload", [await card.locator(".messages").isVisible(), await card.locator(".unread").isVisible()], [false, true]);
+
+    // resting the mouse on a thread brings its line into view
+    const others = page.locator(".thread:not(.resolved)");
+    await card.hover(); await pause(700);
+    same("resting on a thread lights its text in the document", await page.locator(`.cm-comment-mark.flash[data-comment="${id}"], #preview mark.flash[data-comment="${id}"]`).count() > 0, true);
+
+    // its mark in the text unfolds it, and only it
+    const foldedBefore = await others.evaluateAll((cards) => cards.filter((c) => c.classList.contains("folded")).length);
+    await page.locator(`.cm-comment-mark[data-comment="${id}"]:visible, #preview mark[data-comment="${id}"]:visible`).first().click();
+    await card.locator(".messages").waitFor({ state: "visible", timeout: 5000 });
+    same("asked for from the text, that thread unfolds, read, and no other does",
+      [await card.locator(".message").count(), await card.locator(".unread").isVisible(), await others.evaluateAll((cards) => cards.filter((c) => c.classList.contains("folded")).length)],
+      [2, false, foldedBefore - 1]);
+    await page.reload({ waitUntil: "load" }); await page.waitForFunction(() => window.vesselNext?.documents.path);
+    if (await page.getAttribute('.top [data-part="comments"]', "aria-pressed") !== "true") await page.click('.top [data-part="comments"]');
+    await card.waitFor({ state: "visible", timeout: 8000 });
+    same("what was unfolded stays unfolded", await card.locator(".messages").isVisible(), true);
     await card.locator(".fold").click();
-    same("unfolded, it is all there and read", [await card.locator(".message").count(), await card.locator(".unread").isVisible()], [2, false]);
+    same("and folds again by hand", await card.locator(".messages").isVisible(), false);
   }
 
   // the list says which documents have open comments, and how many

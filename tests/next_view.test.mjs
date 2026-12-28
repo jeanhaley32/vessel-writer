@@ -102,6 +102,16 @@ try {
   same("a switch is saved by the server, and the page loads again", (await send("GET", "api/features")).features[0].on, !first.on);
   await page.waitForFunction(() => window.vesselNext);
   await page.click("#save-now");
+  // Tools: what the server lists, Lessons among it
+  await page.click("#tools-btn");
+  await page.waitForSelector("#tools .grid a");
+  const lessonsOn = (await send("GET", "api/features")).features.some((f) => f.id === "lessons" && f.on);
+  const toolNames = await page.locator("#tools .grid a b").allInnerTexts();
+  same("Tools lists what is hosted here, and Lessons while that is on", [toolNames.includes("Writer"), toolNames.includes("Lessons")], [true, lessonsOn]);
+  console.log("   (lessons on in this run: " + lessonsOn + ")");
+  same("and nothing in the list can run", await page.locator('#tools .grid a[href^="javascript"]').count(), 0);
+  await page.click("#tools ui-dialog-close button");
+
   // the list's own text size, from Appearance
   const listSize = () => page.locator("#tree ui-tree-item-label").first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
   const sizeBefore = await listSize();

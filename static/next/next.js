@@ -16,7 +16,7 @@ import { asker } from "./ask.js?v=n1";
 import { ChatPane } from "./chat.js?v=n6";
 import { CommentMarks } from "./comment-marks.js?v=n2";
 import { CommentStore } from "./comment-store.js?v=n1";
-import { CommentsPane } from "./comments.js?v=n4";
+import { CommentsPane } from "./comments.js?v=n5";
 import { Conversation } from "./conversation.js?v=n2";
 import { Documents } from "./documents.js?v=n5";
 import { paragraphInHand } from "./focus.js?v=n1";
@@ -28,6 +28,7 @@ import { Reading, versionRows } from "./reading.js?v=n2";
 import { SlidingPane } from "./slide.js?v=n3";
 import { SidePane } from "./side.js?v=n5";
 import { TerminalPane } from "./terminal.js?v=n1";
+import { setUpTools } from "./tools.js?v=n2";
 import { View } from "./view.js?v=n4";
 import { Workspaces } from "./workspace-store.js?v=n2";
 import { WorkspacePicker } from "./workspaces.js?v=n2";
@@ -290,6 +291,7 @@ const COMMANDS = {
   "Focus on the paragraph": () => view.toggle("focus"),
   "Whole screen": () => view.wholeScreen(),
   "Keyboard shortcuts": () => { $("#keys").open = true; },
+  "Tools and Lessons": () => $("#tools-btn").click(),
   "Download everything": () => { location.href = "api/export?all=1"; },
   ...(CONFIG.relay && { "Show or hide the chat": () => side.toggle("chat") }),
   "Show or hide the comments": () => side.toggle("comments"),
@@ -381,6 +383,7 @@ if (!solo) {
 }
 if (!CONFIG.tickets) for (const el of document.querySelectorAll(".needs-tickets")) el.remove();
 view.onWindow = (name) => parts.open(name);
+if (!solo) setUpTools($("#tools-btn"), $("#tools"));
 // A part that is in a window of its own is left out here, and comes back when that window closes.
 const setOut = (part, out) => {
   if (part !== "documents") side.setOut(part, out);
