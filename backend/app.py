@@ -308,7 +308,7 @@ async def put_doc(body: SaveBody, request: Request):
             # session ended (server restart). Its copy can be stale, so it must
             # reload rather than write over the live document.
             raise HTTPException(409, "document has a live session; reload the editor")
-    res = _store(body.path, content, body.title)
+    res = _store(body.path, content, body.title, keep_previous=body.create)      # a name deleted a moment ago keeps its last version
     _fire_assistant_edit(body, res, before, body.content if body.external else content)
     return res
 

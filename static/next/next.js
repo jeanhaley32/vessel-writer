@@ -10,7 +10,7 @@ import { resizeText, setUpAppearance } from "./appearance.js?v=n2";
 import { clientLog } from "./api.js?v=n2";
 import { ChatPane } from "./chat.js?v=n2";
 import { Conversation } from "./conversation.js?v=n1";
-import { Documents } from "./documents.js?v=n2";
+import { Documents } from "./documents.js?v=n3";
 import { Files, titleOf } from "./files.js?v=n2";
 import { SidePane } from "./side.js?v=n1";
 

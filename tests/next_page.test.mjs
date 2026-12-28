@@ -66,7 +66,8 @@ try {
   await start();
   for (const [p, content] of [["One.md", "# One\n"], ["Two.md", "# Two\n"], ["folder/Three.md", "# Three\n"], ["Shared.md", "shared\n"], ["Restart.md", "before\n"], ["Offline.md", "start\n"],
     ["Blank.md", "keep me\n"], ["Gone.md", "gone\n"], ["Idle.md", "idle\n"], ["Slow.md", "slow\n"], ["Race.md", "race\n"], ["Twice.md", "twice\n"],
-    ["Watched.md", "watched\n"], ["box/In.md", "in\n"], ["Busy.md", "busy\n"], ["code/main.go", "package main\n"]]) await send("PUT", "api/doc", { path: p, content });
+    ["Watched.md", "watched\n"], ["box/In.md", "in\n"], ["Busy.md", "busy\n"], ["Del.md", "del\n"], ["Dbl.md", "dbl\n"], ["Split.md", "split\n"],
+    ["Caret.md", "alpha beta gamma"], ["Above.md", "first line\nlast line"], ["code/main.go", "package main\n"]]) await send("PUT", "api/doc", { path: p, content });
   browser = await chromium.launch({ executablePath: chromiumPath });
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } }), page = await context.newPage();
   const errors = [];
@@ -205,6 +206,59 @@ try {
   await page.waitForFunction(() => !window.vesselNext.documents.active, null, { timeout: 8000 }).catch(() => {});
   await pause(2500);
   same("a deletion elsewhere stays, and closes it here", [(await listed()).includes("Watched.md"), await active("!!a")], [false, false]);
+
+  // typed while the page was finding out that the document was deleted elsewhere: the words are kept, and it with them
+  await open("Del.md");
+  await page.click(".cm-content"); await page.keyboard.press("Control+End");
+  rule = (req) => (req.url.startsWith("/api/structure") ? { before: 1500 } : null);
+  await send("POST", "api/delete", { path: "Del.md" });
+  await pause(400);
+  await page.keyboard.type("precious", { delay: 30 });
+  same("typing while a deletion is looked into is kept", [await storedAs("Del.md", "del\nprecious"), (await listed()).includes("Del.md"), await text()], ["del\nprecious", true, "del\nprecious"]);
+  rule = () => null;
+  await live();
+
+  // a second write goes out while the document is being read again: what it carried is not put in twice
+  await open("Dbl.md");
+  await stop(); await start();
+  rule = (req) => (req.method === "GET" && req.url.startsWith("/api/doc") ? { before: 1500 } : null);
+  await type("abc");
+  await pause(1700);
+  await page.keyboard.type("def");
+  await page.evaluate(() => { window.vesselNext.documents.open("Nope.md"); });
+  same("typing is never doubled by a write during the read", [await storedAs("Dbl.md", "dbl\nabcdef", 25000), await live(), await text()], ["dbl\nabcdef", true, "dbl\nabcdef"]);
+  rule = () => null;
+
+  // renamed here while its hand-over is failing and the move's answer is slow: one document, under the new name
+  await open("Split.md");
+  await stop(); await start();
+  rule = (req) => (isWrite(req) ? { status: 503 } : null);
+  await type("words");
+  await pause(3000);
+  rule = (req) => (isWrite(req) ? { status: 503 } : req.url.startsWith("/api/move") ? { after: 1500 } : null);
+  await page.evaluate(() => { window.vesselNext.files.move("f:Split.md", "Whole.md"); });
+  await pause(500);
+  rule = (req) => (req.url.startsWith("/api/move") ? { after: 1500 } : null);
+  same("a rename during a failing hand-over keeps one document", [await storedAs("Whole.md", "split\nwords", 30000), (await listed()).includes("Split.md")], ["split\nwords", false]);
+  rule = () => null;
+  await live();
+
+  // others wrote above while the session was away: the caret stays where it was in the text
+  await open("Caret.md");
+  await page.click(".cm-content"); await page.keyboard.press("Control+End");
+  await stop(); await start();
+  await send("PUT", "api/doc", { path: "Caret.md", content: "NEW\nalpha beta gamma", external: true });
+  await page.waitForFunction(() => window.vesselWriter.getContent().startsWith("NEW"), null, { timeout: 15000 }).catch(() => {});
+  await page.keyboard.type(" two");
+  same("the caret follows the text", await storedAs("Caret.md", "NEW\nalpha beta gamma two"), "NEW\nalpha beta gamma two");
+  // and with typing going on at the same time, elsewhere in the text
+  await open("Above.md");
+  await page.click(".cm-content"); await page.keyboard.press("Control+End");
+  await stop(); await start();
+  await send("PUT", "api/doc", { path: "Above.md", content: "NEW first line\nlast line", external: true });
+  await page.keyboard.type(" 0123456789", { delay: 250 });
+  same("typing straight through a change elsewhere stays whole", await storedAs("Above.md", "NEW first line\nlast line 0123456789", 25000), "NEW first line\nlast line 0123456789");
+  await live();
 
   // a name written another way, and one made since the list was read, are still taken
   await page.evaluate(() => window.vesselNext.files.make("document", "folder//Three.md"));

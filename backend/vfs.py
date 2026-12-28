@@ -397,6 +397,7 @@ class VFS:
     def _exists(self, table: str, path: str) -> bool:
         return self.db.execute(f"SELECT 1 FROM {table} WHERE path=?", (path,)).fetchone() is not None
 
+    @_locked
     def has_document(self, path: str) -> bool:
         """Whether there is a document at `path`, deleted ones aside."""
         return self.db.execute("SELECT 1 FROM documents WHERE path=? AND deleted_at IS NULL", (norm(path),)).fetchone() is not None

@@ -2,15 +2,16 @@
 // then, and if the next one does not arrive, it stays as it was.
 import { latestWins, wasAborted } from "../latest.js?v=slow1";
 import { api, clientLog } from "./api.js?v=n2";
-import { DocumentSession } from "./session.js?v=n2";
+import { carry, placeIn } from "./rebase.js?v=n1";
+import { DocumentSession } from "./session.js?v=n3";
 
 const REOPEN_AFTER_MS = 3000, LOAD_TIMEOUT_MS = 30000;
+const CARRY_TRIES = 3;      // rounds a reopen makes with the editor free before it holds it for one
 
 export class Documents {
   #navigation = latestWins();
   #options;
   #reopenTimer = null; #reopening = false;
-  #handing = new Set();      // sessions that are off the page and still have text to give
   active = null;       // the DocumentSession on show
   opening = null;      // the path being opened
 
@@ -23,7 +24,7 @@ export class Documents {
     document.addEventListener("visibilitychange", wake);
     window.addEventListener("beforeunload", (e) => {
       if (!this.active) return;
-      if (this.active.unsaved || this.#handing.size) { e.preventDefault(); e.returnValue = ""; }      // typing the server has not stored would go with the tab
+      if (this.active.unsaved) { e.preventDefault(); e.returnValue = ""; }      // typing the server has not stored would go with the tab
       this.active.settle();
     });
   }
@@ -33,8 +34,8 @@ export class Documents {
   open(path) {
     const { active } = this;
     if (active?.path !== path) return this.#switch(path);
-    if (active.over) return this.#reopen(active);
     if (this.opening) this.#stay();      // back to the one that is still here
+    else if (active.over) this.#reopen(active);
     active.focus();
   }
 
@@ -67,50 +68,66 @@ export class Documents {
     this.opening = null;
     this.active?.hold(false);
     this.#options.onOpened(this.active?.path ?? null);
+    if (this.active) this.#options.onStatus(...(this.active.unsaved ? ["editing…", "editing"] : ["saved", "saved"]));
     if (this.active?.over) this.#reopen(this.active);
   }
 
   // ---- the same document, on a new session, because the one it had ended (a restart, a move, a deletion) ----
-  // The editor takes typing throughout: what is typed while the text goes out and comes back is carried over at the end.
+  // The editor takes typing throughout. Each round hands the text over, notes it (`sent`), and reads the document; if no
+  // write began meanwhile, what was typed since `sent` is exactly what the server lacks, and it is put into the new
+  // session as typing. Where others changed the same part, the next round lets the server merge it; after a few such
+  // rounds the editor is held for one, so that it ends.
   async #reopen(session, maybeDeleted = false) {
     if (this.#reopening) return;
     this.#reopening = true;
     clearTimeout(this.#reopenTimer);
     const here = () => session === this.active && !this.opening;
+    let held = false, focused = false;
     try {
-      while (here()) {
+      for (let round = 1; here(); round++) {
+        await session.ready();
         const path = session.path;
-        if (maybeDeleted && !session.unsaved && !await this.#exists(path)) { if (here()) this.#gone(path); return; }
+        if (maybeDeleted && !session.unsaved && !await this.#exists(path)) {
+          if (here() && !session.unsaved && session.path === path) { this.#gone(path); return; }
+          continue;      // typed meanwhile: its text is kept, which brings the document back
+        }
+        maybeDeleted = false;
+        if (round > CARRY_TRIES && !held) { focused = session.view.hasFocus; session.hold(held = true); }
         if (!await session.settle()) return;      // the session tries again by itself, unless the server refused the text
-        const sent = session.content, loaded = await this.#load(path);
-        if (here() && session.path === path) { this.#swap(session, loaded, sent); return; }      // else left, or moved meanwhile
+        const sent = session.content, sends = session.sends;
+        const loaded = await this.#load(path).catch((e) => { if (e.status !== 404) throw e; return null; });
+        if (!here()) return;
+        if (session.path !== path || session.sends !== sends) continue;      // moved, or a write went out while it was read
+        if (!loaded) {
+          if (!session.unsaved) { this.#gone(path); return; }
+          continue;
+        }
+        const typed = carry(sent, session.content, loaded.content);
+        if (typed === false) continue;
+        this.#swap(session, loaded, typed, focused);
+        return;
       }
     } catch (e) {
       clientLog("warn", `next: ${session.path} could not be opened again: ${e.message}`);
-      if (e.status === 404 && here()) this.#gone(session.path);
-      else this.#reopenTimer = setTimeout(() => { if (here()) this.#reopen(session); }, REOPEN_AFTER_MS);
-    } finally { this.#reopening = false; }
+      this.#reopenTimer = setTimeout(() => { if (here()) this.#reopen(session); }, REOPEN_AFTER_MS);
+    } finally {
+      this.#reopening = false;
+      if (held && session === this.active) { session.hold(false); session.focus(); }
+    }
   }
 
-  #swap(before, loaded, sent) {
-    const { state, scrollDOM, hasFocus } = before.view, { anchor, head } = state.selection.main, top = scrollDOM.scrollTop;
-    this.active = null;      // #show closes what is open, and this one still has text to give
-    const now = this.#show(loaded), end = () => now.view.state.doc.length;
-    if (before.carryInto(now, sent)) before.close(); else this.#handOver(before);
-    now.view.dispatch({ selection: { anchor: Math.min(anchor, end()), head: Math.min(head, end()) } });
+  // The new session takes the old one's place: what was typed and not yet sent, the caret and the scroll go along.
+  #swap(before, loaded, typed, focused) {
+    const { state, scrollDOM } = before.view, hasFocus = focused || before.view.hasFocus, { anchor, head } = state.selection.main, top = scrollDOM.scrollTop;
+    const was = before.content;
+    this.active = null;      // #show closes what is open; this one is closed here
+    before.close();
+    const now = this.#show(loaded);
+    if (typed) now.view.dispatch({ changes: typed });
+    now.view.dispatch({ selection: { anchor: placeIn(was, now.content, anchor), head: placeIn(was, now.content, head) } });
     now.view.scrollDOM.scrollTop = top;
     if (hasFocus) now.focus();
     this.#options.onOpened(now.path);
-  }
-
-  // Typing that has no place in the new session as it is, because others wrote meanwhile. The server merges it in, and the
-  // new session brings it here.
-  async #handOver(before) {
-    before.view.dom.remove();
-    this.#handing.add(before);
-    while (!await before.settle() && !before.refused) await new Promise((ok) => setTimeout(ok, REOPEN_AFTER_MS));
-    this.#handing.delete(before);
-    before.close();
   }
 
   #show(loaded) {
@@ -127,7 +144,7 @@ export class Documents {
 
   #gone(path) {
     this.#close();
-    this.#options.onNotice(`“${path}” was deleted.`);
+    this.#options.onNotice(`“${path}” is not there any more: it was deleted, or moved while this page could not follow.`);
   }
 
   #close() {
@@ -155,8 +172,6 @@ export class Documents {
   // Runs a move, and takes the open document along if it was moved.
   async moving(newPath, work) {
     const session = this.active, to = session && newPath(session.path);
-    if (!to) return work();
-    await session.whileMoving(work);
-    session.moved(to);
+    return to ? session.whileMoving(to, work) : work();
   }
 }

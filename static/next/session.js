@@ -49,6 +49,7 @@ export class DocumentSession {
   #storedBehind = 0;       // what it was when the last complete save began
   #writing = Promise.resolve(true);      // the write that is out, which the next one waits for
   #gate = null;            // the document is being moved from this page: writes wait to learn its new path
+  #sends = 0;              // writes begun, so a reopen can tell that none went out while it read the document
   #streamTimer = null; #wentTo = null;
   #writeId = null;         // names one external write until it is known to be made, so a resend is not merged twice
   #emptied = false;        // all its text was taken out, and that was not saved
@@ -93,23 +94,12 @@ export class DocumentSession {
   // Whether this tab wrote something the server may not have stored.
   get unsaved() { return this.dirty || (!this.over && this.unsent) || this.#behind !== this.#storedBehind; }
   get refused() { return this.#refused; }
+  get sends() { return this.#sends; }
+  // Resolves once no move of this document is under way.
+  async ready() { while (this.#gate) await this.#gate; }
   focus() { this.view.focus(); }
   // A document waiting to be left takes no typing.
   hold(held) { this.view.dom.inert = held; }
-
-  // What was typed here since `text`, put into the document's new session as typing of its own. Only when that session
-  // starts from `text`, so that the places are the same.
-  carryInto(next, text) {
-    const mine = this.content;
-    if (mine === text) return true;
-    if (next.content !== text) return false;
-    let from = 0, tail = 0;
-    const most = Math.min(mine.length, text.length);
-    while (from < most && mine[from] === text[from]) from++;
-    while (tail < most - from && mine[mine.length - 1 - tail] === text[text.length - 1 - tail]) tail++;
-    next.view.dispatch({ changes: { from, to: text.length - tail, insert: mine.slice(from, mine.length - tail) } });
-    return true;
-  }
 
   #startOutbox() {
     this.#outbox = updateOutbox({
@@ -184,12 +174,18 @@ export class DocumentSession {
     this.#end();
   }
 
-  // Runs a move of this document. No write goes out until it is known where the document is.
-  async whileMoving(work) {
+  // Runs a move of this document to `to`. No write goes out until it is known where the document is: the new path is
+  // in place before the writes that waited go on.
+  async whileMoving(to, work) {
     for (let last; last !== this.#writing;) { last = this.#writing; await last; }
     let open;
     this.#gate = new Promise((ok) => { open = ok; });
-    try { return await work(); } finally { this.#gate = null; open(); }
+    try {
+      const done = await work();
+      this.path = to;
+      this.#leaveSession();
+      return done;
+    } finally { this.#gate = null; open(); if (this.over && !this.#closed) this.onEnded(this); }
   }
 
   #edited() {
@@ -245,12 +241,17 @@ export class DocumentSession {
   #store() { return this.#writing = this.#writing.then(() => this.#write()); }
 
   async #write() {
-    while (this.#gate) await this.#gate;
+    await this.ready();
     if (this.#closed || !this.unsaved) return !this.#closed;
     if (!this.over && this.unsent) {      // the server stores its own copy of the text, so that has to be complete first
       this.#behind++;
       this.#outbox.retryNow();
-      if (!await this.#outbox.drained(SETTLE_WAIT_MS) && !this.over) return false;
+      if (!await this.#outbox.drained(SETTLE_WAIT_MS) && !this.over) {
+        if (!this.#outbox.waiting()) { this.onStatus("slow connection, still sending…", "waiting"); this.#retrySoon(); }      // a failure retries by itself
+        return false;
+      }
+      await this.ready();
+      if (this.#closed) return false;
     }
     const content = this.content, edits = this.#edits;
     let behind = this.#behind;
@@ -263,6 +264,7 @@ export class DocumentSession {
       this.#storedBehind = behind;
       return true;
     }
+    this.#sends++;
     try {
       if (this.over) await this.#writeOver(content);
       else {
