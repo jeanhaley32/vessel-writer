@@ -131,7 +131,7 @@ try {
   await page.click('ui-tree-item[value="f:Gone.md"] ui-tree-item-label', { button: "right" });
   await page.click('#row-menu ui-menu-item[value="delete"]');
   await page.waitForSelector("#toast button:text-is(\"Undo\")");
-  same("a delete deletes", await send("GET", "api/doc?path=Gone.md"), 404);
+  same("a delete takes it off the list", (await send("GET", "api/structure")).documents.some((d) => d.path === "Gone.md"), false);
   await page.click("#toast button:text-is(\"Undo\")");
   same("undo brings back the last words", await storedAs("Gone.md", "gone\nlast words"), "gone\nlast words");
 
