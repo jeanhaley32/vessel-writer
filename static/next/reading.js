@@ -5,7 +5,7 @@ import { drawMarks } from "../bujo.js?v=cf1";
 import { drawLinks } from "../doclinks.js?v=cf1";
 import { api } from "./api.js?v=n2";
 import { drawFigures } from "./figures.js?v=n4";
-import { PreviewNotes } from "./preview-notes.js?v=n1";
+import { PreviewNotes } from "./preview-notes.js?v=n2";
 import { placeIn } from "./rebase.js?v=n2";
 import { mapBlocks, stamp } from "./source-map.js?v=n1";
 import { Tables } from "./tables.js?v=n1";
@@ -98,14 +98,15 @@ export class Reading {
     if (code) article.replaceChildren(codeBlock(text, code));
     else {
       article.innerHTML = window.vesselMarkdown.sanitize(window.marked.parse(text, { gfm: true }));      // others write these documents too
-      const source = text.replace(/\r\n?/g, "\n"), blocks = this.notes ? mapBlocks(article, source) : null;      // before more is drawn
+      const source = text.replace(/\r\n?/g, "\n"), blocks = mapBlocks(article, source);      // before more is drawn
       // markdown's own boxes arrive disabled and now work; one written as HTML has no line to tick
       article.querySelectorAll('input[type="checkbox"]').forEach((box, n) => { box.dataset.task = n; box.disabled = !box.disabled; });
       drawMarks(article, path);
       drawLinks(article);
       this.#tables.draw(path);
       drawFigures(article);
-      if (blocks && stamp(article, blocks)) this.#notes.draw(source);      // where the lines cannot be told, none are shown or added
+      // where the lines cannot be told, nothing is added from here and no note is shown
+      if (blocks && stamp(article, blocks)) this.#notes.draw(source, { notes: this.notes });
     }
     article.scrollTop = top;
     if (held) article.querySelector(`input[data-task="${held}"]`)?.focus({ preventScroll: true });

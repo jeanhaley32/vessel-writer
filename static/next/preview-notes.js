@@ -1,6 +1,6 @@
-// The notes in the rendered view, while its Notes switch is on: each drawn where it is in the text and edited in place,
-// and a new one added between two blocks. Every change is an edit of the editor's own, made only where the text still
-// reads as it did when the view was drawn.
+// Writing from the rendered view. Between any two blocks a line offers to add text or a note there; and while the Notes
+// switch is on, each note is drawn where it is in the text and edited in place. Every change is an edit of the editor's
+// own, made only where the text still reads as it did when the view was drawn.
 import { change, noteSpans } from "./notes.js?v=n2";
 import { placeIn } from "./rebase.js?v=n2";
 
@@ -55,13 +55,13 @@ export class PreviewNotes {
   // The box is given up, with what is in it: the notes are being switched off.
   drop() { this.#box = null; }
 
-  // The article holds `text` as just drawn, its blocks stamped with their lines.
-  draw(text) {
+  // The article holds `text` as just drawn, its blocks stamped with their lines. The notes are drawn only when asked for.
+  draw(text, { notes = true } = {}) {
     this.#text = text;
     this.#box = null;
     const article = this.#article, blocks = [...article.children];
     let line = 1, counted = 0;
-    for (const span of noteSpans(text)) {
+    for (const span of notes ? noteSpans(text) : []) {
       if (span.code) continue;
       line += text.slice(counted, span.from).split("\n").length - 1;
       counted = span.from;
@@ -94,14 +94,20 @@ export class PreviewNotes {
     this.#article.insertBefore(chip, blocks.find((b) => +b.dataset.from > line) ?? null);
   }
 
-  // The line between two blocks that a click turns into a box. `at` is where its note would be written.
+  // The line between two blocks that a click turns into a box. `at` is where what is typed would be written: text of the
+  // document's own, as markdown, or a note.
   #gap(at) {
-    const gap = make("div", "note-gap"), add = make("button", "", { type: "button", "aria-label": "Add a note here" });
-    add.onclick = () => {
-      const box = this.#open("", "New note", (value) => this.#add(at, value), () => box.remove());
-      if (box) { gap.after(box); box.focus(); }
+    const gap = make("div", "note-gap");
+    const offer = (words, label, kind, done) => {
+      const add = make("button", "", { type: "button", "aria-label": label });
+      add.textContent = words;
+      add.onclick = () => {
+        const box = this.#open("", label, done, () => box.remove(), kind);
+        if (box) { gap.after(box); box.focus(); }
+      };
+      return add;
     };
-    gap.append(add);
+    gap.append(offer("+ text", "Add text here", "text", (value) => this.#add(at, value, false)), offer("+ note", "Add a note here", "note", (value) => this.#add(at, value, true)));
     return gap;
   }
 
@@ -115,15 +121,20 @@ export class PreviewNotes {
 
   // A box for a note's words: Enter hands them to `done`, which says whether it is finished with it; Escape leaves. There
   // is one at a time: an untouched one gives way (`leave` takes it out), one with something typed stays, and this is null.
-  #open(value, label, done, leave) {
+  #open(value, label, done, leave, kind = "note") {
     const old = this.#box;
     if (old?.isConnected) {
       if (old.value !== old.defaultValue) { old.focus(); return null; }
       old.leave();
     }
-    const box = make(value.includes("\n") ? "textarea" : "input", "note-box", { "aria-label": label, placeholder: "Note", autocomplete: "off" });
+    const text = kind === "text";      // the document's own words run to several lines: Shift Enter for the next one
+    const box = make(text || value.includes("\n") ? "textarea" : "input", text ? "note-box text-box" : "note-box",
+      { "aria-label": label, placeholder: text ? "Write here, in markdown. Enter adds it, Shift Enter makes a new line." : "Note", autocomplete: "off" });
     box.defaultValue = value;
-    if (box.tagName === "TEXTAREA") box.rows = value.split("\n").length;
+    if (box.tagName === "TEXTAREA") {
+      box.rows = Math.max(text ? 2 : 1, value.split("\n").length);
+      box.oninput = () => { box.rows = Math.max(2, box.value.split("\n").length); };
+    }
     box.onclick = (e) => { e.preventDefault(); e.stopPropagation(); };
     box.onkeydown = (e) => {
       if (e.isComposing || (e.key !== "Escape" && (e.key !== "Enter" || e.shiftKey))) return;
@@ -157,19 +168,20 @@ export class PreviewNotes {
     return true;
   }
 
-  #add(at, value) {
-    const view = this.#view, said = value.trim(), was = this.#text;
+  // `value` goes in at `at`, set off by blank lines: as a note, or as it was typed.
+  #add(at, value, asNote) {
+    const view = this.#view, said = asNote ? value.trim() : value.replace(/\s+$/, "").replace(/^\s*\n/, ""), was = this.#text;
     if (!said) return true;
     if (!view) return this.#refuse("Not written: the document is not ready.");
     // Others may have typed since the view was drawn: the place is followed, and must still be between the same lines.
     const now = view.state.doc.toString(), here = at === was.length ? now.length : placeIn(was, now, at);
     const same = firstLine(now.slice(here)) === firstLine(was.slice(at)) && lastWritten(now.slice(0, here)) === lastWritten(was.slice(0, at));
     if (!same || (at < was.length && here > 0 && now[here - 1] !== "\n")) {
-      return this.#refuse("Not written: the document changed there. Copy your note, press Escape and add it again.");
+      return this.#refuse("Not written: the document changed there. Copy what you wrote, press Escape and add it again.");
     }
     const head = now.slice(0, here), lead = !head || /(^|\n)[ \t]*\n$/.test(head) ? "" : head.endsWith("\n") ? "\n" : "\n\n";
-    const note = `<!-- ${said} -->`;
-    return this.#write(view, { from: here, insert: lead + note + (here === now.length ? "\n" : "\n\n") }, here + lead.length, note);
+    const written = asNote ? `<!-- ${said} -->` : said;
+    return this.#write(view, { from: here, insert: lead + written + (here === now.length ? "\n" : "\n\n") }, here + lead.length, asNote ? written : "");
   }
 
   // Writes what the box holds into the note's place; emptied, the note goes.

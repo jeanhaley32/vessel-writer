@@ -132,7 +132,8 @@ try {
     await page.waitForFunction((x) => document.querySelector("#preview").dataset.path === x, p);
   };
   const chips = () => page.locator("#preview .next-note").allTextContents();
-  const gaps = page.locator("#preview .note-gap button");
+  const gaps = page.locator('#preview .note-gap button[aria-label="Add a note here"]');
+  const textGaps = page.locator('#preview .note-gap button[aria-label="Add text here"]');
   const box = page.locator("#preview .note-box");
   const stamps = () => page.locator("#preview > [data-from]").evaluateAll((all) => all.map((el) => `${el.tagName} ${el.dataset.from}-${el.dataset.to}`));
   const toast = () => page.locator("#toast").innerText();
@@ -149,7 +150,8 @@ try {
   const notes = page.locator("#notes-toggle button");
 
   await show("Map.md", MAP);
-  same("off at first: nothing of notes is drawn", [await notes.getAttribute("aria-pressed"), await chips(), await gaps.count(), await stamps()], ["false", [], 0, []]);
+  same("off at first: no note is drawn, and the lines to add from are there", [await notes.getAttribute("aria-pressed"), await chips(), await gaps.count() > 0, (await stamps()).length > 0],
+    ["false", [], true, true]);
   await notes.click();
   await page.waitForSelector("#preview .next-note");
   same("each block has its lines", await stamps(), ["H1 1-1", "P 3-3", "UL 7-8", "DIV 10-12", "PRE 14-16", "H2 18-18", "P 19-19", "P 23-23"]);
@@ -165,11 +167,24 @@ try {
   }), "Closing  words.");
   same("in the middle of its sentence", await page.evaluate(() => { const n = document.querySelector("#preview p > .next-note"); return [n.previousSibling.textContent, n.nextSibling.nextSibling.textContent]; }), ["Closing ", " words."]);
   await gaps.nth(1).hover();
-  same("the line to add one is there when pointed at", await becomes(() => gaps.nth(1).evaluate((b) => getComputedStyle(b).opacity), "1"), "1");
+  await gaps.nth(1).hover({ force: true });
+  same("the line to add one is there when pointed at", await becomes(() => gaps.nth(1).evaluate((b) => getComputedStyle(b.parentElement).opacity), "1"), "1");
   await shot("preview-notes");
 
   await show("Two.md", "Alpha.\n\nBeta.\n");
   same("a line above, between and below", await gaps.count(), 3);
+
+  // the document's own words can be added from here too, with or without the notes on show
+  await textGaps.nth(1).click();
+  await page.locator("#preview .text-box").fill("Between, in **markdown**.");
+  await page.keyboard.press("Shift+Enter"); await page.keyboard.type("A second line.");
+  await page.keyboard.press("Enter");
+  same("text added between two blocks is written into the source there, set off by blank lines",
+    await becomes(() => page.evaluate(() => window.vesselWriter.getContent()), "Alpha.\n\nBetween, in **markdown**.\nA second line.\n\nBeta.\n"), "Alpha.\n\nBetween, in **markdown**.\nA second line.\n\nBeta.\n");
+  same("and is drawn as the document's own", await becomes(() => page.locator("#preview strong").allTextContents(), ["markdown"]), ["markdown"]);
+  await page.locator(".cm-content").evaluate(() => {});
+  await page.evaluate(() => { const v = window.vesselNext.documents.active.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: "Alpha.\n\nBeta.\n" } }); });
+  await becomes(() => gaps.count(), 3);
   await add("Beta.", "hello there");
   same("Enter writes the note on a line of its own", await text(), "Alpha.\n\n<!-- hello there -->\n\nBeta.\n");
   same("it is drawn, and stored", [await becomes(chips, ["hello there"]), await becomes(() => stored("Two.md"), "Alpha.\n\n<!-- hello there -->\n\nBeta.\n")], [["hello there"], "Alpha.\n\n<!-- hello there -->\n\nBeta.\n"]);
@@ -274,7 +289,7 @@ try {
   await page.waitForSelector("#preview h1");
   same("the switch is kept through a reload", [await notes.getAttribute("aria-pressed"), (await chips()).length], ["true", 4]);
   await notes.click();
-  same("off again", [await becomes(chips, []), await gaps.count()], [[], 0]);
+  same("off again: the notes go, the lines to add from stay", [await becomes(chips, []), await gaps.count() > 0], [[], true]);
 
   // an EPUB has none of them, and none of a heading inside one is a title; the download of the source has them
   await send("PUT", "api/doc", { path: "book/1.md", content: "<!--\n# SECRET heading\n-->\n\nStory <!-- SECRET aside --> told.\n\n```html\n<!-- shown code -->\n```\n\n1. one\n\n       <!-- code in a list -->\n\n<!-- SECRET left open\n" });
@@ -293,9 +308,9 @@ try {
   await phone.waitForFunction(() => window.vesselNext?.documents.path === "Phone.md");
   await phone.tap("#preview-toggle button");
   await phone.tap("#notes-toggle button");
-  const tapped = phone.locator("#preview .note-gap button").nth(1);
+  const tapped = phone.locator('#preview .note-gap button[aria-label="Add a note here"]').nth(1);
   await tapped.waitFor();
-  same("on a phone the + note is on show and big enough to tap", await tapped.evaluate((b) => [getComputedStyle(b).opacity > 0, b.getBoundingClientRect().height >= 40]), [true, true]);
+  same("on a phone the + note is on show and big enough to tap", await tapped.evaluate((b) => [getComputedStyle(b.parentElement).opacity > 0, b.getBoundingClientRect().height >= 40]), [true, true]);
   await tapped.tap();
   await phone.locator("#preview .note-box").fill("by thumb");
   await phone.locator("#preview .note-box").press("Enter");

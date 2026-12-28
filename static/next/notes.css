@@ -15,16 +15,18 @@
 
 /* The line between two blocks: it takes no room, and is there when pointed at. */
 .next #preview .note-gap { position: relative; height: 0; }
-.next #preview .note-gap button { position: absolute; top: calc(-1 * var(--s-4)); left: 0; display: flex; align-items: center; gap: var(--s-2);
-  width: 100%; height: var(--s-4); padding: 0; border: 0; background: none; color: var(--ink-soft); font: var(--fs-1)/1 var(--ui);
-  opacity: 0; cursor: pointer; }
-.next #preview .note-gap button::before { content: "+ note"; }
-.next #preview .note-gap button::after { content: ""; flex: 1; border-top: 1px solid var(--rule); }
-.next #preview .note-gap button:is(:hover, :focus-visible) { opacity: 1; }
+.next #preview .note-gap { display: flex; align-items: center; gap: var(--s-3); opacity: 0; }
+.next #preview .note-gap::after { content: ""; flex: 1; align-self: flex-start; margin-top: calc(-1 * var(--s-2)); border-top: 1px solid var(--rule); }
+.next #preview .note-gap button { position: relative; top: calc(-1 * var(--s-4)); height: var(--s-4); padding: 0; border: 0; background: none; color: var(--ink-soft);
+  font: var(--fs-1)/1 var(--ui); white-space: nowrap; cursor: pointer; }
+.next #preview .note-gap button:is(:hover, :focus-visible) { color: var(--accent); }
+.next #preview .note-gap:is(:hover, :focus-within) { opacity: 1; }
+.next #preview .text-box { font: inherit; color: var(--ink); resize: vertical; }
 /* a finger cannot point without pressing, so there it is always on show */
 @media (any-pointer: coarse), (max-width: 760px) {
-  .next #preview .note-gap { height: auto; }
-  .next #preview .note-gap button { position: static; height: 40px; margin-block: calc(-1 * var(--s-3)); opacity: .75; }
+  .next #preview .note-gap { height: auto; opacity: .75; }
+  .next #preview .note-gap::after { align-self: center; margin-top: 0; }
+  .next #preview .note-gap button { position: static; height: 40px; min-width: 40px; margin-block: calc(-1 * var(--s-3)); }
   .next #preview .next-note { min-height: 40px; }
   .next #preview .note-box { min-height: 40px; font-size: 16px; }      /* under 16px an iPhone zooms in */
 }
