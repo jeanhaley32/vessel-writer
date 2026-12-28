@@ -5,6 +5,17 @@ import { change, noteSpans } from "./notes.js?v=n2";
 import { placeIn } from "./rebase.js?v=n2";
 
 const QUOTE = /^[ \t]*(?:>[ \t]*)+/;
+// How each kind of thing that can be added is written, from the words typed for it.
+const each = (lead) => (text) => (text ? text.split("\n").map((line) => lead + line).join("\n") : "");
+const WRITTEN = {
+  text: (text) => text,
+  h2: (text) => (text ? "## " + text.replace(/\n/g, " ") : ""), h3: (text) => (text ? "### " + text.replace(/\n/g, " ") : ""),
+  bullet: each("- "), numbered: (text) => (text ? text.split("\n").map((line, n) => `${n + 1}. ${line}`).join("\n") : ""), task: each("- [ ] "),
+  quote: each("> "), code: (text) => (text ? "```\n" + text + "\n```" : ""),
+};
+const LABEL = { text: "Add a paragraph here", h2: "Add a heading here", h3: "Add a smaller heading here", bullet: "Add bullets here, one a line",
+  numbered: "Add numbered items here, one a line", task: "Add tasks here, one a line", quote: "Add a quote here", code: "Add a code block here",
+  note: "Add a note here", like: "Add an item here", "like-task": "Add a task here" };
 const MARKER = /^([ \t]*)(?:([-*+])|(\d+)([.)]))([ \t]+)(\[[ xX]\][ \t]+)?/;      // how an item of a list begins: its indent, bullet or number, and task box
 const squash = (text) => text.replace(/[\s>]/g, "");      // a note reads so both in the source and in the drawn page
 const firstLine = (text) => text.split("\n", 1)[0];
@@ -101,40 +112,49 @@ export class PreviewNotes {
     this.#article.insertBefore(chip, blocks.find((b) => +b.dataset.from > line) ?? null);
   }
 
-  // The line between two blocks that a click turns into a box. `at` is where what is typed would be written: text of the
-  // document's own, as markdown, or a note.
-  #gap(at) {
-    const gap = make("div", "note-gap");
-    const offer = (words, label, kind, done) => {
-      const add = make("button", "", { type: "button", "aria-label": label });
-      add.textContent = words;
-      add.onclick = () => {
-        const box = this.#open("", label, done, () => box.remove(), kind);
-        if (box) { gap.after(box); box.focus(); }
-      };
-      return add;
+  // Where something can be added: one button, which asks what it is to be (the menu is next.html's #add-menu) and then
+  // opens a box for it. `at` is where it would be written. Between a list's items `like` is the line (from 0) of the item
+  // a new one is written like, and `step` how far on its number is from that one's.
+  #gap(at) { return this.#adder(make("div", "note-gap"), { at }); }
+  #itemGap(at, like, step = 0) { return this.#adder(make("li", "note-gap item-gap"), { at, like, step }); }
+
+  #adder(gap, place) {
+    const add = make("button", "", { type: "button", "aria-label": "Add here", "aria-haspopup": "menu" });
+    add.textContent = "+ Add";
+    add.onclick = () => {
+      const menu = document.querySelector("#add-menu"), inList = place.like !== undefined;
+      const tasks = inList && !!MARKER.exec(this.#text.split("\n")[place.like] ?? "")?.[6];
+      for (const item of menu.querySelectorAll("[data-for]")) {
+        item.hidden = item.dataset.for === "list" ? !inList : item.dataset.for === "tasks" ? !tasks : inList;
+      }
+      menu.onPicked = (kind) => this.#begin(gap, place, kind);
+      menu.api.open({ anchor: add });
     };
-    gap.append(offer("+ text", "Add text here", "text", (value) => this.#add(at, value, false)), offer("+ note", "Add a note here", "note", (value) => this.#add(at, value, true)));
+    gap.append(add);
     return gap;
   }
 
-  // `at` is the start of the line the new item goes on; `like` the line (from 0) of the item it is written like, and
-  // `step` how far on its number is from that one's.
-  #itemGap(at, like, step = 0) {
-    const gap = make("li", "note-gap item-gap"), tasks = !!MARKER.exec(this.#text.split("\n")[like] ?? "")?.[6];
-    const offer = (words, label, boxed) => {
-      const add = make("button", "", { type: "button", "aria-label": label });
-      add.textContent = words;
-      add.onclick = () => {
-        const box = this.#open("", label, (value) => this.#addItem(at, value, like, step, boxed), () => box.remove(), "text");
-        if (box) { gap.after(box); box.focus(); }
-      };
-      return add;
+  // What was picked from the menu: a box for its words, or for a divider nothing more to ask.
+  #begin(gap, place, kind) {
+    if (kind === "divider") { this.#add(place.at, "---", false); this.#redraw(); return; }
+    const inList = kind === "like" || kind === "like-task";
+    let note = kind === "note";      // Ctrl / in the box makes what is being typed a note, and back, as it does in the editor
+    const done = (value) => {
+      if (inList) return this.#addItem(place.at, note && value.trim() ? `<!-- ${value.trim()} -->` : value, place.like, place.step, kind === "like-task" && !note);
+      return this.#add(place.at, note ? value : WRITTEN[kind](value.replace(/\s+$/, "").replace(/^\s*\n/, "")), note);
     };
-    // among tasks, the new one need not be a task
-    if (tasks) gap.append(offer("+ task", "Add a task here", true), offer("+ plain item", "Add an item here", false));
-    else gap.append(offer("+ item", "Add an item here", false));
-    return gap;
+    const box = this.#open("", LABEL[kind], done, () => box.remove(), note ? "note" : "text");
+    if (!box) return;
+    const say = () => { box.classList.toggle("as-note", note); box.title = note ? "This will be a note. Ctrl / to make it text again." : "Ctrl / makes this a note."; };
+    box.addEventListener("keydown", (e) => {
+      if (e.key !== "/" || !(e.ctrlKey || e.metaKey) || kind === "note") return;
+      e.preventDefault(); e.stopPropagation();
+      note = !note;
+      say();
+    });
+    say();
+    gap.after(box);
+    box.focus();
   }
 
   #addItem(at, value, like, step, boxed) {

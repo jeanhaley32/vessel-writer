@@ -25,6 +25,7 @@
 .next #preview li.item-gap { list-style: none; margin-left: -1.2em; }
 .next #preview li.item-gap::marker { content: ""; }
 .next #preview :is(ul, ol) > .note-box { margin: var(--s-1) 0; }
+.next #preview .note-box.as-note { border-style: dashed; color: var(--ink-soft); font-style: italic; }
 .next #preview .text-box { font: inherit; color: var(--ink); resize: vertical; }
 /* a finger cannot point without pressing, so there it is always on show */
 @media (any-pointer: coarse), (max-width: 760px) {

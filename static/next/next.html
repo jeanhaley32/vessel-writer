@@ -32,7 +32,7 @@
 <link rel="stylesheet" href="static/next/books.css?v=n1">
 <link rel="stylesheet" href="static/next/ruler.css?v=n3">
 <link rel="stylesheet" href="static/next/state.css?v=n1">
-<link rel="stylesheet" href="static/next/notes.css?v=n5">
+<link rel="stylesheet" href="static/next/notes.css?v=n6">
 <link rel="stylesheet" href="static/next/small.css?v=s3">
 <script type="module" src="static/vendor/ui-sdk/web.js"></script>
 </head>
@@ -376,6 +376,23 @@
     </ui-menu-content>
   </ui-menu>
 
+  <ui-menu id="add-menu">
+    <ui-menu-content>
+      <ui-menu-item value="like-task" data-for="tasks">Task, like these</ui-menu-item>
+      <ui-menu-item value="like" data-for="list">Item, like these</ui-menu-item>
+      <ui-menu-item value="text" data-for="block">Paragraph</ui-menu-item>
+      <ui-menu-item value="h2" data-for="block">Heading</ui-menu-item>
+      <ui-menu-item value="h3" data-for="block">Smaller heading</ui-menu-item>
+      <ui-menu-item value="bullet" data-for="block">Bullets</ui-menu-item>
+      <ui-menu-item value="numbered" data-for="block">Numbered items</ui-menu-item>
+      <ui-menu-item value="task" data-for="block">Tasks</ui-menu-item>
+      <ui-menu-item value="quote" data-for="block">Quote</ui-menu-item>
+      <ui-menu-item value="code" data-for="block">Code block</ui-menu-item>
+      <ui-menu-item value="note" data-for="block">Note</ui-menu-item>
+      <ui-menu-item value="divider" data-for="block">Divider</ui-menu-item>
+    </ui-menu-content>
+  </ui-menu>
+
   <ui-menu id="passage-menu">
     <ui-menu-content>
       <ui-menu-item value="ask"></ui-menu-item>
@@ -494,6 +511,6 @@
   <script src="static/markdown.js?v=md3"></script>
   <script src="static/diagrams.js?v=slow1"></script>
   <script src="static/typst-figures.js?v=tf3"></script>
-  <script type="module" src="static/next/next.js?v=n53"></script>
+  <script type="module" src="static/next/next.js?v=n55"></script>
 </body>
 </html>

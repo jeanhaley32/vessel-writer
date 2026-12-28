@@ -31,7 +31,7 @@ import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
 import { noteExtensions } from "./notes.js?v=n2";
 import { Parts } from "./parts.js?v=n2";
-import { Reading, versionRows } from "./reading.js?v=n10";
+import { Reading, versionRows } from "./reading.js?v=n12";
 import { Ruler } from "./ruler.js?v=n3";
 import { SlidingPane } from "./slide.js?v=n6";
 import { SidePane } from "./side.js?v=n7";
@@ -282,6 +282,9 @@ function setUpChat() {
   $('#passage-menu [value="ask"]').textContent = `Ask ${name} about this`;
   parts.addEventListener("ask", (e) => chat.ask(e.detail.passage));
 }
+
+// What can be added from the rendered view (preview-notes.js): the pick goes back to whoever opened the menu.
+$("#add-menu").addEventListener("action", ({ detail: { value } }) => $("#add-menu").onPicked?.(value));
 
 // ---- what a selected passage offers ----
 function setUpPassageMenu() {
