@@ -1,0 +1,35 @@
+# How documents are stored
+
+Every saved version is an immutable blob named by the SHA-256 of its content
+(gzip at rest). That makes change detection, version history and deduplication
+free. Folders, paths and names are metadata in a SQLite index that maps a path to
+its current blob, so a rename touches no content. Everything lives under
+`$WRITER_ROOT` (`blobs/`, `index.sqlite`, and a `manifest.json` of path to hash),
+so the corpus can be read and backed up without the app running.
+
+```
+backend/
+  app.py            FastAPI app: pages, document API, live co-editing sessions
+  auth.py           owner-token authentication
+  mergework.py      merges a whole-document write into a live session, in a worker process
+  textdiff.py       bounded minimal diffs, for merging whole-document writes
+  exporter.py       document downloads and zip exports (GET /api/export)
+  vfs.py            the virtual filesystem over the blobs (SQLite + manifest)
+  blobstore.py      content-addressed blob store
+  extensions/       features that hook in rather than edit the core:
+    ingestion.py      Postgres + Qdrant recall
+    comments.py       inline comments and threads
+    listening.py      active listening
+    activity.py       activity rail (with transcript.py)
+    uploads.py        pasted images
+    resources.py      the launcher page's list
+static/             the browser app, no build step
+static/next/        its rewrite on ui-sdk, at /next beside it (docs/next.md)
+cmd/writer-mcp/     the MCP adapter (Go)
+tests/              storage, auth and export tests (and browser tests, *.test.mjs)
+```
+
+Extensions register hook callbacks (`on_save`, `on_change`, `on_delete`,
+`on_move`, ...) and their own routers. A failing hook is logged and never fails
+a save, and an extension route that collides with a core route can never be
+served.

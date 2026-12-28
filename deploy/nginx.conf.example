@@ -27,3 +27,15 @@ location = /writer-authcheck {
     proxy_set_header Content-Length "";
     proxy_set_header Cookie $http_cookie;
 }
+
+# The assistant's chat: agent-relay's "web" block, on loopback. Listen on your Tailscale address only: the relay asks
+# Tailscale who the address in X-Real-IP belongs to, and lets in nobody but its tailnet_owner. Then start the writer with
+# WRITER_RELAY_CHAT=/relaychat and LISTEN_CONV_ID set to that block's conv_id.
+location /relaychat/ {
+    proxy_pass http://127.0.0.1:8792/;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_http_version 1.1;
+    proxy_buffering off;                # replies arrive as SSE
+    proxy_read_timeout 1d;
+}

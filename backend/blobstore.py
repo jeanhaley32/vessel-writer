@@ -1,7 +1,7 @@
 """Content-addressed blob store.
 
 Every version of a document is stored as an immutable blob named by the
-SHA-256 of its content. This is the heart of the design (see README):
+SHA-256 of its content. This is the heart of the design (see docs/storage.md):
   - change detection is free: same content -> same hash -> nothing to do;
   - version history is free: a new save is just a new blob, nothing overwritten;
   - dedup is free: identical content stored once.

@@ -4,7 +4,7 @@ A tiny FastAPI app: serves the distraction-free editor SPA and a small JSON API
 over the virtual filesystem / blob store. Deliberately a thin core so features
 bolt on as extensions (see extensions/) without touching this file.
 
-Run:  ./run.sh   (configuration: siteconfig.py and the README)
+Run:  ./run.sh   (configuration: siteconfig.py and docs/configuration.md)
 """
 from __future__ import annotations
 

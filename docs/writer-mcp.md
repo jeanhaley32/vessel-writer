@@ -1,0 +1,50 @@
+# writer-mcp
+
+The program that gives an assistant its tools.
+
+`cmd/writer-mcp` is a stdio MCP server that turns tool calls into HTTP requests
+to the writer. Build it with `go build -o bin/writer-mcp ./cmd/writer-mcp` and
+register it with your MCP client. Pass `-base` for the writer's URL and
+`-token-file` (or `WRITER_TOKEN`) when auth is on.
+
+It has forty tools: `doc_read`, `doc_list`, `doc_edit`, `doc_create`,
+`doc_delete`, `doc_move`,
+`doc_replace`, `doc_restore`, `deleted_list`, `doc_search`, `doc_history`, `doc_version`,
+`folder_create`, `folder_move`, `folder_delete`,
+`comment_post`, `comment_list`, `comment_decide`, `comment_resolve`, `comment_orphans`,
+`listening_get`, `listening_set`, the board tools `board_append`, `board_undo`,
+`board_read`, `board_snapshot`, `board_list`, and the lesson tools
+`lesson_start`, `lesson_narrate`, `lesson_say`, `lesson_panels`, `lesson_sheet`,
+`lesson_end`, `lesson_resume`, `lesson_state`, `lesson_recall`, `lesson_look`,
+`lesson_atlas`, `lesson_person` and `lesson_thing` (the last two write what
+people say and what things read; see docs/lessons-people.md).
+The first four board tools take an optional `board`, `main`
+when omitted. `board_snapshot` runs `tools/board_snapshot.py` (`-python`,
+`-snapshot` flags; `--board` on the script), which needs node,
+`playwright-core` (`BOARD_PLAYWRIGHT_DIR`) and a Chromium (`BOARD_CHROMIUM`,
+else the Playwright cache). There is no tool to clear or delete a board:
+that is the owner's, from the board pane.
+
+**No tool writes over a document unseen.** Documents are the owner's prose. The
+assistant writes into a draft through comments and through `doc_edit`, whose
+edits are anchored to quoted text and change only that span (each reports
+applied or missed on its own, so the model retries just the misses).
+`doc_create` refuses any path that already holds a document. `doc_replace`
+rewrites one whole, but only over the text whose hash the caller read, and the
+old text stays in the history. `doc_delete` is a soft delete that `doc_restore`
+undoes until the reaper purges it (7 days by default), and `folder_delete` takes
+only an empty folder. `doc_move` and `folder_move` change where documents are
+and nothing in them: history, comments and boards go along, and an open page
+follows. A test lists by name the tools that may replace or delete, so another
+one cannot appear by accident.
+
+A comment follows its text. When an edit rewords the text a comment is on, the
+comment moves to the new wording (`moved_comments` in the answer). When an edit
+would leave nothing of it, `doc_edit` and `doc_replace` refuse and name the
+comments, unless `detach_comments` is set. The owner's own saves move a comment
+as long as half of its text is left. `comment_orphans` lists the comments whose
+text is gone, including those the page has put away.
+
+A non-2xx response, an
+unreachable writer and a wrong-shaped body each come back as an error, never as
+an empty result.
