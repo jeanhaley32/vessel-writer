@@ -12,7 +12,7 @@ are in the text, the pane), `reading.js` the rendered view and earlier versions,
 of a text to another, `side.js` the pane beside the document, `workspace-store.js` and `workspaces.js` the workspaces and
 their picker, `ask.js` the dialog that asks for a name, `book-store.js`, `books.js` and `book-epub.js` books (which folders
 are one and the order of their pages, the page bar and row menu entries, the EPUB), `journal.js` the Today button,
-`tickets-data.js` and `tickets.js` the beads tracker and its pane, `view.js` the View menu and `focus.js` the paragraph in hand. In
+`tickets-data.js` and `tickets.js` the beads tracker and its pane, `view.js` the View menu, `ruler.js` the width ruler and `focus.js` the paragraph in hand. In
 the bottom bar, `assistant.js` and `assistant-status.js` are what the assistant runs on, `listening.js` and
 `listening-switch.js` whether it sees your edits, `activity.js` and `activity-line.js` what it is doing. `next.js` is the wiring.
 The editor bundle, the outbox and the editor extensions (links, journal marks, code, pictures, who wrote what) are shared
@@ -35,7 +35,8 @@ view (with the current page's table controls, `tables.js`), earlier versions (sh
 live document) and download are in too. Workspaces are in: the picker, what is in one,
 links, rename and delete, the row menu's add and remove, new things going into the chosen one, and a folder that is gone
 saying so. The View menu has the list, only the page, Focus, the whole screen, Features, the keyboard shortcuts and a
-download of everything; Save now is in the bottom bar, and the title in the bar renames the document.
+download of everything, and "Details in the list" (each document's date and word count, which the current page's list
+shows in part: dates, always); Appearance has the width ruler; Save now is in the bottom bar, and the title in the bar renames the document.
 The list can fold into the left side and come out when the mouse reaches the edge (`slide.js`), and the assistant's
 live terminal is a tab beside the document (`terminal.js`). The list, the chat, the tickets and the terminal can each
 go to a window of their own (`parts.js`), which the writer's window then leaves out until it closes. Comments are in: marks that follow the text (here and in the rendered view), threads in the side pane with replies,
@@ -47,7 +48,7 @@ dependencies; new, rename, status, priority, labels, close and reopen; open by t
 of the side pane, so the list and the ticket take turns where the current page has both and a divider between them. The
 list is rows sorted from a menu, not a table with headings to click. A list that starts on a workspace's label comes
 with workspaces. Still to come: terminal, parts in their own windows, full screen and focus, the features window,
-downloading everything, the width ruler, keyboard shortcut help, diagrams from the chat.
+downloading everything, keyboard shortcut help, diagrams from the chat.
 
 Step 4, begun: books are in (a folder's row menu, the page bar with its contents, the EPUB), and the journal's Today
 button. Still to come: phone and iPad.

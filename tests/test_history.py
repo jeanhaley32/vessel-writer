@@ -36,6 +36,12 @@ class HistoryEndpointTest(unittest.TestCase):
         self.assertEqual(set(versions[0]), {"hash", "at", "words"})
         self.assertGreater(versions[0]["at"], versions[1]["at"])
 
+    def test_the_list_says_how_many_words_only_when_asked(self):
+        self.assertEqual(self.server.request("PUT", "/api/doc", {"path": "listed.md", "content": "one two three"})[0], 200)
+        listed = lambda query: {d["path"]: d for d in json.loads(self.server.request("GET", "/api/structure" + query)[1])["documents"]}
+        self.assertEqual(listed("?words=1")["listed.md"]["words"], 3)
+        self.assertNotIn("words", listed("")["listed.md"])
+
     def test_a_document_that_is_not_there_has_no_versions(self):
         self.assertEqual(self.versions("missing.md"), [])
 

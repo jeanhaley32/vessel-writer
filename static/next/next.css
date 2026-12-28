@@ -76,6 +76,10 @@ body.next {
 .more { display: inline-flex; flex: none; padding: 2px; border: 0; border-radius: var(--r); background: none; color: var(--ink-3); opacity: 0; cursor: pointer; }
 [data-slot="tree-label"]:hover .more, [data-slot="tree-label"][data-current] .more { opacity: 1; }
 @media (hover: none) { .more { opacity: 1; } }
+/* with details on, they go under the name, which keeps the row's whole width */
+.docs-list [data-slot="tree-label"]:has(.row-text) { height: auto; padding-block: var(--s-1); }      /* ui-sdk's rows are one line high */
+.row-text { display: flex; flex: 1; min-width: 0; flex-direction: column; }
+.row-details { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font: calc(var(--fs-1) * var(--docs-scale, 1))/1.4 var(--ui); }
 
 #side { height: 100%; }
 #side > ui-tabs-list { flex: none; height: 40px; padding: 0 var(--s-2); }

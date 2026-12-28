@@ -1,0 +1,5 @@
+/* The width ruler (ruler.js) takes its shape from style.css, where it is always faintly there; here it was asked for, so
+   its ticks are plain to see. style.css leaves it off a narrow screen, so the menu does not offer it there. */
+.next .measure-tick { opacity: .75; }
+.next .measure-tick:is(:hover, .dragging) { opacity: 1; }
+@media (max-width: 640px) { #appearance [value="by-hand"] { display: none; } }

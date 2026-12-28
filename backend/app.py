@@ -140,10 +140,12 @@ def _etag_matches(header: str | None, etag: str) -> bool:
 
 
 @app.get("/api/structure")
-def structure(request: Request, all: bool = False):
+def structure(request: Request, all: bool = False, words: bool = False):
     """The file list. The page polls it every few seconds, so it carries an ETag (a hash of the body) and an
-    unchanged list answers If-None-Match with a bare 304 instead of the whole list again."""
-    body = JSONResponse(vfs.structure() if all else hidden.visible(vfs.structure())).body
+    unchanged list answers If-None-Match with a bare 304 instead of the whole list again. `words` adds each
+    document's word count."""
+    listed = vfs.structure_with_words() if words else vfs.structure()
+    body = JSONResponse(listed if all else hidden.visible(listed)).body
     etag = '"' + hashlib.sha256(body).hexdigest()[:24] + '"'
     headers = {"ETag": etag, "Cache-Control": "no-cache"}
     if _etag_matches(request.headers.get("if-none-match"), etag):

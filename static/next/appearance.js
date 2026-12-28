@@ -9,6 +9,9 @@ const CHOICES = {
 };
 const SMALLEST = 12, LARGEST = 32;
 const LIST_SIZE = "vw_docs_fs", LIST_STEPS = [85, 100, 115, 130, 150, 175];      // the list's text, as a share of its own size
+const MEASURE = "vw_measure";      // the text column in pixels, when the ruler has set it
+export const NARROWEST = 320;      // a kept width under this is not believed, so the text is never left unreadably narrow
+let appearanceMenu = null;
 
 const chosen = () => ({ theme: storedTheme(), font: localStorage.getItem("vw_font") || "book", width: localStorage.getItem("vw_width") || "centered" });
 
@@ -17,6 +20,9 @@ function apply() {
   if (theme === "system") delete root.dataset.theme; else root.dataset.theme = theme;
   root.dataset.font = font;
   root.dataset.width = width;
+  const measure = parseInt(localStorage.getItem(MEASURE), 10);
+  if (measure >= NARROWEST) root.style.setProperty("--measure", measure + "px"); else root.style.removeProperty("--measure");
+  for (const group of appearanceMenu?.querySelectorAll("ui-menu-radio-group") ?? []) group.value = chosen()[group.dataset.kind];
   const size = Number(localStorage.getItem("vw_editor_fs"));
   document.body.style.setProperty("--docs-scale", listSize() / 100);
   root.toggleAttribute("data-efs", size > 0);
@@ -31,6 +37,13 @@ export function resizeList(by) {
   apply();
 }
 
+// For the ruler: `measure` is in pixels, null to forget it, left out to keep what there is.
+export function setColumn(width, measure) {
+  if (measure === null) localStorage.removeItem(MEASURE); else if (measure) localStorage.setItem(MEASURE, String(measure));
+  localStorage.setItem("vw_width", width);
+  apply();
+}
+
 export function resizeText(by) {
   const scroller = document.querySelector(".cm-scroller");
   const now = Number(localStorage.getItem("vw_editor_fs")) || (scroller ? Math.round(parseFloat(getComputedStyle(scroller).fontSize)) : 18);
@@ -38,7 +51,8 @@ export function resizeText(by) {
   apply();
 }
 
-export function setUpAppearance(menu) {
+export function setUpAppearance(menu, { byHand }) {
+  appearanceMenu = menu;
   apply();
   const now = chosen(), content = menu.querySelector("ui-menu-content");
   content.innerHTML = Object.entries(CHOICES).map(([kind, { label, options }]) => `
@@ -50,6 +64,7 @@ export function setUpAppearance(menu) {
         </ui-menu-radio-group>
       </ui-menu-sub-content>
     </ui-menu-sub>`).join("") + `
+    <ui-menu-item value="by-hand">Set the width by hand</ui-menu-item>
     <ui-menu-separator></ui-menu-separator>
     <ui-menu-item value="larger" close-on-select="false">Larger text</ui-menu-item>
     <ui-menu-item value="smaller" close-on-select="false">Smaller text</ui-menu-item>
@@ -58,6 +73,7 @@ export function setUpAppearance(menu) {
   for (const group of content.querySelectorAll("ui-menu-radio-group"))
     group.addEventListener("valuechange", (e) => { localStorage.setItem(CHOICES[group.dataset.kind].key, e.detail.value); apply(); });
   menu.addEventListener("action", (e) => {
+    if (e.detail.value === "by-hand") byHand();
     if (e.detail.value === "larger") resizeText(1);
     if (e.detail.value === "smaller") resizeText(-1);
     if (e.detail.value === "list-larger") resizeList(1);
