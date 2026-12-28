@@ -6,10 +6,10 @@ import { imageExtensions } from "../images.js?v=cf1";
 import { bujoExtensions } from "../bujo.js?v=cf1";
 import { linkExtensions } from "../doclinks.js?v=cf1";
 import { authorshipExtension } from "../authorship.js?v=cf1";
-import { resizeText, setUpAppearance } from "./appearance.js?v=n1";
-import { clientLog } from "./api.js?v=n1";
-import { Documents } from "./documents.js?v=n1";
-import { Files, titleOf } from "./files.js?v=n1";
+import { resizeText, setUpAppearance } from "./appearance.js?v=n2";
+import { clientLog } from "./api.js?v=n2";
+import { Documents } from "./documents.js?v=n2";
+import { Files, titleOf } from "./files.js?v=n2";
 
 const $ = (selector) => document.querySelector(selector);
 const LAST_KEY = "vwn_last";
@@ -85,18 +85,14 @@ const documents = new Documents({
   onOpening(path) { showTitle(path); files.showCurrent(path); showStatus("opening…", "saving"); $("#editor").classList.add("opening"); },
   onOpened(path) {
     $("#editor").classList.remove("opening");
-    showTitle(path); files.showCurrent(path); countWords(documents.active.view.state);
+    showTitle(path); files.showCurrent(path);
+    if (!path) return;
+    countWords(documents.active.view.state);
     localStorage.setItem(LAST_KEY, path);
     history.replaceState(null, "", "?doc=" + encodeURIComponent(path));
     files.sync();
   },
-  onFailed(path, message, stillOpen) {
-    $("#editor").classList.remove("opening");
-    const open = stillOpen ? documents.active.path : null;
-    showTitle(open); files.showCurrent(open);
-    showStatus(open && (documents.active.dirty || documents.active.unsent) ? "save failed" : "", "failed");
-    notice(`Could not open “${titleOf(path)}”: ${message}`, "Retry", () => documents.open(path));
-  },
+  onFailed(path, message) { notice(`Could not open “${titleOf(path)}”: ${message}`, "Retry", () => documents.open(path)); },
   onClosed() { showTitle(null); files.showCurrent(null); showStatus("", "saved"); $("#words").textContent = ""; history.replaceState(null, "", location.pathname); },
 });
 
@@ -167,7 +163,7 @@ $("#classic").addEventListener("click", () => { if (documents.path) $("#classic"
 // What the modules shared with the current writer (links, code, images) call in through.
 window.vesselWriter = {
   openDoc: (path) => documents.open(path),
-  createFile: async (path) => { await fetch("api/doc", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, content: "" }) }); await files.sync(); documents.open(path); },
+  createFile: (path) => files.make("document", path),
   currentPath: () => documents.path,
   getContent: () => (documents.path ? documents.active.content : ""),
   notify: notice,

@@ -93,6 +93,8 @@ class SaveBody(BaseModel):
     collab: bool = False
     session: str | None = None
     external: bool = False
+    # Make a new document: refused when there is one at `path` already, however the name was written.
+    create: bool = False
     # With external: the text the writer last had in common with the server, of which `content` is an edit. Only
     # what `content` changed from it is written, so what others wrote since is kept. Without it, `content` replaces
     # the document. A tab whose session ended sends it, so that its rejoin does not delete what was written meanwhile.
@@ -258,6 +260,8 @@ async def put_doc(body: SaveBody, request: Request):
         raise HTTPException(400, "author must be \"assistant\" or absent")
     role = getattr(request.state, "role", None)
     path = _norm(body.path)
+    if body.create and vfs.has_document(path):
+        raise HTTPException(409, "there is already a document with that name")
     session = _ysessions.get(path)
     if role in ("student", "guest") and body.author:
         raise HTTPException(400, "a student saves as himself" if role == "student" else "this login saves as itself")

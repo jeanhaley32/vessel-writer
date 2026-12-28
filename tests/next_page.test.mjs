@@ -4,6 +4,7 @@
 import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -28,6 +29,28 @@ async function start() {
 }
 const stop = () => new Promise((ok) => { server.once("exit", ok); server.kill("SIGKILL"); });
 
+// What stands in front of the server in use: it answers 502 while the server is down, and `rule(req)` can hold a request
+// back ({ before: ms }), its answer ({ after: ms }), or refuse it ({ status }).
+let rule = () => null;
+const front = http.createServer(async (req, res) => {
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  const body = Buffer.concat(chunks), what = rule(req, body.toString()) || {};
+  if (what.status) { res.writeHead(what.status).end("no"); return; }
+  if (what.before) await pause(what.before);
+  const up = http.request({ host: "127.0.0.1", port, path: req.url, method: req.method, headers: req.headers }, async (r) => {
+    if (what.after) await pause(what.after);
+    res.writeHead(r.statusCode, r.headers); r.pipe(res);
+    r.on("error", () => res.destroy());
+  });
+  up.on("error", () => { if (res.headersSent) res.destroy(); else res.writeHead(502).end("bad gateway"); });
+  res.on("close", () => up.destroy());
+  up.end(body);
+});
+await new Promise((ok) => front.listen(0, "127.0.0.1", ok));
+const page0 = `http://127.0.0.1:${front.address().port}/`;
+const isWrite = (req) => req.method === "PUT" && req.url.startsWith("/api/doc");
+
 const send = async (method, url, body) => { const r = await fetch(base + url, { method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) }); return r.ok ? r.json() : r.status; };
 const stored = async (p) => (await send("GET", "api/doc?path=" + encodeURIComponent(p)))?.content;
 const failures = [];
@@ -42,12 +65,13 @@ let browser;
 try {
   await start();
   for (const [p, content] of [["One.md", "# One\n"], ["Two.md", "# Two\n"], ["folder/Three.md", "# Three\n"], ["Shared.md", "shared\n"], ["Restart.md", "before\n"], ["Offline.md", "start\n"],
-    ["Blank.md", "keep me\n"], ["Gone.md", "gone\n"], ["code/main.go", "package main\n"]]) await send("PUT", "api/doc", { path: p, content });
+    ["Blank.md", "keep me\n"], ["Gone.md", "gone\n"], ["Idle.md", "idle\n"], ["Slow.md", "slow\n"], ["Race.md", "race\n"], ["Twice.md", "twice\n"],
+    ["Watched.md", "watched\n"], ["box/In.md", "in\n"], ["Busy.md", "busy\n"], ["code/main.go", "package main\n"]]) await send("PUT", "api/doc", { path: p, content });
   browser = await chromium.launch({ executablePath: chromiumPath });
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } }), page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(base + "next", { waitUntil: "load" });
+  await page.goto(page0 + "next", { waitUntil: "load" });
   await page.waitForFunction(() => window.vesselNext);
   const open = async (p) => { await page.evaluate((x) => { window.vesselNext.documents.open(x); }, p); await page.waitForFunction((x) => window.vesselNext.documents.path === x, p, { timeout: 15000 }); };
   const type = async (text, on = page) => { await on.click(".cm-content"); await on.keyboard.press("Control+End"); await on.keyboard.type(text); };
@@ -66,7 +90,7 @@ try {
 
   // the current page and this one, on the same document
   const other = await context.newPage();
-  await other.goto(base + "?doc=Shared.md", { waitUntil: "load" });
+  await other.goto(page0 + "?doc=Shared.md", { waitUntil: "load" });
   await other.waitForFunction(() => window.vesselWriter?.currentPath() === "Shared.md");
   await open("Shared.md");
   await type("from next\n");
@@ -101,6 +125,90 @@ try {
   await type("!");
   await context.setOffline(false);
   same("which arrives when back online", await storedAs("Offline.md", "start\nwritten offline!", 40000), "start\nwritten offline!");
+
+  const active = (f) => page.evaluate(`(() => { const a = window.vesselNext.documents.active; return ${f}; })()`);
+  const live = () => page.waitForFunction(() => { const d = window.vesselNext.documents; return d.active && !d.opening && !d.active.over && !d.active.unsaved; }, null, { timeout: 30000 }).then(() => true, () => false);
+  const listed = async () => (await send("GET", "api/structure")).documents.map((d) => d.path);
+
+  // renamed here while its stream is dead: a restart behind a proxy, whose 502 ends an EventSource for good
+  await open("Idle.md");
+  await stop(); await pause(4500); await start();
+  await page.evaluate(() => window.vesselNext.files.move("f:Idle.md", "Renamed.md"));
+  await page.waitForFunction(() => window.vesselNext.documents.path === "Renamed.md", null, { timeout: 8000 }).catch(() => {});
+  await type("after");
+  same("a rename with a dead stream keeps one document", [await storedAs("Renamed.md", "idle\nafter"), (await listed()).includes("Idle.md")], ["idle\nafter", false]);
+  await open("box/In.md");
+  await page.evaluate(() => window.vesselNext.files.move("d:box", "crate"));
+  await page.waitForFunction(() => window.vesselNext.documents.path === "crate/In.md", null, { timeout: 8000 }).catch(() => {});
+  await type("x");
+  same("and so does moving its folder", [await storedAs("crate/In.md", "in\nx"), (await listed()).includes("box/In.md")], ["in\nx", false]);
+
+  // every key typed while the hand-over after a restart keeps failing, and while it is slow
+  const long = Array.from({ length: 30 }, (_, i) => `w${i} `).join("");
+  await open("Busy.md");
+  await stop(); await start();
+  rule = (req) => (isWrite(req) ? { status: 503 } : null);
+  await page.click(".cm-content"); await page.keyboard.press("Control+End");
+  await page.keyboard.type(long, { delay: 60 });
+  rule = (req) => (req.url.startsWith("/api/doc") ? { before: 300 } : null);
+  await page.keyboard.type(long, { delay: 60 });
+  same("typing through a failing and a slow hand-over loses nothing", await storedAs("Busy.md", "busy\n" + long + long, 40000), "busy\n" + long + long);
+  rule = () => null;
+  await live();
+
+  // a text the server will not take is not sent over and over, and stays in the editor
+  await open("Slow.md");
+  await stop(); await start();
+  let refusals = 0;
+  rule = (req) => (isWrite(req) ? (refusals++, { status: 413 }) : null);
+  await type("too much");
+  await pause(9000);
+  same("a refused text is asked for a few times at most", refusals <= 3, true);
+  same("and stays", await text(), "slow\ntoo much");
+  rule = () => null;
+  await type("!");
+  same("until an edit is taken", await storedAs("Slow.md", "slow\ntoo much!"), "slow\ntoo much!");
+  await live();
+
+  // "saved" while an update is still on its way: the save has to wait for it
+  await open("Race.md");
+  rule = (req) => (req.url === "/api/yupdate" ? { before: 900 } : isWrite(req) ? { after: 1500 } : null);
+  await type("last");
+  await page.keyboard.press("Control+s");
+  await page.waitForFunction(() => document.querySelector("#save").textContent === "saved", null, { timeout: 20000 });
+  same("saved means stored", await stored("Race.md"), "race\nlast");
+  rule = () => null;
+
+  // two hand-overs: the first stalls, and must not arrive after the second
+  await open("Twice.md");
+  let first = true;
+  rule = (req, body) => { if (isWrite(req) && body.includes('"external":true') && first) { first = false; return { before: 4000 }; } return null; };
+  await stop(); await start();
+  await type("one");
+  await pause(1800);
+  await page.keyboard.type(" two");
+  same("an older text never wins", await storedAs("Twice.md", "twice\none two", 25000), "twice\none two");
+  await pause(4500);
+  same("nor later", await stored("Twice.md"), "twice\none two");
+  rule = () => null;
+  await live();
+
+  // a tab that only watched does not bring back a deleted document
+  const writer = await context.newPage();
+  await writer.goto(page0 + "?doc=Watched.md", { waitUntil: "load" });
+  await writer.waitForFunction(() => window.vesselWriter?.currentPath() === "Watched.md");
+  await open("Watched.md");
+  await type("theirs", writer);
+  await storedAs("Watched.md", "watched\ntheirs");
+  await writer.close();
+  await send("POST", "api/delete", { path: "Watched.md" });
+  await page.waitForFunction(() => !window.vesselNext.documents.active, null, { timeout: 8000 }).catch(() => {});
+  await pause(2500);
+  same("a deletion elsewhere stays, and closes it here", [(await listed()).includes("Watched.md"), await active("!!a")], [false, false]);
+
+  // a name written another way, and one made since the list was read, are still taken
+  await page.evaluate(() => window.vesselNext.files.make("document", "folder//Three.md"));
+  same("a new document never empties one", await stored("folder/Three.md"), "# Three\n");
 
   // an emptied document is not saved over its text
   await open("Blank.md");
@@ -165,6 +273,7 @@ try {
   same("no page errors", errors, []);
 } finally {
   await browser?.close();
+  front.close();
   server?.kill("SIGKILL");
   fs.rmSync(root, { recursive: true, force: true });
 }

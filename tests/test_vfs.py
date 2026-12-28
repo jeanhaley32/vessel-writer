@@ -23,6 +23,13 @@ class VFSTest(unittest.TestCase):
         self.vfs = VFS(tempfile.mkdtemp())
         self.addCleanup(self.vfs.close)
 
+    def test_has_document_is_about_live_documents_however_the_path_is_written(self):
+        self.vfs.save("folder/a.md", "one")
+        self.assertTrue(self.vfs.has_document("/folder//a.md"))
+        self.assertFalse(self.vfs.has_document("folder"))
+        self.vfs.delete("folder/a.md")
+        self.assertFalse(self.vfs.has_document("folder/a.md"))
+
     def test_writing_to_a_deleted_path_brings_it_back(self):
         self.vfs.save("a.md", "one")
         self.vfs.delete("a.md")

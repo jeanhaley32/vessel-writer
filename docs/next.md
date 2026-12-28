@@ -12,6 +12,10 @@ with the current page. `tests/next_page.test.mjs` covers the text's safety.
 
 ## What the current page does, and where the next one is
 
+Where the two differ on purpose: this page keeps taking typing while a document is opened again after a restart, carries a
+rename even with its live connection down, waits for updates to arrive before it says "saved", and closes a document that
+was deleted elsewhere.
+
 Step 1, done: the list (open, new, rename, delete with undo, drag into a folder, download), live editing with others,
 saving through restarts and lost connections, resizable list, search by name and commands (Ctrl K), themes, typefaces, text
 size and width, code files, links between documents, journal marks, pictures, `?doc=` links.

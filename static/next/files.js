@@ -1,6 +1,6 @@
 // The document list: the server's folders and documents as a ui-sdk tree, kept up to date by polling, with the row
 // menu, dragging into folders, and the operations behind them.
-import { api } from "./api.js?v=n1";
+import { api } from "./api.js?v=n2";
 
 const POLL_MS = 3000;
 const parentOf = (path) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
@@ -134,14 +134,18 @@ export class Files {
   async create(kind, folder = "") {
     const name = await this.#askName({ title: kind === "folder" ? "New folder" : "New document", value: "", action: "Create", where: folder });
     if (!name) return;
-    const path = join(folder, kind === "folder" ? name : window.vesselWriter.documentName(name));
-    await this.#attempt(`create “${name}”`, async () => {
-      if (kind === "folder") { await api("POST", "api/mkdir", { path }); return; }
-      if (this.has(path)) throw new Error("there is already a document with that name");
-      await api("PUT", "api/doc", { path, content: "" });
-    });
+    await this.make(kind, join(folder, kind === "folder" ? name : window.vesselWriter.documentName(name)));
     if (folder) this.#tree.api.expand("d:" + folder);
-    if (kind === "document" && this.has(path)) this.#documents.open(path);
+  }
+
+  // The server refuses a name that is taken; the list here may be a few seconds old.
+  async make(kind, path) {
+    let made = null;
+    await this.#attempt(`create “${nameOf(path)}”`, async () => {
+      if (kind === "folder") await api("POST", "api/mkdir", { path });
+      else made = (await api("PUT", "api/doc", { path, content: "", create: true })).path;
+    });
+    if (made) this.#documents.open(made);
   }
 
   async rename(value) {
@@ -150,17 +154,18 @@ export class Files {
     if (name) await this.move(value, join(parentOf(path), folder ? name : window.vesselWriter.documentName(name)));
   }
 
-  // The open document follows by itself: the server tells its live session where it went.
   async move(value, to) {
     const from = value.slice(2);
     if (from === to) return;
-    await this.#attempt(`move “${nameOf(from)}”`, () => api("POST", "api/move", { old: from, new: to, kind: isFolder(value) ? "folder" : "document" }));
+    const newPath = (path) => (path === from ? to : isFolder(value) && path.startsWith(from + "/") ? to + path.slice(from.length) : null);
+    await this.#attempt(`move “${nameOf(from)}”`, () => this.#documents.moving(newPath, () =>
+      api("POST", "api/move", { old: from, new: to, kind: isFolder(value) ? "folder" : "document" })));
   }
 
   async remove(value) {
-    const path = value.slice(2), folder = isFolder(value), open = this.#documents.path;
-    if (open && (open === path || (folder && open.startsWith(path + "/"))) && !await this.#documents.leave()) {
-      this.#notice(`“${titleOf(open)}” has changes that are not saved yet, so nothing was deleted.`);
+    const path = value.slice(2), folder = isFolder(value);
+    if (!await this.#documents.leave((open) => open === path || (folder && open.startsWith(path + "/")))) {
+      this.#notice("The open document has changes that are not saved yet, so nothing was deleted.");
       return;
     }
     await this.#attempt(`delete “${nameOf(path)}”`, async () => {
@@ -201,6 +206,7 @@ export class Files {
       const folder = folderAt(e.target), value = this.#dragged;
       if (!allowed(folder)) return;
       e.preventDefault();
+      this.#dragged = null; light(null);
       this.move(value, join(folder, nameOf(value.slice(2))));
     });
     zone.addEventListener("dragend", () => { this.#dragged = null; light(null); });
