@@ -10,6 +10,7 @@ const CHOICES = {
 const SMALLEST = 12, LARGEST = 32;
 const LIST_SIZE = "vw_docs_fs", LIST_STEPS = [85, 100, 115, 130, 150, 175];      // the list's text, as a share of its own size
 const MEASURE = "vw_measure";      // the text column in pixels, when the ruler has set it
+const CHAT_SIZE = "vw_chat_fs", CHAT_SMALLEST = 11, CHAT_LARGEST = 22, CHAT_USUAL = 15;      // the chat's text in pixels
 export const NARROWEST = 320;      // a kept width under this is not believed, so the text is never left unreadably narrow
 let appearanceMenu = null;
 
@@ -27,6 +28,15 @@ function apply() {
   document.body.style.setProperty("--docs-scale", listSize() / 100);
   root.toggleAttribute("data-efs", size > 0);
   if (size > 0) root.style.setProperty("--editor-fs", size + "px"); else root.style.removeProperty("--editor-fs");
+  if (localStorage.getItem(CHAT_SIZE)) root.style.setProperty("--chat-fs", chatSize() + "px"); else root.style.removeProperty("--chat-fs");
+}
+
+const withinChat = (size) => Math.min(CHAT_LARGEST, Math.max(CHAT_SMALLEST, size));
+const chatSize = () => withinChat(Number(localStorage.getItem(CHAT_SIZE)) || CHAT_USUAL);
+
+export function resizeChat(by) {
+  localStorage.setItem(CHAT_SIZE, String(withinChat(chatSize() + by)));
+  apply();
 }
 
 const listSize = () => (LIST_STEPS.includes(Number(localStorage.getItem(LIST_SIZE))) ? Number(localStorage.getItem(LIST_SIZE)) : 100);
@@ -51,7 +61,7 @@ export function resizeText(by) {
   apply();
 }
 
-export function setUpAppearance(menu, { byHand }) {
+export function setUpAppearance(menu, { byHand, chat }) {
   appearanceMenu = menu;
   apply();
   const now = chosen(), content = menu.querySelector("ui-menu-content");
@@ -69,7 +79,9 @@ export function setUpAppearance(menu, { byHand }) {
     <ui-menu-item value="larger" close-on-select="false">Larger text</ui-menu-item>
     <ui-menu-item value="smaller" close-on-select="false">Smaller text</ui-menu-item>
     <ui-menu-item value="list-larger" close-on-select="false">Larger text in the list</ui-menu-item>
-    <ui-menu-item value="list-smaller" close-on-select="false">Smaller text in the list</ui-menu-item>`;
+    <ui-menu-item value="list-smaller" close-on-select="false">Smaller text in the list</ui-menu-item>` + (chat ? `
+    <ui-menu-item value="chat-larger" close-on-select="false">Larger text in the chat</ui-menu-item>
+    <ui-menu-item value="chat-smaller" close-on-select="false">Smaller text in the chat</ui-menu-item>` : "");
   for (const group of content.querySelectorAll("ui-menu-radio-group"))
     group.addEventListener("valuechange", (e) => { localStorage.setItem(CHOICES[group.dataset.kind].key, e.detail.value); apply(); });
   menu.addEventListener("action", (e) => {
@@ -78,6 +90,8 @@ export function setUpAppearance(menu, { byHand }) {
     if (e.detail.value === "smaller") resizeText(-1);
     if (e.detail.value === "list-larger") resizeList(1);
     if (e.detail.value === "list-smaller") resizeList(-1);
+    if (e.detail.value === "chat-larger") resizeChat(1);
+    if (e.detail.value === "chat-smaller") resizeChat(-1);
   });
   window.addEventListener("storage", apply);      // changed in the other writer
 }

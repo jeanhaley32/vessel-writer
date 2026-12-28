@@ -6,7 +6,7 @@ import { inSource, markRendered } from "./comment-marks.js?v=n3";
 
 const KINDS = { note: "", praise: "Praise", flag: "Flag" };
 const LIT_MS = 1600;
-const when = (at) => new Date(at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+export const when = (at) => new Date(at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const short = (text, most) => (text.length > most ? text.slice(0, most) + "…" : text);
 
 function make(tag, props = {}, ...children) {
@@ -30,7 +30,7 @@ const REST_MS = 350;
 
 // What was said, drawn as the chat draws a reply: markdown cleaned by markdown.js, with its diagrams and figures. Plain text
 // where that is not to be had.
-function said(text) {
+export function said(text) {
   const drawn = window.vesselMarkdown?.available() && window.vesselMarkdown.render(text);
   if (!drawn) return make("p", { textContent: text });
   for (const img of drawn.querySelectorAll("img")) img.className = "picture";

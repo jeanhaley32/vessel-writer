@@ -8,7 +8,8 @@ does what the current page does.
 `static/next/`: `session.js` is one open document and how its text reaches the server, `documents.js` is which one is open
 and the way from one to the next, `files.js` the list, `appearance.js` the theme and type, `conversation.js` and `chat.js` the talk with the
 assistant and its pane, `comment-store.js`, `comment-marks.js` and `comments.js` the comments (what they are, where they
-are in the text, the pane), `reading.js` the rendered view and earlier versions, `tables.js` its tables, `rebase.js` carrying typing from one copy
+are in the text, the pane), `comment-peek.js` the card under a resting pointer, `reading.js` the rendered view and earlier versions,
+`tasks.js` which source line a task box in it is, `tables.js` its tables, `rebase.js` carrying typing from one copy
 of a text to another, `side.js` the pane beside the document, `workspace-store.js` and `workspaces.js` the workspaces and
 their picker, `ask.js` the dialog that asks for a name, `book-store.js`, `books.js` and `book-epub.js` books (which folders
 are one and the order of their pages, the page bar and row menu entries, the EPUB), `journal.js` the Today button,
@@ -37,7 +38,7 @@ live document) and download are in too. Workspaces are in: the picker, what is i
 links, rename and delete, the row menu's add and remove, new things going into the chosen one, and a folder that is gone
 saying so. The View menu has the list, only the page, Focus, the whole screen, Features, the keyboard shortcuts and a
 download of everything, and "Details in the list" (each document's date and word count, which the current page's list
-shows in part: dates, always); Appearance has the width ruler; Save now is in the bottom bar, and the title in the bar renames the document.
+shows in part: dates, always); the width ruler is at the top of the page; Save now is in the bottom bar, and the title in the bar renames the document.
 The list can fold into the left side and come out when the mouse reaches the edge (`slide.js`), and the assistant's
 live terminal is a tab beside the document (`terminal.js`). The list, the chat, the tickets and the terminal can each
 go to a window of their own (`parts.js`), which the writer's window then leaves out until it closes. Comments are in: marks that follow the text (here and in the rendered view), threads in the side pane with replies,

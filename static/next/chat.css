@@ -7,7 +7,7 @@
 .chat[data-state="offline"] .state::before { background: var(--bad); }
 
 .talk { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-4); }
-.said { flex: none; min-width: 0; font: var(--fs-3)/1.5 var(--text); overflow-wrap: anywhere; }
+.said { flex: none; min-width: 0; font: var(--chat-fs, var(--fs-3))/1.5 var(--text); overflow-wrap: anywhere; }
 .said::before { display: block; font: 600 var(--fs-1)/1.6 var(--ui); color: var(--ink-3); content: "You"; }
 .said.them::before { content: var(--assistant); color: var(--agent); }
 .said.you { padding: var(--s-2) var(--s-3); background: var(--surface); border: 1px solid var(--rule); border-radius: var(--r); }
@@ -45,7 +45,7 @@
 
 .chat form { position: relative; flex: none; display: grid; gap: var(--s-2); padding: var(--s-3) var(--s-4); border-top: 1px solid var(--rule); }
 .chat textarea { width: 100%; min-height: 42px; padding: var(--s-2) var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); color: var(--ink);
-  font: var(--fs-3)/1.45 var(--text); resize: none; }
+  font: var(--chat-fs, var(--fs-3))/1.45 var(--text); resize: none; }
 .chat textarea:focus { border-color: var(--accent); outline: 0; }
 .chat .send { display: flex; align-items: center; justify-content: space-between; color: var(--ink-3); font-size: var(--fs-1); }
 .chat .send button:disabled { opacity: .5; cursor: default; }

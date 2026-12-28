@@ -62,4 +62,15 @@
 .comments .resolved-row .quote { color: var(--ink-3); font-size: var(--fs-1); }
 .comments .resolved-row .row { justify-content: space-between; align-items: center; margin-top: var(--s-2); }
 .comments .resolved-row small { color: var(--ink-3); }
+/* the card of a resting pointer (comment-peek.js) */
+.comment-peek { position: fixed; z-index: 46; display: grid; gap: var(--s-1); width: max-content; min-width: 200px; max-width: min(340px, calc(100vw - 16px));
+  max-height: min(260px, 45dvh); overflow: auto; padding: var(--s-2) var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); color: var(--ink);
+  box-shadow: 0 10px 28px var(--shadow); font: var(--fs-2)/1.45 var(--text); overflow-wrap: anywhere; }
+.comment-peek .who { display: flex; justify-content: space-between; gap: var(--s-3); color: var(--ink-3); font: var(--fs-1) var(--ui); }
+.comment-peek .who b { color: var(--ink); }
+.comment-peek.them .who b { color: var(--agent); }
+.comment-peek p { margin: 0; white-space: pre-wrap; }
+.comment-peek .reply { min-width: 0; }
+.comment-peek .reply :is(img, .picture) { max-width: 100%; height: auto; }
+.comment-peek small { color: var(--ink-3); font: var(--fs-1) var(--ui); }
 @media (pointer: coarse), (max-width: 760px) { .comments .fold { width: 40px; height: 40px; margin: -10px 0 -10px -10px; } }

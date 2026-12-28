@@ -372,6 +372,48 @@ try {
   same("one that is nowhere in the source is refused with a notice", [await page.locator("#toast").innerText().then((t) => t.startsWith("No comment made")),
     await page.locator(".composer").isVisible()], [true, false]);
 
+  // ---- a pointer resting on a highlight ----
+  await send("PUT", "api/doc", { path: "Peek.md", content: "# Peek\n\nThe first line here.\n\nThe other line here.\n" });
+  const talked = await post("Peek.md", "How it began", { quote: "first line" });
+  await send("POST", "api/comments/reply", { path: "Peek.md", id: talked, text: "The **last** word", author: "rodin" });
+  const single = await post("Peek.md", "Only <img src=x onerror=\"window.hit=1\"> this", { quote: "other line", author: "jean" });
+  await load("Peek.md");
+  const card = page.locator(".comment-peek");
+  const says = () => card.evaluate((el) => (el.hidden ? null : [el.querySelector(".who b").textContent, el.querySelector(".reply, p").textContent.trim(), el.querySelector("small")?.textContent ?? ""]));
+  const onMark = (id) => page.locator(`.cm-content [data-comment="${id}"], #preview mark[data-comment="${id}"]`).locator("visible=true").first();
+  const away = async () => { await page.mouse.move(5, 500); await pause(450); };
+  await onMark(talked).waitFor();
+  await page.mouse.move(5, 500);
+  await onMark(talked).hover(); await pause(200);
+  same("a pointer passing over a highlight shows nothing", await says(), null);
+  same("resting on it shows the last message, and how many there are", await becomes(says, ["Rodin", "The last word", "2 messages"]), ["Rodin", "The last word", "2 messages"]);
+  same("drawn as a comment is", await card.locator(".reply strong").textContent(), "last");
+  same("by the highlight, on the page", await page.evaluate((id) => {
+    const at = document.querySelector(`.cm-content [data-comment="${id}"]`).getBoundingClientRect(), box = document.querySelector(".comment-peek").getBoundingClientRect();
+    return box.top >= at.bottom && box.top - at.bottom < 10 && box.left >= 0 && box.right <= innerWidth;
+  }, talked), true);
+  await shot("peek");
+  await card.hover(); await pause(450);
+  same("it stays while the pointer is on it", (await says())?.[0], "Rodin");
+  await away();
+  same("and goes when the pointer leaves both", await says(), null);
+  await onMark(single).hover();
+  same("one message is shown with no count, as text that runs nothing", [await becomes(async () => (await says())?.[2], ""), (await says())?.[0],
+    await card.locator("img, script, [onerror]").count(), await page.evaluate(() => window.hit)], ["", "You", 0, undefined]);
+  await onMark(talked).click(); await pause(100);
+  same("a click hides it and opens the thread as before", [await says(), await page.waitForSelector(`.comments [data-thread="${talked}"].flash`, { timeout: 3000 }).then(() => true, () => false)], [null, true]);
+  await away();
+  await onMark(talked).evaluate((el) => el.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "touch", clientX: el.getBoundingClientRect().x + 2, clientY: el.getBoundingClientRect().y + 2 })));
+  await pause(800);
+  same("a finger gets no card", await says(), null);
+  await page.click("#preview-toggle button");
+  await page.waitForSelector("#preview mark[data-comment]");
+  await page.mouse.move(5, 500);
+  await onMark(talked).hover();
+  same("the same in the rendered view", await becomes(says, ["Rodin", "The last word", "2 messages"]), ["Rodin", "The last word", "2 messages"]);
+  await send("POST", "api/comments/resolve", { path: "Peek.md", id: talked });
+  same("a comment resolved meanwhile takes its card with it", await becomes(says, null), null);
+
   same("no page errors", errors, []);
 } finally {
   await browser?.close();

@@ -197,6 +197,33 @@ try {
   same("the transcript survives a reload, once each", [await page.locator('.said:has-text("Seen by both")').count(), await page.locator('.said:has-text("hello there")').count()], [1, 1]);
   same("and so does the draft", await page.inputValue(".chat textarea"), "refused");
   same("in the same order", await page.locator(".said").first().innerText().then((t) => t.includes("hello there")), true);
+
+  // the chat's own text size, under the current writer's key
+  const sizes = (p = page) => p.evaluate(() => [".said.them", ".chat textarea", ".cm-scroller"].map((s) => {
+    const el = document.querySelector(s); return el && getComputedStyle(el).fontSize;
+  }));
+  const usual = await sizes();
+  const size = async (...values) => {
+    await page.click("#appearance button");
+    for (const value of values) await page.click(`#appearance [value="${value}"]`);
+    await page.keyboard.press("Escape"); await pause(200);
+  };
+  same("the chat starts at its usual size", usual.slice(0, 2), ["15px", "15px"]);
+  await size("chat-larger", "chat-larger");
+  same("Larger text in the chat: the transcript and the box, not the document", await sizes(), ["17px", "17px", usual[2]]);
+  await page.reload({ waitUntil: "load" });
+  await page.waitForSelector('.chat[data-state="open"]');
+  same("kept through a reload", [(await sizes()).slice(0, 2), await page.evaluate(() => localStorage.getItem("vw_chat_fs"))], [["17px", "17px"], "17"]);
+  await size("chat-smaller");
+  same("and smaller", (await sizes()).slice(0, 2), ["16px", "16px"]);
+  const own = await context.newPage();
+  await own.goto(base + "next?part=chat", { waitUntil: "load" });
+  await own.waitForSelector("#solo .said.them");
+  same("the chat's own window has it too", (await sizes(own)).slice(0, 2), ["16px", "16px"]);
+  await own.evaluate(() => localStorage.setItem("vw_chat_fs", "40"));
+  same("a size from the other writer is taken, within its limits", await page.waitForFunction(() => getComputedStyle(document.querySelector(".said.them")).fontSize === "22px", null,
+    { timeout: 3000 }).then(() => true, () => false), true);
+  await own.close();
   same("no page errors", errors, []);
 } finally {
   await browser?.close();
