@@ -60,3 +60,4 @@
 .comments .resolved-row .quote { color: var(--ink-3); font-size: var(--fs-1); }
 .comments .resolved-row .row { justify-content: space-between; align-items: center; margin-top: var(--s-2); }
 .comments .resolved-row small { color: var(--ink-3); }
+@media (pointer: coarse), (max-width: 760px) { .comments .fold { width: 40px; height: 40px; margin: -10px 0 -10px -10px; } }
