@@ -10,7 +10,8 @@ and the way from one to the next, `files.js` the list, `download.js` its downloa
 `conversation.js` and `chat.js` the talk with the
 assistant and its pane, `comment-store.js`, `comment-marks.js` and `comments.js` the comments (what they are, where they
 are in the text, the pane), `comment-peek.js` the card under a resting pointer, `reading.js` the rendered view and earlier versions,
-`tasks.js` which source line a task box in it is, `tables.js` its tables, `rebase.js` carrying typing from one copy
+`tasks.js` which source line a task box in it is, `tables.js` its tables, `state.js` what is said about the open document (slow or failed to open, not saved, when it
+was saved), `rebase.js` carrying typing from one copy
 of a text to another, `side.js` the pane beside the document, `workspace-store.js` and `workspaces.js` the workspaces and
 their picker, `ask.js` the dialog that asks for a name, `book-store.js`, `books.js` and `book-epub.js` books (which folders
 are one and the order of their pages, the page bar and row menu entries, the EPUB), `journal.js` the Today button,

@@ -3,7 +3,7 @@
 import { latestWins, wasAborted } from "../latest.js?v=slow1";
 import { api, clientLog } from "./api.js?v=n2";
 import { carry, placeIn } from "./rebase.js?v=n2";
-import { DocumentSession } from "./session.js?v=n3";
+import { DocumentSession } from "./session.js?v=n4";
 
 const REOPEN_AFTER_MS = 3000, LOAD_TIMEOUT_MS = 30000;
 const nothingFocused = () => !document.activeElement || document.activeElement === document.body;      // focus is given back only where nothing took it
@@ -17,7 +17,7 @@ export class Documents {
   opening = null;      // the path being opened
 
   // options: mount, extensions, and the callbacks onOpening(path), onOpened(path or null, reopened), onFailed(path, message),
-  // onClosed(), onStatus(text, kind) and onNotice(text)
+  // onChosen() (the one already here was asked for), onClosed(), onStatus(text, kind) and onNotice(text)
   constructor(options) {
     this.#options = options;
     const wake = () => { if (!document.hidden) this.active?.wake(); };
@@ -35,6 +35,7 @@ export class Documents {
   open(path) {
     const { active } = this;
     if (active?.path !== path) return this.#switch(path);
+    this.#options.onChosen?.();
     if (this.opening) this.#stay();      // back to the one that is still here
     else if (active.over) this.#reopen(active);
     active.focus();
@@ -59,7 +60,8 @@ export class Documents {
       clientLog("warn", `next: open of ${path} failed: ${e.message}`);
       this.#stay();
       if (focused) leaving.focus();
-      this.#options.onFailed(path, e.status === 404 ? "That document is not there any more." : e.status ? "The server could not open it." : e.message);
+      this.#options.onFailed(path, e.status === 404 ? "That document is not there any more." : e.status ? "The server could not open it."
+        : e.name === "TypeError" ? "The server could not be reached." : e.message);
     }
   }
 

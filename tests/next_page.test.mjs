@@ -176,7 +176,7 @@ try {
   rule = (req) => (req.url === "/api/yupdate" ? { before: 900 } : isWrite(req) ? { after: 1500 } : null);
   await type("last");
   await page.keyboard.press("Control+s");
-  await page.waitForFunction(() => document.querySelector("#save").textContent === "saved", null, { timeout: 20000 });
+  await page.waitForFunction(() => document.querySelector("#save").textContent.startsWith("Saved "), null, { timeout: 20000 });
   same("saved means stored", await stored("Race.md"), "race\nlast");
   rule = () => null;
 
