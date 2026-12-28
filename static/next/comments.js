@@ -1,6 +1,7 @@
 // The comments pane: the threads in document order, the box for a new comment, the resolved ones and the assistant's notes.
 // What the comments are is in comment-store.js, where they are in the text in comment-marks.js. Comments, replies and notes
 // are other people's text and go in as text. Only what you do here takes the focus; nothing that arrives does.
+import { drawFigures } from "./figures.js?v=n2";
 import { inSource, markRendered } from "./comment-marks.js?v=n3";
 
 const KINDS = { note: "", praise: "Praise", flag: "Flag" };
@@ -26,6 +27,17 @@ function arrange(box, nodes) {
 
 const THREADS = "vwn_comment_threads";
 const REST_MS = 350;
+
+// What was said, drawn as the chat draws a reply: markdown cleaned by markdown.js, with its diagrams and figures. Plain text
+// where that is not to be had.
+function said(text) {
+  const drawn = window.vesselMarkdown?.available() && window.vesselMarkdown.render(text);
+  if (!drawn) return make("p", { textContent: text });
+  for (const img of drawn.querySelectorAll("img")) img.className = "picture";
+  const body = make("div", { className: "reply" }, drawn);
+  drawFigures(body);
+  return body;
+}
 
 export class CommentsPane {
   #root; #store; #marks; #reading; #documents; #preview; #options;
@@ -172,7 +184,7 @@ export class CommentsPane {
       const who = message.author === "jean" ? "You" : this.#options.assistant;
       const el = make("div", { className: `message ${message.author === "jean" ? "you" : "them"}` },
         make("div", { className: "who" }, make("b", { textContent: who }), make("time", { textContent: when(message.at) })),
-        make("p", { textContent: message.text }));
+        said(message.text));
       el.dataset.message = message.id;
       messages.append(el);
     }

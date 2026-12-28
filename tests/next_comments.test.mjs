@@ -289,7 +289,16 @@ try {
   await send("POST", "api/comments/reply", { path: "Again.md", id: evil, text: bad, author: "rodin" });
   await send("POST", "api/comments/meta", { path: "Again.md", summary: bad, thinking: bad });
   await post("Again.md", "quoting markup", { quote: bad });
-  same("markup is shown as written", await becomes(() => thread(evil).locator(".message p").allTextContents(), [bad, bad]), [bad, bad]);
+  await thread(evil).locator(".message").nth(1).waitFor();
+  same("markup in a comment is cleaned as the chat cleans it: no picture from outside, no script, nothing run",
+    [await thread(evil).locator("img, script, [onerror]").count(), await page.evaluate(() => window.hit)], [0, undefined]);
+
+  // ---- and is drawn as the chat draws a reply ----
+  const rich = await post("Again.md", "Use `fmt.Errorf`:\n\n```go\nreturn fmt.Errorf(\"line %d\", n)\n```\n\n- one\n- two\n\n[a link](https://example.com)", { quote: "Filler paragraph 8." });
+  await thread(rich).locator(".reply pre code").waitFor({ timeout: 8000 });
+  same("a comment's code, list and link are drawn", await thread(rich).evaluate((el) =>
+    [el.querySelector(".reply p code")?.textContent, el.querySelector(".reply pre code")?.textContent.trim(), el.querySelectorAll(".reply li").length, el.querySelector(".reply a")?.getAttribute("href")]),
+  ["fmt.Errorf", 'return fmt.Errorf("line %d", n)', 2, "https://example.com"]);
   await page.click("#preview-toggle button");
   await page.waitForSelector("#preview h1");
   await pause(600);

@@ -45,7 +45,9 @@
 .comments .who { display: flex; justify-content: space-between; gap: var(--s-2); color: var(--ink-3); font-size: var(--fs-1); }
 .comments .who b { color: var(--ink); }
 .comments .them .who b { color: var(--agent); }
-.comments .message p { font: var(--fs-3)/1.45 var(--text); }
+.comments .message :is(p, .reply) { font: var(--fs-3)/1.45 var(--text); }
+.comments .message .reply { min-width: 0; overflow-wrap: anywhere; }
+.comments .message .reply :is(img, .picture) { max-width: 100%; height: auto; }
 .comments textarea { width: 100%; min-height: 2.6em; max-height: 12em; padding: var(--s-2) var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); background: var(--bg);
   color: var(--ink); font: var(--fs-3)/1.45 var(--text); resize: none; field-sizing: content; }
 .comments textarea:focus { border-color: var(--accent); outline: 0; }
