@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="static/wren/m17-journal.css?v=bj1">
 <link rel="stylesheet" href="static/wren/m19-links.css?v=dl2">
 <link rel="stylesheet" href="static/next/next.css?v=n3">
+<link rel="stylesheet" href="static/next/chat.css?v=n1">
 <script type="module" src="static/vendor/ui-sdk/web.js"></script>
 </head>
 <body class="wren next">
@@ -22,6 +23,7 @@
     <symbol id="i-doc" viewBox="0 0 16 16"><path d="M4 2h5.5L12 4.5V14H4zM6 7h4M6 9.5h4"/></symbol>
     <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4.5h4l1.5 1.5H14v6.5H2z"/></symbol>
     <symbol id="i-dots" viewBox="0 0 16 16"><path d="M3.5 8h.01M8 8h.01M12.5 8h.01" stroke-width="2.2"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7H9l-3 2.5v-2.5H2.5z"/><path d="M5.5 6.2h5M5.5 8.2h3"/></symbol>
     <symbol id="i-side" viewBox="0 0 16 16"><path d="M2.5 3.5h11v9h-11zM6 3.5v9"/></symbol>
   </svg>
 
@@ -42,6 +44,7 @@
         </ui-command>
       </ui-dialog-content>
     </ui-dialog>
+    <button type="button" class="tool" id="chat-btn" aria-pressed="false" hidden><svg class="i" aria-hidden="true"><use href="#i-chat"/></svg><span>Chat</span><i class="unread" hidden></i></button>
     <ui-menu id="appearance">
       <ui-menu-trigger><button type="button" class="tool"><svg class="i" aria-hidden="true"><use href="#i-half"/></svg><span>Appearance</span></button></ui-menu-trigger>
       <ui-menu-content align="end"></ui-menu-content>
@@ -68,6 +71,20 @@
         <p id="empty">Pick a document from the list, or press <kbd>Ctrl K</kbd>.</p>
       </main>
     </ui-resizable-panel>
+    <ui-resizable-handle id="chat-handle" aria-label="Resize the chat"></ui-resizable-handle>
+    <ui-resizable-panel id="chat-pane" default-size="360px" min-size="280px" max-size="720px" collapsible>
+      <section class="chat" aria-label="Chat" data-state="connecting">
+        <header><span id="chat-name"></span><span class="state" role="status"></span></header>
+        <div class="talk" role="log" aria-label="Messages" tabindex="0"></div>
+        <form>
+          <button type="button" class="to-end" hidden>To the end</button>
+          <div class="quoted" hidden><blockquote></blockquote><button type="button" title="Leave the passage out" aria-label="Leave the passage out">×</button></div>
+          <div class="images"></div>
+          <textarea rows="1" aria-label="Message" placeholder="Write a message"></textarea>
+          <div class="send"><span>Shift Enter for a new line</span><button type="submit" class="tool boxed primary">Send</button></div>
+        </form>
+      </section>
+    </ui-resizable-panel>
   </ui-resizable>
 
   <footer class="status"><span id="save" role="status" data-kind="saved"></span><span id="words"></span></footer>
@@ -82,6 +99,10 @@
       <ui-menu-separator></ui-menu-separator>
       <ui-menu-item value="delete" destructive>Delete</ui-menu-item>
     </ui-menu-content>
+  </ui-menu>
+
+  <ui-menu id="passage-menu">
+    <ui-menu-content><ui-menu-item value="ask"></ui-menu-item><ui-menu-item value="copy">Copy</ui-menu-item></ui-menu-content>
   </ui-menu>
 
   <ui-dialog id="name">
@@ -99,7 +120,9 @@
   <div id="toast" class="toast" role="status" hidden></div>
 
   <script src="static/vendor/marked/marked.min.js"></script>
-  <script src="static/markdown.js?v=md2"></script>
-  <script type="module" src="static/next/next.js?v=n2"></script>
+  <script src="static/markdown.js?v=md3"></script>
+  <script src="static/diagrams.js?v=slow1"></script>
+  <script src="static/typst-figures.js?v=tf3"></script>
+  <script type="module" src="static/next/next.js?v=n4"></script>
 </body>
 </html>

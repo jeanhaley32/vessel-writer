@@ -213,27 +213,15 @@
   // The assistant's replies render as markdown through markdown.js, which cleans them strictly and
   // hands back nodes, so this path stays free of innerHTML too. Your own messages stay plain text.
   // Without marked on the page a reply is plain text as well (false: the caller falls back).
-  const UPLOAD_SRC = /^api\/upload\/[0-9a-f]{20}\.(?:png|jpg|gif|webp)$/;
   function appendMarkdown(parent, text) {
     const md = window.vesselMarkdown;
     const frag = md && md.available() && md.render(text);
     if (!frag) return false;
     const box = el("div", { class: "chat-md" });
     box.append(frag);
-    // Only this writer's uploads show as pictures, as before. Any other image becomes a link to it,
-    // so a reply cannot make the browser fetch from somewhere else just by being shown.
-    for (const img of box.querySelectorAll("img")) {
-      const src = img.getAttribute("src") || "";
-      if (UPLOAD_SRC.test(src)) {
-        img.classList.add("chat-img");
-        img.addEventListener("load", keepPlace);
-        continue;
-      }
-      const label = img.getAttribute("alt") || "image";
-      if (!src || img.closest("a")) { img.replaceWith(label); continue; }
-      const a = el("a", { href: src, target: "_blank", rel: "noopener noreferrer" });
-      a.textContent = label;
-      img.replaceWith(a);
+    for (const img of box.querySelectorAll("img")) {      // uploads only: markdown.js made a link of any other
+      img.classList.add("chat-img");
+      img.addEventListener("load", keepPlace);
     }
     if (addDiagrams(box) + addBoards(box)) parent.classList.add("chat-wide");   // a drawing gets the bubble's full width
     addChoices(box, text);

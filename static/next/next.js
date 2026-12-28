@@ -8,6 +8,8 @@ import { linkExtensions } from "../doclinks.js?v=cf1";
 import { authorshipExtension } from "../authorship.js?v=cf1";
 import { resizeText, setUpAppearance } from "./appearance.js?v=n2";
 import { clientLog } from "./api.js?v=n2";
+import { ChatPane } from "./chat.js?v=n2";
+import { Conversation } from "./conversation.js?v=n1";
 import { Documents } from "./documents.js?v=n2";
 import { Files, titleOf } from "./files.js?v=n2";
 
@@ -127,11 +129,49 @@ const panes = $("#panes");
 const toggleList = () => (panes.api.isCollapsed(0) ? panes.api.expand(0) : panes.api.collapse(0));
 $("#side-btn").onclick = toggleList;
 
+// ---- the chat ----
+const CONFIG = window.vesselConfig || {}, CHAT = 2;      // the chat's place among the panes
+const chatShown = () => !panes.api.isCollapsed(CHAT);
+let chat = null;
+function showChat(show) {
+  if (show) panes.api.expand(CHAT); else panes.api.collapse(CHAT);
+  if (show) chat.focus(); else documents.active?.focus();
+}
+function markChat() {
+  $("#chat-btn").setAttribute("aria-pressed", String(chatShown()));
+  if (chatShown()) $("#chat-btn .unread").hidden = true;
+}
+function setUpChat() {
+  if (!CONFIG.relay) { $("#chat-handle").remove(); $("#chat-pane").remove(); return; }
+  $("#chat-btn").hidden = false;
+  $("#chat-btn").title = `Chat with ${CONFIG.assistant} (Ctrl J)`;
+  $("#chat-name").textContent = CONFIG.assistant;
+  $('#passage-menu [value="ask"]').textContent = `Ask ${CONFIG.assistant} about this`;
+  chat = new ChatPane($(".chat"), new Conversation(CONFIG.relay), { assistant: CONFIG.assistant, notice,
+    onReply: () => { if (!chatShown()) $("#chat-btn .unread").hidden = false; } });
+  $("#chat-btn").onclick = () => showChat(!chatShown());
+  panes.addEventListener("layoutchange", () => queueMicrotask(markChat));
+  markChat();
+  $("#editor").addEventListener("contextmenu", (e) => {
+    const passage = getSelection().toString().trim();
+    if (!passage) return;      // nothing selected: the browser's own menu
+    e.preventDefault();
+    $("#passage-menu").api.open({ payload: passage, anchor: { x: e.clientX, y: e.clientY } });
+  });
+  $("#passage-menu").addEventListener("action", ({ detail: { value } }) => {
+    const passage = $("#passage-menu").api.getPayload();
+    if (value === "copy") { documents.active?.focus(); document.execCommand("copy"); return; }      // the clipboard API needs https, which the tailnet address is not
+    panes.api.expand(CHAT);
+    requestAnimationFrame(() => chat.ask(passage));
+  });
+}
+
 // ---- the palette ----
 const COMMANDS = {
   "New document": () => files.create("document"),
   "New folder": () => files.create("folder"),
   "Show or hide the document list": toggleList,
+  ...(CONFIG.relay && { "Show or hide the chat": () => showChat(!chatShown()) }),
   "Larger text": () => resizeText(1),
   "Smaller text": () => resizeText(-1),
   "Save now": () => documents.active?.save(),
@@ -155,6 +195,7 @@ document.addEventListener("keydown", (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
   if (e.key === "s") { e.preventDefault(); documents.active?.save(); }
   if (e.key === "\\") { e.preventDefault(); toggleList(); }
+  if (e.key === "j" && chat) { e.preventDefault(); showChat(!chatShown()); }
 });
 
 // "Current writer" takes the open document along.
@@ -172,7 +213,8 @@ window.vesselWriter = {
 
 setUpAppearance($("#appearance"));
 showTitle(null);
-await customElements.whenDefined("ui-tree");
+await Promise.all(["ui-tree", "ui-resizable", "ui-menu"].map((tag) => customElements.whenDefined(tag)));
+setUpChat();
 await files.sync();
 const wanted = [new URLSearchParams(location.search).get("doc"), localStorage.getItem(LAST_KEY)].find((path) => path && files.has(path));
 if (wanted) documents.open(wanted);

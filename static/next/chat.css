@@ -1,0 +1,58 @@
+/* The next writer's chat pane (chat.js). */
+.chat { position: relative; display: flex; flex-direction: column; height: 100%; background: var(--bg); }
+.chat header { display: flex; align-items: center; gap: var(--s-2); flex: none; min-height: 40px; padding: 0 var(--s-4); border-bottom: 1px solid var(--rule); font-weight: 600; }
+.chat .state { font-weight: 400; font-size: var(--fs-1); color: var(--ink-3); }
+.chat .state::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: var(--s-2); border-radius: 50%; background: var(--warn); }
+.chat[data-state="open"] .state::before { background: var(--ok); }
+.chat[data-state="offline"] .state { color: var(--bad); }
+.chat[data-state="offline"] .state::before { background: var(--bad); }
+
+.talk { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-4); }
+.said { flex: none; min-width: 0; font: var(--fs-3)/1.5 var(--text); overflow-wrap: anywhere; }
+.said::before { display: block; font: 600 var(--fs-1)/1.6 var(--ui); color: var(--ink-3); content: "You"; }
+.said.them::before { content: var(--assistant); color: var(--agent); }
+.said.you { padding: var(--s-2) var(--s-3); background: var(--surface); border: 1px solid var(--rule); border-radius: var(--r); }
+.said:is([data-status="sending"], [data-status="retrying"]) { opacity: .6; }
+.said .line { white-space: pre-wrap; min-height: 1.5em; }
+.said a { color: var(--accent); }
+.said blockquote, .quoted blockquote { margin: 0 0 var(--s-2); padding-left: var(--s-2); border-left: 2px solid var(--accent); color: var(--ink-3); font-size: var(--fs-2); white-space: pre-wrap;
+  max-height: 7.5em; overflow-y: auto; }
+.said .picture { display: block; max-width: 100%; max-height: 18rem; margin: var(--s-1) 0; border-radius: var(--r); }
+.said .failed { margin: var(--s-1) 0 0; color: var(--bad); font: var(--fs-1) var(--ui); }
+.said .failed button { border: 0; background: none; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+.reply > :first-child { margin-top: 0; }
+.reply > :last-child { margin-bottom: 0; }
+.reply :is(p, ul, ol, pre, blockquote, table) { margin: var(--s-2) 0; }
+.reply :is(ul, ol) { padding-left: 1.4em; }
+.reply :is(h1, h2, h3, h4, h5, h6) { margin: var(--s-3) 0 var(--s-1); font: 600 1.05em/1.35 var(--ui); }
+.reply code { padding: 0 .25em; border-radius: var(--r); background: color-mix(in srgb, var(--ink) 7%, transparent); font: .86em ui-monospace, Menlo, monospace; }
+.reply pre { overflow-x: auto; padding: var(--s-2) var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); }
+.reply pre code { padding: 0; background: none; }
+.reply table { display: block; overflow-x: auto; border-collapse: collapse; font-size: .92em; }
+.reply :is(th, td) { padding: var(--s-1) var(--s-2); border: 1px solid var(--rule); text-align: left; vertical-align: top; }
+.reply .diagram { display: block; width: 100%; padding: var(--s-2); border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); cursor: zoom-in; }
+.answers { display: grid; gap: var(--s-1); margin: var(--s-2) 0; }
+.answers button { min-height: 40px; padding: var(--s-2) var(--s-3); border: 1px solid var(--accent); border-radius: var(--r); background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.answers button:hover:enabled { background: var(--bg); }
+.answers button:disabled { border-color: var(--rule); cursor: default; }
+.answers button[aria-pressed] { border-color: var(--accent); font-weight: 600; }
+
+.to-end { position: absolute; right: var(--s-5); bottom: calc(100% + var(--s-3)); padding: var(--s-1) var(--s-3); border: 1px solid var(--rule); border-radius: 99px; background: var(--surface); color: var(--ink-2);
+  font: var(--fs-1) var(--ui); box-shadow: 0 2px 8px var(--shadow); cursor: pointer; }
+.to-end.news { border-color: var(--accent); color: var(--accent); }
+.to-end.news::before { content: "New · "; }
+
+.chat form { position: relative; flex: none; display: grid; gap: var(--s-2); padding: var(--s-3) var(--s-4); border-top: 1px solid var(--rule); }
+.chat textarea { width: 100%; min-height: 42px; padding: var(--s-2) var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); color: var(--ink);
+  font: var(--fs-3)/1.45 var(--text); resize: none; }
+.chat textarea:focus { border-color: var(--accent); outline: 0; }
+.chat .send { display: flex; align-items: center; justify-content: space-between; color: var(--ink-3); font-size: var(--fs-1); }
+.chat .send button:disabled { opacity: .5; cursor: default; }
+.quoted { display: flex; align-items: flex-start; gap: var(--s-2); }
+.quoted blockquote { flex: 1; min-width: 0; margin: 0; }
+.images { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.images:empty { display: none; }
+.images span { display: flex; align-items: flex-start; }
+.images img { height: 48px; max-width: 90px; object-fit: cover; border: 1px solid var(--rule); border-radius: var(--r); }
+.quoted button, .images button { border: 0; background: none; padding: 0 var(--s-1); color: var(--ink-3); font: var(--fs-3)/1 var(--ui); cursor: pointer; }
+.top .unread { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }

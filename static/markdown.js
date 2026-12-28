@@ -72,11 +72,22 @@
 
   // A chat message as nodes, cleaned strictly. The nodes are moved out of the parsed document, never
   // serialised and parsed again, so what was checked is exactly what is shown. Links open in a new
-  // tab. Null when marked is not on the page.
+  // tab. Only this writer's uploads stay pictures: any other image becomes a link to it, while it is still in the parsed
+  // document, because the browser fetches an image as soon as it belongs to the page. Null when marked is not on the page.
+  const UPLOAD = /^api\/upload\/[0-9a-f]{20}\.(?:png|jpg|gif|webp)$/;
   function render(md) {
     const parser = chatParser();
     if (!parser) return null;
     const body = clean(parser.parse(String(md)), true);
+    for (const img of body.querySelectorAll("img")) {
+      const src = img.getAttribute("src") || "", label = img.getAttribute("alt") || "image";
+      if (UPLOAD.test(src)) continue;
+      if (!src || img.closest("a")) { img.replaceWith(label); continue; }
+      const a = body.ownerDocument.createElement("a");
+      a.setAttribute("href", src);
+      a.textContent = label;
+      img.replaceWith(a);
+    }
     for (const a of body.querySelectorAll("a[href]")) { a.target = "_blank"; a.rel = "noopener noreferrer"; }
     const frag = document.createDocumentFragment();
     frag.append(...[...body.childNodes].map((n) => document.adoptNode(n)));

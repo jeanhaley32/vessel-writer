@@ -1,0 +1,207 @@
+// The chat pane: the transcript, the box to write in, and pictures to send along. What is said and how it travels is in
+// conversation.js. Replies are markdown, cleaned by markdown.js; what you write is plain text.
+import { imageFiles, uploadImage } from "../images.js?v=cf1";
+
+const NEAR_END_PX = 40, DRAFT = "vwn_chat_draft";
+const PICTURE_LINE = /^!\[\]\((api\/upload\/[0-9a-f]{20}\.(?:png|jpg|gif|webp))\)$/;
+const LINK = /\bhttps?:\/\/[^\s<>"')\]]*[^\s<>"')\].,;:!?]/g;
+
+function make(tag, props = {}, ...children) {
+  const el = Object.assign(document.createElement(tag), props);
+  el.append(...children);
+  return el;
+}
+
+function linked(text) {
+  const parts = [];
+  let last = 0;
+  for (const m of text.matchAll(LINK)) {
+    parts.push(text.slice(last, m.index), make("a", { href: m[0], textContent: m[0], target: "_blank", rel: "noopener noreferrer" }));
+    last = m.index + m[0].length;
+  }
+  return [...parts, text.slice(last)];
+}
+
+const plain = (text) => text.split("\n").map((line) => {
+  const picture = PICTURE_LINE.exec(line);
+  return picture ? make("img", { className: "picture", src: picture[1], alt: "" }) : make("div", { className: "line" }, ...linked(line));
+});
+
+export class ChatPane {
+  #root; #talk; #list; #box; #images = []; #quote = "";
+  #rows = new Map();      // message → its element
+  #following = true;
+
+  // `root` is the pane, `assistant` its name for the headings, `onReply` is told of a reply that arrives.
+  constructor(root, conversation, { assistant, notice, onReply }) {
+    this.#root = root; this.#talk = conversation; this.notice = notice;
+    this.#list = root.querySelector(".talk"); this.#box = root.querySelector("textarea");
+    root.style.setProperty("--assistant", JSON.stringify(assistant));
+    for (const message of conversation.history()) this.#show(message);
+    conversation.addEventListener("message", ({ detail: { message } }) => { this.#show(message); if (message.role !== "user") onReply(message); });
+    conversation.addEventListener("changed", ({ detail: { message } }) => this.#mark(message));
+    conversation.addEventListener("state", () => this.#showState());
+    setInterval(() => { if (conversation.state === "offline") this.#showState(); }, 1000);      // the countdown
+    this.#write();
+    this.#follow();
+    this.#showState();
+    conversation.connect();
+  }
+
+  // ---- the transcript ----
+  #show(message) {
+    const row = make("article", { className: `said ${message.role === "user" ? "you" : "them"}` });
+    if (message.t) row.title = new Date(message.t).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    if (message.quote) row.append(make("blockquote", { textContent: message.quote }));
+    const reply = message.role === "user" ? null : window.vesselMarkdown.available() && window.vesselMarkdown.render(message.text);
+    if (reply) {
+      for (const img of reply.querySelectorAll("img")) img.className = "picture";
+      const text = make("div", { className: "reply" }, reply);
+      this.#offerAnswers(text, message.text);
+      row.append(text);
+      this.#draw(text);
+    } else row.append(...plain(message.text));
+    this.#rows.set(message, row);
+    this.#mark(message);
+    if (message.role === "user") { this.#pick(message.text); this.#following = true; }      // your own is always shown; a reply does not pull you from what you are reading
+    this.#list.append(row);
+    this.#onlyLatestAnswers();
+    if (!this.#following) this.#root.querySelector(".to-end").classList.add("news");
+  }
+
+  #mark(message) {
+    const row = this.#rows.get(message);
+    row.dataset.status = message.status || "sent";
+    if (message.status === "failed" && !row.querySelector(".failed")) {
+      const again = make("button", { type: "button", textContent: "Send again" });
+      again.onclick = () => { row.querySelector(".failed").remove(); this.#draft(message.text); this.#quoted(message.quote); this.#box.focus(); };
+      row.append(make("p", { className: "failed" }, "Not sent. ", again));
+    }
+  }
+
+  // Diagrams and formulas are drawn by the modules the current page uses.
+  async #draw(box) {
+    window.vesselTypst?.renderIn(box, { viewer: true });
+    const diagrams = window.vesselDiagrams;
+    if (!diagrams?.available()) return;
+    for (const code of box.querySelectorAll("pre > code.language-mermaid")) {
+      const drawn = await diagrams.render(code.textContent);
+      const pre = code.parentElement;
+      if (drawn.error) { pre.after(make("p", { className: "failed", textContent: "Diagram not drawn: " + drawn.error })); continue; }
+      const view = make("button", { type: "button", className: "diagram", title: "Open full screen", ariaLabel: "Diagram. Open it full screen" });
+      diagrams.mount(view, drawn);
+      view.onclick = () => diagrams.openViewer(drawn, view);
+      pre.replaceWith(view);
+    }
+  }
+
+  // ---- answers to pick ----
+  // A reply that ends in a question with a numbered list gets the list as buttons. A tap sends "<n>. <answer>", and that
+  // message is what marks the pick, however it was sent.
+  #offerAnswers(box, text) {
+    const found = window.vesselMarkdown.choicesIn(text), list = box.lastElementChild;
+    if (!found || list?.tagName !== "OL" || list.children.length !== found.count) return;
+    list.replaceWith(make("div", { className: "answers", role: "group", ariaLabel: "Answers" }, ...[...list.children].map((li, i) => {
+      const answer = `${found.start + i}. ${li.textContent.replace(/\s+/g, " ").trim()}`;
+      return make("button", { type: "button", textContent: answer, onclick: () => this.#talk.send(answer) });
+    })));
+  }
+
+  #pick(text) {
+    const answers = [...this.#list.querySelectorAll(".them")].at(-1)?.querySelector(".answers"), said = text.split("\n")[0].trim();
+    for (const button of answers?.children || []) if (button.textContent === said) button.setAttribute("aria-pressed", "true");
+  }
+
+  #onlyLatestAnswers() {
+    const latest = [...this.#list.querySelectorAll(".them")].at(-1);
+    for (const answers of this.#list.querySelectorAll(".answers")) {
+      const open = latest.contains(answers) && !answers.querySelector("[aria-pressed]");
+      for (const button of answers.children) button.disabled = !open;
+    }
+  }
+
+  // ---- staying at the end ----
+  #follow() {
+    const list = this.#list, end = this.#root.querySelector(".to-end");
+    const toEnd = () => { if (this.#following) list.scrollTop = list.scrollHeight; end.hidden = this.#following; if (this.#following) end.classList.remove("news"); };
+    let last = 0;
+    list.addEventListener("scroll", () => {
+      if (!list.clientHeight) return;      // hidden: the browser put it at 0, not you
+      const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < NEAR_END_PX;
+      if (atEnd) this.#following = true; else if (list.scrollTop < last) this.#following = false;
+      last = list.scrollTop;
+      end.hidden = this.#following;
+      if (this.#following) end.classList.remove("news");
+    }, { passive: true });
+    end.onclick = () => { this.#following = true; toEnd(); };
+    const size = new ResizeObserver(toEnd);      // a picture or a diagram that lands, a pane that is widened
+    size.observe(list);
+    for (const row of list.children) size.observe(row);
+    new MutationObserver((changes) => { for (const { addedNodes } of changes) for (const node of addedNodes) if (node instanceof Element) size.observe(node); toEnd(); })
+      .observe(list, { childList: true });
+    toEnd();
+  }
+
+  // ---- writing ----
+  // What is in the box, kept through a reload.
+  #draft(text) {
+    if (this.#box.value !== text) this.#box.value = text;
+    localStorage.setItem(DRAFT, text);
+    this.#box.style.height = "auto";
+    this.#box.style.height = Math.min(this.#box.scrollHeight + 2, 200) + "px";
+  }
+
+  #write() {
+    const box = this.#box, form = this.#root.querySelector("form");
+    this.#draft(localStorage.getItem(DRAFT) || "");
+    box.addEventListener("input", () => this.#draft(box.value));
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
+    });
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (this.#talk.state !== "open" || (!box.value.trim() && !this.#images.length)) return;
+      this.#talk.send(box.value, { quote: this.#quote, images: this.#images });
+      this.#draft("");
+      this.#images = []; this.#showImages(); this.#quoted("");
+    });
+    box.addEventListener("paste", (e) => { if (imageFiles(e.clipboardData.files).length) { e.preventDefault(); this.#attach(e.clipboardData.files); } });
+    this.#root.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); });
+    this.#root.addEventListener("drop", (e) => { if (e.dataTransfer.files.length) { e.preventDefault(); this.#attach(e.dataTransfer.files); } });
+    this.#root.querySelector(".quoted button").onclick = () => this.#quoted("");
+  }
+
+  async #attach(files) {
+    for (const file of imageFiles(files)) {
+      try { this.#images.push(await uploadImage(file)); this.#showImages(); } catch (e) { this.notice(e.message); }
+    }
+    this.#box.focus();
+  }
+
+  #showImages() {
+    this.#root.querySelector(".images").replaceChildren(...this.#images.map((image) => {
+      const remove = make("button", { type: "button", title: "Remove this picture", ariaLabel: "Remove this picture", textContent: "×" });
+      remove.onclick = () => { this.#images = this.#images.filter((other) => other !== image); this.#showImages(); };
+      return make("span", {}, make("img", { src: image.url, alt: "" }), remove);
+    }));
+  }
+
+  #quoted(text) {
+    this.#quote = text;
+    this.#root.querySelector(".quoted").hidden = !text;
+    this.#root.querySelector(".quoted blockquote").textContent = text;
+  }
+
+  // A passage of the document to ask about: it waits above the box for the question.
+  ask(passage) { this.#quoted(passage); this.focus(); }
+  focus() { this.#box.focus(); }
+
+  #showState() {
+    const { state, retryAt } = this.#talk;
+    this.#root.dataset.state = state;
+    this.#root.querySelector("[type=submit]").disabled = state !== "open";
+    const wait = Math.max(0, Math.ceil((retryAt - Date.now()) / 1000));
+    this.#root.querySelector(".state").textContent = state === "open" ? "Connected" : state === "connecting" ? "Connecting…"
+      : `Disconnected. Your draft is kept. ${wait ? `Trying again in ${wait} s.` : "Trying again…"}`;
+  }
+}
