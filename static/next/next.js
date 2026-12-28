@@ -6,7 +6,7 @@ import { imageExtensions } from "../images.js?v=cf1";
 import { bujoExtensions } from "../bujo.js?v=cf1";
 import { linkExtensions } from "../doclinks.js?v=cf1";
 import { authorshipExtension } from "../authorship.js?v=cf1";
-import { ActivityLine } from "./activity-line.js?v=n1";
+import { ActivityLine } from "./activity-line.js?v=n2";
 import { Activity } from "./activity.js?v=n1";
 import { resizeText, setUpAppearance } from "./appearance.js?v=n4R";
 import { AssistantStatus } from "./assistant-status.js?v=n1";
@@ -316,6 +316,11 @@ let tickets = null, ticketsPane = null;
 function setUpTickets() {
   tickets = new Tickets();
   tickets.addEventListener("names", fillPalette);
+  tickets.addEventListener("names", () => {      // how many are open, on the button
+    const open = tickets.names.filter((t) => t.status !== "closed").length, count = $('.top [data-part="tickets"] .count');
+    count.textContent = open; count.hidden = !open;
+    count.title = `${open} open ${open === 1 ? "ticket" : "tickets"}`;
+  });
   ticketsPane = new TicketsPane($(".tickets"), tickets, { dialog: $("#close-anyway"), notice, shown: () => solo === "tickets" || side.shows("tickets") });
   beside("tickets", { onShow: () => ticketsPane.show(), focus: () => ticketsPane.focus() });
   const follow = () => tickets.follow(workspaces.current);

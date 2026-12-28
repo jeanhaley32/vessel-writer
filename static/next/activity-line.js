@@ -2,7 +2,7 @@
 // which opens from it and stays open while you write. The feed's text is the session's own: it is put in as text.
 const KIND_LABEL = { thinking: "thinks", tool: "tool", say: "says" };
 const OPEN = "vw_rail_open";      // the current page's key
-const KEPT = 300, NEAR_END_PX = 40;
+const KEPT = 300, NEAR_END_PX = 40, FRESH_MS = 20000, REPLAY_MS = 1500;
 
 function make(tag, className, textContent) { return Object.assign(document.createElement(tag), { className, textContent }); }
 
@@ -12,7 +12,7 @@ export class ActivityLine {
     const popover = root.querySelector("ui-popover"), rows = root.querySelector(".rows");
     const doing = root.querySelector(".doing"), dot = root.querySelector(".dot");
     const toEnd = () => { rows.scrollTop = rows.scrollHeight; };
-    let restored = false;
+    let restored = false, latest = null;      // the last tool it used, and when: said on the line while that is fresh
 
     root.querySelector("ui-popover-title").textContent = `What ${assistant} is doing`;
     root.querySelector("ui-popover-trigger button").title = `What ${assistant} is doing`;
@@ -23,7 +23,9 @@ export class ActivityLine {
       const now = listening.doing;
       root.hidden = !activity.offered && now === "idle";
       root.dataset.doing = now;
-      const text = now === "reading" ? `${assistant} is reading` : now === "queued" ? `${assistant}: queued, waiting for you to pause` : `${assistant} is idle`;
+      const working = latest && Date.now() - latest.at < FRESH_MS ? latest.name : "";
+      const text = now === "queued" ? `${assistant}: queued, waiting for you to pause`
+        : now === "reading" ? `${assistant} is reading${working ? " · " + working : ""}` : working ? `${assistant} is working · ${working}` : `${assistant} is idle`;
       if (doing.textContent !== text) doing.textContent = text;      // a live region says every write
       dot.title = now === "reading" ? `Your latest edits reached ${assistant}. This clears when the turn ends, reply or not.`
         : now === "queued" ? `Waiting for you to pause before sending your edits to ${assistant}.` : "";
@@ -35,8 +37,13 @@ export class ActivityLine {
       }
     };
 
+    // a stream that opens first replays what went before: that is the past, and is not said to be happening now
+    let liveSince = 0;
+    activity.addEventListener("state", () => { liveSince = activity.state === "live" ? liveSince || Date.now() : 0; });
     activity.addEventListener("state", show);
     activity.addEventListener("event", ({ detail: { event } }) => {
+      // only the tool's name goes on the line: what it was given can be long, and is in the feed for whoever opens it
+      if (event.kind === "tool" && event.name && liveSince && Date.now() - liveSince > REPLAY_MS) { latest = { name: event.name, at: Date.now() }; show(); setTimeout(show, FRESH_MS + 100); }
       const follow = rows.scrollHeight - rows.scrollTop - rows.clientHeight < NEAR_END_PX;
       const row = make("div", "row", "");
       row.dataset.kind = event.kind;

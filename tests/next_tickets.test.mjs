@@ -365,6 +365,10 @@ try {
   await pause(500);
   same("nothing ran, was built or was fetched", [await page.evaluate(() => window.hit), fetched,
     await page.locator(":is(.tickets, #palette, #close-anyway) :is(img, script, iframe, b)").count()], [undefined, 0, 0]);
+  // the button says how many are open
+  const openNow = (await (await fetch(base + "api/tickets?status=open,in_progress,blocked,deferred")).json().catch(() => null));
+  same("the Tickets button carries the count of open tickets", await page.locator('.top [data-part="tickets"] .count').innerText().then((t) => Number(t) > 0), true);
+
   same("no page errors", errors, []);
 
   // ---- an instance without tickets has none of it ----
