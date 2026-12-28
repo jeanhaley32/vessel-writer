@@ -5,12 +5,13 @@ import { drawMarks } from "../bujo.js?v=cf1";
 import { drawLinks } from "../doclinks.js?v=cf1";
 import { api } from "./api.js?v=n2";
 import { drawFigures } from "./figures.js?v=n2";
+import { Tables } from "./tables.js?v=n1";
 
 const RENDER_AFTER_MS = 300;
 const when = (at) => new Date(at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 export class Reading {
-  #article; #bar; #documents; #notice; #onChange;
+  #article; #bar; #documents; #notice; #onChange; #tables;
   #timer = null; #asked = 0;
   preview = false;      // the rendered view is wanted
   version = null;       // the earlier version on show: { hash, at, content }
@@ -18,6 +19,7 @@ export class Reading {
   // `article` shows what is read and `bar` names an earlier version; `onChange()` is told when what is on show changes.
   constructor({ article, bar, documents, notice, onChange }) {
     this.#article = article; this.#bar = bar; this.#documents = documents; this.#notice = notice; this.#onChange = onChange;
+    this.#tables = new Tables(article);
     bar.querySelector(".back").onclick = () => this.back();
     bar.querySelector(".restore").onclick = () => this.restore();
   }
@@ -47,6 +49,12 @@ export class Reading {
   #draw() {
     clearTimeout(this.#timer);
     const session = this.#documents.active, article = this.#article;
+    // A redraw would take the table from under a column being dragged. It can wait: the width is kept as it moves.
+    if (this.preview && !this.version && this.#tables.dragging && article.dataset.path === session?.path) {
+      this.#timer = setTimeout(() => this.#draw(), RENDER_AFTER_MS);
+      return;
+    }
+    this.#tables.leave();
     article.hidden = !this.covering;
     this.#bar.hidden = !this.version;
     article.classList.toggle("raw", !!this.version);
@@ -66,6 +74,7 @@ export class Reading {
       article.innerHTML = window.vesselMarkdown.sanitize(window.marked.parse(text, { gfm: true }));      // others write these documents too
       drawMarks(article, path);
       drawLinks(article);
+      this.#tables.draw(path);
       drawFigures(article);
     }
     article.scrollTop = top;
