@@ -8,10 +8,12 @@ does what the current page does.
 `static/next/`: `session.js` is one open document and how its text reaches the server, `documents.js` is which one is open
 and the way from one to the next, `files.js` the list, `appearance.js` the theme and type, `conversation.js` and `chat.js` the talk with the
 assistant and its pane, `reading.js` the rendered view and earlier versions, `rebase.js` carrying typing from one copy of a text to
-another, `side.js` the pane beside the document, `next.js` the wiring.
+another, `side.js` the pane beside the document. In the bottom bar, `assistant.js` and `assistant-status.js` are what the
+assistant runs on, `listening.js` and `listening-switch.js` whether it sees your edits, `activity.js` and `activity-line.js`
+what it is doing. `next.js` is the wiring.
 The editor bundle, the outbox and the editor extensions (links, journal marks, code, pictures, who wrote what) are shared
 with the current page. `tests/next_page.test.mjs` covers the text's safety,
-`tests/next_chat.test.mjs` the chat.
+`tests/next_chat.test.mjs` the chat, `tests/next_status.test.mjs` the bottom bar.
 
 ## What the current page does, and where the next one is
 
@@ -24,10 +26,10 @@ saving through restarts and lost connections, resizable list, search by name and
 size and width, code files, links between documents, journal marks, pictures, `?doc=` links.
 
 Step 2, begun: chat is in (replies as markdown, diagrams, answers to pick, pictures, asking about a passage, the draft and
-the transcript kept, one transcript with the current page). The rendered view, earlier versions (shown as they were, restored as an edit of the
-live document) and download are in too; a wide table only scrolls sideways so far, without the current page's column controls.
-Still to come: comments, workspaces, earlier versions, the assistant's activity and connection, the "sees your
-edits" switch, model and context in the status bar.
+the transcript kept, one transcript with the current page), and so is the bottom bar: model, effort, usage and context (and
+changing the first two), the "sees your edits" switch, the assistant's activity and its feed. The rendered view, earlier
+versions (shown as they were, restored as an edit of the live document) and download are in too; a wide table only scrolls
+sideways so far, without the current page's column controls. Still to come: comments, workspaces, the connection in the bar.
 
 Step 3: tickets, terminal, parts in their own windows, full screen and focus, the features window, downloading everything,
 the width ruler, keyboard shortcut help, diagrams from the chat.
