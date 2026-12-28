@@ -1,0 +1,123 @@
+/* The next page on a phone and on an upright tablet (small.js), and what a touch screen needs. The two widths are the
+   ones small.js names. A part's own window (.part) keeps next.css's layout however narrow it is. */
+.tabbar, .scrim, .sheet-head, .next .only-phone, .next .touch-comment { display: none; }
+
+/* ---- touch: nothing to press is under 40px ---- */
+@media (any-pointer: coarse) {
+  .next .tool { min-width: 40px; min-height: 40px; justify-content: center; }
+  .next .touch-comment { display: inline-flex; }
+  .next .find { min-height: 40px; }
+  .next :is([data-slot="menu-item"], [data-slot="menu-checkbox-item"], [data-slot="menu-radio-item"], [data-slot="menu-sub-trigger"],
+    [data-slot="select-item"],
+    [data-slot="command-item"]) { min-height: 40px; }
+  .next .docs-list [data-slot="tree-label"] { min-height: 40px; }
+  .next .more { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; min-height: 40px; opacity: 1; }
+  .next .ws-pick { min-height: 40px; }
+  .next #title button { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 40px; }
+  .next .versions button { min-height: 40px; }
+  .next :is(.quoted, .images) button { min-width: 40px; min-height: 40px; }
+  .next .to-end { min-height: 40px; }
+  .next .comments :is(.quote, textarea, ui-select-trigger > button, .show-resolved) { min-height: 40px; }
+  .next .tickets :is(input, ui-select-trigger > button, ui-toggle > button, ui-segmented-control-item, .t-link) { min-height: 40px; }
+  .next :is(button.t-label, .t-label button) { min-width: 40px; min-height: 40px; }
+  .next .status .tool { height: 40px; }
+  .next .status .listening { min-height: 40px; }
+  .next #side > ui-tabs-list { height: 44px; }
+}
+
+/* ---- a tablet with room for the panes still has a finger's status row, and no room for words in the top bar ---- */
+@media (any-pointer: coarse) and (min-width: 1025px) {
+  body.next:not(.full, .part) { grid-template-rows: 44px minmax(0, 1fr) calc(40px + env(safe-area-inset-bottom, 0px)); }
+  .next .drawer { bottom: calc(40px + env(safe-area-inset-bottom, 0px)); }
+}
+@media (any-pointer: coarse) and (max-width: 1280px) { .next .top .tool span { display: none; } }
+
+/* ---- both small layouts: the panes make way. Their boxes go (display: contents), so ui-resizable measures nothing and
+   leaves the sizes a wide screen had; collapsing them would save that as the choice. ---- */
+@media (max-width: 760px), (any-pointer: coarse) and (min-width: 761px) and (max-width: 1024px) {
+  body.next:not(.part) {
+    --top-h: calc(44px + env(safe-area-inset-top, 0px)); --status-h: 40px;
+    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  }
+  body.next:not(.full, .part) { grid-template-rows: var(--top-h) minmax(0, 1fr) calc(var(--status-h) + env(safe-area-inset-bottom, 0px)); }
+  body.next:not(.part) #panes,
+  body.next:not(.part) #panes > ui-resizable-panel:not(#docs-pane, #side-pane) { display: contents !important; }      /* it sets its own */
+  body.next:not(.part) #panes > :is(ui-resizable-handle, #docs-pane, #side-pane) { display: none; }
+  .next:not(.part) .top { grid-area: 1 / 1 / 2 / -1; padding-top: env(safe-area-inset-top, 0px); }
+  .next:not(.part) main { grid-area: 2 / 1; min-width: 0; min-height: 0; }
+  .next:not(.part) .status { grid-area: 3 / 1 / 4 / -1; }
+  .next.full:not(.part) main { grid-area: 1 / 1 / -1 / -1; padding-top: env(safe-area-inset-top, 0px); }
+  .next.full .drawer, .next.full .scrim { display: none !important; }
+  .next.full #leave-full { top: calc(env(safe-area-inset-top, 0px) + var(--s-2)); }
+  .next .edge { display: none !important; }
+
+  /* the list's drawer, from the left, over a scrim that closes it */
+  .next #drawer { top: var(--top-h); bottom: var(--kb, 0px); left: env(safe-area-inset-left, 0px); }
+  .next.slide-out .scrim { display: block; position: fixed; inset: var(--top-h) 0 var(--kb, 0px); z-index: 39; border: 0; padding: 0;
+    background: var(--shadow); }
+  .next .status [data-slot="popover-content"] { max-height: calc(100dvh - 120px); }
+}
+
+/* ---- the phone ---- */
+@media (max-width: 760px) {
+  body.next:not(.part) { --tab-h: calc(56px + env(safe-area-inset-bottom, 0px)); }
+  body.next:not(.full, .part) { grid-template-rows: var(--top-h) minmax(0, 1fr) var(--status-h) var(--tab-h); }
+  .next:not(.part) .status { padding-bottom: 0; }
+
+  /* the top bar is the search and one menu */
+  .next .top :is(#side-btn, [data-part]), .next #appearance > ui-menu-trigger { display: none; }
+  .next ui-menu-item.only-phone, .next svg.only-phone { display: flex; }
+  .next #view > ui-menu-trigger svg:not(.only-phone) { display: none; }
+  .next #view :is([value="list"], [value="slide"], [value="slide-right"], [value="keys"]), .next #view ui-menu-sub { display: none; }
+
+  .next #where, .next .page-tools .tool span { display: none; }
+  .next .page-bar { padding-inline: var(--s-3); }
+  .next #title { flex: 1; min-width: 0; }
+  .next #version-bar { flex-wrap: wrap; padding-inline: var(--s-3); }
+
+  .next:not(.part) .tabbar { display: flex; grid-area: 4 / 1; min-width: 0; padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-top: 1px solid var(--rule); background: var(--bg); }
+  .next.full .tabbar { display: none; }
+  .tabbar button { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 2px;
+    padding: 0 2px; border: 0; background: none; color: var(--ink-2); font: var(--fs-1)/1.2 var(--ui); cursor: pointer; }
+  .tabbar button[aria-pressed="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 2px 0 var(--accent); }
+  .tabbar span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tabbar .unread { position: absolute; top: 8px; left: calc(50% + 10px); width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  .tabbar button[data-count]:not([data-count=""])::after { content: attr(data-count); position: absolute; top: 5px; left: calc(50% + 9px);
+    color: var(--accent); font-weight: 600; }
+
+  /* the part beside the document is a sheet the height of the page, with its own header for the pane's tabs */
+  .next #drawer-right { top: var(--top-h); bottom: calc(var(--tab-h) + var(--kb, 0px)); left: env(safe-area-inset-left, 0px);
+    right: env(safe-area-inset-right, 0px); width: auto; display: flex; flex-direction: column; border: 0; box-shadow: none; transform: translateY(102%); }
+  .next.slide-right-out #drawer-right { transform: none; }
+  .next #drawer { bottom: calc(var(--tab-h) + var(--kb, 0px)); }
+  .next.slide-out .scrim { bottom: calc(var(--tab-h) + var(--kb, 0px)); }
+  .next .sheet-head { display: flex; flex: none; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 var(--s-2) 0 var(--s-4);
+    border-bottom: 1px solid var(--rule); }
+  .next .sheet-head b { font: 600 var(--fs-3)/1.3 var(--ui); }
+  .next #drawer-right > #side { flex: 1; min-height: 0; height: auto; }
+  .next #drawer-right > #side > ui-tabs-list { display: none; }
+  .next .chat .send > span { visibility: hidden; }      /* a phone's keyboard has no Shift Enter */
+  .next .toast { bottom: calc(var(--tab-h) + var(--status-h) + var(--s-2)); }
+
+  /* the keyboard: the tab bar steps aside, and the page and what is over it end where the keyboard starts */
+  body.next.kb-open:not(.part) { height: calc(100dvh - var(--kb, 0px)); }
+  body.next.kb-open:not(.full, .part) { grid-template-rows: var(--top-h) minmax(0, 1fr) var(--status-h); }
+  .next.kb-open:not(.part) .tabbar { display: none; }
+  .next.kb-open :is(#drawer, #drawer-right, .scrim) { bottom: var(--kb, 0px); }
+}
+
+/* ---- an upright tablet: one part stays beside the page, as a column ---- */
+@media (any-pointer: coarse) and (min-width: 761px) and (max-width: 1024px) {
+  body.next:not(.part) { grid-template-columns: minmax(0, 1fr) 0; }
+  body.next.slide-right-out:not(.part, .full) { grid-template-columns: minmax(0, 1fr) clamp(300px, 42vw, 360px); }
+  .next:not(.part) #drawer-right { display: none; position: static; grid-area: 2 / 2; width: auto; min-width: 0; min-height: 0; overflow: hidden;
+    visibility: visible; transform: none; transition: none; box-shadow: none; }
+  .next.slide-right-out:not(.part, .full) #drawer-right { display: block; }
+  .next #drawer { bottom: calc(var(--status-h) + env(safe-area-inset-bottom, 0px)); }
+  .next.slide-out .scrim { bottom: calc(var(--status-h) + env(safe-area-inset-bottom, 0px)); }
+  body.next.kb-open:not(.part) { height: calc(100dvh - var(--kb, 0px)); }
+  .next.kb-open :is(#drawer, .scrim) { bottom: var(--kb, 0px); }
+  .next .top .wordmark { display: none; }
+}

@@ -25,8 +25,9 @@ import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
 import { Parts } from "./parts.js?v=n1";
 import { Reading, versionRows } from "./reading.js?v=n2";
-import { SlidingPane } from "./slide.js?v=n3";
-import { SidePane } from "./side.js?v=n5";
+import { SlidingPane } from "./slide.js?v=n4";
+import { SidePane } from "./side.js?v=n6";
+import { SmallScreen } from "./small.js?v=s1";
 import { TerminalPane } from "./terminal.js?v=n1";
 import { View } from "./view.js?v=n4";
 import { Workspaces } from "./workspace-store.js?v=n2";
@@ -96,6 +97,7 @@ function extensions(path, text, authorship) {
 }
 
 // ---- documents ----
+let small = null;      // the phone's and the upright tablet's layout, once the parts are there
 function showTitle(path) {
   $("#title button").textContent = path ? titleOf(path) : "No document open";
   $("#title button").disabled = !path;
@@ -112,7 +114,7 @@ const documents = new Documents({
   extensions,
   onStatus: showStatus,
   onNotice: notice,
-  onOpening(path) { showTitle(path); files.showCurrent(path); showStatus("opening…", "saving"); $("#editor").classList.add("opening"); },
+  onOpening(path) { small?.away(); showTitle(path); files.showCurrent(path); showStatus("opening…", "saving"); $("#editor").classList.add("opening"); },
   onOpened(path, reopened) {
     $("#editor").classList.remove("opening");
     showTitle(path); files.showCurrent(path);
@@ -311,7 +313,8 @@ function fillPalette() {
     { type: "group", label: "Documents", items: files.list.documents.map(({ path }) => ({
       value: "open:" + path, label: titleOf(path) + (path.includes("/") ? "  ·  " + path.slice(0, path.lastIndexOf("/")) : ""), keywords: [path] })) },
     ...(tickets?.names.length ? [{ type: "group", label: "Tickets", items: ticketItems() }] : []),
-    { type: "group", label: "Commands", items: Object.keys(COMMANDS).map((label) => ({ value: "run:" + label, label })) },
+    { type: "group", label: "Commands", items: Object.keys(COMMANDS).filter((label) => !(slide.held && label.startsWith("Fold")))
+      .map((label) => ({ value: "run:" + label, label })) },
   ];
 }
 $("#palette ui-command").addEventListener("action", ({ detail: { value } }) => {
@@ -375,8 +378,11 @@ if (CONFIG.relay && (!solo || solo === "terminal")) {      // where there is an 
 }
 side.finish();
 if (!solo) {
+  const beside = $("#side-pane") ? slideRight : null;
+  if (beside) side.foldWith(beside); else for (const el of document.querySelectorAll(".needs-side")) el.remove();
+  small = new SmallScreen({ list: slide, beside, side, panes, comments, assistant: CONFIG.assistant, notice, onChange: fillPalette });
   slide.start();
-  if ($("#side-pane")) { side.foldWith(slideRight); slideRight.start(); } else for (const el of document.querySelectorAll(".needs-side")) el.remove();
+  beside?.start();
 }
 if (!CONFIG.tickets) for (const el of document.querySelectorAll(".needs-tickets")) el.remove();
 view.onWindow = (name) => parts.open(name);

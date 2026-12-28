@@ -6,6 +6,7 @@ const NEAR_PX = 28, EDGE_PX = 10, IN_MS = 90, OUT_MS = 380;
 export class SlidingPane extends EventTarget {
   #list; #home; #drawer; #edge; #panes; #place; #right; #kept; #name; #timer = null; #going = null; #dragging = false;
   on = false;
+  held = false;
 
   // `content` is what folds, `home` the pane it lives in (the `place`th of `panes`), `drawer` where it goes while folded
   // and `edge` its tab. `name` is the class the body carries while it is folded (and `name`-out while it is out), `kept`
@@ -19,9 +20,12 @@ export class SlidingPane extends EventTarget {
     document.addEventListener("dragstart", (e) => { this.#dragging = drawer.contains(e.target); });
     document.addEventListener("dragend", () => { this.#dragging = false; });
     document.addEventListener("pointerdown", (e) => {
-      if (this.out && e.pointerType === "touch" && !drawer.contains(e.target) && !edge.contains(e.target) && !e.target.closest('[data-slot$="-content"]')) this.show(false);
+      const outside = !drawer.contains(e.target) && !edge.contains(e.target) && !e.target.closest('[data-slot$="-content"]');
+      if (this.out && !this.held && e.pointerType === "touch" && outside) this.show(false);
     }, true);
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && this.out && !this.#busy()) { this.show(false); edge.focus(); } });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && this.out && !this.held && !this.#busy()) { this.show(false); edge.focus(); }
+    });
   }
 
   // Once the panes are ready: as it was left.
@@ -30,14 +34,27 @@ export class SlidingPane extends EventTarget {
   get out() { return document.body.classList.contains(this.#name + "-out"); }
 
   set(on) {
-    if (on === this.on) return;
-    this.on = on;
+    if (on === this.on || this.held) return;
     localStorage.setItem(this.#kept, on ? "1" : "0");
+    this.#fold(on, on ? "collapse" : "expand");
+  }
+
+  // A small screen has no room for the pane (small.js): while held it is folded and out only when asked, with none of what
+  // follows a mouse. The panes are not collapsed, and the choice kept for a wide screen is neither changed nor lost.
+  hold(held) {
+    if (held === this.held) return;
+    this.held = held;
+    const on = held || localStorage.getItem(this.#kept) === "1";
+    this.#fold(on, !held && on ? "collapse" : null);      // coming out of a hold, a pane that was closed here stays closed
+  }
+
+  #fold(on, pane) {
+    this.on = on;
     this.#cancel();
     document.body.classList.toggle(this.#name, on);
     document.body.classList.remove(this.#name + "-out");
     (on ? this.#drawer : this.#home).append(this.#list);
-    if (on) this.#panes.api.collapse(this.#place); else this.#panes.api.expand(this.#place);
+    if (pane) this.#panes.api[pane](this.#place);
     this.dispatchEvent(new Event("change"));
   }
 
@@ -65,7 +82,7 @@ export class SlidingPane extends EventTarget {
   }
 
   #moved(e) {
-    if (!this.on || e.pointerType === "touch" || document.body.classList.contains("full")) return;
+    if (!this.on || this.held || e.pointerType === "touch" || document.body.classList.contains("full")) return;
     const box = this.#drawer.getBoundingClientRect();
     const atEdge = this.#right ? e.clientX >= innerWidth - EDGE_PX : e.clientX <= EDGE_PX;
     const over = this.#right ? e.clientX >= box.left - NEAR_PX : e.clientX <= box.right + NEAR_PX;

@@ -51,12 +51,13 @@ export class SidePane {
     this.#settle();
   }
 
-  show(name) {
+  // `take`: whether the part is given the focus too, which on a touch screen brings the keyboard up.
+  show(name, take = true) {
     if (this.#parts.get(name).out) { this.#whenOut(name); return; }
     this.#tabs.value = name;
     if (this.fold?.on) this.fold.show(true); else if (!this.open) this.#panes.api.expand(this.#place);
     this.#settle();
-    requestAnimationFrame(() => this.#parts.get(name).focus());
+    if (take) requestAnimationFrame(() => this.#parts.get(name).focus());
   }
 
   hide() { if (this.fold?.on) this.fold.show(false); else this.#panes.api.collapse(this.#place); }
