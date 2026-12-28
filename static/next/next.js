@@ -6,12 +6,18 @@ import { imageExtensions } from "../images.js?v=cf1";
 import { bujoExtensions } from "../bujo.js?v=cf1";
 import { linkExtensions } from "../doclinks.js?v=cf1";
 import { authorshipExtension } from "../authorship.js?v=cf1";
+import { ActivityLine } from "./activity-line.js?v=n1";
+import { Activity } from "./activity.js?v=n1";
 import { resizeText, setUpAppearance } from "./appearance.js?v=n2";
+import { AssistantStatus } from "./assistant-status.js?v=n1";
+import { Assistant } from "./assistant.js?v=n1";
 import { clientLog } from "./api.js?v=n2";
 import { ChatPane } from "./chat.js?v=n2";
 import { Conversation } from "./conversation.js?v=n1";
 import { Documents } from "./documents.js?v=n2";
 import { Files, titleOf } from "./files.js?v=n2";
+import { ListeningSwitch } from "./listening-switch.js?v=n1";
+import { Listening } from "./listening.js?v=n1";
 import { SidePane } from "./side.js?v=n1";
 
 const $ = (selector) => document.querySelector(selector);
@@ -156,6 +162,14 @@ function setUpChat() {
   });
 }
 
+// ---- the bottom bar: what the assistant is doing and runs on, and whether it sees your edits ----
+function setUpStatus() {
+  const assistant = CONFIG.assistant, activity = new Activity(), listening = new Listening(activity);
+  new ActivityLine($(".status .activity"), activity, listening, { assistant });
+  new AssistantStatus($("#assistant"), new Assistant(), { assistant });
+  new ListeningSwitch($(".status .listening"), listening, { assistant });
+}
+
 // ---- the palette ----
 const COMMANDS = {
   "New document": () => files.create("document"),
@@ -203,8 +217,8 @@ window.vesselWriter = {
 
 setUpAppearance($("#appearance"));
 showTitle(null);
-await Promise.all(["ui-tree", "ui-resizable", "ui-menu", "ui-tabs"].map((tag) => customElements.whenDefined(tag)));
-if (CONFIG.relay) setUpChat();
+await Promise.all(["ui-tree", "ui-resizable", "ui-menu", "ui-tabs", "ui-popover", "ui-switch"].map((tag) => customElements.whenDefined(tag)));
+if (CONFIG.relay) { setUpChat(); setUpStatus(); }
 await files.sync();
 const wanted = [new URLSearchParams(location.search).get("doc"), localStorage.getItem(LAST_KEY)].find((path) => path && files.has(path));
 if (wanted) documents.open(wanted);

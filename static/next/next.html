@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="static/wren/m19-links.css?v=dl2">
 <link rel="stylesheet" href="static/next/next.css?v=n4">
 <link rel="stylesheet" href="static/next/chat.css?v=n2">
+<link rel="stylesheet" href="static/next/status.css?v=n1">
 <script type="module" src="static/vendor/ui-sdk/web.js"></script>
 </head>
 <body class="wren next">
@@ -102,7 +103,27 @@
     </ui-resizable-panel>
   </ui-resizable>
 
-  <footer class="status"><span id="save" role="status" data-kind="saved"></span><span id="words"></span></footer>
+  <footer class="status">
+    <span id="save" role="status" data-kind="saved"></span>
+    <div class="parts">
+      <div class="activity" data-doing="idle" hidden>
+        <span class="dot"></span><span class="doing" role="status"></span>
+        <ui-popover id="feed" dismissible="false" hidden>
+          <ui-popover-trigger><button type="button" class="tool">Activity</button></ui-popover-trigger>
+          <ui-popover-content class="feed" side="top" align="end" side-offset="6" initial-focus="none" hidden>
+            <div class="feed-top"><ui-popover-title></ui-popover-title><span class="conn"></span><ui-popover-close><button type="button" class="tool" aria-label="Close">×</button></ui-popover-close></div>
+            <div class="rows" role="log" aria-label="Activity" tabindex="0"></div>
+          </ui-popover-content>
+        </ui-popover>
+      </div>
+      <ui-popover id="assistant" hidden>
+        <ui-popover-trigger><button type="button" class="tool assistant-btn"></button></ui-popover-trigger>
+        <ui-popover-content class="assistant-menu" side="top" align="end" side-offset="6" tabindex="-1" hidden></ui-popover-content>
+      </ui-popover>
+      <label class="listening" hidden><span class="who"></span><b></b><ui-switch><ui-switch-thumb></ui-switch-thumb></ui-switch></label>
+    </div>
+    <span id="words"></span>
+  </footer>
 
   <ui-menu id="row-menu">
     <ui-menu-content>
@@ -138,6 +159,6 @@
   <script src="static/markdown.js?v=md3"></script>
   <script src="static/diagrams.js?v=slow1"></script>
   <script src="static/typst-figures.js?v=tf3"></script>
-  <script type="module" src="static/next/next.js?v=n5"></script>
+  <script type="module" src="static/next/next.js?v=n6"></script>
 </body>
 </html>
