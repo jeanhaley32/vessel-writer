@@ -128,7 +128,7 @@ try {
   same("and the button goes to the end", await atEnd(), true);
 
   // hidden: a reply leaves a mark on the button; Ctrl J brings the chat back at its end
-  await page.click("#title"); await page.keyboard.press("Control+j"); await pause(300);
+  await page.click(".status"); await page.keyboard.press("Control+j"); await pause(300);
   same("Ctrl J hides the chat", await page.getAttribute('.top [data-part="chat"]', "aria-pressed"), "false");
   reply("Anyone there?");
   same("a reply marks the button", await page.waitForSelector('.top [data-part="chat"] .unread:not([hidden])', { timeout: 3000 }).then(() => true, () => false), true);
@@ -141,10 +141,12 @@ try {
   await page.waitForSelector('.chat[data-state="offline"]');
   await page.press(".chat textarea", "Enter"); await pause(200);
   same("offline, a message waits in the box", await page.inputValue(".chat textarea"), "a draft");
+  same("the bottom bar says the connection is down", await page.locator("#connection").innerText(), "Disconnected. Retry");
   await shot("offline");
   relay.replies.push({ id: relay.replies.length + 1, text: "Sent while you were away", ts: new Date().toISOString() });
   relay.up = true;
   await page.waitForSelector('.chat[data-state="open"]', { timeout: 20000 });
+  same("and that it is back", await page.locator("#connection").innerText(), "Rodin connected");
   same("what was missed arrives", await page.waitForSelector('.said.them:has-text("Sent while you were away")', { timeout: 4000 }).then(() => true, () => false), true);
 
   // a send whose answer was lost goes again under the same id; one that is refused can be sent again by hand

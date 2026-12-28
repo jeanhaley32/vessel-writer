@@ -87,7 +87,8 @@ function extensions(path, text, authorship) {
 
 // ---- documents ----
 function showTitle(path) {
-  $("#title").textContent = path ? titleOf(path) : "No document open";
+  $("#title button").textContent = path ? titleOf(path) : "No document open";
+  $("#title button").disabled = !path;
   $("#where").textContent = path?.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "";
   document.title = path ? `${titleOf(path)} · Writer (next)` : "Writer (next)";
   $("#empty").hidden = !!path;
@@ -162,6 +163,7 @@ const view = new View({ menu: $("#view"), features: $("#features"), keys: $("#ke
 const toggleList = () => view.toggle("list");
 $("#side-btn").onclick = toggleList;
 $("#save-now").onclick = () => documents.active?.save();
+$("#title button").onclick = () => { if (documents.path) files.rename("f:" + documents.path); };
 if (!CONFIG.relay) for (const el of document.querySelectorAll(".needs-relay")) el.remove();
 
 // ---- beside the document ----
@@ -171,7 +173,19 @@ const side = new SidePane(panes, 2, $("#side"));
 let chat = null;
 function setUpChat() {
   const name = CONFIG.assistant;
-  chat = new ChatPane($(".chat"), new Conversation(CONFIG.relay), { assistant: name, notice, onReply: () => side.mark("chat") });
+  const conversation = new Conversation(CONFIG.relay), connection = $("#connection");
+  // The connection to the assistant, in the bottom bar: said plainly when it is down, with a way to try now.
+  const showConnection = () => {
+    const { state } = conversation;
+    connection.hidden = false;
+    connection.dataset.state = state;
+    connection.lastElementChild.textContent = state === "open" ? `${name} connected` : state === "offline" ? "Disconnected. Retry" : "Connecting…";
+    connection.title = state === "offline" ? "Try to reconnect now" : `Connection to ${name}`;
+  };
+  conversation.addEventListener("state", showConnection);
+  connection.onclick = () => { if (conversation.state === "offline") conversation.connect(); };
+  showConnection();
+  chat = new ChatPane($(".chat"), conversation, { assistant: name, notice, onReply: () => side.mark("chat") });
   side.add("chat", { focus: () => chat.focus() });
   $('.top [data-part="chat"]').title = `Chat with ${name} (Ctrl J)`;
   $('#passage-menu [value="ask"]').textContent = `Ask ${name} about this`;

@@ -12,7 +12,7 @@
 <link rel="stylesheet" href="static/wren/m12-type.css?v=meas2">
 <link rel="stylesheet" href="static/wren/m17-journal.css?v=bj1">
 <link rel="stylesheet" href="static/wren/m19-links.css?v=dl2">
-<link rel="stylesheet" href="static/next/next.css?v=n7">
+<link rel="stylesheet" href="static/next/next.css?v=n8">
 <link rel="stylesheet" href="static/next/chat.css?v=n3">
 <link rel="stylesheet" href="static/next/status.css?v=n1">
 <script type="module" src="static/vendor/ui-sdk/web.js"></script>
@@ -95,7 +95,7 @@
     <ui-resizable-panel min-size="320px">
       <main>
         <div class="page-bar">
-          <span id="where"></span><h1 id="title">No document open</h1>
+          <span id="where"></span><h1 id="title"><button type="button" title="Rename this document" disabled>No document open</button></h1>
           <span class="page-tools" hidden>
             <ui-toggle id="preview-toggle"><button type="button" class="tool" title="Read it as it will look (Ctrl Shift P)">Preview</button></ui-toggle>
             <ui-popover id="versions">
@@ -139,6 +139,7 @@
   </ui-resizable>
 
   <footer class="status">
+    <button type="button" class="tool" id="connection" data-state="connecting" hidden><span class="dot"></span><span></span></button>
     <span id="save" role="status" data-kind="saved"></span>
     <div class="parts">
       <div class="activity" data-doing="idle" hidden>
@@ -251,6 +252,6 @@
   <script src="static/markdown.js?v=md3"></script>
   <script src="static/diagrams.js?v=slow1"></script>
   <script src="static/typst-figures.js?v=tf3"></script>
-  <script type="module" src="static/next/next.js?v=n14"></script>
+  <script type="module" src="static/next/next.js?v=n15"></script>
 </body>
 </html>

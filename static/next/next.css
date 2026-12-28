@@ -111,6 +111,14 @@ body.next.full { grid-template-rows: 0 minmax(0, 1fr) 0; }
 .next.focus .cm-content > .cm-line:not(.cm-now) { opacity: .38; }
 .next.focus :is(.top, .docs, #side, .page-bar, .status) { opacity: .45; transition: opacity .2s; }
 .next.focus :is(.top, .docs, #side, .page-bar, .status):is(:hover, :focus-within) { opacity: 1; }
+#title button { all: unset; padding: 0 var(--s-1); border-radius: var(--r); cursor: text; }
+#title button:enabled:hover { background: var(--bg); }
+#title button:focus-visible { outline: 2px solid var(--accent); }
+#connection { font-size: var(--fs-1); margin-right: var(--s-3); }
+#connection .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+#connection[data-state="open"] .dot { background: var(--ok); }
+#connection[data-state="offline"] { color: var(--bad); font-weight: 600; }
+#connection[data-state="offline"] .dot { background: var(--bad); }
 #save-now { margin-left: var(--s-3); font-size: var(--fs-1); }
 
 /* ---- dialogs ---- */

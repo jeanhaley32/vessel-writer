@@ -193,7 +193,7 @@ try {
     [["thinks", "Let me look."], ["Bash", "ls <img src=x onerror=window.hit=1>"], ["says", "<b>Done</b>"]]);
   same("as text", [await page.locator(".feed .rows :is(img, b)").count(), await page.evaluate(() => window.hit)], [0, undefined]);
   await page.keyboard.type("x");
-  await page.click("#title");
+  await page.click("#words");
   same("it stays open while you write", await page.locator(".feed").isVisible(), true);
   await page.keyboard.press("Control+k");
   await page.waitForSelector(".palette", { state: "visible" });

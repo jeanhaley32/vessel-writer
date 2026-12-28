@@ -276,12 +276,20 @@ try {
   await open("One.md");
   await page.click('ui-tree-item[value="f:One.md"] ui-tree-item-label', { button: "right" });
   await page.click('#row-menu ui-menu-item[value="rename"]');
-  await page.waitForSelector("#name input:focus");
+  await page.waitForSelector("#name .fields input:focus");
   await page.keyboard.press("Control+a"); await page.keyboard.type("First"); await page.keyboard.press("Enter");
   same("the page follows a rename", await page.waitForFunction(() => window.vesselNext.documents.path === "First.md", null, { timeout: 10000 }).then(() => true, () => false), true);
   await type("!");
   same("typing goes to the new name", await storedAs("First.md", "# One\ntyped and more!"), "# One\ntyped and more!");
   same("and the old name is gone", await send("GET", "api/doc?path=One.md"), 404);
+
+  // the title in the bar renames too
+  await page.click("#title button");
+  await page.waitForSelector("#name .fields input:focus");
+  await page.keyboard.press("Control+a"); await page.keyboard.type("Premier"); await page.keyboard.press("Enter");
+  same("the title in the bar renames the document", await page.waitForFunction(() => window.vesselNext.documents.path === "Premier.md", null, { timeout: 10000 }).then(() => true, () => false), true);
+  await page.evaluate(() => window.vesselNext.files.move("f:Premier.md", "First.md"));
+  await page.waitForFunction(() => window.vesselNext.documents.path === "First.md", null, { timeout: 10000 }).catch(() => {});
 
   // dragging a row into a folder
   await page.dragAndDrop('ui-tree-item[value="f:Two.md"] ui-tree-item-label', 'ui-tree-item[value="d:folder"] > ui-tree-item-label');
@@ -299,12 +307,12 @@ try {
 
   // a new document, by name
   await page.click("#new-doc");
-  await page.waitForSelector("#name input:focus");
+  await page.waitForSelector("#name .fields input:focus");
   await page.keyboard.type("Fresh"); await page.keyboard.press("Enter");
   await page.waitForFunction(() => window.vesselNext.documents.path === "Fresh.md", null, { timeout: 8000 }).catch(() => {});
   await type("new");
   same("a new document takes text", await storedAs("Fresh.md", "new"), "new");
-  await page.click("#new-doc"); await page.waitForSelector("#name input:focus");
+  await page.click("#new-doc"); await page.waitForSelector("#name .fields input:focus");
   await page.keyboard.type("Fresh"); await page.keyboard.press("Enter"); await pause(800);
   same("a taken name does not replace the document", await stored("Fresh.md"), "new");
 

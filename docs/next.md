@@ -33,8 +33,8 @@ changing the first two), the "sees your edits" switch, the assistant's activity 
 versions (shown as they were, restored as an edit of the live document) and download are in too; a wide table only scrolls
 sideways so far, without the current page's column controls. Workspaces are in: the picker, what is in one, links, rename and delete, the row menu's add and remove, new things
 going into the chosen one, and a folder that is gone saying so. The View menu has the list, only the page, Focus,
-the whole screen, Features, the keyboard shortcuts and a download of everything; Save now is in the bottom bar. Still to come:
-comments, the connection in the bar.
+the whole screen, Features, the keyboard shortcuts and a download of everything; Save now is in the bottom bar. The connection to the assistant is in the bottom bar, and the title in the bar
+renames the document. Still to come: comments.
 
 Step 3: tickets, terminal, parts in their own windows, full screen and focus, the features window, downloading everything,
 the width ruler, keyboard shortcut help, diagrams from the chat.
