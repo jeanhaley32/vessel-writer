@@ -1,0 +1,286 @@
+// The comments pane: the threads in document order, the box for a new comment, the resolved ones and the assistant's notes.
+// What the comments are is in comment-store.js, where they are in the text in comment-marks.js. Comments, replies and notes
+// are other people's text and go in as text. Only what you do here takes the focus; nothing that arrives does.
+import { markRendered } from "./comment-marks.js?v=n1";
+
+const KINDS = { note: "", praise: "Praise", flag: "Flag" };
+const LIT_MS = 1600;
+const when = (at) => new Date(at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const short = (text, most) => (text.length > most ? text.slice(0, most) + "…" : text);
+
+function make(tag, props = {}, ...children) {
+  const el = Object.assign(document.createElement(tag), props);
+  el.append(...children);
+  return el;
+}
+
+// Puts `nodes` in `box` in that order. The one with the focus is not moved, or it would lose it.
+function arrange(box, nodes) {
+  for (const child of [...box.children]) if (!nodes.includes(child)) child.remove();
+  if (!nodes.length) return;
+  const focused = nodes.findIndex((n) => n.contains(document.activeElement)), still = Math.max(0, focused);
+  if (focused < 0 && box.firstChild !== nodes[0]) box.prepend(nodes[0]);
+  for (let i = still - 1; i >= 0; i--) if (nodes[i].nextSibling !== nodes[i + 1]) nodes[i + 1].before(nodes[i]);
+  for (let i = still + 1; i < nodes.length; i++) if (nodes[i - 1].nextSibling !== nodes[i]) nodes[i - 1].after(nodes[i]);
+}
+
+export class CommentsPane {
+  #root; #store; #marks; #reading; #documents; #preview; #options;
+  #cards = new Map();        // comment id → its thread
+  #drafts = new Map();       // comment id → a reply being written
+  #path = null;
+  #composing = null;         // the new comment being written: { quote, line, rendered, kind, text }
+  #put = new Map();          // path → one left unfinished there
+  #showResolved = false;
+  #marked = "";              // which comments the rendered view was last marked with
+
+  // `root` is the pane and `preview` the rendered view; `assistant` is its name; `onShow()` brings the pane into view and
+  // `onCount(n)` is told how many comments are open on the page.
+  constructor(root, { store, marks, reading, documents, preview, assistant, notice, onShow, onCount }) {
+    this.#root = root; this.#store = store; this.#marks = marks; this.#reading = reading; this.#documents = documents; this.#preview = preview;
+    this.#options = { assistant, notice, onShow, onCount };
+    store.addEventListener("change", () => this.draw());
+    store.addEventListener("renamed", ({ detail }) => this.#renamed(detail));
+    root.querySelector(".notes h2").textContent = `${assistant}’s notes`;
+    root.querySelector(".show-resolved ui-switch").addEventListener("checkedchange", (e) => {
+      this.#showResolved = e.detail.value;
+      this.draw();
+    });
+    preview.addEventListener("click", (e) => {
+      const mark = e.target.closest("mark.next-comment-mark");
+      if (mark && !e.target.closest("a") && !getSelection().toString()) this.open(mark.dataset.comment);
+    });
+    this.#setUpComposer();
+    this.draw();
+  }
+
+  // ---- the threads ----
+  draw() {
+    const store = this.#store;
+    if (store.path !== this.#path) this.#switch(store.path);
+    const places = new Map(this.#marks.items.map((c) => [c.id, c]));
+    const at = (c) => (places.get(c.id).loose ? -1 : places.get(c.id).from);
+    // One that is not placed yet has just arrived and waits for a pause in the typing; a hidden one's text is deleted.
+    const onPage = [...store.comments.values()].filter((c) => places.get(c.id)?.hidden === false);
+    const open = onPage.sort((a, b) => at(a) - at(b) || a.at - b.at);
+    const cards = open.map((comment) => {
+      const card = this.#cards.get(comment.id) ?? this.#card(comment.id);
+      this.#fill(card, comment, places.get(comment.id).loose);
+      return card;
+    });
+    this.#cards = new Map(cards.map((card) => [card.dataset.thread, card]));
+    arrange(this.#root.querySelector(".threads"), cards);
+    this.#drawNotes();
+    this.#drawResolved();
+    this.#root.querySelector(".none").hidden = !!(open.length || this.#composing);
+    const none = "No comments on this document. To write one, select some text and press Ctrl Alt M.";
+    this.#root.querySelector(".none").textContent = store.path ? none : "No document is open.";
+    this.#options.onCount(open.length);
+    if (this.#signature() !== this.#marked) this.rendered();
+  }
+
+  #card(id) {
+    const card = make("article", { className: "thread" },
+      make("div", { className: "about" }, make("button", { type: "button", className: "quote", title: "Show this in the document" }), make("span", { className: "kind" })),
+      make("p", { className: "lost", textContent: "Its text is not in the document." }),
+      make("div", { className: "messages" }));
+    card.dataset.thread = id;
+    const box = make("textarea", { rows: 1, placeholder: "Reply…", ariaLabel: "Reply to this comment", value: this.#drafts.get(id) ?? "" });
+    const reply = make("button", { type: "button", className: "tool boxed reply", textContent: "Reply" });
+    const resolve = make("button", { type: "button", className: "tool resolve", textContent: "Resolve", title: "It leaves the page and can be restored" });
+    card.append(box, make("div", { className: "row" }, resolve, reply));
+    box.addEventListener("input", () => this.#drafts.set(id, box.value));
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.#reply(id, box); }
+      else if (e.key === "Escape") { e.preventDefault(); this.#documents.active?.focus(); }
+    });
+    reply.onmousedown = (e) => e.preventDefault();      // the caret stays in the reply
+    reply.onclick = () => this.#reply(id, box);
+    resolve.onclick = () => this.#store.resolve(id).catch(() => this.#options.notice("Not resolved: the server could not be reached."));
+    card.addEventListener("click", (e) => {
+      if (!e.target.closest("button:not(.quote), textarea") && !getSelection().toString()) this.#reveal(id);
+    });
+    return card;
+  }
+
+  #fill(card, comment, loose) {
+    card.dataset.kind = /^[a-z]+$/.test(comment.kind) ? comment.kind : "note";
+    const quote = card.querySelector(".quote");
+    quote.textContent = short(comment.quote || "", 160);
+    quote.hidden = !comment.quote;
+    card.querySelector(".kind").textContent = KINDS[comment.kind] ?? comment.kind ?? "";
+    card.querySelector(".lost").hidden = !(loose && comment.quote);
+    const messages = card.querySelector(".messages"), there = new Set([...messages.children].map((m) => m.dataset.message));
+    for (const message of [comment, ...comment.replies]) {
+      if (there.has(message.id)) continue;
+      const who = message.author === "jean" ? "You" : this.#options.assistant;
+      const el = make("div", { className: `message ${message.author === "jean" ? "you" : "them"}` },
+        make("div", { className: "who" }, make("b", { textContent: who }), make("time", { textContent: when(message.at) })),
+        make("p", { textContent: message.text }));
+      el.dataset.message = message.id;
+      messages.append(el);
+    }
+  }
+
+  async #reply(id, box) {
+    const text = box.value.trim();
+    if (!text) return;
+    box.value = ""; this.#drafts.delete(id);      // before the answer: the stream may bring the reply first
+    try { await this.#store.reply(id, text); } catch {
+      this.#options.notice("The reply was not sent.");
+      if (box.value) return;
+      box.value = text; this.#drafts.set(id, text);
+    }
+  }
+
+  #drawNotes() {
+    const notes = this.#root.querySelector(".notes"), { summary, thinking } = this.#store.notes;
+    notes.hidden = !(summary || thinking);
+    notes.querySelector(".summary").textContent = summary;
+    notes.querySelector(".thinking").textContent = thinking;
+  }
+
+  #drawResolved() {
+    const resolved = [...this.#store.resolved.values()], label = this.#root.querySelector(".show-resolved"), list = this.#root.querySelector(".resolved");
+    label.hidden = !resolved.length;
+    label.querySelector("span").textContent = `Show resolved (${resolved.length})`;
+    list.hidden = !(this.#showResolved && resolved.length);
+    list.replaceChildren(...(list.hidden ? [] : resolved.map((comment) => {
+      const restore = make("button", { type: "button", className: "tool boxed", textContent: "Restore" });
+      restore.onclick = () => this.#store.restore(comment.id).catch(() => this.#options.notice("Not restored: the server refused or could not be reached."));
+      const row = make("div", { className: "resolved-row" },
+        make("div", {}, make("p", { textContent: short(comment.text, 140) }), make("small", { textContent: short(comment.quote || "", 60) })), restore);
+      row.dataset.resolved = comment.id;
+      return row;
+    })));
+  }
+
+  // ---- showing where ----
+  // A click on a mark: the thread comes into view and is lit for a moment.
+  open(id) {
+    this.#options.onShow();
+    requestAnimationFrame(() => {
+      const card = this.#cards.get(id);
+      if (!card) return;
+      const scroll = this.#root.querySelector(".scroll");
+      scroll.scrollTop += card.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 8;
+      this.#light(card);
+    });
+  }
+
+  #reveal(id) {
+    if (this.#reading.version) return;
+    if (!this.#reading.preview) { this.#marks.reveal(id); return; }
+    const preview = this.#preview, marks = preview.querySelectorAll(`mark[data-comment="${id}"]`);
+    if (!marks.length) return;
+    preview.scrollTop += marks[0].getBoundingClientRect().top - preview.getBoundingClientRect().top - preview.clientHeight / 2;
+    marks.forEach((mark) => this.#light(mark));
+  }
+
+  #light(el) {
+    el.classList.add("flash");
+    setTimeout(() => el.classList.remove("flash"), LIT_MS);
+  }
+
+  // ---- the rendered view ----
+  #signature() {
+    if (!this.#reading.preview || this.#reading.version) return "";
+    const hidden = new Set(this.#marks.items.filter((c) => c.hidden).map((c) => c.id));
+    return JSON.stringify([...this.#store.comments.values()].filter((c) => !hidden.has(c.id)).map((c) => [c.id, c.quote]));
+  }
+
+  // The rendered view was drawn again, or the comments on it changed.
+  rendered() {
+    this.#marked = this.#signature();
+    if (!this.#reading.preview || this.#reading.version) return;
+    const shown = new Set(JSON.parse(this.#marked).map(([id]) => id));
+    markRendered(this.#preview, [...this.#store.comments.values()].filter((c) => shown.has(c.id)));
+  }
+
+  // ---- a new comment ----
+  // What is selected, to comment on: in the rendered view or in the editor. An earlier version takes no comments.
+  selected() {
+    if (this.#reading.version) return null;
+    if (!this.#reading.preview) return this.#marks.selection();
+    const selection = getSelection(), quote = selection.toString().trim().slice(0, 500);
+    return quote && this.#preview.contains(selection.anchorNode) ? { quote, line: null, rendered: true } : null;
+  }
+
+  compose({ quote, line, rendered = false }) {
+    const unfinished = this.#composing?.posting ? null : this.#composing;      // one on its way is not written again
+    this.#composing = { kind: "note", text: "", ...unfinished, quote, line, rendered, posting: false };
+    this.#fillComposer();
+    this.draw();
+    this.#options.onShow();
+  }
+
+  // The pane was asked for: a comment being written has the focus.
+  focus() {
+    if (this.#composing) this.#root.querySelector(".composer textarea").focus({ preventScroll: true });
+  }
+
+  #setUpComposer() {
+    const form = this.#root.querySelector(".composer"), box = form.querySelector("textarea");
+    box.addEventListener("input", () => { this.#composing.text = box.value; });
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); }
+      else if (e.key === "Escape") { e.preventDefault(); this.#cancel(); }
+    });
+    form.querySelector("ui-select").addEventListener("valuechange", (e) => { this.#composing.kind = e.detail.value; });
+    form.querySelector(".cancel").onclick = () => this.#cancel();
+    form.querySelector("[type=submit]").onmousedown = (e) => e.preventDefault();      // the focus stays in the box until it has gone
+    form.addEventListener("submit", (e) => { e.preventDefault(); this.#post(); });
+  }
+
+  #fillComposer() {
+    const form = this.#root.querySelector(".composer"), draft = this.#composing;
+    form.hidden = !draft;
+    form.querySelector(".failed").hidden = true;
+    form.querySelector("[type=submit]").disabled = !!draft?.posting;
+    if (!draft) return;
+    form.querySelector("blockquote").textContent = short(draft.quote, 200);
+    form.querySelector("textarea").value = draft.text;
+    form.querySelector("ui-select").value = draft.kind;
+    this.#root.querySelector(".scroll").scrollTop = 0;
+  }
+
+  #cancel() {
+    const back = this.#root.querySelector(".composer").contains(document.activeElement), rendered = this.#composing.rendered;
+    this.#composing = null;
+    this.#fillComposer();
+    this.draw();
+    if (back && !rendered) this.#documents.active?.focus();      // back to writing, where the caret was left
+  }
+
+  async #post() {
+    const draft = this.#composing, { quote, line, kind, text = "" } = draft ?? {};
+    if (!text.trim() || draft.posting) return;
+    draft.posting = true;
+    this.#fillComposer();
+    try {
+      await this.#store.post({ quote, line, kind, text: text.trim() });
+    } catch {
+      draft.posting = false;
+      if (this.#composing !== draft) return;
+      this.#fillComposer();
+      Object.assign(this.#root.querySelector(".composer .failed"), { hidden: false, textContent: "Not posted. Try again." });
+      return;
+    }
+    if (this.#composing === draft) this.#cancel();
+    else for (const [path, other] of this.#put) if (other === draft) this.#put.delete(path);
+  }
+
+  // Another document: what was being written stays with the one it was on.
+  #switch(path) {
+    if (this.#composing) this.#put.set(this.#path, this.#composing);
+    this.#path = path;
+    this.#composing = this.#put.get(path) ?? null;
+    this.#put.delete(path);
+    this.#fillComposer();
+  }
+
+  #renamed({ from, to }) {
+    if (this.#path === from) { this.#path = to; return; }
+    if (this.#put.has(from)) { this.#put.set(to, this.#put.get(from)); this.#put.delete(from); }
+  }
+}
