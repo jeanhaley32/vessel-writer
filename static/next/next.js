@@ -179,6 +179,7 @@ const view = new View({ menu: $("#view"), features: $("#features"), keys: $("#ke
 const toggleList = () => view.toggle("list");
 $("#side-btn").onclick = toggleList;
 $("#save-now").onclick = () => documents.active?.save();
+$("#leave-full").onclick = () => view.set("full", false);
 $("#title button").onclick = () => { if (documents.path) files.rename("f:" + documents.path); };
 if (!CONFIG.relay) for (const el of document.querySelectorAll(".needs-relay")) el.remove();
 

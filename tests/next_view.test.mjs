@@ -65,8 +65,13 @@ try {
   await page.click(".cm-content");
   await page.keyboard.press("Control+Alt+f"); await pause(250);
   same("only the page: the bars and the list go", [await visible(".top"), await visible("#tree"), await visible(".status"), await visible(".cm-content")], [false, false, false, true]);
+  same("and the page has the whole window", await page.evaluate(() => { const m = document.querySelector("main").getBoundingClientRect(); return [m.width >= innerWidth - 2, m.height >= innerHeight - 2]; }), [true, true]);
   await page.reload({ waitUntil: "load" }); await page.waitForFunction(() => window.vesselNext?.documents.path === "Page.md");
   same("it is kept through a reload", await visible(".top"), false);
+  same("with a button that says how to get out", await visible("#leave-full"), true);
+  await page.click("#leave-full"); await pause(250);
+  same("which leaves it", await visible(".top"), true);
+  await page.keyboard.press("Control+Alt+f"); await pause(250);
   await page.keyboard.press("Escape"); await pause(250);
   same("Esc leaves it", [await visible(".top"), await visible("#tree")], [true, true]);
 
