@@ -8,7 +8,7 @@ import { linkExtensions } from "../doclinks.js?v=cf1";
 import { authorshipExtension } from "../authorship.js?v=cf1";
 import { ActivityLine } from "./activity-line.js?v=n1";
 import { Activity } from "./activity.js?v=n1";
-import { resizeText, setUpAppearance } from "./appearance.js?v=n3";
+import { resizeText, setUpAppearance } from "./appearance.js?v=n3r";
 import { AssistantStatus } from "./assistant-status.js?v=n1";
 import { Assistant } from "./assistant.js?v=n1";
 import { clientLog } from "./api.js?v=n2";
@@ -22,18 +22,19 @@ import { CommentsPane } from "./comments.js?v=n5";
 import { Conversation } from "./conversation.js?v=n2";
 import { Documents } from "./documents.js?v=n5";
 import { paragraphInHand } from "./focus.js?v=n1";
-import { Files, titleOf } from "./files.js?v=n5";
+import { Files, titleOf } from "./files.js?v=n5r";
 import { Journal } from "./journal.js?v=n1";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
 import { Parts } from "./parts.js?v=n1";
 import { Reading, versionRows } from "./reading.js?v=n3";
+import { Ruler } from "./ruler.js?v=n1";
 import { SlidingPane } from "./slide.js?v=n5";
 import { SidePane } from "./side.js?v=n7";
 import { SmallScreen } from "./small.js?v=s2";
 import { TerminalPane } from "./terminal.js?v=n1";
 import { setUpTools } from "./tools.js?v=n2";
-import { View } from "./view.js?v=n4";
+import { View } from "./view.js?v=n4r";
 import { Workspaces } from "./workspace-store.js?v=n2";
 import { WorkspacePicker } from "./workspaces.js?v=n3";
 import { TicketsPane } from "./tickets.js?v=n1";
@@ -191,7 +192,7 @@ const panes = $("#panes");
 const slide = new SlidingPane({ content: $(".docs"), home: $("#docs-pane"), drawer: $("#drawer"), edge: $("#list-edge"), panes, place: 0, name: "slide", kept: "vw_docs_auto" });
 const slideRight = new SlidingPane({ content: $("#side"), home: $("#side-pane"), drawer: $("#drawer-right"), edge: $("#side-edge"), panes, place: 2, side: "right",
   name: "slide-right", kept: "vwn_side_auto" });
-const view = new View({ menu: $("#view"), features: $("#features"), keys: $("#keys") }, { panes, notice, settle: () => documents.active?.settle(), slide, slideRight });
+const view = new View({ menu: $("#view"), features: $("#features"), keys: $("#keys") }, { panes, notice, settle: () => documents.active?.settle(), slide, slideRight, files });
 const toggleList = () => view.toggle("list");
 $("#side-btn").onclick = toggleList;
 $("#save-now").onclick = () => documents.active?.save();
@@ -371,7 +372,8 @@ window.vesselWriter = {
   documentName,
 };
 
-setUpAppearance($("#appearance"));
+const ruler = new Ruler($("main"), { editor: $("#editor"), preview: $("#preview") });
+setUpAppearance($("#appearance"), { byHand: () => ruler.show() });
 showTitle(null);
 await Promise.all(["ui-tree", "ui-resizable", "ui-menu", "ui-tabs", "ui-popover", "ui-switch",
   ...(CONFIG.tickets ? ["ui-select", "ui-toggle-group", "ui-segmented-control", "ui-alert-dialog"] : [])].map((tag) => customElements.whenDefined(tag)));

@@ -3,6 +3,7 @@
 import { api } from "./api.js?v=n2";
 
 const POLL_MS = 3000;
+const DETAILS = "vwn_details";      // "1": each document's row says when it changed and how many words it has
 const parentOf = (path) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 export const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1);
 export const titleOf = (path) => nameOf(path).replace(/\.md$/, "");
@@ -21,6 +22,21 @@ const icon = (id) => {
   holder.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${id}"/></svg>`;
   return holder.content;
 };
+
+// "14:20", "Yesterday", "Tue", then "12 Nov", as the current writer's list dates them (wren/m9-docbar.js).
+function shortDate(seconds, now = new Date()) {
+  const then = new Date(seconds * 1000);
+  const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const ago = Math.round((day(now) - day(then)) / 86400000);
+  if (ago <= 0) return then.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  if (ago === 1) return "Yesterday";
+  if (ago < 7) return then.toLocaleDateString("en-GB", { weekday: "short" });
+  const date = then.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  return then.getFullYear() === now.getFullYear() ? date : `${date} ${then.getFullYear()}`;
+}
+
+const detailsOf = ({ updated_at, words }) => [updated_at && shortDate(updated_at),
+  words != null && `${words.toLocaleString("en-GB")} ${words === 1 ? "word" : "words"}`].filter(Boolean).join(" · ");
 
 // [{ value, label, path, children }], folders first, each in name order.
 export function treeItems({ folders, documents }) {
@@ -53,6 +69,7 @@ export class Files {
   #tree; #menu; #documents; #askName; #notice; #workspaces; #entry; #more;
   #etag = null; #busy = false; #dragged = null;
   #noted = {};      // path → how many open comments it has
+  #details = localStorage.getItem(DETAILS) === "1"; #dated = null; #day = "";      // #dated: path → document, while details show
   list = { folders: [], documents: [] };
 
   // askName({ title, value, action }) resolves with a name or null; notice(text, action, run) offers an undo. `workspaces`
@@ -80,21 +97,31 @@ export class Files {
     this.#acceptDrops();
     setInterval(() => { if (!document.hidden) this.sync(); }, POLL_MS);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) this.sync(); });
+    window.addEventListener("storage", (e) => { if (e.key === DETAILS) this.showDetails(e.newValue === "1"); });      // a list in its own window
   }
 
   async sync() {
     if (this.#busy) return;
     this.#busy = true;
     try {
-      const r = await fetch("api/structure", { headers: this.#etag ? { "If-None-Match": this.#etag } : {} });
+      const r = await fetch(this.#details ? "api/structure?words=1" : "api/structure", { headers: this.#etag ? { "If-None-Match": this.#etag } : {} });
       if (r.status === 200) {
         this.#etag = r.headers.get("ETag");
         this.list = await r.json();
         this.#draw();
         this.onList(this.list);
         this.countComments();
-      }
+      } else if (this.#details && this.#day !== new Date().toDateString()) this.#draw();      // "14:20" becomes "Yesterday"
     } catch { /* the next poll asks again */ } finally { this.#busy = false; }
+  }
+
+  get details() { return this.#details; }
+
+  showDetails(on) {
+    this.#details = on;
+    localStorage.setItem(DETAILS, on ? "1" : "0");
+    this.#draw();
+    if (on) this.sync();      // for the word counts
   }
 
   has(path) { return this.list.documents.some((d) => d.path === path); }
@@ -117,6 +144,8 @@ export class Files {
     const all = treeItems(this.list), items = this.#workspaces.tops(all, (value) => find(all, value));
     const open = this.#tree.children.length ? this.#tree.api.getExpanded() : this.#remembered();
     const focused = document.activeElement?.closest?.("ui-tree-item")?.getAttribute("value");
+    this.#dated = this.#details ? new Map(this.list.documents.map((d) => [d.path, d])) : null;
+    this.#day = new Date().toDateString();
     this.#tree.replaceChildren(...items.map((item) => this.#row(item)));
     this.#tree.items = items;
     this.#tree.api.setExpanded(open);
@@ -128,7 +157,8 @@ export class Files {
     if (item.children) label.append(make("ui-tree-item-indicator"));
     if (item.missing) label.classList.add("missing");
     const noted = !item.children && this.#noted[item.path];
-    label.append(make("span", { class: "row-name" }, item.label), ...(item.missing ? [make("small", {}, "missing")] : []),
+    const name = make("span", { class: "row-name" }, item.label), dated = !item.children && this.#dated?.get(item.path);
+    label.append(dated ? make("span", { class: "row-text" }, name, make("span", { class: "row-details" }, detailsOf(dated))) : name, ...(item.missing ? [make("small", {}, "missing")] : []),
       ...(noted ? [make("span", { class: "noted", title: `${noted} open ${noted === 1 ? "comment" : "comments"}` }, String(noted))] : []), make("button", { type: "button", class: "more", tabindex: "-1", "aria-label": `Actions for ${item.label}` }, icon("dots")));
     const row = make("ui-tree-item", { value: item.value, label: item.label, ...(item.missing && { "data-missing": "" }) }, label);
     if (item.children) row.append(make("ui-tree-group", {}, ...item.children.map((child) => this.#row(child))));

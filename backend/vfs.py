@@ -139,6 +139,13 @@ class VFS:
         (including empty ones) + live documents."""
         return {"folders": self.folders(), "documents": self.tree()}
 
+    def structure_with_words(self) -> dict:
+        """structure() with each document's word count, for the list's details. Counted outside the lock, as the history's are."""
+        listed = self.structure()
+        for document in listed["documents"]:
+            document["words"] = self._words(document["current_hash"])
+        return listed
+
     @_locked
     def read(self, path: str, live_only: bool = False) -> dict | None:
         path = norm(path)
