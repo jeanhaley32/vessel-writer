@@ -92,6 +92,10 @@ try {
   await pause(500);
   same("a reply cannot run or fetch anything", [await page.evaluate(() => window.hit), fetched], [undefined, 0]);
 
+  // a diagram in a reply
+  reply("Here:\n\n```mermaid\ngraph TD; A-->B;\n```");
+  same("a diagram in a reply is drawn", await page.waitForSelector(".said.them .diagram", { timeout: 15000 }).then(() => true, () => false), true);
+
   // answers
   reply("Which one do you want?\n\n1. The first\n2. The second");
   await page.waitForSelector(".answers button:enabled");

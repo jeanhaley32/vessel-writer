@@ -22,6 +22,14 @@ export class SidePane {
     this.#settle();
   }
 
+  // Every part that is going to be there has been added: with none, the pane and its handle go.
+  finish() {
+    if (this.#parts.size) return;
+    const pane = this.#tabs.closest("ui-resizable-panel");
+    pane.previousElementSibling.remove();
+    pane.remove();
+  }
+
   get open() { return !this.#panes.api.isCollapsed(this.#place); }
   shows(name) { return this.open && this.#tabs.value === name; }
 

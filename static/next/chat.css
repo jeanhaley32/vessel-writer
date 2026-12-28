@@ -17,7 +17,7 @@
 .said blockquote, .quoted blockquote { margin: 0 0 var(--s-2); padding-left: var(--s-2); border-left: 2px solid var(--accent); color: var(--ink-3); font-size: var(--fs-2); white-space: pre-wrap;
   max-height: 7.5em; overflow-y: auto; }
 .said .picture { display: block; max-width: 100%; max-height: 18rem; margin: var(--s-1) 0; border-radius: var(--r); }
-.said .failed { margin: var(--s-1) 0 0; color: var(--bad); font: var(--fs-1) var(--ui); }
+.said .failed, .next .figure-failed { margin: var(--s-1) 0 0; color: var(--bad); font: var(--fs-1) var(--ui); }
 .said .failed button { border: 0; background: none; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
 .reply > :first-child { margin-top: 0; }
 .reply > :last-child { margin-bottom: 0; }
@@ -29,7 +29,7 @@
 .reply pre code { padding: 0; background: none; }
 .reply table { display: block; overflow-x: auto; border-collapse: collapse; font-size: .92em; }
 .reply :is(th, td) { padding: var(--s-1) var(--s-2); border: 1px solid var(--rule); text-align: left; vertical-align: top; }
-.reply .diagram { display: block; width: 100%; padding: var(--s-2); border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); cursor: zoom-in; }
+.next .diagram { display: block; width: 100%; padding: var(--s-2); border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); cursor: zoom-in; }
 .answers { display: grid; gap: var(--s-1); margin: var(--s-2) 0; }
 .answers button { min-height: 40px; padding: var(--s-2) var(--s-3); border: 1px solid var(--accent); border-radius: var(--r); background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .answers button:hover:enabled { background: var(--bg); }

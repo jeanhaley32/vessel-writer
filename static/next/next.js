@@ -8,11 +8,12 @@ import { linkExtensions } from "../doclinks.js?v=cf1";
 import { authorshipExtension } from "../authorship.js?v=cf1";
 import { resizeText, setUpAppearance } from "./appearance.js?v=n2";
 import { clientLog } from "./api.js?v=n2";
-import { ChatPane } from "./chat.js?v=n2";
+import { ChatPane } from "./chat.js?v=n4";
 import { Conversation } from "./conversation.js?v=n1";
 import { Documents } from "./documents.js?v=n3";
 import { Files, titleOf } from "./files.js?v=n2";
-import { SidePane } from "./side.js?v=n1";
+import { Reading, versionRows } from "./reading.js?v=n2";
+import { SidePane } from "./side.js?v=n2";
 
 const $ = (selector) => document.querySelector(selector);
 const LAST_KEY = "vwn_last";
@@ -67,7 +68,7 @@ function extensions(path, text, authorship) {
     ...(code ? codeExtensions(code)
       : [...linkExtensions(path), ...bujoExtensions(path), EditorView.lineWrapping, markdown(), syntaxHighlighting(ink), headings, imageExtensions(notice)]),
     authorshipExtension(authorship),
-    EditorView.updateListener.of((u) => { if (u.docChanged) countWords(u.state); }),
+    EditorView.updateListener.of((u) => { if (u.docChanged) { countWords(u.state); reading.changed(); } }),
   ];
 }
 
@@ -77,6 +78,8 @@ function showTitle(path) {
   $("#where").textContent = path?.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "";
   document.title = path ? `${titleOf(path)} · Writer (next)` : "Writer (next)";
   $("#empty").hidden = !!path;
+  $(".page-tools").hidden = !path;
+  if (path) $("#download").href = "api/export?path=" + encodeURIComponent(path);
 }
 function showStatus(text, kind) { $("#save").textContent = text; $("#save").dataset.kind = kind; }
 
@@ -88,7 +91,7 @@ const documents = new Documents({
   onOpening(path) { showTitle(path); files.showCurrent(path); showStatus("opening…", "saving"); $("#editor").classList.add("opening"); },
   onOpened(path) {
     $("#editor").classList.remove("opening");
-    showTitle(path); files.showCurrent(path);
+    showTitle(path); files.showCurrent(path); reading.opened();
     if (!path) return;
     countWords(documents.active.view.state);
     localStorage.setItem(LAST_KEY, path);
@@ -96,7 +99,25 @@ const documents = new Documents({
     files.sync();
   },
   onFailed(path, message) { notice(`Could not open “${titleOf(path)}”: ${message}`, "Retry", () => documents.open(path)); },
-  onClosed() { showTitle(null); files.showCurrent(null); showStatus("", "saved"); $("#words").textContent = ""; history.replaceState(null, "", location.pathname); },
+  onClosed() { reading.opened(); showTitle(null); files.showCurrent(null); showStatus("", "saved"); $("#words").textContent = ""; history.replaceState(null, "", location.pathname); },
+});
+
+// ---- reading: the rendered view and earlier versions ----
+const reading = new Reading({ article: $("#preview"), bar: $("#version-bar"), documents, notice, onChange() {
+  $("#editor").hidden = reading.covering;
+  $("#preview-toggle").pressed = reading.preview;
+} });
+$("#preview-toggle").addEventListener("pressedchange", (e) => queueMicrotask(() => reading.setPreview(e.detail.value === true)));
+$("#versions").addEventListener("openchange", async (e) => {
+  if (!e.detail.value) return;
+  const list = $("#versions .versions");
+  list.replaceChildren("Reading…");
+  try {
+    list.replaceChildren(...versionRows(await reading.versions(), reading.version, (version) => {
+      $("#versions").open = false;
+      if (version) reading.show(version); else reading.back();
+    }));
+  } catch (err) { list.replaceChildren("The versions could not be read."); }
 });
 
 // ---- asking for a name ----
@@ -165,6 +186,7 @@ const COMMANDS = {
   "Larger text": () => resizeText(1),
   "Smaller text": () => resizeText(-1),
   "Save now": () => documents.active?.save(),
+  "Preview or write": () => reading.setPreview(!reading.preview),
   "Open the current writer": () => $("#classic").click(),
 };
 function fillPalette({ documents: listed }) {
@@ -182,6 +204,7 @@ $("#palette ui-command").addEventListener("action", ({ detail: { value } }) => {
 $("#palette").addEventListener("openchange", (e) => { if (e.detail.value) $("#palette ui-command").api.setQuery(""); });
 
 document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "p") { e.preventDefault(); reading.setPreview(!reading.preview); }
   if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
   if (e.key === "s") { e.preventDefault(); documents.active?.save(); }
   if (e.key === "\\") { e.preventDefault(); toggleList(); }
@@ -205,6 +228,7 @@ setUpAppearance($("#appearance"));
 showTitle(null);
 await Promise.all(["ui-tree", "ui-resizable", "ui-menu", "ui-tabs"].map((tag) => customElements.whenDefined(tag)));
 if (CONFIG.relay) setUpChat();
+side.finish();
 await files.sync();
 const wanted = [new URLSearchParams(location.search).get("doc"), localStorage.getItem(LAST_KEY)].find((path) => path && files.has(path));
 if (wanted) documents.open(wanted);

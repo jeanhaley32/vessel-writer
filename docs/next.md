@@ -7,7 +7,8 @@ does what the current page does.
 
 `static/next/`: `session.js` is one open document and how its text reaches the server, `documents.js` is which one is open
 and the way from one to the next, `files.js` the list, `appearance.js` the theme and type, `conversation.js` and `chat.js` the talk with the
-assistant and its pane, `next.js` the wiring.
+assistant and its pane, `reading.js` the rendered view and earlier versions, `rebase.js` carrying typing from one copy of a text to
+another, `side.js` the pane beside the document, `next.js` the wiring.
 The editor bundle, the outbox and the editor extensions (links, journal marks, code, pictures, who wrote what) are shared
 with the current page. `tests/next_page.test.mjs` covers the text's safety,
 `tests/next_chat.test.mjs` the chat.
@@ -23,7 +24,9 @@ saving through restarts and lost connections, resizable list, search by name and
 size and width, code files, links between documents, journal marks, pictures, `?doc=` links.
 
 Step 2, begun: chat is in (replies as markdown, diagrams, answers to pick, pictures, asking about a passage, the draft and
-the transcript kept, one transcript with the current page). Still to come: comments, workspaces, preview, earlier versions, the assistant's activity and connection, the "sees your
+the transcript kept, one transcript with the current page). The rendered view, earlier versions (shown as they were, restored as an edit of the
+live document) and download are in too; a wide table only scrolls sideways so far, without the current page's column controls.
+Still to come: comments, workspaces, earlier versions, the assistant's activity and connection, the "sees your
 edits" switch, model and context in the status bar.
 
 Step 3: tickets, terminal, parts in their own windows, full screen and focus, the features window, downloading everything,

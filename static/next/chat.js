@@ -1,6 +1,7 @@
 // The chat pane: the transcript, the box to write in, and pictures to send along. What is said and how it travels is in
 // conversation.js. Replies are markdown, cleaned by markdown.js; what you write is plain text.
 import { imageFiles, uploadImage } from "../images.js?v=cf1";
+import { drawFigures } from "./figures.js?v=n2";
 
 const NEAR_END_PX = 40, DRAFT = "vwn_chat_draft";
 const PICTURE_LINE = /^!\[\]\((api\/upload\/[0-9a-f]{20}\.(?:png|jpg|gif|webp))\)$/;
@@ -59,7 +60,7 @@ export class ChatPane {
       const text = make("div", { className: "reply" }, reply);
       this.#offerAnswers(text, message.text);
       row.append(text);
-      this.#draw(text);
+      drawFigures(text);
     } else row.append(...plain(message.text));
     this.#rows.set(message, row);
     this.#mark(message);
@@ -76,22 +77,6 @@ export class ChatPane {
       const again = make("button", { type: "button", textContent: "Send again" });
       again.onclick = () => { row.querySelector(".failed").remove(); this.#draft(message.text); this.#quoted(message.quote); this.#box.focus(); };
       row.append(make("p", { className: "failed" }, "Not sent. ", again));
-    }
-  }
-
-  // Diagrams and formulas are drawn by the modules the current page uses.
-  async #draw(box) {
-    window.vesselTypst?.renderIn(box, { viewer: true });
-    const diagrams = window.vesselDiagrams;
-    if (!diagrams?.available()) return;
-    for (const code of box.querySelectorAll("pre > code.language-mermaid")) {
-      const drawn = await diagrams.render(code.textContent);
-      const pre = code.parentElement;
-      if (drawn.error) { pre.after(make("p", { className: "failed", textContent: "Diagram not drawn: " + drawn.error })); continue; }
-      const view = make("button", { type: "button", className: "diagram", title: "Open full screen", ariaLabel: "Diagram. Open it full screen" });
-      diagrams.mount(view, drawn);
-      view.onclick = () => diagrams.openViewer(drawn, view);
-      pre.replaceWith(view);
     }
   }
 

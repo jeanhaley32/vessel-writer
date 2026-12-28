@@ -1,0 +1,91 @@
+// Browser test: the next page's rendered view and earlier versions (static/next/reading.js).
+//   node tests/next_reading.test.mjs <playwright-core dir> <chromium> [folder for screenshots]
+import { createRequire } from "node:module";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const [pwDir, chromiumPath, shots] = process.argv.slice(2);
+const { chromium } = createRequire(pwDir + "/")("playwright-core");
+const REPO = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const UVICORN = process.env.UVICORN || path.join(REPO, ".venv/bin/uvicorn");
+const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const failures = [];
+const same = (what, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); console.log(ok ? "ok" : "FAIL", what); if (!ok) failures.push({ what, got, want }); };
+
+const port = await new Promise((ok) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
+const root = fs.mkdtempSync(path.join(tmpdir(), "nextread-")), base = `http://127.0.0.1:${port}/`;
+const server = spawn(UVICORN, ["app:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", String(port), "--log-level", "warning"], { cwd: REPO, stdio: "ignore",
+  env: { ...process.env, WRITER_ROOT: root + "/docs", WRITER_STATE_DIR: root + "/state", WRITER_CLIENTLOG: root + "/c.log", LISTEN_INJECT_URL: "http://127.0.0.1:9/", VERSION_CADENCE_S: "0" } });
+const send = async (method, url, body) => { const r = await fetch(base + url, { method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) }); return r.ok ? r.json() : r.status; };
+const stored = async (p) => (await send("GET", "api/doc?path=" + encodeURIComponent(p))).content;
+const PAGE = "# Title\n\nSome **bold** text, a [[Other]] link and <script>window.hit=1</script><img src=x onerror=\"window.hit=1\">.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```mermaid\ngraph TD; A-->B;\n```\n";
+let browser;
+try {
+  for (let i = 0; i < 80; i++) { try { if ((await fetch(base + "api/tree")).ok) break; } catch {} await pause(250); }
+  await send("PUT", "api/doc", { path: "Other.md", content: "# Other\n" });
+  await send("PUT", "api/doc", { path: "tool.py", content: "def f():\n    return 1\n" });
+  await send("PUT", "api/doc", { path: "Page.md", content: "first version\n" });
+  await send("POST", "api/doc/replace", { path: "Page.md", content: PAGE, base_hash: createHash("sha256").update("first version\n").digest("hex") });      // keeps what it replaces
+  browser = await chromium.launch({ executablePath: chromiumPath });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(base + "next?doc=Page.md", { waitUntil: "load" });
+  await page.waitForFunction(() => window.vesselNext?.documents.path === "Page.md");
+  const shot = async (name) => { if (shots) await page.screenshot({ path: path.join(shots, name + ".png") }); };
+
+  // the rendered view
+  await page.click("#preview-toggle button");
+  await page.waitForSelector("#preview h1");
+  same("preview renders markdown", [await page.locator("#preview h1").innerText(), await page.locator("#preview strong").innerText(), await page.locator("#preview table").count()], ["Title", "bold", 1]);
+  same("and covers the editor", [await page.locator("#editor").isVisible(), await page.getAttribute("#preview-toggle button", "aria-pressed")], [false, "true"]);
+  same("nothing in a document runs", await page.evaluate(() => window.hit), undefined);
+  same("a diagram is drawn", await page.waitForSelector("#preview .diagram", { timeout: 15000 }).then(() => true, () => false), true);
+  await shot("preview");
+  await send("PUT", "api/doc", { path: "Page.md", content: PAGE + "\nAdded elsewhere.\n", external: true });
+  same("what others write shows up", await page.waitForSelector('#preview p:has-text("Added elsewhere.")', { timeout: 5000 }).then(() => true, () => false), true);
+  await page.click("#preview a.doc-link");
+  await page.click('#doc-peek button:has-text("Go to document")');
+  same("a link between documents shows it, and goes to it, still as preview", [await page.waitForFunction(() => window.vesselNext.documents.path === "Other.md", null, { timeout: 5000 }).then(() => true, () => false),
+    await page.locator("#preview h1").innerText()], [true, "Other"]);
+  await page.evaluate(() => window.vesselNext.documents.open("tool.py"));
+  await page.waitForFunction(() => window.vesselNext.documents.path === "tool.py");
+  same("a code file reads as code", await page.locator("#preview .code-file").count(), 1);
+  await page.keyboard.press("Control+Shift+P");
+  same("Ctrl Shift P goes back to writing", [await page.locator("#editor").isVisible(), await page.locator("#preview").isVisible()], [true, false]);
+
+  // earlier versions
+  await page.evaluate(() => window.vesselNext.documents.open("Page.md"));
+  await page.waitForFunction(() => window.vesselNext.documents.path === "Page.md");
+  await page.click(".cm-content"); await page.keyboard.press("Control+End"); await page.keyboard.type("typed before restoring");
+  await page.click("#versions button");
+  await page.waitForSelector(".versions button");
+  same("the versions are listed, the current one first", [await page.locator(".versions button").count() >= 2, await page.locator(".versions button").first().isDisabled()], [true, true]);
+  await shot("versions");
+  await page.locator(".versions button").last().click();
+  await page.waitForSelector("#version-bar:not([hidden])");
+  same("an earlier version is shown as it was", [(await page.locator("#preview").innerText()).trim(), await page.locator("#editor").isVisible()], ["first version", false]);
+  await page.click("#version-bar .back");
+  same("back to current shows the editor", [await page.locator("#editor").isVisible(), await page.locator("#version-bar").isVisible()], [true, false]);
+  await page.click("#versions button"); await page.locator(".versions button").last().click();
+  await page.waitForSelector("#version-bar:not([hidden])");
+  await page.click("#version-bar .restore");
+  await page.waitForFunction(() => window.vesselWriter.getContent() === "first version\n", null, { timeout: 8000 }).catch(() => {});
+  same("restore puts the old text in the editor and the store", [await page.evaluate(() => window.vesselWriter.getContent()), await stored("Page.md")], ["first version\n", "first version\n"]);
+  const after = (await send("GET", "api/history?path=Page.md")).versions;
+  const kept = await Promise.all(after.map((v) => send("GET", `api/version?path=Page.md&hash=${v.hash}`).then((r) => r.content)));
+  same("and what was typed just before is a version to go back to", kept.some((text) => text.endsWith("typed before restoring")), true);
+  same("the download link names the document", await page.getAttribute("#download", "href"), "api/export?path=Page.md");
+  same("with nothing to put beside the document, there is no side pane", await page.locator("#side-pane").count(), 0);
+  same("no page errors", errors, []);
+} finally {
+  await browser?.close();
+  server.kill();
+  fs.rmSync(root, { recursive: true, force: true });
+}
+if (failures.length) { console.error(JSON.stringify(failures, null, 1)); process.exit(1); }

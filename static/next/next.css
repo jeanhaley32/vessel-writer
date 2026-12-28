@@ -62,6 +62,21 @@ body.next {
 .page-bar { display: flex; align-items: baseline; gap: var(--s-1); flex: none; padding: var(--s-2) var(--s-5); border-bottom: 1px solid var(--rule); white-space: nowrap; overflow: hidden; }
 #where { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; flex-shrink: 100; }
 #title { margin: 0; font: 600 var(--fs-3)/1.5 var(--ui); overflow: hidden; text-overflow: ellipsis; }
+.page-tools { display: flex; align-items: center; gap: var(--s-1); margin-left: auto; align-self: center; }
+.page-tools [data-pressed] > .tool, .page-tools .tool[aria-pressed="true"] { color: var(--ink); background: color-mix(in srgb, var(--ink) 9%, transparent); font-weight: 600; }
+.page-bar { align-items: center; min-height: 40px; padding-block: 0; }
+#version-bar { display: flex; align-items: center; gap: var(--s-2); flex: none; padding: var(--s-2) var(--s-5); border-bottom: 1px solid var(--rule); background: var(--bg); }
+#version-bar span { flex: 1; }
+.next #preview { flex: 1; min-height: 0; overflow-y: auto; }
+.next #preview.raw { white-space: pre-wrap; font-family: var(--editor-font); }
+.next #preview table { display: block; max-width: 100%; overflow-x: auto; }
+.versions { display: grid; min-width: 240px; max-height: 50dvh; overflow-y: auto; margin-top: var(--s-2); }
+.versions button { display: flex; justify-content: space-between; gap: var(--s-4); padding: var(--s-2); border: 0; border-radius: var(--r); background: none; color: var(--ink); font: inherit; cursor: pointer; }
+.versions button:hover:enabled { background: var(--bg); }
+.versions button:disabled { cursor: default; }
+.versions small { color: var(--ink-3); }
+.next .btn { display: inline-flex; align-items: center; padding: var(--s-1) var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); color: var(--ink); font: var(--fs-2) var(--ui); cursor: pointer; }
+.next .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--paper); }
 .next #editor { flex: 1; min-height: 0; }
 .next #editor.opening { opacity: .45; transition: opacity .15s ease .15s; }
 #empty { position: absolute; inset: 40% 0 auto; margin: 0; text-align: center; color: var(--ink-3); }
