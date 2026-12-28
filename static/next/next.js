@@ -31,7 +31,7 @@ import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
 import { noteExtensions } from "./notes.js?v=n2";
 import { Parts } from "./parts.js?v=n2";
-import { Reading, versionRows } from "./reading.js?v=n12";
+import { Reading, versionRows } from "./reading.js?v=n13";
 import { Ruler } from "./ruler.js?v=n3";
 import { SlidingPane } from "./slide.js?v=n6";
 import { SidePane } from "./side.js?v=n7";
@@ -135,7 +135,7 @@ const documents = new Documents({
     docState.opened();
     showTitle(path); files.showCurrent(path);
     commentStore.open(path, reopened); marks.attach(documents.active?.view ?? null, reopened);
-    reading.opened();
+    reading.opened(!reopened);
     bookBar.show(path);
     if (!path) return;
     countWords(documents.active.view.state);

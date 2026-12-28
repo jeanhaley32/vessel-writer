@@ -166,7 +166,7 @@ try {
     return marked;
   }), "Closing  words.");
   same("in the middle of its sentence", await page.evaluate(() => { const n = document.querySelector("#preview p > .next-note"); return [n.previousSibling.textContent, n.nextSibling.nextSibling.textContent]; }), ["Closing ", " words."]);
-  await page.locator("#preview > [data-from]").first().hover();      // pointing at a block shows the place to add under it
+  await page.locator("#preview > [data-from]").first().hover({ position: { x: 10, y: 8 } });      // pointing at a block shows the place to add under it
   same("the line to add one is there when pointed at", await becomes(() => gaps.nth(1).evaluate((b) => getComputedStyle(b.parentElement).opacity), "1"), "1");
   await shot("preview-notes");
 

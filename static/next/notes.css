@@ -15,14 +15,15 @@
 
 /* Where something can be added between two blocks. It takes no room. Pointing at a block shows the button just under it,
    and it stays a moment after the pointer leaves, long enough to reach it. Hidden, it is not there to be pressed: it lies
-   over the edges of the text around it, where a link or a mark may be. */
+   over the edges of the text around it, where a link or a mark may be. Only a pointer at the left of the text (.at-left, set by
+   preview-notes.js) brings it out, so that reading and scrolling do not. */
 .next #preview .note-gap { position: relative; height: 0; display: flex; align-items: center; gap: var(--s-2); z-index: 2; pointer-events: none;
   visibility: hidden; opacity: 0; transition: opacity .15s .5s, visibility 0s .65s; }
 .next #preview .note-gap::after { content: ""; flex: 1; border-top: 1px dashed var(--rule); }
 .next #preview .note-gap button { position: relative; height: 24px; padding: 0 var(--s-3); border: 1px solid var(--rule); border-radius: 12px; background: var(--surface);
   color: var(--ink-2); font: var(--fs-1)/1 var(--ui); white-space: nowrap; cursor: pointer; pointer-events: auto; }
 .next #preview .note-gap button:is(:hover, :focus-visible) { border-color: var(--accent); color: var(--accent); }
-.next #preview .note-gap:is(:hover, :focus-within), .next #preview > [data-from]:hover + .note-gap, .next #preview li[data-line]:hover + li.item-gap {
+.next #preview .note-gap:is(:hover, :focus-within), .next #preview.at-left > [data-from]:hover + .note-gap, .next #preview.at-left li[data-line]:hover + li.item-gap {
   visibility: visible; opacity: 1; transition-delay: 0s; }
 .next #preview li.item-gap { list-style: none; margin-left: -1.2em; }
 .next #preview li.item-gap::marker { content: ""; }

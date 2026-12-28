@@ -5,7 +5,7 @@ import { drawMarks } from "../bujo.js?v=cf1";
 import { drawLinks } from "../doclinks.js?v=cf1";
 import { api } from "./api.js?v=n2";
 import { drawFigures } from "./figures.js?v=n4";
-import { PreviewNotes } from "./preview-notes.js?v=n6";
+import { PreviewNotes } from "./preview-notes.js?v=n7";
 import { placeIn } from "./rebase.js?v=n2";
 import { mapBlocks, stamp } from "./source-map.js?v=n2";
 import { Tables } from "./tables.js?v=n1";
@@ -16,7 +16,7 @@ const NOTES_KEY = "vwn_notes";
 const when = (at) => new Date(at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 export class Reading {
-  #article; #bar; #documents; #notice; #onChange; #tables; #notes;
+  #last; #first = window.vesselConfig?.opens !== "edit"; #article; #bar; #documents; #notice; #onChange; #tables; #notes;
   #timer = null; #asked = 0;
   #drawn = "";       // the text the rendered view was drawn from
   preview = false;      // the rendered view is wanted
@@ -63,10 +63,15 @@ export class Reading {
   }
 
   // Another document is open, or none: an earlier version of the last one is not shown over it.
-  opened() {
+  // `anew`: another document was asked for, not the same one opened again under the writer's hands. It starts in the rendered
+  // view, except code, which has none, and an empty one, which is there to be written.
+  opened(anew = false) {
     this.version = null;
     this.#asked++;
-    if (!this.#documents.active) this.preview = false;
+    const session = this.#documents.active, changed = session?.path !== this.#last;
+    this.#last = session?.path;
+    if (!session) this.preview = false;
+    else if (anew && changed && this.#first) this.preview = !!session.content.trim() && !codeLanguage(session.path, session.content);
     this.#draw();
   }
 

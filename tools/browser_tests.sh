@@ -7,6 +7,7 @@ cd "$(dirname "$0")/.." || exit 1
 : "${CHROMIUM:=$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/*/chrome 2>/dev/null | tail -1)}"
 [ -d "$PLAYWRIGHT_CORE" ] && [ -x "$CHROMIUM" ] || { echo "set PLAYWRIGHT_CORE and CHROMIUM" >&2; exit 2; }
 [ $# -gt 0 ] || set -- $(grep -l 'process.argv' tests/*.test.mjs | sed 's|tests/||; s|\.test\.mjs$||')
+export WRITER_OPENS_IN="${WRITER_OPENS_IN:-edit}"      # the tests type into the editor; next_opens tests the default
 failed=0
 for name; do
   if out=$(timeout 900 node "tests/$name.test.mjs" "$PLAYWRIGHT_CORE" "$CHROMIUM" 2>&1); then echo "ok    $name"

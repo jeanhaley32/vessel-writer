@@ -4,6 +4,7 @@
 import { change, noteSpans } from "./notes.js?v=n2";
 import { placeIn } from "./rebase.js?v=n2";
 
+const LEFT_PX = 96;      // how far into the text the place to add from is offered: about an inch
 const QUOTE = /^[ \t]*(?:>[ \t]*)+/;
 // How each kind of thing that can be added is written, from the words typed for it.
 const each = (lead) => (text) => (text ? text.split("\n").map((line) => lead + line).join("\n") : "");
@@ -56,6 +57,11 @@ export class PreviewNotes {
   // `article` is the rendered view; `redraw()` draws it again from the document as it now is.
   constructor(article, { documents, notice, redraw }) {
     this.#article = article; this.#documents = documents; this.#notice = notice; this.#redraw = redraw;
+    article.addEventListener("pointermove", (e) => {
+      const text = article.querySelector(":scope > [data-from]");
+      article.classList.toggle("at-left", !!text && e.clientX < text.getBoundingClientRect().left + LEFT_PX);
+    }, { passive: true });
+    article.addEventListener("pointerleave", () => article.classList.remove("at-left"));
   }
 
   // A box is in use, which a redraw would take away.

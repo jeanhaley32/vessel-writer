@@ -1435,6 +1435,8 @@ def next_page():
     off = features.off()
     if off:
         shown["off"] = off      # the page leaves out what Features has switched off
+    if os.environ.get("WRITER_OPENS_IN") == "edit":
+        shown["opens"] = "edit"      # documents open in the editor, not in the rendered view
     if _next_is_the_page():
         shown["classic"] = "classic"      # where the page before this one is, for what this one cannot do yet
     config = json.dumps(shown).replace("</", "<\\/")
