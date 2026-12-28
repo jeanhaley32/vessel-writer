@@ -111,7 +111,7 @@ body.next {
 body.next.part { grid-template-rows: minmax(0, 1fr); }
 .part #solo { display: block; grid-row: 1; min-height: 0; height: 100dvh; background: var(--bg); }
 .part #solo > * { height: 100%; }
-.part :is(.top, #panes, .status, .drawer, .edge, #leave-full) { display: none; }
+.part :is(.top, #panes, .status, .drawer, .edge, #leave-full) { display: none !important; }      /* the panes set their own display */
 .part .chat :is(.talk, form, .state) { width: min(100%, 820px); margin-inline: auto; }
 .top [data-out] { opacity: .6; }
 .top [data-out]::after { content: "↗"; }

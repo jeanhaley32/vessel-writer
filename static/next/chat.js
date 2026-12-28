@@ -59,6 +59,7 @@ export class ChatPane {
   // ---- the transcript ----
   #show(message) {
     const row = make("article", { className: `said ${message.role === "user" ? "you" : "them"}` });
+    if (message.role !== "user" && /^\s*✓ handled:/.test(message.text)) row.classList.add("receipt");      // the relay's note that a schedule was dealt with
     if (message.t) row.title = new Date(message.t).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
     if (message.quote) row.append(make("blockquote", { textContent: message.quote }));
     const reply = message.role === "user" ? null : window.vesselMarkdown.available() && window.vesselMarkdown.render(message.text);

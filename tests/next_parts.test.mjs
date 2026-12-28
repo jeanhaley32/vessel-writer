@@ -64,6 +64,10 @@ try {
   same("one window, one stream", listening.size, 1);
   const chat = await out("chat", () => page.evaluate(() => window.vesselNext.parts.open("chat")));
   await chat.waitForSelector('.chat[data-state="open"]');
+  same("a part's window holds the part and nothing else", await chat.evaluate(() => {
+    const solo = document.querySelector("#solo").getBoundingClientRect(), panes = document.querySelector("#panes").getBoundingClientRect();
+    return [Math.round(solo.height) === innerHeight, panes.height];
+  }), [true, 0]);
   await pause(600);
   same("the chat's window has the stream, and the writer's has let go", [listening.size, await page.locator('#side ui-tabs-tab[value="chat"]').isVisible(), await chat.locator("#solo .chat textarea").isVisible()], [1, false, true]);
   await page.click('.top [data-part="chat"]'); await pause(300);
