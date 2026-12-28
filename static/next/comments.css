@@ -1,0 +1,53 @@
+/* The next writer's comments: the pane (comments.js) and the marks (comment-marks.js). A mark may only colour text that is
+   already there: no padding, margin or inserted box, which would reflow the line under the caret. */
+.next :is(.cm-comment-mark, mark.next-comment-mark) { --c: var(--mark-line); color: inherit; background: color-mix(in srgb, var(--c) 18%, transparent);
+  box-shadow: inset 0 -2px 0 var(--c); }
+.next :is(.cm-comment-mark, mark.next-comment-mark).vw-comment-praise { --c: var(--ok); }
+.next :is(.cm-comment-mark, mark.next-comment-mark).vw-comment-flag { --c: var(--bad); }
+.next :is(.cm-comment-mark, mark.next-comment-mark).flash { background: color-mix(in srgb, var(--c) 50%, transparent); }
+.next mark.next-comment-mark { cursor: pointer; }
+
+.top .count { font-weight: 600; color: var(--accent); }
+
+.comments { height: 100%; background: var(--bg); }
+.comments .scroll { height: 100%; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-4); }
+.comments .scroll > * { flex: none; }
+.comments p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.comments .none { color: var(--ink-3); }
+.comments .show-resolved { display: flex; align-items: center; gap: var(--s-2); color: var(--ink-3); font-size: var(--fs-1); cursor: pointer; }
+.comments .notes { display: grid; gap: var(--s-2); padding-left: var(--s-2); border-left: 2px solid var(--agent); }
+.comments .notes h2 { margin: 0; font: 600 var(--fs-1)/1.6 var(--ui); color: var(--agent); }
+.comments .thinking { max-height: 9em; overflow-y: auto; color: var(--ink-3); font-style: italic; }
+
+.comments :is(.thread, .composer) { --c: var(--mark-line); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-2); padding: var(--s-3); border: 1px solid var(--rule); border-top: 2px solid var(--c);
+  border-radius: var(--r); background: var(--surface); }
+.comments .thread[data-kind="praise"] { --c: var(--ok); }
+.comments .thread[data-kind="flag"] { --c: var(--bad); }
+.comments .thread.flash { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.comments .threads { display: grid; gap: var(--s-4); }
+.comments .threads:empty { display: none; }
+.comments .about { display: flex; align-items: flex-start; gap: var(--s-2); }
+.comments :is(.quote, blockquote) { flex: 1; min-width: 0; margin: 0; padding: 0 0 0 var(--s-2); border: 0; border-left: 2px solid var(--c);
+  background: none; color: var(--ink-3); font: var(--fs-1)/1.45 var(--ui); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+.comments .quote { cursor: pointer; }
+.comments .quote:hover { color: var(--ink); }
+.comments .kind { margin-left: auto; color: var(--ink-3); font-size: var(--fs-1); }
+.comments .lost { color: var(--ink-3); font-size: var(--fs-1); }
+.comments .messages { display: grid; gap: var(--s-3); }
+.comments .who { display: flex; justify-content: space-between; gap: var(--s-2); color: var(--ink-3); font-size: var(--fs-1); }
+.comments .who b { color: var(--ink); }
+.comments .them .who b { color: var(--agent); }
+.comments .message p { font: var(--fs-3)/1.45 var(--text); }
+.comments textarea { width: 100%; min-height: 2.6em; max-height: 12em; padding: var(--s-2) var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); background: var(--bg);
+  color: var(--ink); font: var(--fs-3)/1.45 var(--text); resize: none; field-sizing: content; }
+.comments textarea:focus { border-color: var(--accent); outline: 0; }
+.comments .composer textarea { min-height: 5em; }
+.comments .row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+.comments .composer .cancel { margin-left: auto; }
+.comments .composer ui-select button { width: auto; min-width: 7em; }
+.comments button:disabled { opacity: .5; cursor: default; }
+.comments .failed { color: var(--bad); font-size: var(--fs-1); }
+.comments .resolved { display: grid; gap: var(--s-2); }
+.comments .resolved-row { display: flex; align-items: flex-start; gap: var(--s-2); padding: var(--s-2) 0; border-bottom: 1px solid var(--rule); color: var(--ink-2); }
+.comments .resolved-row > div { flex: 1; min-width: 0; }
+.comments .resolved-row small { display: block; overflow: hidden; color: var(--ink-3); text-overflow: ellipsis; white-space: nowrap; }

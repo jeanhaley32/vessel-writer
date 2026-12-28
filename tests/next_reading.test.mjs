@@ -81,7 +81,7 @@ try {
   const kept = await Promise.all(after.map((v) => send("GET", `api/version?path=Page.md&hash=${v.hash}`).then((r) => r.content)));
   same("and what was typed just before is a version to go back to", kept.some((text) => text.endsWith("typed before restoring")), true);
   same("the download link names the document", await page.getAttribute("#download", "href"), "api/export?path=Page.md");
-  same("with nothing to put beside the document, there is no side pane", await page.locator("#side-pane").count(), 0);
+  same("without a relay the side pane has the comments only", await page.locator("#side-pane ui-tabs-tab:not([hidden])").allTextContents(), ["Comments"]);
   same("no page errors", errors, []);
 } finally {
   await browser?.close();

@@ -7,15 +7,14 @@ does what the current page does.
 
 `static/next/`: `session.js` is one open document and how its text reaches the server, `documents.js` is which one is open
 and the way from one to the next, `files.js` the list, `appearance.js` the theme and type, `conversation.js` and `chat.js` the talk with the
-assistant and its pane, `reading.js` the rendered view and earlier versions, `rebase.js` carrying typing from one copy of a text to
-another, `side.js` the pane beside the document, `workspace-store.js` and
-`workspaces.js` the workspaces and their picker, `ask.js` the dialog that asks for a name, `view.js` the View menu and
-`focus.js` the paragraph in hand. In the bottom bar, `assistant.js` and `assistant-status.js` are what the
-assistant runs on, `listening.js` and `listening-switch.js` whether it sees your edits, `activity.js` and `activity-line.js`
-what it is doing. `next.js` is the wiring.
+assistant and its pane, `comment-store.js`, `comment-marks.js` and `comments.js` the comments (what they are, where they
+are in the text, the pane), `reading.js` the rendered view and earlier versions, `rebase.js` carrying typing from one copy
+of a text to another, `side.js` the pane beside the document, `workspace-store.js` and `workspaces.js` the workspaces and
+their picker, `ask.js` the dialog that asks for a name, `view.js` the View menu and `focus.js` the paragraph in hand. In
+the bottom bar, `assistant.js` and `assistant-status.js` are what the assistant runs on, `listening.js` and
+`listening-switch.js` whether it sees your edits, `activity.js` and `activity-line.js` what it is doing. `next.js` is the wiring.
 The editor bundle, the outbox and the editor extensions (links, journal marks, code, pictures, who wrote what) are shared
-with the current page. `tests/next_page.test.mjs` covers the text's safety,
-`tests/next_chat.test.mjs` the chat, `tests/next_status.test.mjs` the bottom bar.
+with the current page. `tests/next_page.test.mjs` covers the text's safety, and each part has its own `tests/next_<part>.test.mjs`.
 
 ## What the current page does, and where the next one is
 
@@ -29,12 +28,15 @@ size and width, code files, links between documents, journal marks, pictures, `?
 
 Step 2, begun: chat is in (replies as markdown, diagrams, answers to pick, pictures, asking about a passage, the draft and
 the transcript kept, one transcript with the current page), and so is the bottom bar: model, effort, usage and context (and
-changing the first two), the "sees your edits" switch, the assistant's activity and its feed. The rendered view, earlier
-versions (shown as they were, restored as an edit of the live document) and download are in too; a wide table only scrolls
-sideways so far, without the current page's column controls. Workspaces are in: the picker, what is in one, links, rename and delete, the row menu's add and remove, new things
-going into the chosen one, and a folder that is gone saying so. The View menu has the list, only the page, Focus,
-the whole screen, Features, the keyboard shortcuts and a download of everything; Save now is in the bottom bar. The connection to the assistant is in the bottom bar, and the title in the bar
-renames the document. Still to come: comments.
+changing the first two), the "sees your edits" switch, the assistant's activity and its feed, the connection. The rendered
+view, earlier versions (shown as they were, restored as an edit of the live document) and download are in too; a wide table
+only scrolls sideways so far, without the current page's column controls. Workspaces are in: the picker, what is in one,
+links, rename and delete, the row menu's add and remove, new things going into the chosen one, and a folder that is gone
+saying so. The View menu has the list, only the page, Focus, the whole screen, Features, the keyboard shortcuts and a
+download of everything; Save now is in the bottom bar, and the title in the bar renames the document.
+Comments are in: marks that follow the text (here and in the rendered view), threads in the side pane with replies,
+resolve and restore, the assistant's notes, and writing one on a selection with a kind. Without the current page's margin
+beside the text, its count of open comments on each row of the list, and its comments on boards.
 
 Step 3: tickets, terminal, parts in their own windows, full screen and focus, the features window, downloading everything,
 the width ruler, keyboard shortcut help, diagrams from the chat.

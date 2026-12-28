@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="static/next/next.css?v=n8">
 <link rel="stylesheet" href="static/next/chat.css?v=n3">
 <link rel="stylesheet" href="static/next/status.css?v=n1">
+<link rel="stylesheet" href="static/next/comments.css?v=n1">
 <script type="module" src="static/vendor/ui-sdk/web.js"></script>
 </head>
 <body class="wren next">
@@ -50,7 +51,7 @@
       </ui-dialog-content>
     </ui-dialog>
     <button type="button" class="tool" data-part="chat" aria-pressed="false" hidden><svg class="i" aria-hidden="true"><use href="#i-chat"/></svg><span>Chat</span><i class="unread" hidden></i></button>
-    <button type="button" class="tool" data-part="comments" aria-pressed="false" hidden><svg class="i" aria-hidden="true"><use href="#i-note"/></svg><span>Comments</span><i class="unread" hidden></i></button>
+    <button type="button" class="tool" data-part="comments" aria-pressed="false" hidden><svg class="i" aria-hidden="true"><use href="#i-note"/></svg><span>Comments</span><b class="count" hidden></b><i class="unread" hidden></i></button>
     <button type="button" class="tool" data-part="tickets" aria-pressed="false" hidden><svg class="i" aria-hidden="true"><use href="#i-inbox"/></svg><span>Tickets</span><i class="unread" hidden></i></button>
     <ui-menu id="view">
       <ui-menu-trigger><button type="button" class="tool" title="The list, full page, Focus, features, keyboard shortcuts"><svg class="i" aria-hidden="true"><use href="#i-side"/></svg><span>View</span></button></ui-menu-trigger>
@@ -132,7 +133,32 @@
             </form>
           </section>
         </ui-tabs-panel>
-        <ui-tabs-panel value="comments" keep-mounted><section class="comments" aria-label="Comments"></section></ui-tabs-panel>
+        <ui-tabs-panel value="comments" keep-mounted>
+          <section class="comments" aria-label="Comments">
+            <div class="scroll">
+              <label class="show-resolved" hidden><ui-switch><ui-switch-thumb></ui-switch-thumb></ui-switch><span></span></label>
+              <div class="notes" hidden><h2></h2><p class="summary"></p><p class="thinking"></p></div>
+              <form class="composer" hidden>
+                <blockquote></blockquote>
+                <textarea rows="3" aria-label="Your comment" placeholder="What do you want to ask or say about this?"></textarea>
+                <p class="failed" role="alert" hidden></p>
+                <div class="row">
+                  <ui-select value="note">
+                    <ui-select-trigger><button type="button" class="tool boxed" aria-label="Kind of comment"><ui-select-value></ui-select-value></button></ui-select-trigger>
+                    <ui-select-content>
+                      <ui-select-item value="note">Note</ui-select-item><ui-select-item value="praise">Praise</ui-select-item><ui-select-item value="flag">Flag</ui-select-item>
+                    </ui-select-content>
+                  </ui-select>
+                  <button type="button" class="tool boxed cancel">Cancel</button>
+                  <button type="submit" class="tool boxed primary">Comment</button>
+                </div>
+              </form>
+              <div class="threads"></div>
+              <p class="none"></p>
+              <div class="resolved" hidden></div>
+            </div>
+          </section>
+        </ui-tabs-panel>
         <ui-tabs-panel value="tickets" keep-mounted><section class="tickets" aria-label="Tickets"></section></ui-tabs-panel>
       </ui-tabs>
     </ui-resizable-panel>
@@ -176,7 +202,11 @@
   </ui-menu>
 
   <ui-menu id="passage-menu">
-    <ui-menu-content><ui-menu-item value="ask"></ui-menu-item><ui-menu-item value="copy">Copy</ui-menu-item></ui-menu-content>
+    <ui-menu-content>
+      <ui-menu-item value="ask"></ui-menu-item>
+      <ui-menu-item value="comment">Comment on this</ui-menu-item>
+      <ui-menu-item value="copy">Copy</ui-menu-item>
+    </ui-menu-content>
   </ui-menu>
 
   <ui-dialog id="name">
@@ -235,6 +265,7 @@
         <dt>Go to a document or command</dt><dd><kbd>Ctrl</kbd> <kbd>K</kbd></dd>
         <dt class="needs-relay">Chat</dt><dd class="needs-relay"><kbd>Ctrl</kbd> <kbd>J</kbd></dd>
         <dt>Preview or write</dt><dd><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>P</kbd></dd>
+        <dt>Comment on the selection</dt><dd><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>M</kbd></dd>
         <dt>New document</dt><dd><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>N</kbd></dd>
         <dt>Save now</dt><dd><kbd>Ctrl</kbd> <kbd>S</kbd></dd>
         <dt>Document list</dt><dd><kbd>Ctrl</kbd> <kbd>\</kbd></dd>
@@ -252,6 +283,6 @@
   <script src="static/markdown.js?v=md3"></script>
   <script src="static/diagrams.js?v=slow1"></script>
   <script src="static/typst-figures.js?v=tf3"></script>
-  <script type="module" src="static/next/next.js?v=n15"></script>
+  <script type="module" src="static/next/next.js?v=n16"></script>
 </body>
 </html>

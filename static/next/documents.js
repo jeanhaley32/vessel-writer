@@ -16,7 +16,7 @@ export class Documents {
   active = null;       // the DocumentSession on show
   opening = null;      // the path being opened
 
-  // options: mount, extensions, and the callbacks onOpening(path), onOpened(path or null), onFailed(path, message),
+  // options: mount, extensions, and the callbacks onOpening(path), onOpened(path or null, reopened), onFailed(path, message),
   // onClosed(), onStatus(text, kind) and onNotice(text)
   constructor(options) {
     this.#options = options;
@@ -128,7 +128,7 @@ export class Documents {
     now.view.dispatch({ selection: { anchor: placeIn(was, now.content, anchor), head: placeIn(was, now.content, head) } });
     now.view.scrollDOM.scrollTop = top;
     if (hasFocus) now.focus();
-    this.#options.onOpened(now.path);
+    this.#options.onOpened(now.path, true);
   }
 
   #show(loaded) {

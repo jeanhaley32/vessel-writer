@@ -14,8 +14,11 @@ import { Assistant } from "./assistant.js?v=n1";
 import { clientLog } from "./api.js?v=n2";
 import { asker } from "./ask.js?v=n1";
 import { ChatPane } from "./chat.js?v=n4";
+import { CommentMarks } from "./comment-marks.js?v=n2";
+import { CommentStore } from "./comment-store.js?v=n1";
+import { CommentsPane } from "./comments.js?v=n2";
 import { Conversation } from "./conversation.js?v=n1";
-import { Documents } from "./documents.js?v=n4";
+import { Documents } from "./documents.js?v=n5";
 import { paragraphInHand } from "./focus.js?v=n1";
 import { Files, titleOf } from "./files.js?v=n3";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
@@ -81,6 +84,7 @@ function extensions(path, text, authorship) {
       : [...linkExtensions(path), ...bujoExtensions(path), EditorView.lineWrapping, markdown(), syntaxHighlighting(ink), headings, imageExtensions(notice)]),
     authorshipExtension(authorship),
     paragraphInHand,
+    marks.extension(),
     EditorView.updateListener.of((u) => { if (u.docChanged) { countWords(u.state); reading.changed(); } }),
   ];
 }
@@ -103,9 +107,11 @@ const documents = new Documents({
   onStatus: showStatus,
   onNotice: notice,
   onOpening(path) { showTitle(path); files.showCurrent(path); showStatus("opening…", "saving"); $("#editor").classList.add("opening"); },
-  onOpened(path) {
+  onOpened(path, reopened) {
     $("#editor").classList.remove("opening");
-    showTitle(path); files.showCurrent(path); reading.opened();
+    showTitle(path); files.showCurrent(path);
+    commentStore.open(path, reopened); marks.attach(documents.active?.view ?? null, reopened);
+    reading.opened();
     if (!path) return;
     countWords(documents.active.view.state);
     localStorage.setItem(LAST_KEY, path);
@@ -114,13 +120,18 @@ const documents = new Documents({
     files.sync();
   },
   onFailed(path, message) { notice(`Could not open “${titleOf(path)}”: ${message}`, "Retry", () => documents.open(path)); },
-  onClosed() { reading.opened(); showTitle(null); files.showCurrent(null); showStatus("", "saved"); $("#words").textContent = ""; history.replaceState(null, "", location.pathname); },
+  onClosed() {
+    commentStore.open(null); marks.attach(null);
+    reading.opened(); showTitle(null); files.showCurrent(null); showStatus("", "saved"); $("#words").textContent = "";
+    history.replaceState(null, "", location.pathname);
+  },
 });
 
 // ---- reading: the rendered view and earlier versions ----
 const reading = new Reading({ article: $("#preview"), bar: $("#version-bar"), documents, notice, onChange() {
   $("#editor").hidden = reading.covering;
   $("#preview-toggle").pressed = reading.preview;
+  comments.rendered();
 } });
 $("#preview-toggle").addEventListener("pressedchange", (e) => queueMicrotask(() => reading.setPreview(e.detail.value === true)));
 $("#versions").addEventListener("openchange", async (e) => {
@@ -169,6 +180,19 @@ if (!CONFIG.relay) for (const el of document.querySelectorAll(".needs-relay")) e
 // ---- beside the document ----
 const side = new SidePane(panes, 2, $("#side"));
 
+// ---- comments ----
+const commentStore = new CommentStore();
+const marks = new CommentMarks(commentStore, { onOpen: (id) => comments.open(id), onChange: () => comments.draw() });
+const comments = new CommentsPane($(".comments"), {
+  store: commentStore, marks, reading, documents, preview: $("#preview"), assistant: CONFIG.assistant || "Assistant", notice,
+  onShow: () => side.show("comments"),
+  onCount(count) {
+    const badge = $('.top [data-part="comments"] .count');
+    badge.textContent = count; badge.hidden = !count;
+  },
+});
+commentStore.addEventListener("news", () => side.mark("comments"));
+
 // ---- the chat ----
 let chat = null;
 function setUpChat() {
@@ -189,17 +213,29 @@ function setUpChat() {
   side.add("chat", { focus: () => chat.focus() });
   $('.top [data-part="chat"]').title = `Chat with ${name} (Ctrl J)`;
   $('#passage-menu [value="ask"]').textContent = `Ask ${name} about this`;
-  $("#editor").addEventListener("contextmenu", (e) => {
-    const passage = getSelection().toString().trim();
+}
+
+// ---- what a selected passage offers ----
+function setUpPassageMenu() {
+  const menu = $("#passage-menu");
+  if (!CONFIG.relay) menu.querySelector('[value="ask"]').remove();
+  for (const place of [$("#editor"), $("#preview")]) place.addEventListener("contextmenu", (e) => {
+    const selected = getSelection().toString(), passage = selected.trim();
     if (!passage) return;      // nothing selected: the browser's own menu
     e.preventDefault();
-    $("#passage-menu").api.open({ payload: passage, anchor: { x: e.clientX, y: e.clientY } });
+    const comment = comments.selected();
+    menu.querySelector('[value="comment"]').hidden = !comment;
+    menu.api.open({ payload: { passage, selected, comment, rendered: place.id === "preview" }, anchor: { x: e.clientX, y: e.clientY } });
   });
-  $("#passage-menu").addEventListener("action", ({ detail: { value } }) => {
-    const passage = $("#passage-menu").api.getPayload();
-    if (value === "copy") { documents.active?.focus(); document.execCommand("copy"); return; }      // the clipboard API needs https, which the tailnet address is not
-    side.show("chat");
-    chat.ask(passage);
+  menu.addEventListener("action", ({ detail: { value } }) => {
+    const { passage, selected, comment, rendered } = menu.api.getPayload();
+    if (value === "comment") comments.compose(comment);
+    else if (value === "ask") { side.show("chat"); chat.ask(passage); }
+    else {      // the clipboard API needs https, which the tailnet address is not
+      if (rendered) document.addEventListener("copy", (e) => { e.clipboardData.setData("text/plain", selected); e.preventDefault(); }, { once: true });
+      else documents.active?.focus();
+      document.execCommand("copy");
+    }
   });
 }
 
@@ -222,6 +258,7 @@ const COMMANDS = {
   "Keyboard shortcuts": () => { $("#keys").open = true; },
   "Download everything": () => { location.href = "api/export?all=1"; },
   ...(CONFIG.relay && { "Show or hide the chat": () => side.toggle("chat") }),
+  "Show or hide the comments": () => side.toggle("comments"),
   "Larger text": () => resizeText(1),
   "Smaller text": () => resizeText(-1),
   "Save now": () => documents.active?.save(),
@@ -247,6 +284,10 @@ document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") { e.preventDefault(); view.toggle("focus"); }
   if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.code === "KeyF") { e.preventDefault(); view.toggle("full"); }
   if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.code === "KeyN") { e.preventDefault(); files.create("document"); }
+  if (e.code === "KeyM" && e.altKey && (e.ctrlKey || e.metaKey)) {
+    const selected = comments.selected();
+    if (selected) { e.preventDefault(); comments.compose(selected); }
+  }
   if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
   if (e.key === "s") { e.preventDefault(); documents.active?.save(); }
   if (e.key === "\\") { e.preventDefault(); toggleList(); }
@@ -270,6 +311,9 @@ setUpAppearance($("#appearance"));
 showTitle(null);
 await Promise.all(["ui-tree", "ui-resizable", "ui-menu", "ui-tabs", "ui-popover", "ui-switch"].map((tag) => customElements.whenDefined(tag)));
 if (CONFIG.relay) { setUpChat(); setUpStatus(); }
+side.add("comments", { focus: () => comments.focus() });
+$('.top [data-part="comments"]').title = "Comments (to write one, select text and press Ctrl Alt M)";
+setUpPassageMenu();
 side.finish();
 await Promise.all([files.sync(), Promise.race([workspaces.refresh(), new Promise((ok) => setTimeout(ok, 4000))])]);
 const wanted = [new URLSearchParams(location.search).get("doc"), workspaces.opening(), localStorage.getItem(LAST_KEY)].find((path) => path && files.has(path));
