@@ -40,6 +40,17 @@ class WorkspacesTest(unittest.TestCase):
         self.assertEqual([i["path"] for i in w["items"]], ["novel", "bookmarks/x.md"])
         self.assertEqual(w["open"], "novel/one.md")
 
+    def test_a_deleted_folder_leaves_and_can_be_put_back_in_its_place(self):
+        wid = self.made["id"]
+        for item in ({"kind": "doc", "path": "book/one.md"}, {"kind": "folder", "path": "book/parts"}, {"kind": "folder", "path": "bookmarks"}):
+            workspaces.change(wid, {"add": item})
+        before, lost = workspaces.list_workspaces()["workspaces"][0]["items"], []
+        workspaces._folder_deleted(path="book", lost=lost)
+        self.assertEqual([i["path"] for i in workspaces.list_workspaces()["workspaces"][0]["items"]], ["book/one.md", "bookmarks"])
+        for back in lost:
+            workspaces.change(back["id"], {"add": back["add"], "at": back["at"]})
+        self.assertEqual(workspaces.list_workspaces()["workspaces"][0]["items"], before)
+
     def test_a_link_is_a_web_address(self):
         for url in ("javascript:alert(1)", "data:text/html,x", ""):
             with self.assertRaises(HTTPException):

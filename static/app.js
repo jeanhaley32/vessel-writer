@@ -229,7 +229,11 @@ function renderNode(node, container, depth) {
       row.draggable = true;
       row.ondragstart = () => dragPath = child.path;
     }
-    row.appendChild(rowActions(child));
+    if (child.missing) {                     // a workspace's folder that is not in the list: nothing to open, only to take out
+      row.classList.add("missing"); row.onclick = (e) => e.stopPropagation(); row.ondragover = row.ondrop = null;
+      row.querySelector(".caret").textContent = "";
+      row.append(el("span", "missing-note", "missing"));
+    } else row.appendChild(rowActions(child));
     container.appendChild(row);
     if (child.dir && expanded.has(child.path)) renderNode(child, container, depth + 1);
   }
@@ -336,10 +340,13 @@ async function doDelete(child) {
 async function deleteNode(child) {
   if (child.dir) {
     const res = await api("POST", "api/rmdir", { path: child.path, recursive: true });
-    const docs = (res && res.deleted_docs) || [];
+    const docs = (res && res.deleted_docs) || [], lost = (res && res.workspace_items) || [];
+    if (lost.length) await workspaces?.changed();
     toast(`Deleted folder “${child.name}”`, "Undo", async () => {
       await api("POST", "api/mkdir", { path: child.path });
       for (const d of docs) await api("POST", "api/undelete", { path: d });  // restore its files too
+      for (const { id, add, at } of lost) await api("POST", "api/workspaces/" + id, { add, at });      // and its place in the workspaces
+      if (lost.length) await workspaces?.changed();
       render();
     });
   } else {

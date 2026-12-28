@@ -165,6 +165,8 @@ def rmdir(body: RmdirBody):
         raise HTTPException(409, str(e))
     for d in res.get("deleted_docs", []):
         registry.fire("on_delete", vfs=vfs, path=d)
+    res["workspace_items"] = []          # what the workspaces lost with it, which Undo puts back
+    registry.fire("on_rmdir", vfs=vfs, path=body.path, lost=res["workspace_items"])
     _deleted_on_guest_instance()
     return res
 

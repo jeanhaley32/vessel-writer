@@ -89,7 +89,7 @@ def create(body: dict):
 
 @router.post("/api/workspaces/{wid}")
 def change(wid: str, body: dict):
-    """Any of: name, label (of its tickets), add (an item), remove (an item), open (the document it was last on)."""
+    """Any of: name, label (of its tickets), add (an item, with at: its place), remove (an item), open (the document it was last on)."""
     with _lock:
         found = _load()
         w = _find(found, wid)
@@ -106,7 +106,8 @@ def change(wid: str, body: dict):
             if new not in w["items"]:
                 if len(w["items"]) >= ITEMS_MAX:
                     raise HTTPException(409, "this workspace is full")
-                w["items"].append(new)
+                at = body.get("at")
+                w["items"].insert(at if type(at) is int and at >= 0 else len(w["items"]), new)
         if "open" in body:
             w["open"] = norm(body["open"]) if isinstance(body["open"], str) else None
         _save(found)
@@ -139,5 +140,21 @@ def _moved(old: str, new: str, **_):
             _save(found)
 
 
+def _folder_deleted(path: str, lost: list, **_):
+    """A deleted folder, and any under it, leaves every workspace. `lost` is told what went and where it was, in the order that
+    puts it back. A document's item stays: the page skips one that is gone, and undeleting the document brings it back."""
+    path = norm(path)
+    with _lock:
+        found = _load()
+        for w in found:
+            gone = [(at, i) for at, i in enumerate(w["items"])
+                    if i["kind"] == "folder" and (i["path"] == path or i["path"].startswith(path + "/"))]
+            lost += [{"id": w["id"], "add": i, "at": at} for at, i in gone]
+            w["items"] = [i for i in w["items"] if i not in [g for _, g in gone]]
+        if lost:
+            _save(found)
+
+
 registry.on("on_rename", _moved)
+registry.on("on_rmdir", _folder_deleted)
 registry.route(router)

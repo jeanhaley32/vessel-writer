@@ -49,6 +49,11 @@ class VFSTest(unittest.TestCase):
         self.assertEqual(live_paths(self.vfs), ["axb/y.md"])
         self.assertIn("axb", self.vfs.folders())
 
+    def test_removing_a_folder_that_is_not_there_says_so(self):
+        for recursive in (False, True):
+            with self.assertRaises(ValueError):
+                self.vfs.rmdir("nowhere", recursive=recursive)
+
     def test_moving_a_folder_leaves_a_lookalike_alone(self):
         self.vfs.save("a%/x.md", "1")
         self.vfs.save("abc/y.md", "2")

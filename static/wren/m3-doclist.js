@@ -29,6 +29,11 @@ const m3DocList = () => {
   function showActions() {
     const { path, dir } = target;
     menu.replaceChildren();
+    if (target.missing) {
+      const out = window.vesselWorkspaces?.menuFor(path, true);
+      if (out) menu.append(item(out.label, () => { const at = opener; closeRowMenu(); out.run(at); }));
+      return focusFirst();
+    }
     if (dir) menu.append(item("New document here", () => { closeRowMenu(); writer.newIn(path, "doc"); }));
     menu.append(item("Rename", () => { closeRowMenu(); writer.renameNode(path); }),
       item("Move to…", showFolders));
@@ -71,7 +76,7 @@ const m3DocList = () => {
     closeRowMenu();
     if (same) return;
     window.vesselShell?.closeMenus();
-    target = { path: row.dataset.path, dir: row.classList.contains("folder") };
+    target = { path: row.dataset.path, dir: row.classList.contains("folder"), missing: row.classList.contains("missing") };
     opener = btn; btn.setAttribute("aria-expanded", "true"); row.classList.add("menu-open");
     showActions();
     menu.hidden = false;

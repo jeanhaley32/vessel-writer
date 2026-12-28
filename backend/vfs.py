@@ -342,7 +342,7 @@ class VFS:
     def rmdir(self, path: str, recursive: bool = False) -> dict:
         """Remove a folder. Without recursive, refuse if it still holds folders
         or live documents. With recursive, soft-delete every doc underneath and
-        drop the subfolders. The caller fires on_delete for each deleted doc."""
+        drop the subfolders. A folder that is not there is refused either way. The caller fires on_delete for each deleted doc."""
         path = norm(path)
         low, high = _under(path)
         docs = [r["path"] for r in self.db.execute(
@@ -351,7 +351,7 @@ class VFS:
         subs = [r["path"] for r in self.db.execute(
             "SELECT path FROM folders WHERE path=? OR (path >= ? AND path < ?)",
             (path, low, high)).fetchall()]
-        if not recursive and not docs and not subs:
+        if not docs and not subs:
             raise ValueError(f"no folder at {path!r}, so there is nothing to remove (one that was never created by "
                              "itself goes away with its last document)")
         if not recursive and (docs or [s for s in subs if s != path]):

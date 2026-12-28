@@ -42,10 +42,19 @@
     const folders = items("folder").map((i) => i.path), top = { name: "", path: "", dir: true, children: new Map() };
     for (const i of current().items) {
       if (i.kind === "link" || folders.some((f) => f !== i.path && under(i.path, f))) continue;
-      const node = find(i.path) || (i.kind === "folder" ? { name: nameOf(i.path), path: i.path, dir: true, children: new Map() } : null);
-      if (node) top.children.set(i.path, node);
+      const node = find(i.path) || (i.kind === "folder" ? standIn(i.path) : null);
+      if (node) { top.children.set(i.path, node); if (!node.missing) asked.delete(i.path); }
     }
     return top;
+  }
+  // A folder that is in the workspace and not in the list: one just made here, which the list is about to have, or one that is gone
+  // (its last document moved out) or was renamed elsewhere. The workspaces are asked for once more before it is called missing.
+  const asked = new Set(), made = new Set();
+  function standIn(path) {
+    const node = { name: nameOf(path), path, dir: true, children: new Map() };
+    if (made.has(path)) return node;
+    if (!asked.has(path)) { asked.add(path); refresh().catch(() => {}); }
+    return { ...node, missing: true };
   }
   const contains = (path) => !!current() && current().items.some((i) => (i.kind === "folder" && under(path, i.path)) || (i.kind === "doc" && i.path === path));
   window.vesselWorkspaces = {
@@ -57,7 +66,8 @@
     home: () => items("folder")[0]?.path || "",                       // where New puts things
     opening: () => { const w = current(); return w ? (w.open && contains(w.open) ? w.open : items("doc")[0]?.path || "") : ""; },
     opened: (path) => { const w = current(); if (w && w.open !== path && contains(path)) { w.open = path; call("POST", "/" + w.id, { open: path }).catch(() => {}); } },
-    created: (path, dir) => { if (current() && !contains(path)) change({ add: { kind: dir ? "folder" : "doc", path } }); },
+    changed: () => refresh().catch(() => {}),                          // the server changed them: read them again
+    created: (path, dir) => { if (dir) { made.add(path); setTimeout(() => made.delete(path), 10000); } if (current() && !contains(path)) change({ add: { kind: dir ? "folder" : "doc", path } }); },
     menuFor(path, dir) {                                                 // the row menu's entry for a document or folder
       if (!usable) return null;
       const w = current(), item = { kind: dir ? "folder" : "doc", path };
