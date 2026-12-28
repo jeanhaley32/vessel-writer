@@ -67,7 +67,7 @@ function find(items, value) {
 
 export class Files {
   #tree; #menu; #documents; #askName; #notice; #workspaces; #entry; #more;
-  #etag = null; #busy = false; #dragged = null;
+  #etag = null; #busy = false; #dragged = null; #waiting = null;
   #noted = {};      // path → how many open comments it has
   #details = localStorage.getItem(DETAILS) === "1"; #dated = null; #day = "";      // #dated: path → document, while details show
   list = { folders: [], documents: [] };
@@ -141,6 +141,11 @@ export class Files {
 
   // ---- the rows ----
   #draw() {
+    // The tree's element may not be defined yet when the first list, or a count of comments, arrives: draw once it is.
+    if (!this.#tree.api) {
+      if (!this.#waiting) this.#waiting = customElements.whenDefined("ui-tree").then(() => { this.#waiting = null; this.#draw(); });
+      return;
+    }
     const all = treeItems(this.list), items = this.#workspaces.tops(all, (value) => find(all, value));
     const open = this.#tree.children.length ? this.#tree.api.getExpanded() : this.#remembered();
     const focused = document.activeElement?.closest?.("ui-tree-item")?.getAttribute("value");

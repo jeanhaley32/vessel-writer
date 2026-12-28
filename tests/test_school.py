@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -312,7 +313,17 @@ class StudentReachTest(unittest.TestCase):
     def test_a_student_write_is_capped_and_must_have_a_length(self):
         headers = {"Cf-Access-Jwt-Assertion": sign(self.key)}
         big = {"path": "big.md", "content": "x" * (1024 * 1024 + 10)}
-        self.assertEqual(self.server.request("PUT", "/api/doc", big, headers=headers)[0], 413)
+        # The server answers 413 from the length alone and closes, without reading the megabyte. Linux lets the client finish
+        # sending and read that answer; macOS fails the send with a broken pipe or a reset. Either way it was refused.
+        try:
+            status = self.server.request("PUT", "/api/doc", big, headers=headers)[0]
+        except (BrokenPipeError, ConnectionResetError):
+            status = 413
+        except urllib.error.URLError as e:
+            if not isinstance(e.reason, (BrokenPipeError, ConnectionResetError)):
+                raise
+            status = 413
+        self.assertEqual(status, 413)
 
     def test_the_root_sends_the_student_to_the_lessons(self):
         status, _, headers = self.student("GET", "/")
