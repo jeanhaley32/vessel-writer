@@ -1,7 +1,8 @@
-// Browser test: notes, markdown's comments, on the next page (static/next/notes.js).
+// Browser test: notes, markdown's comments, on the next page (static/next/notes.js, preview-notes.js, source-map.js).
 //   node tests/next_notes.test.mjs <playwright-core dir> <chromium> [folder for screenshots]
 import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -19,7 +20,7 @@ const same = (what, got, want) => { const ok = JSON.stringify(got) === JSON.stri
 const port = await new Promise((ok) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const root = fs.mkdtempSync(path.join(tmpdir(), "nextnotes-")), base = `http://127.0.0.1:${port}/`;
 const server = spawn(UVICORN, ["app:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", String(port), "--log-level", "warning"], { cwd: REPO, stdio: "ignore",
-  env: { ...process.env, WRITER_ROOT: root + "/docs", WRITER_STATE_DIR: root + "/state", WRITER_CLIENTLOG: root + "/c.log", LISTEN_INJECT_URL: "http://127.0.0.1:9/" } });
+  env: { ...process.env, WRITER_ROOT: root + "/docs", WRITER_STATE_DIR: root + "/state", WRITER_CLIENTLOG: root + "/c.log", LISTEN_INJECT_URL: "http://127.0.0.1:9/", VERSION_CADENCE_S: "0" } });
 const send = async (method, url, body) => { const r = await fetch(base + url, { method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) }); return r.ok ? r.json() : r.status; };
 const stored = async (p) => (await send("GET", "api/doc?path=" + encodeURIComponent(p))).content;
 const becomes = async (read, want, ms = 6000) => {
@@ -119,6 +120,188 @@ try {
   await page.click("#view button"); await page.click('ui-menu-item[value="keys"]');
   same("the shortcut is listed", await page.locator("#keys dt", { hasText: "note" }).count(), 1);
   await press("Escape");
+
+  // ---- the rendered view ----
+  const MAP = "# Title\n\nFirst paragraph.\n\n<!-- between -->\n\n- one\n- two <!-- in an item -->\n\n| a | b |\n|---|---|\n| <!-- in a cell --> 1 | 2 |\n\n"
+    + "```js\n<!-- in a fence -->\n```\n\n## Last\nClosing <!-- inline --> words.\n\n[r]: http://example.com\n\nA [link][r].\n";
+  const show = async (p, content) => {
+    if (content !== undefined) await send("PUT", "api/doc", { path: p, content });
+    await page.evaluate(() => window.vesselNext.files.sync());
+    await open(p);
+    if (!await page.locator("#preview").isVisible()) await page.click("#preview-toggle button");
+    await page.waitForFunction((x) => document.querySelector("#preview").dataset.path === x, p);
+  };
+  const chips = () => page.locator("#preview .next-note").allTextContents();
+  const gaps = page.locator("#preview .note-gap button");
+  const box = page.locator("#preview .note-box");
+  const stamps = () => page.locator("#preview > [data-from]").evaluateAll((all) => all.map((el) => `${el.tagName} ${el.dataset.from}-${el.dataset.to}`));
+  const toast = () => page.locator("#toast").innerText();
+  // The gap just ahead of the block that starts with `words`, or the last one.
+  const gapBefore = (words) => page.evaluate((w) => {
+    const all = [...document.querySelectorAll("#preview > .note-gap")];
+    return w === null ? all.length - 1 : all.findIndex((gap) => { let el = gap.nextElementSibling; while (el && !el.dataset.from) el = el.nextElementSibling; return el?.textContent.startsWith(w); });
+  }, words);
+  const add = async (words, note) => {
+    await gaps.nth(await gapBefore(words)).click();
+    await box.fill(note);
+    await box.press("Enter");
+  };
+  const notes = page.locator("#notes-toggle button");
+
+  await show("Map.md", MAP);
+  same("off at first: nothing of notes is drawn", [await notes.getAttribute("aria-pressed"), await chips(), await gaps.count(), await stamps()], ["false", [], 0, []]);
+  await notes.click();
+  await page.waitForSelector("#preview .next-note");
+  same("each block has its lines", await stamps(), ["H1 1-1", "P 3-3", "UL 7-8", "DIV 10-12", "PRE 14-16", "H2 18-18", "P 19-19", "P 23-23"]);
+  same("each note is drawn, not the one in the fence", await chips(), ["between", "in an item", "in a cell", "inline"]);
+  same("each where it is", await page.evaluate(() => [...document.querySelectorAll("#preview .next-note")].map((n) => (n.parentElement.id === "preview"
+    ? `${n.previousElementSibling.tagName}|${n.nextElementSibling.nextElementSibling.tagName}` : n.parentElement.tagName))), ["P|UL", "LI", "TD", "P"]);
+  same("a comment's mark reads past a note, not through it", await page.evaluate(async () => {
+    const { markRendered } = await import("./static/next/comment-marks.js?v=n4");
+    markRendered(document.querySelector("#preview"), [{ id: "c", kind: "note", quote: "Closing words." }]);
+    const marked = [...document.querySelectorAll("#preview mark.next-comment-mark")].map((m) => m.textContent).join("");
+    markRendered(document.querySelector("#preview"), []);
+    return marked;
+  }), "Closing  words.");
+  same("in the middle of its sentence", await page.evaluate(() => { const n = document.querySelector("#preview p > .next-note"); return [n.previousSibling.textContent, n.nextSibling.nextSibling.textContent]; }), ["Closing ", " words."]);
+  await gaps.nth(1).hover();
+  same("the line to add one is there when pointed at", await becomes(() => gaps.nth(1).evaluate((b) => getComputedStyle(b).opacity), "1"), "1");
+  await shot("preview-notes");
+
+  await show("Two.md", "Alpha.\n\nBeta.\n");
+  same("a line above, between and below", await gaps.count(), 3);
+  await add("Beta.", "hello there");
+  same("Enter writes the note on a line of its own", await text(), "Alpha.\n\n<!-- hello there -->\n\nBeta.\n");
+  same("it is drawn, and stored", [await becomes(chips, ["hello there"]), await becomes(() => stored("Two.md"), "Alpha.\n\n<!-- hello there -->\n\nBeta.\n")], [["hello there"], "Alpha.\n\n<!-- hello there -->\n\nBeta.\n"]);
+  await page.click("#preview-toggle button"); await page.click(".cm-content"); await press("Control+z");
+  same("one undo step", await text(), "Alpha.\n\nBeta.\n");
+  await page.click("#preview-toggle button");
+  await add("Alpha.", "top");
+  same("above the first", await text(), "<!-- top -->\n\nAlpha.\n\nBeta.\n");
+  await becomes(chips, ["top"]);
+  await add(null, "end");
+  same("below the last", await text(), "<!-- top -->\n\nAlpha.\n\nBeta.\n\n<!-- end -->\n");
+  same("both drawn", await becomes(chips, ["top", "end"]), ["top", "end"]);
+
+  const two = await text();
+  await gaps.nth(1).click(); await box.fill("never"); await box.press("Escape");
+  same("Escape leaves nothing", [await text(), await box.count()], [two, 0]);
+  await gaps.nth(0).click(); await gaps.nth(2).click();
+  same("an untouched box gives way to the next", await box.count(), 1);
+  await box.press("Escape");
+
+  await page.click('#preview .next-note:has-text("top")');
+  same("a click edits a note in place", [await box.inputValue(), await chips()], ["top", ["end"]]);
+  await box.fill("topmost"); await box.press("Enter");
+  same("and Enter writes it", await text(), two.replace("<!-- top -->", "<!-- topmost -->"));
+  await becomes(chips, ["topmost", "end"]);
+  await page.click('#preview .next-note:has-text("end")'); await box.fill(""); await box.press("Enter");
+  same("emptied, it is removed", await text(), "<!-- topmost -->\n\nAlpha.\n\nBeta.\n");
+  await becomes(chips, ["topmost"]);
+  await page.click('#preview .next-note:has-text("topmost")'); await box.fill(""); await box.press("Enter");
+  same("at the top too", await text(), "Alpha.\n\nBeta.\n");
+  await page.click("#preview-toggle button"); await page.click(".cm-content"); await press("Control+z");
+  same("a removal is one undo step", await text(), "<!-- topmost -->\n\nAlpha.\n\nBeta.\n");
+
+  await show("Tight.md", "# Head\ntext\n");
+  await add("text", "x");
+  same("blank lines are put where there were none", await text(), "# Head\n\n<!-- x -->\n\ntext\n");
+  await show("Inline.md", "Some <!-- one --> words.\n\n> <!-- first\n> second -->\n> quoted\n");
+  await page.click('#preview .next-note:has-text("one")'); await box.fill(""); await box.press("Enter");
+  same("removed from within a line, with one space", (await text()).split("\n")[0], "Some words.");
+  await page.click("#preview .next-note");
+  same("a note over two lines of a quote is edited without the quote's marks", [await box.evaluate((b) => b.tagName), await box.inputValue()], ["TEXTAREA", "first\nsecond"]);
+  await box.fill("first\nand second"); await box.press("Enter");
+  same("and keeps them", await text(), "Some words.\n\n> <!-- first\n> and second -->\n> quoted\n");
+
+  // the text changes under the view
+  await show("Move.md", "Alpha.\n\nBeta.\n");
+  await gaps.nth(1).click(); await box.fill("kept");
+  const edit = (at, take, insert) => page.evaluate(([a, t, i]) => {
+    const view = window.vesselNext.documents.active.view, from = view.state.doc.toString().indexOf(a);
+    view.dispatch({ changes: { from, to: from + t, insert: i } });
+  }, [at, take, insert]);
+  await edit("Alpha", 0, "New on top.\n\n");
+  await pause(600);
+  same("a redraw waits for what is being typed", await box.inputValue(), "kept");
+  await box.press("Enter");
+  same("lines added above: the note goes between the same two", await text(), "New on top.\n\nAlpha.\n\n<!-- kept -->\n\nBeta.\n");
+  await becomes(chips, ["kept"]);
+  await gaps.nth(await gapBefore("Beta.")).click(); await box.fill("lost?");
+  await edit("Beta.", 5, "Gamma.");
+  await box.press("Enter");
+  same("the line it was to go before is gone: nothing is written, and that is said", [await text(), (await toast()).startsWith("Not written"), await box.inputValue()],
+    ["New on top.\n\nAlpha.\n\n<!-- kept -->\n\nGamma.\n", true, "lost?"]);
+  await box.press("Escape");
+  await page.click("#preview .next-note"); await box.fill("mine");
+  await edit("kept", 4, "theirs");
+  await box.press("Enter");
+  same("a note changed meanwhile is not written over", [(await text()).includes("<!-- theirs -->"), (await text()).includes("mine"), (await toast()).startsWith("Not written")], [true, false, true]);
+  await box.press("Escape");
+  same("and is shown as it now is", await becomes(chips, ["theirs"]), ["theirs"]);
+
+  // text only
+  const HOSTILE = "<img src=x onerror=\"window.hit=1\"><script>window.hit=1</script>";
+  await show("Hostile.md", `Alpha.\n\n<!-- ${HOSTILE} -->\n\nBeta <!-- ${HOSTILE} --> gamma.\n`);
+  same("a note's text is shown as its letters", await chips(), [HOSTILE, HOSTILE]);
+  await add("Alpha.", HOSTILE);
+  same("typed in too", await becomes(chips, [HOSTILE, HOSTILE, HOSTILE]), [HOSTILE, HOSTILE, HOSTILE]);
+  same("and nothing in it runs or becomes an element", await page.evaluate(() => [window.hit ?? null, document.querySelectorAll("#preview img, #preview script").length]), [null, 0]);
+  const hostile = await text();
+  await add("Alpha.", "ends --> early");
+  same("a note cannot hold -->", [await text(), (await toast()).startsWith("A note cannot hold -->")], [hostile, true]);
+  await box.press("Escape");
+
+  // what cannot be mapped
+  await show("Split.md", "<div>\n\n*x*\n\n</div>\n\n<!-- n -->\n\nend\n");
+  same("blocks that cannot be told: no notes, no lines to add one, no error", [await stamps(), await chips(), await gaps.count(), errors], [[], [], 0, []]);
+
+  // an earlier version, and a code file
+  await send("PUT", "api/doc", { path: "Old.md", content: "first <!-- old -->\n" });
+  await send("POST", "api/doc/replace", { path: "Old.md", content: "second\n", base_hash: createHash("sha256").update("first <!-- old -->\n").digest("hex") });
+  await show("Old.md");
+  await page.click("#versions button"); await page.locator(".versions button").last().click();
+  await page.waitForSelector("#version-bar:not([hidden])");
+  same("an earlier version has no switch and no lines", [await notes.isVisible(), await gaps.count(), await chips()], [false, 0, []]);
+  await page.click("#version-bar .back");
+  await show("tool.py");
+  same("a code file has no switch", [await notes.isVisible(), await gaps.count()], [false, 0]);
+
+  // the switch is kept
+  await page.goto(base + "next?doc=Map.md", { waitUntil: "load" });
+  await page.waitForFunction(() => window.vesselNext?.documents.path === "Map.md");
+  await page.click("#preview-toggle button");
+  await page.waitForSelector("#preview h1");
+  same("the switch is kept through a reload", [await notes.getAttribute("aria-pressed"), (await chips()).length], ["true", 4]);
+  await notes.click();
+  same("off again", [await becomes(chips, []), await gaps.count()], [[], 0]);
+
+  // an EPUB has none of them, and none of a heading inside one is a title; the download of the source has them
+  await send("PUT", "api/doc", { path: "book/1.md", content: "<!--\n# SECRET heading\n-->\n\nStory <!-- SECRET aside --> told.\n\n```html\n<!-- shown code -->\n```\n\n1. one\n\n       <!-- code in a list -->\n\n<!-- SECRET left open\n" });
+  const epub = await page.evaluate(async () => {
+    const { makeBook } = await import("./static/next/book-epub.js?v=n2");
+    return (await makeBook({ id: "", title: "Book", author: "" }, [{ path: "book/1.md", title: "" }])).text();
+  });
+  same("no note is in the EPUB, not even unseen", [epub.includes("SECRET"), /Story\s+told/.test(epub), epub.includes("shown code"), epub.includes("code in a list")], [false, true, true, true]);
+  same("the markdown download keeps them", (await (await fetch(base + "api/export?path=book%2F1.md")).text()).includes("<!-- SECRET aside -->"), true);
+
+  // touch
+  const phone = await browser.newPage({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
+  phone.on("pageerror", (e) => errors.push(e.message));
+  await send("PUT", "api/doc", { path: "Phone.md", content: "Alpha.\n\nBeta.\n" });
+  await phone.goto(base + "next?doc=Phone.md", { waitUntil: "load" });
+  await phone.waitForFunction(() => window.vesselNext?.documents.path === "Phone.md");
+  await phone.tap("#preview-toggle button");
+  await phone.tap("#notes-toggle button");
+  const tapped = phone.locator("#preview .note-gap button").nth(1);
+  await tapped.waitFor();
+  same("on a phone the + note is on show and big enough to tap", await tapped.evaluate((b) => [getComputedStyle(b).opacity > 0, b.getBoundingClientRect().height >= 40]), [true, true]);
+  await tapped.tap();
+  await phone.locator("#preview .note-box").fill("by thumb");
+  await phone.locator("#preview .note-box").press("Enter");
+  same("and adds one", await phone.evaluate(() => window.vesselWriter.getContent()), "Alpha.\n\n<!-- by thumb -->\n\nBeta.\n");
+  await phone.waitForSelector("#preview .next-note");
+  if (shots) await phone.screenshot({ path: path.join(shots, "phone.png") });
 
   same("no page errors", errors, []);
 } finally {

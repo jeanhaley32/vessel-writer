@@ -10,7 +10,9 @@ and the way from one to the next, `files.js` the list, `download.js` its downloa
 `conversation.js` and `chat.js` the talk with the
 assistant and its pane, `comment-store.js`, `comment-marks.js` and `comments.js` the comments (what they are, where they
 are in the text, the pane), `comment-peek.js` the card under a resting pointer, `reading.js` the rendered view and earlier versions,
-`tasks.js` which source line a task box in it is, `tables.js` its tables, `state.js` what is said about the open document (slow or failed to open, not saved, when it
+`tasks.js` which source line a task box in it is, `tables.js` its tables, `notes.js` notes (markdown's own
+comments: where they are in a text, Ctrl / and the greying in the editor), `source-map.js` which lines each block of the rendered view came from and
+`preview-notes.js` the notes shown, added and edited there, `state.js` what is said about the open document (slow or failed to open, not saved, when it
 was saved), `rebase.js` carrying typing from one copy
 of a text to another, `side.js` the pane beside the document, `workspace-store.js` and `workspaces.js` the workspaces and
 their picker, `ask.js` the dialog that asks for a name, `book-store.js`, `books.js` and `book-epub.js` books (which folders
@@ -53,6 +55,9 @@ of the side pane, so the list and the ticket take turns where the current page h
 list is rows sorted from a menu, not a table with headings to click. A list that starts on a workspace's label comes
 with workspaces. Still to come: terminal, parts in their own windows, full screen and focus, the features window,
 downloading everything, keyboard shortcut help, diagrams from the chat.
+
+Notes, which the current page has no like of, are in: Ctrl / in the editor, and a Notes switch on Preview. A document whose blocks cannot be matched to
+its lines shows none there. A book's EPUB leaves them out; a markdown download keeps them.
 
 Step 4: books are in (a folder's row menu, the page bar with its contents, the EPUB), the journal's Today button, and phone and
 iPad, but for a way to ask about a passage on iOS, which brings no long press menu.

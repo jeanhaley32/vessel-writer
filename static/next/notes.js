@@ -3,8 +3,7 @@
 import { Decoration, ViewPlugin, keymap } from "../vendor/editor/vessel-editor.bundle.mjs?v=ed2";
 
 const FENCE = /^([ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?)(`{3,}(?=[^`]*$)|~{3,})/;
-const ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]/;
-const INDENTED = /^(?: {4}| {0,3}\t)/;
+const ITEM = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/;
 const BLOCK_START = /^[ \t]*(?:(?:>|[-*+][ \t]|\d{1,9}[.)][ \t])[ \t]*)*$/;      // nothing but quote and list marks before it
 const BLANK_LINE = /\n[ \t]*\n/;
 const TOKEN = /\\.|`+|<!--/g;
@@ -22,10 +21,12 @@ function closingRun(text, at, ticks) {
 export function noteSpans(text) {
   const spans = [];
   const inCode = (from, to) => {
-    for (const m of text.slice(from, to).matchAll(/<!--[\s\S]*?-->/g)) spans.push({ from: from + m.index, to: from + m.index + m[0].length, code: true });
+    for (const m of text.slice(from, to).matchAll(/<!--[\s\S]*?-->/g)) {
+      spans.push({ from: from + m.index, to: from + m.index + m[0].length, code: true });
+    }
   };
   let taken = 0;      // how far a comment, a code span or a code block has reached
-  let blank = true, indented = false, listed = false;
+  let blank = true, indented = false, column = 0;      // where the text of the list item under way starts
   let ahead = null;      // the next token, kept until passed: looking again from every line would read the rest each time
   for (const { 0: line, index } of text.matchAll(/^.*$/gm)) {
     const end = index + line.length;
@@ -43,10 +44,11 @@ export function noteSpans(text) {
         continue;
       }
       if (!blank) {
-        indented = !listed && (after || indented) && INDENTED.test(line);
+        const width = /^[ \t]*/.exec(line)[0].replace(/\t/g, "    ").length, item = ITEM.exec(line);
+        indented = (after || indented) && width >= column + 4;      // an indented code block
         if (indented) { inCode(index, end); continue; }
-        if (ITEM.test(line)) listed = true;
-        else if (!/^[ \t]/.test(line)) listed = false;
+        if (item) column = item[0].length;
+        else if (!width) column = 0;
       }
     }
     for (let at = Math.max(index, taken); ;) {
@@ -69,6 +71,9 @@ export function noteSpans(text) {
   return spans;
 }
 
+// The text with its notes taken out, for what is made to be read.
+export const withoutNotes = (text) => noteSpans(text).reduceRight((left, s) => (s.code ? left : left.slice(0, s.from) + left.slice(s.to)), text);
+
 // The two ranges that are a note's marks, with the one space or line break that belongs to each.
 function marksOf(text, { from, to }) {
   let open = from + 4, close = to - 3;
@@ -78,8 +83,8 @@ function marksOf(text, { from, to }) {
 }
 
 // One transaction, and one step to undo: the selection sent again closes the step, so typing that follows is its own.
-function change(view, spec) {
-  view.dispatch({ ...spec, userEvent: "input", scrollIntoView: true });
+export function change(view, spec) {
+  view.dispatch({ ...spec, userEvent: "input" });
   view.dispatch({ selection: view.state.selection });
 }
 
@@ -89,8 +94,8 @@ function toggle(view, notice) {
   let { from, to } = main;
   if (to > from && to === doc.lineAt(to).from) to--;      // whole lines, selected with their last line break
   const inside = spans.find((s) => (from === to ? s.from < from && from < s.to : s.from <= from && to <= s.to));
-  if (inside) change(view, { changes: marksOf(text, inside) });
-  else if (main.empty) change(view, { changes: { from, insert: "<!--  -->" }, selection: { anchor: from + 5 } });
+  if (inside) change(view, { changes: marksOf(text, inside), scrollIntoView: true });
+  else if (main.empty) change(view, { changes: { from, insert: "<!--  -->" }, selection: { anchor: from + 5 }, scrollIntoView: true });
   else {
     // notes the selection reaches into become part of the new one: inside another, the first "-->" would end it early
     const within = spans.filter((s) => !s.code && s.from < to && s.to > from);
@@ -101,7 +106,7 @@ function toggle(view, notice) {
     const rest = marks.reduceRight((left, m) => left.slice(0, m.from - from) + left.slice(m.to - from), text.slice(from, to));
     if (rest.includes("-->")) { notice("Not made a note: the selection has --> in it, which would end the note there."); return true; }
     const changes = view.state.changes([{ from, insert: "<!-- " }, ...marks, { from: to, insert: " -->" }]);
-    change(view, { changes, selection: { anchor: changes.mapPos(from, 1), head: changes.mapPos(to, -1) } });
+    change(view, { changes, selection: { anchor: changes.mapPos(from, 1), head: changes.mapPos(to, -1) }, scrollIntoView: true });
   }
   return true;
 }
