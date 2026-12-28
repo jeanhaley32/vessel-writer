@@ -16,11 +16,13 @@ import { asker } from "./ask.js?v=n1";
 import { ChatPane } from "./chat.js?v=n4";
 import { Conversation } from "./conversation.js?v=n1";
 import { Documents } from "./documents.js?v=n4";
+import { paragraphInHand } from "./focus.js?v=n1";
 import { Files, titleOf } from "./files.js?v=n3";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n1";
 import { Reading, versionRows } from "./reading.js?v=n2";
 import { SidePane } from "./side.js?v=n2";
+import { View } from "./view.js?v=n1";
 import { Workspaces } from "./workspace-store.js?v=n2";
 import { WorkspacePicker } from "./workspaces.js?v=n2";
 
@@ -78,6 +80,7 @@ function extensions(path, text, authorship) {
     ...(code ? codeExtensions(code)
       : [...linkExtensions(path), ...bujoExtensions(path), EditorView.lineWrapping, markdown(), syntaxHighlighting(ink), headings, imageExtensions(notice)]),
     authorshipExtension(authorship),
+    paragraphInHand,
     EditorView.updateListener.of((u) => { if (u.docChanged) { countWords(u.state); reading.changed(); } }),
   ];
 }
@@ -155,8 +158,11 @@ $("#new-doc").onclick = () => files.create("document");
 $("#new-folder").onclick = () => files.create("folder");
 
 const panes = $("#panes");
-const toggleList = () => (panes.api.isCollapsed(0) ? panes.api.expand(0) : panes.api.collapse(0));
+const view = new View({ menu: $("#view"), features: $("#features"), keys: $("#keys") }, { panes, notice, settle: () => documents.active?.settle() });
+const toggleList = () => view.toggle("list");
 $("#side-btn").onclick = toggleList;
+$("#save-now").onclick = () => documents.active?.save();
+if (!CONFIG.relay) for (const el of document.querySelectorAll(".needs-relay")) el.remove();
 
 // ---- beside the document ----
 const side = new SidePane(panes, 2, $("#side"));
@@ -196,6 +202,11 @@ const COMMANDS = {
   "New document": () => files.create("document"),
   "New folder": () => files.create("folder"),
   "Show or hide the document list": toggleList,
+  "Only the page": () => view.toggle("full"),
+  "Focus on the paragraph": () => view.toggle("focus"),
+  "Whole screen": () => view.wholeScreen(),
+  "Keyboard shortcuts": () => { $("#keys").open = true; },
+  "Download everything": () => { location.href = "api/export?all=1"; },
   ...(CONFIG.relay && { "Show or hide the chat": () => side.toggle("chat") }),
   "Larger text": () => resizeText(1),
   "Smaller text": () => resizeText(-1),
@@ -219,6 +230,9 @@ $("#palette").addEventListener("openchange", (e) => { if (e.detail.value) $("#pa
 
 document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "p") { e.preventDefault(); reading.setPreview(!reading.preview); }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") { e.preventDefault(); view.toggle("focus"); }
+  if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.code === "KeyF") { e.preventDefault(); view.toggle("full"); }
+  if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.code === "KeyN") { e.preventDefault(); files.create("document"); }
   if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
   if (e.key === "s") { e.preventDefault(); documents.active?.save(); }
   if (e.key === "\\") { e.preventDefault(); toggleList(); }

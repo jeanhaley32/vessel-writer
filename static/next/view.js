@@ -1,0 +1,89 @@
+// The View menu: how much of the writer is on the page (the list, the whole page for the document, Focus, the whole
+// screen), the features that are switched on, the keyboard shortcuts, and a download of everything.
+const KEPT = { full: "vwn_full", focus: "vwn_focus" };
+
+export class View {
+  #menu; #panes; #notice; #features = null;
+
+  // els: menu, features (the dialog), keys (the dialog). `settle()` resolves when what is typed is on the server.
+  constructor(els, { panes, notice, settle }) {
+    this.#menu = els.menu; this.#panes = panes; this.#notice = notice;
+    this.features = els.features; this.settle = settle;
+    for (const item of els.menu.querySelectorAll("ui-menu-checkbox-item")) {
+      item.addEventListener("checkedchange", (e) => queueMicrotask(() => this.set(item.getAttribute("value"), e.detail.value === true)));
+    }
+    els.menu.addEventListener("openchange", (e) => { if (e.detail.value) this.#mark(); });
+    els.menu.addEventListener("action", (e) => ({
+      screen: () => this.wholeScreen(),
+      features: () => this.#openFeatures(),
+      keys: () => { els.keys.open = true; },
+      everything: () => { location.href = "api/export?all=1"; },
+    })[e.detail.value]?.());
+    els.features.querySelector("form").addEventListener("submit", (e) => { e.preventDefault(); this.#saveFeatures(); });
+    for (const kind of ["full", "focus"]) if (localStorage.getItem(KEPT[kind]) === "1") document.body.classList.add(kind);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && this.is("full") && !document.querySelector('[data-slot$="-content"][data-open]')) { e.preventDefault(); this.set("full", false); }
+    });
+    fetch("api/features").then((r) => (r.ok ? r.json() : null)).then((state) => {
+      if (!state?.features) return;      // a guest, a student, an older server
+      this.#features = state;
+      els.menu.querySelector('[value="features"]').hidden = false;
+    }).catch(() => {});
+  }
+
+  is(what) { return what === "list" ? !this.#panes.api.isCollapsed(0) : document.body.classList.contains(what); }
+
+  set(what, on) {
+    if (what === "list") { if (on) this.#panes.api.expand(0); else this.#panes.api.collapse(0); }
+    else {
+      document.body.classList.toggle(what, on);
+      localStorage.setItem(KEPT[what], on ? "1" : "0");
+    }
+    this.#mark();
+  }
+
+  toggle(what) { this.set(what, !this.is(what)); }
+
+  #mark() { for (const item of this.#menu.querySelectorAll("ui-menu-checkbox-item")) item.checked = this.is(item.getAttribute("value")); }
+
+  // The browser's own full screen, without its bars. An iPhone gives no page that.
+  async wholeScreen() {
+    const root = document.documentElement, enter = root.requestFullscreen || root.webkitRequestFullscreen;
+    if (!enter) { this.#notice("This browser keeps its bars. To lose them, use Share, then Add to Home Screen, and open the writer from there."); return; }
+    try {
+      if (document.fullscreenElement || document.webkitFullscreenElement) await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      else await enter.call(root, { navigationUI: "hide" });
+    } catch (e) { this.#notice(`The browser refused full screen: ${e.message}`); }
+  }
+
+  // ---- features: a switch for each part of the writer, kept by the server for every device ----
+  #openFeatures() {
+    const dialog = this.features, row = (id, label, about, on) => {
+      const line = document.createElement("label"), text = document.createElement("span"), toggle = document.createElement("ui-switch");
+      text.append(Object.assign(document.createElement("b"), { textContent: label }), Object.assign(document.createElement("small"), { textContent: about }));
+      toggle.append(document.createElement("ui-switch-thumb"));
+      toggle.dataset.feature = id;
+      toggle.checked = on;
+      line.append(text, toggle);
+      return line;
+    };
+    dialog.querySelector(".list").replaceChildren(...this.#features.features.map((f) => row(f.id, f.label, f.about, f.on)), document.createElement("hr"),
+      row("new", "Turn on new features by themselves", "When an update adds something, it starts switched on.", this.#features.new));
+    dialog.querySelector("[role=alert]").textContent = "";
+    dialog.open = true;
+  }
+
+  async #saveFeatures() {
+    const dialog = this.features, state = this.#features, on = (id) => dialog.querySelector(`[data-feature="${id}"]`).checked === true;
+    const set = Object.fromEntries(state.features.filter((f) => on(f.id) !== f.on).map((f) => [f.id, on(f.id)]));
+    const body = { set, ...(on("new") !== state.new && { new: on("new") }) };
+    if (!Object.keys(set).length && body.new === undefined) { dialog.open = false; return; }
+    try {
+      const r = await fetch("api/features", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `error ${r.status}`);
+      if (!Object.keys(set).length) { this.#features = await r.json(); dialog.open = false; return; }
+      await this.settle();      // the page is loaded again, so what is typed goes to the server first
+      location.reload();
+    } catch (e) { dialog.querySelector("[role=alert]").textContent = `Not saved: ${e.message}`; }
+  }
+}

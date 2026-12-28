@@ -1,0 +1,85 @@
+// Browser test: the next page's View menu (static/next/view.js, focus.js).
+//   node tests/next_view.test.mjs <playwright-core dir> <chromium> [folder for screenshots]
+import { createRequire } from "node:module";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const [pwDir, chromiumPath, shots] = process.argv.slice(2);
+const { chromium } = createRequire(pwDir + "/")("playwright-core");
+const REPO = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const UVICORN = process.env.UVICORN || path.join(REPO, ".venv/bin/uvicorn");
+const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const failures = [];
+const same = (what, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); console.log(ok ? "ok" : "FAIL", what); if (!ok) failures.push({ what, got, want }); };
+
+const port = await new Promise((ok) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
+const root = fs.mkdtempSync(path.join(tmpdir(), "nextview-")), base = `http://127.0.0.1:${port}/`;
+const server = spawn(UVICORN, ["app:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", String(port), "--log-level", "warning"], { cwd: REPO, stdio: "ignore",
+  env: { ...process.env, WRITER_ROOT: root + "/docs", WRITER_STATE_DIR: root + "/state", WRITER_CLIENTLOG: root + "/c.log", LISTEN_INJECT_URL: "http://127.0.0.1:9/" } });
+const send = async (method, url, body) => { const r = await fetch(base + url, { method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) }); return r.ok ? r.json() : r.status; };
+let browser;
+try {
+  for (let i = 0; i < 80; i++) { try { if ((await fetch(base + "api/tree")).ok) break; } catch {} await pause(250); }
+  await send("PUT", "api/doc", { path: "Page.md", content: "First paragraph,\nstill the first.\n\nSecond paragraph.\n\nThird.\n" });
+  browser = await chromium.launch({ executablePath: chromiumPath });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(base + "next?doc=Page.md", { waitUntil: "load" });
+  await page.waitForFunction(() => window.vesselNext?.documents.path === "Page.md");
+  const visible = (selector) => page.locator(selector).isVisible();
+  const choose = async (value) => { await page.click("#view button"); await page.click(`#view [value="${value}"]`); if (value === "list") await page.keyboard.press("Escape"); await pause(250); };      // a tick leaves the menu open
+
+  // the list
+  await choose("list");
+  same("the list can be hidden from the menu", await visible("#tree"), false);
+  await page.keyboard.press("Control+\\"); await pause(250);
+  same("and brought back with Ctrl \\", await visible("#tree"), true);
+
+  // only the page
+  await page.click(".cm-content");
+  await page.keyboard.press("Control+Alt+f"); await pause(250);
+  same("only the page: the bars and the list go", [await visible(".top"), await visible("#tree"), await visible(".status"), await visible(".cm-content")], [false, false, false, true]);
+  await page.reload({ waitUntil: "load" }); await page.waitForFunction(() => window.vesselNext?.documents.path === "Page.md");
+  same("it is kept through a reload", await visible(".top"), false);
+  await page.keyboard.press("Escape"); await pause(250);
+  same("Esc leaves it", [await visible(".top"), await visible("#tree")], [true, true]);
+
+  // focus
+  await page.locator(".cm-line", { hasText: "still the first" }).click();
+  await page.keyboard.press("Control+Shift+f"); await pause(250);
+  const lit = () => page.locator(".cm-content > .cm-line").evaluateAll((lines) => lines.map((l) => [l.textContent, getComputedStyle(l).opacity === "1"]).filter(([text]) => text));
+  same("Focus keeps the paragraph in hand at full strength", await lit(), [["First paragraph,", true], ["still the first.", true], ["Second paragraph.", false], ["Third.", false]]);
+  await page.locator(".cm-line", { hasText: "Second paragraph" }).click(); await pause(150);
+  same("and follows the caret", (await lit()).map(([, on]) => on), [false, false, true, false]);
+  if (shots) await page.screenshot({ path: path.join(shots, "focus.png") });
+  await page.keyboard.press("Control+Shift+f"); await pause(250);
+  same("off again, everything is at full strength", (await lit()).every(([, on]) => on), true);
+
+  // shortcuts, download, features
+  await choose("keys");
+  same("the shortcuts are listed, without the chat's where there is none", [await visible("#keys dl"), await page.locator("#keys dt", { hasText: "Chat" }).count()], [true, 0]);
+  await page.click("#keys ui-dialog-close button");
+  const [download] = await Promise.all([page.waitForEvent("download"), choose("everything")]);
+  same("everything downloads as a zip", download.suggestedFilename().endsWith(".zip"), true);
+  const before = await send("GET", "api/features");
+  await page.click("#view button"); await page.click('#view [value="features"]');
+  await page.waitForSelector("#features .list label");
+  same("each feature has a switch", await page.locator("#features ui-switch").count(), before.features.length + 1);
+  const first = before.features[0];
+  await page.click(`#features [data-feature="${first.id}"]`);
+  await Promise.all([page.waitForNavigation({ waitUntil: "load" }), page.click("#features [type=submit]")]);
+  same("a switch is saved by the server, and the page loads again", (await send("GET", "api/features")).features[0].on, !first.on);
+  await page.waitForFunction(() => window.vesselNext);
+  await page.click("#save-now");
+  same("no page errors", errors, []);
+} finally {
+  await browser?.close();
+  server.kill();
+  fs.rmSync(root, { recursive: true, force: true });
+}
+if (failures.length) { console.error(JSON.stringify(failures, null, 1)); process.exit(1); }
