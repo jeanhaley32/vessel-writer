@@ -1401,6 +1401,9 @@ def next_page():
     shown = siteconfig.browser_config()
     if siteconfig.SECURE_ORIGIN:
         shown["secure"] = siteconfig.SECURE_ORIGIN      # the page moves itself there: see next.html
+    off = features.off()
+    if off:
+        shown["off"] = off      # the page leaves out what Features has switched off
     if _next_is_the_page():
         shown["classic"] = "classic"      # where the page before this one is, for what this one cannot do yet
     config = json.dumps(shown).replace("</", "<\\/")

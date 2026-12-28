@@ -1,6 +1,6 @@
 // The tickets pane: the list or board with its filters, one ticket, and the form for a new one, each in turn. What is
 // known and how it changes is in tickets-data.js. Ticket text only ever goes in as text.
-import { PRIORITY_LABEL, SORTS, STATUSES, STATUS_LABEL, TYPES } from "./tickets-data.js?v=n2";
+import { PRIORITY_LABEL, SORTS, STATUSES, STATUS_LABEL, TYPES } from "./tickets-data.js?v=n4";
 
 const POLL_MS = 30000, CLOSED_SHOWN = 30;      // the board's closed column shows that many
 
@@ -80,6 +80,8 @@ export class TicketsPane {
   startCreate() {
     this.#making = true;
     this.#view();
+    const labels = this.#$('.t-new [name="labels"]');
+    if (!labels.value.trim() && this.#tickets.workspaceLabel) labels.value = this.#tickets.workspaceLabel;      // or it is made outside the list being looked at
     this.#$('.t-new [name="title"]').focus();
   }
 

@@ -21,4 +21,8 @@ export async function setUpTools(button, dialog) {
     dialog.querySelector(".hint").textContent = items.length ? "Everything hosted on this machine. Each opens in this tab." : "Nothing listed. Add entries to resources.json.";
     dialog.open = true;
   };
+  if (location.hash === "#tools") {      // the Lessons page's way to here
+    history.replaceState(null, "", location.pathname + location.search);
+    customElements.whenDefined("ui-dialog").then(() => button.click());
+  }
 }

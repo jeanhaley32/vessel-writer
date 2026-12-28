@@ -339,6 +339,9 @@ try {
   await page.reload({ waitUntil: "load" });
   await seen(row(blocker));
   same("tickets opened while in a workspace start on its label", [await label(), (await listed()).sort()], ["l:goal:lab", [blocker, made].sort()]);
+  await page.click('[data-do="new"]');
+  same("a ticket started in a workspace has its label filled in", await page.inputValue('.t-new [name="labels"]'), "goal:lab");
+  await page.click('.t-new [data-do="cancel"]');
   await pick("Everything");
   await openTicket(made);
 

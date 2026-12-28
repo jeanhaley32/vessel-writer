@@ -70,6 +70,10 @@ try {
   await page.locator(".versions button").last().click();
   await page.waitForSelector("#version-bar:not([hidden])");
   same("an earlier version is shown as it was", [(await page.locator("#preview").innerText()).trim(), await page.locator("#editor").isVisible()], ["first version", false]);
+  await page.keyboard.press("Escape");
+  same("Escape leaves an earlier version", [await page.locator("#editor").isVisible(), await page.locator("#version-bar").isVisible()], [true, false]);
+  await page.click("#versions button"); await page.locator(".versions button").last().click();
+  await page.waitForSelector("#version-bar:not([hidden])");
   await page.click("#version-bar .back");
   same("back to current shows the editor", [await page.locator("#editor").isVisible(), await page.locator("#version-bar").isVisible()], [true, false]);
   await page.click("#versions button"); await page.locator(".versions button").last().click();

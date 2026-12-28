@@ -41,6 +41,7 @@ export class Parts extends EventTarget {
     if (data.kind === "ping") this.#say({ kind: "here", part: this.mine });
     else if (data.kind === "close" && data.part === this.mine) window.close();
     else if (data.kind === "taken") this.#taken?.();
+    else if (data.kind === "ask" && this.mine === "chat") { this.#tell("ask", { passage: data.passage }); window.focus(); }
   }
 
   #asWriter(data) {
@@ -61,6 +62,9 @@ export class Parts extends EventTarget {
     const [, width, height] = PARTS[part];
     window.open(`${location.pathname}?part=${part}`, "vwn-" + part, `popup,width=${width},height=${height}`);
   }
+
+  // A passage to ask about goes to the chat's own window.
+  ask(passage) { this.#say({ kind: "ask", passage }); }
 
   // In the list's window: the document opens in the writer's own window, and where there is none, in a new one.
   openDocument(path) {

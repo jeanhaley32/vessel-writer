@@ -27,8 +27,10 @@ export class Reading {
   get covering() { return this.preview || !!this.version; }
 
   setPreview(on) {
+    const was = this.preview;
     this.preview = on && !!this.#documents.active;
     this.#draw();
+    if (was && !this.preview && !this.version) this.#documents.active?.focus();      // back to writing: the caret is where it was
   }
 
   // The document's text changed, here or elsewhere.

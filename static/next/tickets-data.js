@@ -44,6 +44,7 @@ export class Tickets extends EventTarget {
   #writes = new Map();      // id → edits answered, so that an older read does not undo a newer edit
   #workspace = "";          // the one the list follows, as its id and label
   #home = "";               // its label, while that is still to be put on the filter
+  workspaceLabel = "";      // and for as long as the list follows it: a ticket made there starts with it
   #written = 0;
 
   #tell(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
@@ -203,6 +204,7 @@ export class Tickets extends EventTarget {
     if (key === this.#workspace) return;      // the workspaces change for other reasons too
     this.#workspace = key;
     this.#home = workspace?.label || "";
+    this.workspaceLabel = this.#home;
     this.filter.label = "";
     this.#goHome();
     this.#tell("list");

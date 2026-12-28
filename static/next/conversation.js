@@ -11,19 +11,25 @@ const KEPT = 200;
 const HISTORY = "vw_chat_hist", SEEN = "vw_chat_seen";
 
 const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
+const ASLEEP_MS = 15000;
 const same = (a, b) => a.role === b.role && a.text === b.text && a.t === b.t;
 
 export class Conversation extends EventTarget {
-  #relay; #stream = null; #timer = null; #failures = 0; #seen = Number(read(SEEN, 0)) || 0;
+  #relay; #paused = false; #stream = null; #timer = null; #failures = 0; #seen = Number(read(SEEN, 0)) || 0;
   state = "connecting";
   retryAt = 0;
 
   constructor(relay) {
     super();
     this.#relay = relay;
-    const wake = () => { if (this.state !== "open" && !document.hidden) this.connect(); };
-    window.addEventListener("online", wake);
-    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("online", () => { if (this.state !== "open" && !document.hidden && !this.#paused) this.connect(); });
+    // A tablet that slept can still call its stream open when the other end is long gone: after that long out of sight it
+    // is opened again whatever it says, and what was missed comes with it.
+    let hiddenAt = 0;
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) { hiddenAt = Date.now(); return; }
+      if (!this.#paused && (this.state !== "open" || (hiddenAt && Date.now() - hiddenAt > ASLEEP_MS))) this.connect();
+    });
   }
 
   // Two open pages each keep a reply, so the same one can be in there twice.
@@ -41,6 +47,7 @@ export class Conversation extends EventTarget {
   // ---- receiving ----
   // The browser reconnects a stream by itself, but gives one up for good on an error page; that one is replaced here.
   connect() {
+    this.#paused = false;
     clearTimeout(this.#timer);
     this.#stream?.close();
     const stream = this.#stream = new EventSource(`${this.#relay}/stream${this.#seen ? "?after=" + this.#seen : ""}`);
@@ -67,6 +74,7 @@ export class Conversation extends EventTarget {
 
   // The chat is in a window of its own, which has the stream; this one lets go of it until connect() is called again.
   pause() {
+    this.#paused = true;
     clearTimeout(this.#timer);
     this.#stream?.close();
     this.#stream = null;

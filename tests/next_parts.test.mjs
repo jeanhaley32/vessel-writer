@@ -70,6 +70,13 @@ try {
   }), [true, 0]);
   await pause(600);
   same("the chat's window has the stream, and the writer's has let go", [listening.size, await page.locator('#side ui-tabs-tab[value="chat"]').isVisible(), await chat.locator("#solo .chat textarea").isVisible()], [1, false, true]);
+  if (await page.locator(".cm-line").count()) {      // asking about a passage reaches the chat where it is
+    const line = page.locator(".cm-line").filter({ hasText: /\S{3}/ }).first(), words = (await line.innerText()).trim();
+    await line.click({ clickCount: 3 }); await line.click({ button: "right" });
+    await page.click('#passage-menu [value="ask"]');
+    same("a passage asked about goes to the chat's own window", await chat.locator(".quoted").waitFor({ state: "visible", timeout: 5000 }).then(() => chat.locator(".quoted").innerText(), () => "nothing arrived").then((t) => t.includes(words.slice(0, 12))), true);
+    await chat.locator(".quoted button").click();
+  } else same("the writer has a document open for the ask check", false, true);
   await page.click('.top [data-part="chat"]'); await pause(300);
   same("its button does not bring a second chat into the writer's window", await page.locator("#side .chat").isVisible(), false);
   await chat.close();

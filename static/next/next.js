@@ -19,26 +19,26 @@ import { ChatPane } from "./chat.js?v=n6";
 import { CommentMarks } from "./comment-marks.js?v=n3";
 import { CommentStore } from "./comment-store.js?v=n1";
 import { CommentsPane } from "./comments.js?v=n7";
-import { Conversation } from "./conversation.js?v=n2";
+import { Conversation } from "./conversation.js?v=n3";
 import { Documents } from "./documents.js?v=n5";
 import { paragraphInHand } from "./focus.js?v=n1";
 import { Files, titleOf } from "./files.js?v=n7";
 import { Journal } from "./journal.js?v=n1";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
-import { Parts } from "./parts.js?v=n1";
-import { Reading, versionRows } from "./reading.js?v=n3";
+import { Parts } from "./parts.js?v=n2";
+import { Reading, versionRows } from "./reading.js?v=n4";
 import { Ruler } from "./ruler.js?v=n1";
 import { SlidingPane } from "./slide.js?v=n6";
 import { SidePane } from "./side.js?v=n7";
 import { SmallScreen } from "./small.js?v=s2";
 import { TerminalPane } from "./terminal.js?v=n1";
-import { setUpTools } from "./tools.js?v=n2";
+import { setUpTools } from "./tools.js?v=n3";
 import { View } from "./view.js?v=n4r";
 import { Workspaces } from "./workspace-store.js?v=n2";
 import { WorkspacePicker } from "./workspaces.js?v=n3";
-import { TicketsPane } from "./tickets.js?v=n2";
-import { Tickets } from "./tickets-data.js?v=n2";
+import { TicketsPane } from "./tickets.js?v=n4";
+import { Tickets } from "./tickets-data.js?v=n4";
 
 const $ = (selector) => document.querySelector(selector);
 const CONFIG = window.vesselConfig || {};
@@ -171,7 +171,7 @@ async function askName({ title, value, action, where }) {
 // ---- the list ----
 const workspaces = new Workspaces();
 const picker = new WorkspacePicker(workspaces, { bar: $(".ws-bar"), menu: $("#ws-menu"), links: $(".ws-links"), empty: $(".ws-empty"), choose: $("#ws-choose"),
-  confirm: $("#ws-delete"), addMenu: $("#ws-add") }, { ask, notice, tickets: !!CONFIG.tickets });
+  confirm: $("#ws-delete"), addMenu: $("#ws-add") }, { ask, notice, tickets: !!CONFIG.tickets && !(CONFIG.off || []).includes("tickets") });
 const books = new Books();
 const bookBar = new BookBar(books, $(".book-bar"), { documents, ask, notice, onAdded: () => files.sync() });
 const files = new Files({ tree: $("#tree"), menu: $("#row-menu"), documents, askName, notice, workspaces, entry: (row) => picker.entryFor(row),
@@ -198,7 +198,11 @@ $("#side-btn").onclick = toggleList;
 $("#save-now").onclick = () => documents.active?.save();
 $("#leave-full").onclick = () => view.set("full", false);
 $("#title button").onclick = () => { if (documents.path) files.rename("f:" + documents.path); };
-if (!CONFIG.relay) for (const el of document.querySelectorAll(".needs-relay")) el.remove();
+// What Features has switched off here. The server stops answering for those parts; the page leaves them out.
+const OFF = new Set(CONFIG.off || []);
+const hasChat = !!CONFIG.relay && !OFF.has("chat"), hasTerminal = !!CONFIG.relay && !OFF.has("activity"), hasTickets = !!CONFIG.tickets && !OFF.has("tickets");
+if (!hasChat) for (const el of document.querySelectorAll(".needs-relay:not([value='window:terminal'])")) el.remove();
+if (!hasTerminal) $('[value="window:terminal"]')?.remove();
 
 // ---- beside the document ----
 const side = new SidePane(panes, 2, $("#side"), (name) => parts.open(name));
@@ -244,12 +248,13 @@ function setUpChat() {
   parts.addEventListener("back", (e) => { if (e.detail.part === "chat") { chat.reload(); conversation.connect(); } });
   $('.top [data-part="chat"]').title = `Chat with ${name} (Ctrl J)`;
   $('#passage-menu [value="ask"]').textContent = `Ask ${name} about this`;
+  parts.addEventListener("ask", (e) => chat.ask(e.detail.passage));
 }
 
 // ---- what a selected passage offers ----
 function setUpPassageMenu() {
   const menu = $("#passage-menu");
-  if (!CONFIG.relay) menu.querySelector('[value="ask"]').remove();
+  if (!hasChat) menu.querySelector('[value="ask"]').remove();
   for (const place of [$("#editor"), $("#preview")]) place.addEventListener("contextmenu", (e) => {
     const selected = getSelection().toString(), passage = selected.trim();
     if (!passage) return;      // nothing selected: the browser's own menu
@@ -261,6 +266,7 @@ function setUpPassageMenu() {
   menu.addEventListener("action", ({ detail: { value } }) => {
     const { passage, selected, comment, rendered } = menu.api.getPayload();
     if (value === "comment") comments.compose(comment);
+    else if (value === "ask" && parts.isOut("chat")) parts.ask(passage);      // its window takes the passage, and comes forward where the browser lets it
     else if (value === "ask") { side.show("chat"); chat.ask(passage); }
     else {      // the clipboard API needs https, which the tailnet address is not
       if (rendered) document.addEventListener("copy", (e) => { e.clipboardData.setData("text/plain", selected); e.preventDefault(); }, { once: true });
@@ -308,10 +314,10 @@ const COMMANDS = {
   "Keyboard shortcuts": () => { $("#keys").open = true; },
   "Tools and Lessons": () => $("#tools-btn").click(),
   "Download everything": () => { location.href = "api/export?all=1"; },
-  ...(CONFIG.relay && { "Show or hide the chat": () => side.toggle("chat") }),
+  ...(hasChat && { "Show or hide the chat": () => side.toggle("chat") }),
   "Show or hide the comments": () => side.toggle("comments"),
-  ...(CONFIG.relay && { "Show or hide the terminal": () => side.toggle("terminal") }),
-  ...(CONFIG.tickets && { "Show or hide the tickets": () => side.toggle("tickets"), "New ticket": () => showTicket(null) }),
+  ...(hasTerminal && { "Show or hide the terminal": () => side.toggle("terminal") }),
+  ...(hasTickets && { "Show or hide the tickets": () => side.toggle("tickets"), "New ticket": () => showTicket(null) }),
   "Larger text": () => resizeText(1),
   "Smaller text": () => resizeText(-1),
   "Save now": () => documents.active?.save(),
@@ -345,6 +351,9 @@ $("#palette").addEventListener("openchange", (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
+  // Escape leaves an earlier version, when nothing nearer wants the key: an open menu or dialog, a pane that is out, the page alone.
+  if (e.key === "Escape" && reading.version && !document.querySelector('[data-slot$="-content"][data-open]')
+    && !["full", "slide-out", "slide-right-out"].some((c) => document.body.classList.contains(c))) { e.preventDefault(); reading.back(); return; }
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "p") { e.preventDefault(); reading.setPreview(!reading.preview); }
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") { e.preventDefault(); view.toggle("focus"); }
   if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.code === "KeyF") { e.preventDefault(); view.toggle("full"); }
@@ -379,19 +388,19 @@ const ruler = new Ruler($("main"), { editor: $("#editor"), preview: $("#preview"
 setUpAppearance($("#appearance"), { byHand: () => ruler.show() });
 showTitle(null);
 await Promise.all(["ui-tree", "ui-resizable", "ui-menu", "ui-tabs", "ui-popover", "ui-switch",
-  ...(CONFIG.tickets ? ["ui-select", "ui-toggle-group", "ui-segmented-control", "ui-alert-dialog"] : [])].map((tag) => customElements.whenDefined(tag)));
+  ...(hasTickets ? ["ui-select", "ui-toggle-group", "ui-segmented-control", "ui-alert-dialog"] : [])].map((tag) => customElements.whenDefined(tag)));
 if (solo) {      // one part alone: it has the window, and nothing else is set up
   document.body.classList.add("part");
   $("#solo").append($({ documents: ".docs", chat: ".chat", tickets: ".tickets", terminal: ".terminal" }[solo]));
   documents.open = (path) => parts.openDocument(path);      // a document chosen here opens in the writer's own window
 }
-if (CONFIG.relay && (!solo || solo === "chat")) setUpChat();
-if (CONFIG.relay && !solo) setUpStatus();
+if (hasChat && (!solo || solo === "chat")) setUpChat();
+if (CONFIG.relay && !solo) setUpStatus();      // each of its parts hides itself where the server does not answer for it
 beside("comments", { focus: () => comments.focus() });
 $('.top [data-part="comments"]').title = "Comments (to write one, select text and press Ctrl Alt M)";
 setUpPassageMenu();
-if (CONFIG.tickets && (!solo || solo === "tickets")) setUpTickets();
-if (CONFIG.relay && (!solo || solo === "terminal")) {      // where there is an assistant, there is its terminal
+if (hasTickets && (!solo || solo === "tickets")) setUpTickets();
+if (hasTerminal && (!solo || solo === "terminal")) {      // where there is an assistant, there is its terminal
   const terminal = new TerminalPane($(".terminal"), { assistant: CONFIG.assistant });
   beside("terminal", { onShow: () => terminal.show(), onHide: () => terminal.hide(), focus: () => terminal.focus() });
   $('.top [data-part="terminal"]').title = `${CONFIG.assistant}'s live terminal, to step in when it needs it`;
@@ -404,7 +413,7 @@ if (!solo) {
   slide.start();
   beside?.start();
 }
-if (!CONFIG.tickets) for (const el of document.querySelectorAll(".needs-tickets")) el.remove();
+if (!hasTickets) for (const el of document.querySelectorAll(".needs-tickets")) el.remove();
 view.onWindow = (name) => parts.open(name);
 if (!solo) setUpTools($("#tools-btn"), $("#tools"));
 // A part that is in a window of its own is left out here, and comes back when that window closes.
