@@ -5,7 +5,9 @@ import { drawMarks } from "../bujo.js?v=cf1";
 import { drawLinks } from "../doclinks.js?v=cf1";
 import { api } from "./api.js?v=n2";
 import { drawFigures } from "./figures.js?v=n3";
+import { placeIn } from "./rebase.js?v=n2";
 import { Tables } from "./tables.js?v=n1";
+import { isTaskMark, taskMark } from "./tasks.js?v=n1";
 
 const RENDER_AFTER_MS = 300;
 const when = (at) => new Date(at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -13,6 +15,7 @@ const when = (at) => new Date(at * 1000).toLocaleString([], { month: "short", da
 export class Reading {
   #article; #bar; #documents; #notice; #onChange; #tables;
   #timer = null; #asked = 0;
+  #drawn = "";       // the text the rendered view was drawn from
   preview = false;      // the rendered view is wanted
   version = null;       // the earlier version on show: { hash, at, content }
 
@@ -22,6 +25,7 @@ export class Reading {
     this.#tables = new Tables(article);
     bar.querySelector(".back").onclick = () => this.back();
     bar.querySelector(".restore").onclick = () => this.restore();
+    article.addEventListener("click", (e) => { if (e.target.matches("input[data-task]") && !this.#tick(e.target)) e.preventDefault(); });
   }
 
   get covering() { return this.preview || !!this.version; }
@@ -70,16 +74,35 @@ export class Reading {
 
   #render(path, text) {
     const article = this.#article, top = article.scrollTop, code = codeLanguage(path, text);
+    const held = article.contains(document.activeElement) && document.activeElement.dataset.task;      // a box ticked by keyboard
     article.dataset.path = path;
+    this.#drawn = text;
     if (code) article.replaceChildren(codeBlock(text, code));
     else {
       article.innerHTML = window.vesselMarkdown.sanitize(window.marked.parse(text, { gfm: true }));      // others write these documents too
+      // markdown's own boxes arrive disabled and now work; one written as HTML has no line to tick
+      article.querySelectorAll('input[type="checkbox"]').forEach((box, n) => { box.dataset.task = n; box.disabled = !box.disabled; });
       drawMarks(article, path);
       drawLinks(article);
       this.#tables.draw(path);
       drawFigures(article);
     }
     article.scrollTop = top;
+    if (held) article.querySelector(`input[data-task="${held}"]`)?.focus({ preventScroll: true });
+  }
+
+  // Writes what a box now shows into its line, as an edit of the editor's own. False when that line cannot be told for sure.
+  #tick(box) {
+    const session = this.#documents.active;
+    if (this.version || this.#documents.opening || !session || this.#article.dataset.path !== session.path) return false;
+    const was = this.#drawn.replace(/\r\n?/g, "\n"), at = taskMark(was, Number(box.dataset.task));      // the editor's line ends
+    if (at === null) return false;
+    // Others may have typed since the view was drawn: the line is followed, and must still be the one that was shown.
+    const now = session.view.state.doc.toString(), here = placeIn(was, now, at);
+    const rest = (text, mark) => text.slice(text.lastIndexOf("\n", mark) + 1, mark) + text.slice(mark + 1).split("\n", 1)[0];
+    if (!isTaskMark(now, here) || rest(now, here) !== rest(was, at)) return false;
+    if ((now[here] !== " ") !== box.checked) session.view.dispatch({ changes: { from: here, to: here + 1, insert: box.checked ? "x" : " " }, userEvent: "input" });
+    return true;
   }
 
   // ---- earlier versions ----

@@ -1,12 +1,13 @@
 // The width ruler: two ticks over the top of the page where the text column ends, dragged to set how wide it is and
-// double-clicked to go back to the usual width. Appearance asks for it; Escape or a click elsewhere puts it away.
-import { NARROWEST, setColumn } from "./appearance.js?v=n3r";
+// double-clicked to go back to the usual width. They are always there, faint, as on the current writer.
+import { NARROWEST, setColumn } from "./appearance.js?v=n4R";
 
 const PAD = 24, FULL_SNAP = 16;      // a tick dragged this near the page's edge means full width
+const FLASH_MS = 1600;
 const TITLE = "Drag to set the text width. Double-click to reset.";
 
 export class Ruler {
-  #main; #editor; #preview; #watch = new ResizeObserver(() => this.#place());
+  #main; #editor; #preview; #watch = new ResizeObserver(() => this.#place()); #flashing = 0;
   #bar = document.createElement("div"); #ticks;      // the bar and ticks are styled by style.css, as the current writer's are
 
   constructor(main, { editor, preview }) {
@@ -16,44 +17,32 @@ export class Ruler {
     this.#ticks = [-1, 1].map((side) => this.#tick(side));
     this.#bar.append(...this.#ticks);
     main.append(this.#bar);
+    for (const el of [main, editor, preview]) this.#watch.observe(el);
+    new MutationObserver(() => this.#place()).observe(editor, { childList: true });      // another document, another scroller
+    // the Width choice and the kept width arrive as attributes of the root, from this page or the other
+    new MutationObserver(() => this.#place()).observe(document.documentElement, { attributes: true });
   }
 
-  show() {
-    this.#bar.hidden = false;
-    for (const el of [this.#main, this.#editor, this.#preview]) this.#watch.observe(el);
-    document.addEventListener("pointerdown", this.#elsewhere, true);
-    window.addEventListener("keydown", this.#escape, true);      // ahead of the editor's keys and of leaving the full page
-    window.addEventListener("storage", this.#again);
-    this.#place();
+  // Points the ticks out.
+  flash() {
+    clearTimeout(this.#flashing);
+    this.#bar.classList.add("flash");
+    this.#flashing = setTimeout(() => this.#bar.classList.remove("flash"), FLASH_MS);
   }
-
-  hide() {
-    this.#bar.hidden = true;
-    this.#watch.disconnect();
-    document.removeEventListener("pointerdown", this.#elsewhere, true);
-    window.removeEventListener("keydown", this.#escape, true);
-    window.removeEventListener("storage", this.#again);
-  }
-
-  #elsewhere = (e) => { if (!this.#bar.contains(e.target)) this.hide(); };
-  #escape = (e) => {
-    if (e.key !== "Escape" || document.querySelector('[data-slot$="-content"][data-open]')) return;      // an open menu closes first
-    e.preventDefault(); e.stopPropagation();
-    this.hide();
-  };
-  #again = () => this.#place();
 
   // The page under the ruler: the rendered view when it shows, else the editor. Its client box, so that a scrollbar does
   // not move the centre the text is centred on.
   #page() {
-    const el = this.#preview.hidden ? this.#editor.querySelector(".cm-scroller") || this.#editor : this.#preview;
+    const el = this.#preview.hidden ? this.#editor.querySelector(".cm-scroller") : this.#preview;
+    if (!el) return null;      // no document
     const { left, top } = el.getBoundingClientRect(), width = el.clientWidth;
     return width ? { el, left: left + el.clientLeft, top: top + el.clientTop, width, clamp: Math.max(0, width / 2 - PAD) } : null;
   }
 
   #place() {
     const page = this.#page();
-    if (!page || this.#bar.hidden) return;
+    this.#bar.hidden = !page;
+    if (!page) return;
     this.#watch.observe(page.el);      // a newly opened document has a new scroller
     const css = getComputedStyle(document.documentElement), measure = css.getPropertyValue("--measure").trim();
     const px = parseFloat(measure) * (measure.endsWith("rem") ? parseFloat(css.fontSize) : 1);

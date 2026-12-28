@@ -8,7 +8,7 @@ import { linkExtensions } from "../doclinks.js?v=cf1";
 import { authorshipExtension } from "../authorship.js?v=cf1";
 import { ActivityLine } from "./activity-line.js?v=n1";
 import { Activity } from "./activity.js?v=n1";
-import { resizeText, setUpAppearance } from "./appearance.js?v=n3r";
+import { resizeText, setUpAppearance } from "./appearance.js?v=n4R";
 import { AssistantStatus } from "./assistant-status.js?v=n1";
 import { Assistant } from "./assistant.js?v=n1";
 import { clientLog } from "./api.js?v=n2";
@@ -16,10 +16,11 @@ import { asker } from "./ask.js?v=n1";
 import { Books } from "./book-store.js?v=n1";
 import { BookBar } from "./books.js?v=n1";
 import { Arrivals } from "./arrivals.js?v=n1";
-import { ChatPane } from "./chat.js?v=n7";
+import { ChatPane } from "./chat.js?v=n8";
 import { CommentMarks } from "./comment-marks.js?v=n3";
 import { CommentStore } from "./comment-store.js?v=n2";
-import { CommentsPane } from "./comments.js?v=n8";
+import { CommentsPane } from "./comments.js?v=n9";
+import { CommentPeek } from "./comment-peek.js?v=n1";
 import { Conversation } from "./conversation.js?v=n3";
 import { Documents } from "./documents.js?v=n5";
 import { paragraphInHand } from "./focus.js?v=n1";
@@ -28,8 +29,8 @@ import { Journal } from "./journal.js?v=n1";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
 import { Parts } from "./parts.js?v=n2";
-import { Reading, versionRows } from "./reading.js?v=n5";
-import { Ruler } from "./ruler.js?v=n1";
+import { Reading, versionRows } from "./reading.js?v=n6";
+import { Ruler } from "./ruler.js?v=n3";
 import { SlidingPane } from "./slide.js?v=n6";
 import { SidePane } from "./side.js?v=n7";
 import { SmallScreen } from "./small.js?v=s2";
@@ -232,6 +233,7 @@ commentStore.addEventListener("news", ({ detail }) => {
     arrivals.tell({ from: "comments", who: CONFIG.assistant || "Assistant", text: detail.text, quote: detail.quote, open: () => comments.open(detail.id) });
   }
 });
+new CommentPeek([$("#editor"), $("#preview")], { store: commentStore, assistant: CONFIG.assistant || "Assistant" });
 
 // ---- the chat ----
 let chat = null;
@@ -408,7 +410,7 @@ window.vesselWriter = {
 };
 
 const ruler = new Ruler($("main"), { editor: $("#editor"), preview: $("#preview") });
-setUpAppearance($("#appearance"), { byHand: () => ruler.show() });
+setUpAppearance($("#appearance"), { byHand: () => ruler.flash(), chat: hasChat });
 showTitle(null);
 await Promise.all(["ui-tree", "ui-resizable", "ui-menu", "ui-tabs", "ui-popover", "ui-switch",
   ...(hasTickets ? ["ui-select", "ui-toggle-group", "ui-segmented-control", "ui-alert-dialog"] : [])].map((tag) => customElements.whenDefined(tag)));

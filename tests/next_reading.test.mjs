@@ -15,7 +15,7 @@ const REPO = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const UVICORN = process.env.UVICORN || path.join(REPO, ".venv/bin/uvicorn");
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const failures = [];
-const same = (what, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); console.log(ok ? "ok" : "FAIL", what); if (!ok) failures.push({ what, got, want }); };
+const same = (what, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); console.log(ok ? "ok" : "FAIL", what, ok ? "" : JSON.stringify(got)); if (!ok) failures.push({ what, got, want }); };
 
 const port = await new Promise((ok) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const root = fs.mkdtempSync(path.join(tmpdir(), "nextread-")), base = `http://127.0.0.1:${port}/`;
@@ -84,6 +84,69 @@ try {
   const after = (await send("GET", "api/history?path=Page.md")).versions;
   const kept = await Promise.all(after.map((v) => send("GET", `api/version?path=Page.md&hash=${v.hash}`).then((r) => r.content)));
   same("and what was typed just before is a version to go back to", kept.some((text) => text.endsWith("typed before restoring")), true);
+  // ---- task boxes can be ticked ----
+  const becomes = async (read, want, ms = 6000) => {
+    let got;
+    for (const end = Date.now() + ms; Date.now() < end; await pause(100)) if (JSON.stringify(got = await read()) === JSON.stringify(want)) break;
+    return got;
+  };
+  const TASKS = "- [ ] first\n\n```\n- [ ] in a fence\n```\n\n    - [ ] indented code\n\n- [ ] second\n\n> 1. [X] quoted\n\n<input type=\"checkbox\">\n";
+  await send("PUT", "api/doc", { path: "Tasks.md", content: "- [ ] as it was\n" });
+  await send("POST", "api/doc/replace", { path: "Tasks.md", content: TASKS, base_hash: createHash("sha256").update("- [ ] as it was\n").digest("hex") });      // keeps what it replaces
+  await page.evaluate(() => window.vesselNext.documents.open("Tasks.md"));
+  await page.waitForFunction(() => window.vesselNext.documents.path === "Tasks.md");
+  await page.click("#preview-toggle button");
+  await page.waitForSelector("#preview input[data-task]");
+  const box = (n) => page.locator("#preview input[type=checkbox]").nth(n);
+  const states = () => page.locator("#preview input[type=checkbox]").evaluateAll((all) => all.map((b) => (b.disabled ? "off" : b.checked)));
+  const text = () => page.evaluate(() => window.vesselWriter.getContent());
+  same("markdown's boxes can be ticked, one written as HTML cannot", await states(), [false, false, true, "off"]);
+  const second = TASKS.replace("- [ ] second", "- [x] second");
+  await box(1).click();
+  same("the second box ticks the second task, not the marker in the fence", await text(), second);
+  same("and it is stored", await becomes(() => stored("Tasks.md"), second), second);
+  same("and drawn so", await states(), [false, true, true, "off"]);
+  await box(1).click();
+  same("and unticks", [await text(), await becomes(() => stored("Tasks.md"), TASKS)], [TASKS, TASKS]);
+  await box(2).click();
+  same("one in a quoted, numbered list too", await becomes(() => stored("Tasks.md"), TASKS.replace("[X]", "[ ]")), TASKS.replace("[X]", "[ ]"));
+  await pause(500);
+  await box(0).focus(); await page.keyboard.press("Space"); await pause(600);
+  same("by keyboard, the focus stays on the box", [(await text()).startsWith("- [x] first"), await page.evaluate(() => document.activeElement.dataset.task)], [true, "0"]);
+  const tickAfter = (change, n) => page.evaluate(([c, i]) => {      // the text changes, and the box is ticked before the view is drawn again
+    const view = window.vesselNext.documents.active.view, at = view.state.doc.toString().indexOf(c.at);
+    view.dispatch({ changes: { from: at, to: at + (c.take || 0), insert: c.insert } });
+    const b = document.querySelectorAll("#preview input[data-task]")[i];
+    b.click();
+    return b.checked;
+  }, [change, n]);
+  await tickAfter({ at: "- [x] first", insert: "- [ ] new on top\n" }, 1);
+  same("a line added above since it was drawn: the same task is ticked", [(await text()).includes("- [x] second"), (await text()).startsWith("- [ ] new on top\n- [x] first")], [true, true]);
+  await page.waitForFunction(() => document.querySelectorAll("#preview input[data-task]").length === 5);      // drawn again
+  const without = (await text()).replace("- [x] second", "plain words");
+  const ticked = await tickAfter({ at: "- [x] second", take: 12, insert: "plain words" }, 2);
+  same("a task that is no longer there: nothing is written, and the box stays as it was", [await text(), ticked], [without, true]);
+  await page.click("#preview-toggle button");
+  await page.click(".cm-content"); await page.keyboard.press("Control+End"); await page.keyboard.type("x");
+  await page.click("#preview-toggle button"); await page.waitForSelector("#preview input[data-task]");
+  await box(0).click();
+  await page.click("#preview-toggle button");
+  await page.keyboard.press("Control+z");
+  same("a tick is an edit like any other: Ctrl Z takes it back", (await text()).split("\n")[0], "- [ ] new on top");
+  await pause(1600);
+
+  // not on an earlier version
+  await page.click("#preview-toggle button");
+  await page.click("#versions button"); await page.locator(".versions button").last().click();
+  await page.waitForSelector("#version-bar:not([hidden])");
+  const before = await text();
+  await page.locator("#preview").click({ position: { x: 40, y: 50 } });
+  same("an earlier version has no boxes to tick", [await page.locator("#preview input").count(), await text()], [0, before]);
+  await page.click("#version-bar .back");
+  await page.click("#preview-toggle button");
+  await page.evaluate(() => window.vesselNext.documents.open("Page.md"));
+  await page.waitForFunction(() => window.vesselNext.documents.path === "Page.md");
+
   same("the download link names the document", await page.getAttribute("#download", "href"), "api/export?path=Page.md");
   same("without a relay the side pane has the comments only", await page.locator("#side-pane ui-tabs-tab:not([hidden])").allTextContents(), ["Comments"]);
   same("no page errors", errors, []);

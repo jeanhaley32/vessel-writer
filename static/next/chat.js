@@ -140,6 +140,10 @@ export class ChatPane {
   #draft(text) {
     if (this.#box.value !== text) this.#box.value = text;
     localStorage.setItem(DRAFT, text);
+    this.#fit();
+  }
+
+  #fit() {
     this.#box.style.height = "auto";
     this.#box.style.height = Math.min(this.#box.scrollHeight + 2, 200) + "px";
   }
@@ -148,6 +152,8 @@ export class ChatPane {
     const box = this.#box, form = this.#root.querySelector("form");
     this.#draft(localStorage.getItem(DRAFT) || "");
     box.addEventListener("input", () => this.#draft(box.value));
+    // another text size; a hidden box has no height to measure, and would be squashed
+    new MutationObserver(() => { if (box.clientHeight) this.#fit(); }).observe(document.documentElement, { attributeFilter: ["style"] });
     box.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
     });

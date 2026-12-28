@@ -99,6 +99,8 @@ body.next {
 .next #preview { flex: 1; min-height: 0; overflow-y: auto; }
 .next #preview.raw { white-space: pre-wrap; font-family: var(--editor-font); }
 .next #preview table { display: block; max-width: 100%; overflow-x: auto; }
+.next #preview input[data-task]:enabled { cursor: pointer; }
+@media (any-pointer: coarse) { .next #preview input[data-task] { width: 22px; height: 22px; vertical-align: middle; } }
 .versions { display: grid; min-width: 240px; max-height: 50dvh; overflow-y: auto; margin-top: var(--s-2); }
 .versions button { display: flex; justify-content: space-between; gap: var(--s-4); padding: var(--s-2); border: 0; border-radius: var(--r); background: none; color: var(--ink); font: inherit; cursor: pointer; }
 .versions button:hover:enabled { background: var(--bg); }

@@ -48,6 +48,7 @@ try {
     await pause(200);
   };
   const byHand = () => appearance("by-hand");
+  const faint = () => page.locator(".measure-tick").nth(1).evaluate((el) => Number(getComputedStyle(el).opacity) < 0.5);
   const widthChoice = async (value) => {
     await page.click("#appearance button");
     await page.locator("#appearance ui-menu-sub-trigger", { hasText: "Width" }).click();
@@ -64,29 +65,39 @@ try {
     await page.mouse.move(at.left + at.width / 2 + half, y, { steps: 5 }); await page.mouse.up(); await pause(200);
   };
 
-  same("the ruler is not there until it is asked for", await shown(), false);
+  await page.mouse.move(5, 500); await pause(400);
+  same("the ruler is there without being asked for, and faint", [await shown(), await faint()], [true, true]);
   const usual = (await editorColumn()).width;
-  await byHand();
-  same("Appearance shows it", await shown(), true);
   let at = await editorColumn(), [a, b] = await ticks();
   same("its ticks stand at the two edges of the text", [near(a, at.left), near(b, at.right)], [true, true]);
+  const tickBox = await page.locator(".measure-tick").nth(1).boundingBox();
+  await page.mouse.move(tickBox.x + tickBox.width / 2, tickBox.y + tickBox.height / 2); await pause(450);
+  same("plain under the pointer", await faint(), false);
+  await page.mouse.move(5, 500); await pause(400);
+  await byHand();
+  await pause(300);
+  same("Appearance points the ticks out", await faint(), false);
+  await pause(1800);
+  same("for a moment", await faint(), true);
   if (shots) await page.screenshot({ path: path.join(shots, "ruler.png") });
   await drag(220);
   same("dragging a tick sets the editor's column", near((await editorColumn()).width, 440), true);
   same("kept as the current writer keeps it", [near(Number(await kept("vw_measure")), 440), await kept("vw_width")], [true, "centered"]);
-  same("and the ruler stays for more", await shown(), true);
-
-  await page.keyboard.press("Escape"); await pause(150);
-  same("Escape puts it away", await shown(), false);
-  await byHand();
-  await page.click(".cm-content");
-  same("so does a click elsewhere", await shown(), false);
-  await byHand();
+  await page.keyboard.press("Escape"); await page.click(".cm-content"); await pause(150);
+  same("neither Escape nor a click elsewhere puts it away", await shown(), true);
   await page.keyboard.press("Control+Alt+f"); await pause(250);
+  same("only the page has none", await shown(), false);
   await page.keyboard.press("Escape"); await pause(250);
-  same("on the full page Escape takes the ruler first", [await shown(), await page.locator(".top").isVisible()], [false, false]);
-  await page.keyboard.press("Escape"); await pause(250);
-  same("and the full page next", await page.locator(".top").isVisible(), true);
+  same("and it is back with the rest", await shown(), true);
+  await page.setViewportSize({ width: 620, height: 900 }); await pause(300);
+  same("none at 640 px and below", await shown(), false);
+  await page.setViewportSize({ width: 1800, height: 900 }); await pause(300);
+  same("back on a wide window", await shown(), true);
+  const part = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  await part.goto(base + "next?part=documents", { waitUntil: "load" });
+  await part.waitForSelector("body.part #tree");
+  same("none in a part's own window", await part.locator("#measure-ruler").isVisible(), false);
+  await part.close();
 
   await reload();
   same("the width is kept through a reload", near((await editorColumn()).width, 440), true);
@@ -94,7 +105,6 @@ try {
   // Preview
   await page.click("#preview-toggle button"); await page.waitForSelector("#preview p"); await pause(200);
   same("Preview has the same width", near((await previewColumn()).width, 440), true);
-  await byHand();
   at = await previewColumn(); [a, b] = await ticks();
   same("the ticks stand at the edges there too", [near(a, at.left), near(b, at.right)], [true, true]);
   await drag(300, previewColumn);
@@ -113,14 +123,12 @@ try {
   same("and is ticked", await choiceTicked(), ["centered"]);
   await page.keyboard.press("Escape"); await pause(150);
   await widthChoice("full");
-  await byHand();
   const pane = await page.locator("#preview").boundingBox();
   [a, b] = await ticks();
   same("with Full width chosen the ticks are out at the page's edges", b - a > pane.width - 80, true);
 
   await page.locator(".measure-tick").nth(1).dblclick(); await pause(200);
   same("a double click goes back to the usual width", [await kept("vw_measure"), await kept("vw_width"), near((await previewColumn()).width, usual)], [null, "centered", true]);
-  await page.keyboard.press("Escape");
   await page.click("#preview-toggle button"); await pause(300);
   same("in the editor too", near((await editorColumn()).width, usual), true);
 
