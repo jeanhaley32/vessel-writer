@@ -34,8 +34,8 @@ export class Listening extends EventTarget {
 
   start() {
     this.refresh();
-    setInterval(() => this.refresh(), POLL_MS);
-    setInterval(() => { if (this.state?.listening) this.refresh(); }, BUSY_POLL_MS);
+    setInterval(() => { if (!document.hidden) this.refresh(); }, POLL_MS);
+    setInterval(() => { if (this.state?.listening && !document.hidden) this.refresh(); }, BUSY_POLL_MS);      // a tab nobody is looking at asks nothing
     document.addEventListener("visibilitychange", () => { if (!document.hidden) this.refresh(); });
   }
 
