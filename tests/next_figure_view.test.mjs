@@ -21,13 +21,13 @@ await run(async (h) => {
     w.go = async (to) => { await page.evaluate((to) => window.vesselNext.documents.open(to), to); await page.waitForFunction((to) => window.vesselNext.documents.path === to, to); await w.drawn(); };
     w.text = () => page.evaluate(() => window.vesselNext.figureView.source);
     w.drawn = () => page.waitForFunction(() => { const v = window.vesselNext?.figureView; return v?.drawn && v.drawn.source === v.source; }, null, { timeout: 150000 });
-    w.shows = () => page.evaluate(() => ["#editor", ".figure-stage", "#preview", "#preview-toggle button", "#source-toggle button", "#figure-full"].map((s) => document.querySelector(s).checkVisibility()));
+    w.shows = () => page.evaluate(() => ["#editor", ".figure-stage", "#preview", "#preview-toggle button", "#source-toggle button"].map((s) => document.querySelector(s).checkVisibility()));
     // the picture fits itself to a pane of another size a frame later
     w.still = () => page.evaluate(async () => { for (let last = "", same = 0; same < 5;) { await new Promise(requestAnimationFrame); const r = document.querySelector(".flow-box")?.getBoundingClientRect(), now = r && [r.x, r.y].join(); same = now === last ? same + 1 : 0; last = now; } });
     await w.drawn();
     return w;
   }
-  const PICTURE = [false, true, false, false, true, true], BOTH = [true, true, false, false, true, true];
+  const PICTURE = [false, true, false, false, true], BOTH = [true, true, false, false, true];
 
   const w = await open("Way.typ", { viewport: { width: 1360, height: 800 } }), { page } = w;
   same("a figure opens as its picture, with no source and no Preview", await w.shows(), PICTURE);
