@@ -482,16 +482,20 @@ async def restore(body: dict):
     return {"ok": True}
 
 
-def _reply_instructions(path: str, comment: dict) -> list[str]:
-    """How Rodin answers: the curl is quoted for the shell, because the path and
-    id are interpolated into a command he is told to run."""
-    payload = json.dumps({"path": path, "id": comment["id"], "text": "<your reply>", "author": "rodin"})
+def curl_command(url: str, payload: dict) -> str:
+    """A post to this writer that the assistant is told to run. The payload is quoted for the shell, because
+    what is interpolated into it is not ours."""
     bearer = ""
     if auth.enabled():
         source = f"$(cat {auth.TOKEN_FILE})" if auth.TOKEN_FILE.is_file() else "$WRITER_TOKEN"
         bearer = f' -H "Authorization: Bearer {source}"'
+    return f'curl -s -X POST {url} -H "Content-Type: application/json"{bearer} -d {shlex.quote(json.dumps(payload))}'
+
+
+def _reply_instructions(path: str, comment: dict) -> list[str]:
+    """How Rodin answers."""
     return ["", "Answer in the thread, not in chat. Post your reply with:",
-            f'curl -s -X POST {REPLY_URL} -H "Content-Type: application/json"{bearer} -d {shlex.quote(payload)}']
+            curl_command(REPLY_URL, {"path": path, "id": comment["id"], "text": "<your reply>", "author": "rodin"})]
 
 
 # The author field keeps the values "jean" and "rodin" as stable role ids (the
@@ -657,14 +661,17 @@ def _send_held():
         _deliver(message)
 
 
-def _deliver(message: str):
+def _deliver(message: str) -> bool:
+    """Whether the relay took it."""
     from . import listening
     try:
         ok, error = listening._inject(message)
         if not ok:
-            log.warning("could not tell the assistant about a comment: %s", error)
+            log.warning("could not tell the assistant: %s", error)
+        return ok
     except Exception:
-        log.exception("could not tell the assistant about a comment")
+        log.exception("could not tell the assistant")
+        return False
 
 
 @router.post("/api/comments/reply")

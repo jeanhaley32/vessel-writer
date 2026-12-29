@@ -62,6 +62,8 @@ FEATURES = {
     "workspaces": Feature("Workspaces", "Named sets of folders and documents, picked above the document list.", ("wren/m15-workspaces.js",), "", ("/api/workspaces",)),
     "journal": Feature("Bullet journal", "The Today button, which opens the day's page.", ("wren/m17-journal.js",)),
     "books": Feature("Books", "Read a folder as a book, and export it as an EPUB.", ("wren/m18-book.js",), "", ("/api/books",)),
+    "morning": Feature("Morning", "A page of what needs you today, which {assistant} fills in.", (), "", ("/api/morning",),
+                       offered=not (siteconfig.GUEST or _SCHOOL), opt_in=True),
 }
 
 

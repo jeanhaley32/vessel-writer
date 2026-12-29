@@ -35,7 +35,7 @@ class FeaturesTest(unittest.TestCase):
         page = self.get(server, "/classic")[1]
         self.assertNotIn("lesson-link.js", page)
         self.assertNotIn("m15-workspaces.js", page)
-        self.assertIn('"off": ["lessons", "board", "workspaces"]', page)
+        self.assertIn('"off": ["lessons", "board", "workspaces", "morning"]', page)
         for path in ("/lessons", "/api/lessons/status", "/api/workspaces"):
             self.assertEqual(self.get(server, path)[0], 404, path)
         self.assertEqual(self.get(server, "/api/books")[0], 200)
@@ -58,7 +58,7 @@ class FeaturesTest(unittest.TestCase):
 
     def test_the_environment_says_how_it_starts_until_the_owner_chooses(self):
         server = self.start({"WRITER_FEATURES_OFF": "lessons, books"})
-        self.assertEqual({n for n, on in self.on(server).items() if not on}, {"lessons", "books", "board"})
+        self.assertEqual({n for n, on in self.on(server).items() if not on}, {"lessons", "books", "board", "morning"})
         self.assertFalse(any(self.on(self.start({"WRITER_FEATURES_NEW": "0"})).values()))
         chosen = self.start({"WRITER_FEATURES_OFF": "lessons"}, state={"features": {"on": ["lessons"], "off": [], "new": True}})
         self.assertTrue(self.on(chosen)["lessons"])
