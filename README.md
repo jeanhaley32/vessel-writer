@@ -13,9 +13,9 @@ It is a markdown editor that runs in your browser, and it also works without a m
 
 ## Working together
 
-### Give it a mess, get back a plan
+### Brainstorm, and let the model organise
 
-Put down whatever you have, in any order, and write what you want done with it. With "sees your edits" on, the model replaces the lot with a finished version, in the same place.
+Think on the page first. Write ideas down as they come, in any order, then say what they should become: a plan, a schedule, a recipe, an outline. With "sees your edits" on, the model does the organising, in the same place, and you carry on from there.
 
 ![A list of ingredients and one instruction becoming a recipe and a schedule](docs/images/organise.gif)
 
@@ -71,7 +71,7 @@ You need Python 3.10 or later.
 ```
 git clone https://github.com/jeanhaley32/vessel-writer && cd vessel-writer
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-WRITER_PAGE=next ./run.sh
+./run.sh
 ```
 
 Then open http://127.0.0.1:8791. Your documents are kept in `./data`.
@@ -94,7 +94,6 @@ Outside that setup there is no authentication to rely on and no guarantee of sec
 
 | Setting | What it does |
 |---|---|
-| `WRITER_PAGE=next` | Uses the current page. Without it you get the earlier one |
 | `WRITER_TOKEN` | The password for your writer |
 | `WRITER_ROOT` | Where documents are kept |
 | `WRITER_RELAY_CHAT` | The address of a chat relay, which turns on the assistant's parts |
@@ -118,8 +117,8 @@ Set up vessel-writer on this machine for me. Read README.md and deploy/ first,
 then work in steps and stop for my OK before anything that needs sudo or opens
 a port.
 
-1. Create the Python environment, start the writer with WRITER_PAGE=next, and
-   check that http://127.0.0.1:8791 answers.
+1. Create the Python environment, start the writer, and check
+   that http://127.0.0.1:8791 answers.
 2. Register writer-mcp with Claude Code as "writer". Its source is in this
    repository, in cmd/writer-mcp, and scripts/writer-mcp-run builds and starts
    it. Pass -token-file if my token is not in ~/vessel-writer/state/token.

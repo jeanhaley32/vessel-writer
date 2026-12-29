@@ -1380,9 +1380,9 @@ async def clientlog(body: ClientLogBody):
 
 
 def _next_is_the_page() -> bool:
-    """WRITER_PAGE=next makes the rewrite (static/next) what opens at "/". Never for a guest or a student, whose pages it
-    does not have yet; the page it replaces stays at /classic."""
-    return os.environ.get("WRITER_PAGE") == "next" and not siteconfig.GUEST and not school.enabled()
+    """The rewrite (static/next) is what opens at "/", unless WRITER_PAGE=classic. Never for a guest or a student, whose
+    pages it does not have yet; the page it replaces stays at /classic."""
+    return os.environ.get("WRITER_PAGE") != "classic" and not siteconfig.GUEST and not school.enabled()
 
 
 @app.get("/")
@@ -1426,7 +1426,7 @@ def index(request: Request):
 @app.get("/next")
 def next_page():
     """The rewrite of the page on ui-sdk (static/next), on the same documents as the page before it. The owner's own
-    instance only. With WRITER_PAGE=next it is also what "/" serves."""
+    instance only. It is also what "/" serves, unless WRITER_PAGE=classic."""
     if siteconfig.GUEST or school.enabled():
         raise HTTPException(404)
     shown = siteconfig.browser_config()

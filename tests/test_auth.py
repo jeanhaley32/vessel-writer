@@ -134,7 +134,7 @@ class AuthOnTest(unittest.TestCase):
         self.assertNotIn(TOKEN, cookie)
         status, body, _ = self.server.request("GET", "/", opener=opener)
         self.assertEqual(status, 200)
-        self.assertIn("static/app.js", body)
+        self.assertIn("static/next/next.js", body)
 
     def test_logging_in_from_a_spent_link_leaves_the_link(self):
         _, page, _ = self.server.request("GET", "/login?code=spent")
@@ -160,7 +160,7 @@ class AuthOnTest(unittest.TestCase):
         self.assertIn("SameSite=strict", headers.get("set-cookie", ""))
         status, page, _ = self.server.request("GET", "/", opener=opener)
         self.assertEqual(status, 200)            # the page's own navigation, now signed in
-        self.assertIn("static/app.js", page)
+        self.assertIn("static/next/next.js", page)
         status, page, _ = self.server.request("GET", link)
         self.assertEqual(status, 401)
         self.assertIn("expired or was already used", page)

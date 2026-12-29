@@ -46,7 +46,7 @@ loopback-only install behaves as before.
 | `WRITER_HOST` / `WRITER_PORT` | `127.0.0.1` / `8791` | bind address (`run.sh`) |
 | `WRITER_TOKEN` / `WRITER_TOKEN_FILE` | unset / `<state>/token` | owner token; auth is off without one |
 | `WRITER_OWNER_NAME` / `WRITER_ASSISTANT_NAME` | `You` / `Assistant` | what the page and the assistant's messages call each of you |
-| `WRITER_PAGE` | unset | `next` makes the rewritten page (`static/next`) what opens at `/`; the page before it stays at `/classic`. Guest and school instances keep the earlier page |
+| `WRITER_PAGE` | unset | `classic` makes the earlier page what opens at `/`. Without it the current page (`static/next`) opens there, and the earlier one stays at `/classic`. Guest and school instances always get the earlier page |
 | `WRITER_OPENS_IN` | unset | documents open in the rendered view; `edit` opens them in the editor instead |
 | `WRITER_SECURE_ORIGIN` | unset | where this writer is served over HTTPS (`https://host`, no path); the page at `/next` moves itself there from plain HTTP, whose six connections per site two of its tabs would use up |
 | `WRITER_RELAY_CHAT` | unset | base URL of a chat relay (`<base>/stream` SSE, `<base>/send` POST); unset hides the chat pane and active listening |

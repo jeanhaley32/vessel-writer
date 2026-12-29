@@ -954,7 +954,7 @@ async def page(request: Request):
         text = text.replace('<a href="./?ui=wren" id="wren-nav-documents">', '<a href="write?ui=wren" id="wren-nav-documents">')
     if os.environ.get("WRITER_UI") == "wren" or request.query_params.get("ui") == "wren":
         text = text.replace('<body class="lessons"', '<body class="lessons wren-ui"', 1)
-    if os.environ.get("WRITER_PAGE") == "next" and not siteconfig.GUEST and os.environ.get("SCHOOL_MODE") != "1":
+    if os.environ.get("WRITER_PAGE") != "classic" and not siteconfig.GUEST and os.environ.get("SCHOOL_MODE") != "1":
         # the writer is the rewritten page here (app.py): the way back leads to it, not to the page before it
         text = text.replace('href="./?ui=wren#tools"', 'href="./#tools"').replace('href="./?ui=wren"', 'href="./"')
     return HTMLResponse(text)
