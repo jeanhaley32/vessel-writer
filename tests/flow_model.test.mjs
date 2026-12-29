@@ -307,6 +307,8 @@ for (const id of ["a", "b", "c", "d"]) for (const make of [(f) => M.removeNodes(
 
   same("frame and options", [read(after((f) => M.setArea(f, "spare", { at: [1, 2], size: [30, 40], colour: 5 }))).areas[2], read(after((f) => M.setArea(f, "inner", { at: null, size: null, colour: null }))).areas[1]]
     .map(({ at, size, colour }) => [at, size, colour]), [[[1, 2], [30, 40], 5], [null, null, null]]);
+  same("no background, and one again", [after((f) => M.setArea(f, "inner", { filled: false })).includes("fill: none"), read(after((f) => M.setArea(f, "inner", { filled: false }))).areas[1].filled,
+    M.applied(after((f) => M.setArea(f, "inner", { filled: false })), M.edit(read(after((f) => M.setArea(f, "inner", { filled: false }))), M.setArea(read(after((f) => M.setArea(f, "inner", { filled: false }))), "inner", { filled: true }))).includes("fill")], [true, false, false]);
   const kit = { pieces: [], arrows: [], areas: [{ id: "host", line: "solid", colour: null }, { id: "out", line: "dashed", colour: 2 }] };
   const kitted = M.readFlow('#flow(kit: "K", (), areas: (("m", "M", (), (kind: "out")),))', () => kit);
   same("a kind gives the look", [kitted.areas[0].colour, kitted.areas[0].line, kitted.areas[0].kind], [2, "dashed", "out"]);

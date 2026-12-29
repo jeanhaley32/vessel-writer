@@ -42,11 +42,14 @@ export const CHART = `#flow((
 export const CHAIN = '#flow((("a", "One"), ("b", "Two"), ("c", "Three")))';
 export const FAR = '#flow((("a", "Alpha", (at: (0pt, 0pt))), ("b", "Beta", (at: (200pt, 0pt))), ("c", "Gamma", (at: (120pt, 160pt)))), edges: (("a", "b"),))';
 
-// how far each box of the overlay is from the one drawn
-export const parts = async (page, find = () => document.querySelector("#picture").shadowRoot.querySelector("svg")) => (await page.evaluateHandle(find)).evaluate((svg) => {
+// how far each box and area of the overlay is from the one drawn
+export const parts = async (page, find = () => document.querySelector("#picture").shadowRoot.querySelector("svg")) => (await page.evaluateHandle(find)).evaluate(async (svg) => {
+  const M = await import("/static/next/flow-model.js"), flow = M.readFlow(document.querySelector("#source")?.value ?? window.vesselNext.figureView.source);
   const at = (el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };
-  const marks = Object.fromEntries([...svg.querySelectorAll("path")].filter((p) => /^10000\d$/.test(p.getAttribute("stroke-miterlimit"))).map((p) => [p.getAttribute("stroke-miterlimit") - 100000, at(p)]));
-  return [...document.querySelectorAll(".flow-box")].map((el, i) => { const [x, y, w, h] = marks[i], [a, b, c, d] = at(el); return Math.max(Math.abs(a + c / 2 - x - w / 2), Math.abs(b + d / 2 - y - h / 2), Math.abs(c - w - 4), Math.abs(d - h - 4)); });
+  const mark = (code) => at(svg.querySelector(`path[stroke-miterlimit="${code}"]`));
+  const off = (el, [x, y, w, h], line) => { const [a, b, c, d] = at(el); return Math.max(Math.abs(a + c / 2 - x - w / 2), Math.abs(b + d / 2 - y - h / 2), Math.abs(c - w - line), Math.abs(d - h - line)); };
+  return [...[...document.querySelectorAll(".flow-box")].map((el) => off(el, mark(100000 + flow.nodes.findIndex((node) => node.id === el.dataset.id)), 4)),
+    ...[...document.querySelectorAll(".flow-area")].map((el) => off(el.querySelector(".line"), mark(800000 + flow.areas.findIndex((area) => area.id === el.dataset.id)), 0))];
 });
 
 export const errors = [];
@@ -80,7 +83,14 @@ export class Host {
     return this.page.evaluate((id) => { const r = document.querySelector(`.flow-box[data-id="${id}"]`).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, r.width, r.height]; }, id);
   }
   async point(id, fx = 0, fy = 0) { const [x, y, w, h] = await this.box(id); return [x + fx * w / 2, y + fy * h / 2]; }
-  chosen() { return this.page.evaluate(() => [...document.querySelectorAll(".flow-box.chosen")].map((el) => el.dataset.id)); }
+  // an area as the overlay has it, and where it can be taken hold of: its title, and a point of its border a fifth of the way along the foot
+  area(id) {
+    return this.page.evaluate((id) => {
+      const [line, , name] = document.querySelector(`.flow-area[data-id="${id}"]`).children, r = line.getBoundingClientRect(), t = name.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height, title: [t.x + t.width / 2, t.y + t.height / 2], border: [r.x + r.width / 5, r.bottom], chosen: line.parentElement.matches(".chosen"), lit: line.parentElement.matches(".target") };
+    }, id);
+  }
+  chosen() { return this.page.evaluate(() => [...document.querySelectorAll(".flow-box.chosen, .flow-area.chosen")].map((el) => el.dataset.id)); }
   arrow() { return this.page.evaluate(() => { const el = document.querySelector(".flow-arrow.chosen"); return el && JSON.parse(el.dataset.arrow).slice(0, 2).join(">"); }); }
   scale() { return this.page.evaluate(() => { const svg = document.querySelector(".flow-layer"); return svg.getBoundingClientRect().width / svg.viewBox.baseVal.width; }); }
   async click(id, options) { await this.page.mouse.click(...await this.point(id), options); }

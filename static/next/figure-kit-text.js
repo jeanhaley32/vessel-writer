@@ -1,6 +1,6 @@
 // A new piece written into a kit's Typst: one more item at the end of the list of pieces in its kit() call, with
 // everything else left as it was. No page here.
-import { quoted } from "./flow-model.js?v=4S";
+import { quoted } from "./flow-model.js?v=6T";
 
 export function freshPieceId(name, taken) {
   const base = name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().match(/[a-z0-9]+/g)?.join("-").slice(0, 20).replace(/-$/, "") || "piece";

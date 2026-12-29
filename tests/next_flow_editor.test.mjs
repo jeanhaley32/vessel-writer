@@ -278,8 +278,10 @@ await run(async (h) => {
   await h.one("release two of them", async () => { await h.act("release"); }, async (source) => same("release: only theirs", (source.match(/at:/g) ?? []).length, 1));
   await h.one("arranged again the way it runs", async () => { await h.pick("chart", "chart", "arrange:right"); }, async (source) => same("arranged: all of them given back, and nothing else", source, '#flow((("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")), edges: (("a", "b"),))'));
   await h.open(FAR.replace("(at: (200pt, 0pt))", "(at: (200pt, 0pt), size: (90pt, 50pt))"));
+  const k = await h.scale();
   await h.one("arranged another way", async () => { await h.pick("chart", "chart", "arrange:down"); }, async (source) => {
     same("another way: every place goes, and the direction is there", [source.includes("at:"), source.includes('dir: "down")')], [false, true]);
+    has("the size that was set stays", source, '("b", "Beta", (size: (90pt, 50pt)))'); near("and is the one it is drawn at", (await h.box("b")).slice(2).map((n) => n / k), [93, 53], 1);
     const [a, b] = [await h.box("a"), await h.box("b")];
     report(b[1] > a[1] + a[3] && Math.abs(a[0] - b[0]) < 3, "and it does run down", [a, b], "b under a");
     same("in sight", await page.evaluate(() => [...document.querySelectorAll(".flow-box")].every((el) => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })), true);

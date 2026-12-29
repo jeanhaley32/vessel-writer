@@ -314,11 +314,12 @@
   if type(holds) != array or holds.any(h => type(h) != str) {
     panic("flow: " + whose + ": what it holds is a list of ids, and one id needs a comma after it, got " + repr(holds))
   }
-  let spec = (id: id, title: title, holds: holds, colour: none, line: "solid", at: none, size: none, layer: none, kind: none)
+  let spec = (id: id, title: title, holds: holds, colour: none, line: "solid", at: none, size: none, layer: none, kind: none, filled: true)
   for o in entry.slice(3) {
     if type(o) != dictionary { panic("flow: " + whose + ": its options are a dictionary, like (colour: 2), got " + repr(o)) }
     for (k, v) in o {      // a key that is not known here is let through, as a node's is
       if k == "colour" { spec.colour = if type(v) == int { v } else { panic("flow: " + whose + ": colour is a number 1 to 6, got " + repr(v)) } }
+      else if k == "fill" { spec.filled = if v == none { false } else { panic("flow: " + whose + ": fill is none, for a frame with no background; its colour is `colour`. Got " + repr(v)) } }
       else if k in ("at", "size", "layer") or k == "kind" and type(v) == str { spec.insert(k, v) }
     }
   }
@@ -396,11 +397,13 @@
 }
 
 #let _area-paint(spec) = if spec.colour == none { theme.ink-soft } else { dia(spec.colour) }
+// How much of its colour the background has: enough to tell two that stand side by side apart, and one with none said is quieter
+#let _area-tint(spec) = if spec.colour == none { 9% } else { 16% }
 // see-through, so that areas inside one another show how deep they are and nothing under a later layer's is lost
 #let _area-box(spec, width, height, body, radius: _area-radius) = {
   let paint = _area-paint(spec)
-  box(width: width, height: height, radius: radius, fill: paint.transparentize(93%),
-    stroke: (paint: paint.transparentize(35%), thickness: 0.7pt, dash: spec.line), body)
+  box(width: width, height: height, radius: radius, fill: if spec.at("filled", default: true) { paint.transparentize(100% - _area-tint(spec)) },
+    stroke: (paint: paint.transparentize(20%), thickness: 0.7pt, dash: spec.line), body)
 }
 #let _area-title(spec, title) = text(size: 8pt, weight: "semibold", fill: _area-paint(spec), [#title])
 
@@ -1367,7 +1370,7 @@
     let frame = _area-box(area, r - l, b - t, if _parts { _mark(_mark-of.area-frame + j, 0pt, 0pt) })
     body.push(_cetz.draw.on-layer(depth - 2, _cetz.draw.content(page(..spot.at(n + j)), frame)))
     let words = _area-title(area, if _parts { _mark(_mark-of.area-words + j, 0pt, 0pt) + [#area.title] } else { area.title })
-    if free == none { words = box(fill: color.mix((_area-paint(area), 7%), (theme.paper, 93%), space: rgb), outset: 2pt, radius: 2pt, words) }
+    if free == none { words = box(fill: if area.filled { color.mix((_area-paint(area), _area-tint(area)), (theme.paper, 100% - _area-tint(area)), space: rgb) } else { theme.paper }, outset: 2pt, radius: 2pt, words) }
     let (tx, ty) = titles-at.at(j)
     body.push(_cetz.draw.on-layer(depth - if free == none { 0.5 } else { 2 }, _cetz.draw.content((tx, -ty), words)))
   }

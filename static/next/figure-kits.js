@@ -14,8 +14,8 @@
 import { api } from "./api.js?v=n2";
 import { Picture } from "./figure-draw.js?v=n4J";
 import { pieceForm } from "./figure-kit-form.js?v=n1K";
-import { freshPieceId, withPiece } from "./figure-kit-text.js?v=n4S";
-import { addNode, edit, quoted, readFlow } from "./flow-model.js?v=4S";
+import { freshPieceId, withPiece } from "./figure-kit-text.js?v=n6T";
+import { addNode, edit, quoted, readFlow } from "./flow-model.js?v=6T";
 
 const NAMES_A_KIT = /\bkit\s*:\s*"([^"\\\n]*)"/;      // as the server finds it (typst_kits.py)
 const DRAG_TYPE = "application/x-kit-piece";

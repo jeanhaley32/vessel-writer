@@ -537,6 +537,21 @@ class AreaMarksTest(Compiles):
         self.assertEqual(tf.sanitize_svg(marked), marked)
         self.assertEqual(tf.SANITIZER, "1")
 
+    def test_a_background_is_its_colour_or_none(self):
+        def frame(options):
+            svg = tf.render(f'#flow((("a", "A"),), areas: (("m", "", ("a",){options}),))', "light")[0]
+            return [[colour for colour in re.findall(what + r'="(#[0-9a-f]{8})"', svg) if not colour.endswith("00")] for what in ("fill", "stroke")]
+        light = tf.themes()["light"]
+        (fill,), (stroke,) = frame(", (colour: 2)")
+        self.assertEqual((fill[:7], stroke[:7]), (light["dia-2"], light["dia-2"]))
+        self.assertGreater(int(fill[7:], 16), 0x20, "strong enough to see")
+        (grey,), _ = frame("")
+        self.assertNotEqual(grey[7:], fill[7:])
+        self.assertEqual(frame(", (colour: 2, fill: none)"), [[], [stroke]])
+        with self.assertRaises(tf.FigureError) as refused:
+            tf.render('#flow((("a", "A"),), areas: (("m", "", ("a",), (fill: red)),))', "light")
+        self.assertIn('area "m": fill is none', str(refused.exception.detail if hasattr(refused.exception, "detail") else refused.exception))
+
     def test_every_theme_draws_them(self):
         for theme in tf.themes():
             tf.render(self.CHART, theme)

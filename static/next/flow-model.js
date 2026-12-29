@@ -309,7 +309,7 @@ function readArea(text, { value: list }, kit) {
   if (colour && !(colour.type === "number" && !colour.unit && Number.isInteger(colour.value))) refuse(`the colour of ${about} is not a plain number`);
   const kind = named?.type === "string" ? named.value : null, base = kit?.areas?.find((one) => one.id === kind);
   const area = { id: id.value, title: title.value, holds: holds.items.map((item) => item.value.value), kind, colour: colour?.value ?? base?.colour ?? null,
-    line: base?.line ?? "solid", at: null, size: null, placed: false, keys, list, parts: { id, title, holds } };
+    line: base?.line ?? "solid", filled: keys.fill?.item.value.type !== "none", at: null, size: null, placed: false, keys, list, parts: { id, title, holds } };
   readFrame(area, about);
   return area;
 }
@@ -680,12 +680,16 @@ export function addNode(flow, node, { after = null, edge = null, area = null } =
 }
 
 // Copies of boxes, [{ id, as, at }], each its own text over again but for its name and place, and of the arrows between them.
-export function copyNodes(flow, copies) {
-  const names = new Map(copies.map(({ id, as }) => [id, as])), { source, nodeList } = flow, item = last(nodeList.items);
+// `areas` are areas to copy with all that is in them, the same way; without an `at` they go by what they hold.
+export function copyNodes(flow, copies, areas = []) {
+  const names = new Map([...copies, ...areas].map(({ id, as }) => [id, as])), { source, nodeList } = flow, item = last(nodeList.items) ?? nodeList;
   const anew = (list, ...patches) => { const { from, to, insert } = edit(flow, patches) ?? { from: list.to, to: list.to, insert: "" }; return source.slice(list.from, from) + insert + source.slice(to, list.to); };
   const texts = copies.map(({ id, as, at }) => { const { list, keys } = nodeOf(flow, id); return anew(list, replaced(list.items[0].value, quoted(as)), setKeys(source, { list, keys }, { at: lengths(at) })); });
   const line = startOfLine(source, item.from), indent = source.slice(line, item.from), between = line > nodeList.from && blank(indent) ? `,\n${indent}` : ", ";
-  const inner = flow.edges.filter((edge) => names.has(edge.from) && names.has(edge.to)), patches = [insertAfter(source, nodeList, nodeList.items.length - 1, texts.join(between))];
+  const inner = flow.edges.filter((edge) => names.has(edge.from) && names.has(edge.to)), patches = texts.length ? [insertAfter(source, nodeList, nodeList.items.length - 1, texts.join(between))] : [];
+  const frames = areas.map(({ id, as, at }) => { const { list, keys, parts } = areaOf(flow, id);
+    return anew(list, replaced(parts.id, quoted(as)), parts.holds.items.map((held) => replaced(held.value, quoted(names.get(held.value.value)))), at ? setKeys(source, { list, keys }, { at: lengths(at) }) : []); });
+  if (frames.length) patches.push(insertAfter(source, flow.areaList, flow.areaList.items.length - 1, frames.join(", ")));
   const arrows = inner.map((edge) => (flow.chained ? edgeText({ ...edge, from: names.get(edge.from), to: names.get(edge.to) })
     : anew(edge.list, replaced(edge.parts.from, quoted(names.get(edge.from))), replaced(edge.parts.to, quoted(names.get(edge.to))))));
   if (flow.chained) patches.push(writeEdges(flow, [...flow.edges.map(edgeText), ...arrows]));
@@ -822,7 +826,7 @@ function moveInto(flow, home, ids) {
     (now) => (home === null || areaOf(now, home).holds.includes(id) ? [] : [append(areaOf(now, home).parts.holds, quoted(id))]),
   ]).flat());
 }
-// Boxes and areas become members of an area, leaving the one they were in. An area is never put inside itself.
+// Boxes and areas become members of an area, leaving the one they were in, or with null of none. An area is never put inside itself.
 export function putIn(flow, area, ids) {
   return moveInto(flow, area, ids.filter((id) => id !== area && !(areaOf(flow, id) && heldBy(flow, id).includes(area))));
 }
@@ -851,7 +855,8 @@ export function moveArea(flow, id, [dx, dy], seen = {}) {
   return patches;
 }
 
-// An area's frame and options: any of at, size, colour and kind, null for none. A kind takes the area's own colour with it.
+// An area's frame and options: any of at, size, colour and kind, null for none, and `filled`, whether it has a background. A kind
+// takes the area's own colour with it.
 export function setArea(flow, id, change) {
   const area = areaOf(flow, id), wanted = {};
   if ("kind" in change) {
@@ -859,6 +864,7 @@ export function setArea(flow, id, change) {
     if (!("colour" in change)) wanted.colour = null;
   }
   if ("colour" in change) wanted.colour = change.colour === null ? null : String(change.colour);
+  if ("filled" in change) wanted.fill = change.filled ? null : "none";
   for (const key of ["at", "size"]) if (key in change) wanted[key] = change[key] && lengths(change[key]);
   return setKeys(flow.source, area, wanted);
 }

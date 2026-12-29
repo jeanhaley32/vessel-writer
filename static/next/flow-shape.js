@@ -5,7 +5,7 @@ export const FACES = { top: [0, -1], "top-right": [1, -1], right: [1, 0], "botto
 export const CAPS = 0.658;      // the height of a line of words, of its size: from the baseline to the top of a capital
 export const LEADING = 0.5;     // from there to the baseline above
 export const WORDS = 10, LABEL = 8;      // the sizes of a box's words and an arrow's
-const INSET = 7, TEXT_INSET = 3, ROUND = 4;
+const INSET = 7, TEXT_INSET = 3, ROUND = 4, AREA_ROUND = 7;
 const tan = (degrees) => Math.tan(degrees * Math.PI / 180), sin = (degrees) => Math.sin(degrees * Math.PI / 180);
 
 export const heightOf = (lines, size) => size * (CAPS + (lines - 1) * (CAPS + LEADING));
@@ -77,7 +77,7 @@ export function outline(shape, least, size) {
     case "db": return { d: `M${n(-a)} ${n(s - b)}A${n(a)} ${n(s)} 0 0 1 ${n(a)} ${n(s - b)}V${n(b - s)}A${n(a)} ${n(s)} 0 0 1 ${n(-a)} ${n(b - s)}Z`,
       ring: `M${n(a)} ${n(s - b)}A${n(a)} ${n(s)} 0 0 1 ${n(-a)} ${n(s - b)}`, corners: [...arc(0, s - b, a, s, PI, 2 * PI, 48), ...arc(0, b - s, a, s, 0, PI, 48)] };
     default: {
-      const r = shape === "pill" ? Math.min(a, b) : shape === "text" ? 0 : Math.min(ROUND, a, b);
+      const r = shape === "pill" ? Math.min(a, b) : shape === "text" ? 0 : Math.min(shape === "area" ? AREA_ROUND : ROUND, a, b);
       if (!r) return straight([[-a, -b], [a, -b], [a, b], [-a, b]]);
       const q = `A${n(r)} ${n(r)} 0 0 1 `;
       return { d: `M${n(r - a)} ${n(-b)}H${n(a - r)}${q}${n(a)} ${n(r - b)}V${n(b - r)}${q}${n(a - r)} ${n(b)}H${n(r - a)}${q}${n(-a)} ${n(b - r)}V${n(r - b)}${q}${n(r - a)} ${n(-b)}Z`, ring: null,
@@ -108,3 +108,32 @@ export function touch(shape, least, size, point) {
   return part === null ? to : to.map((length) => length * 1.001 * part);
 }
 export const TEXT_ROOM = 2 * TEXT_INSET;
+
+// ---- areas ----
+const SIDE = 14, OVER = 14;      // between a frame and what is in it; and over that the title, with this round it
+const sides = ({ x, y, w, h }) => [x - w / 2, x + w / 2, y - h / 2, y + h / 2];
+const around = (rects) => [Math.min(...rects.map((r) => r[0])), Math.max(...rects.map((r) => r[1])), Math.min(...rects.map((r) => r[2])), Math.max(...rects.map((r) => r[3]))];
+const boxOf = ([l, r, t, b]) => ({ x: (l + r) / 2, y: (t + b) / 2, w: r - l, h: b - t });
+
+// The frame of an area, { x, y, w, h, need }: `need` is the least it can be. `held` are the frames of what it holds, `title` is
+// the size of its title, `at` and `size` are its own, or null; `was` is where one that holds nothing is, if it does not say.
+export function frameFor(held, [tw, th], { at, size }, was = [0, 0]) {
+  if (!held.length) {
+    const [x, y] = at ?? was, w = Math.max(96, tw + 2 * SIDE), h = Math.max(56, th + OVER + SIDE + 14);
+    return { x, y, w: Math.max(w, size?.[0] ?? 0), h: Math.max(h, size?.[1] ?? 0), need: { x, y, w, h } };
+  }
+  const [l, r, t, b] = around(held.map(sides)), left = l - SIDE, need = boxOf([left, Math.max(r + SIDE, left + tw + 2 * SIDE), t - th - OVER, b + SIDE]);
+  if (!at && !size) return { ...need, need };
+  const own = { x: at?.[0] ?? need.x, y: at?.[1] ?? need.y, w: size?.[0] ?? need.w, h: size?.[1] ?? need.h };
+  return { ...boxOf(around([sides(need), sides(own)])), need };
+}
+// What was in a frame that is no larger than it needs to be: the other way round
+export const heldIn = ({ x, y, w, h }, [, th]) => boxOf([x - w / 2 + SIDE, x + w / 2 - SIDE, y - h / 2 + th + OVER, y + h / 2 - SIDE]);
+
+// The middle of its title: in the first corner that nothing is in, or where all are taken the first. `free(rect)` says of one.
+export function titleSpot({ x, y, w, h }, [tw, th], free) {
+  const [l, r, t, b] = sides({ x, y, w, h });
+  const spots = [[l + 8, t + 6], [r - 8 - tw, t + 6], [l + 8, b - 6 - th], [r - 8 - tw, b - 6 - th]].map(([u, v]) => ({ at: [u + tw / 2, v + th / 2], room: [u - 3, u + tw + 3, v - 2, v + th + 3] }));
+  const corner = tw ? spots.findIndex(({ room }) => free(room)) : 0;
+  return { corner, ...spots[Math.max(0, corner)] };
+}

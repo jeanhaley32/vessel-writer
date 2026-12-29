@@ -38,7 +38,12 @@ embed as a picture that does not load.
 A flowchart there can be edited on its picture: click a box or an arrow for what can be done with it, double click to
 rename, drag to move (Ctrl lets go of the grid, Alt leaves a copy), pull an arrow out of one of the points round a box, Tab and the
 arrow keys for the same without a mouse. V, R, O, D, T, A and H choose, add a box, an ellipse, a diamond or text, draw an arrow and
-move the canvas; **?** lists all the keys. They are the picture's while nothing is being typed anywhere. Every action is a small edit of the source, written at once, so Ctrl Z takes it back, there is nothing to save, and the
+move the canvas; **?** lists all the keys. They are the picture's while nothing is being typed anywhere.
+
+**Boundaries** (areas in the source, see "Areas"): F or the Boundary tool draws one, and with boxes chosen puts it round them. A box
+or another boundary dropped with its middle in one joins it, and dragged out leaves it; with Ctrl it is only moved. It is taken hold
+of by its title or its border and goes with all that is in it; a press on nothing in it chooses it, and a drag from there frames
+boxes. Its menu has its background, or none, and Delete with or without what is in it. "Arrange again" changes places only: sizes stay. Every action is a small edit of the source, written at once, so Ctrl Z takes it back, there is nothing to save, and the
 rest of the text stays as it was written. The picture shows it at once too, and is drawn by Typst when nothing has been done for a
 second or so. Dragging a box gives a place to that box only. Adding, joining or deleting gives every box the place it has, as the
 layout would otherwise put them elsewhere; "Arrange again" in the Chart menu, to the right, down, to the left or up, gives them all
@@ -191,7 +196,8 @@ it. `areas` is a list of `("id", "Title", (what it holds), ..options)`:
   its own and takes a place in the layout like a box.
 - A title that an arrow would run through goes to another corner of the frame: top right, then bottom left, then bottom
   right. Where all four are crossed it stays at the top left, over the arrows, on a patch of the area's own tint.
-- The options are a dictionary: `colour` 1 to 6 (else a quiet grey), `at` and `size` as a box's, `layer`, and with a kit
+- The options are a dictionary: `colour` 1 to 6 (else a quiet grey), which is that of its line, its title and, lighter, its
+  background, `fill: none` for no background, `at` and `size` as a box's, `layer`, and with a kit
   `kind`. Other keys draw nothing.
 - With `at` and `size` the area has that frame, `at` being its middle, but it is never smaller than what it holds needs:
   it reaches out to that. `size` alone is about the middle of what it holds, `at` alone is for a frame as large as needed.
