@@ -18,7 +18,7 @@ import { BookBar } from "./books.js?v=n3K";
 import { Arrivals } from "./arrivals.js?v=n1";
 import { ChatPane } from "./chat.js?v=n9F";
 import { CommentMarks } from "./comment-marks.js?v=n7";
-import { CommentStore } from "./comment-store.js?v=n3";
+import { CommentStore } from "./comment-store.js?v=n4";
 import { CommentsPane, proposes } from "./comments.js?v=n15P";
 import { CommentPeek } from "./comment-peek.js?v=n11P";
 import { Conversation } from "./conversation.js?v=n3";
@@ -38,7 +38,7 @@ import { LinkMoves } from "./link-moves.js?v=n1L";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
 import { noteExtensions } from "./notes.js?v=n2";
-import { Parts } from "./parts.js?v=n2F";
+import { Parts } from "./parts.js?v=n3";
 import { sizeRail } from "./rail-width.js?v=n1";
 import { Reading, versionRows } from "./reading.js?v=n16P";
 import { Ruler } from "./ruler.js?v=n3";
@@ -122,6 +122,7 @@ function extensions(path, text, authorship) {
 
 // ---- documents ----
 let small = null;      // the phone's and the upright tablet's layout, once the parts are there
+let morning = null;      // the Morning page (morning.js), where it is switched on
 function showTitle(path) {
   $("#title button").textContent = path ? titleOf(path) : "No document open";
   $("#title button").disabled = !path;
@@ -140,6 +141,7 @@ const documents = new Documents({
   onStatus: showStatus,
   onNotice: notice,
   onOpening(path) {
+    morning?.opening(path);
     small?.away(); showTitle(path); files.showCurrent(path); docState.opening(path); showStatus("opening…", "saving"); $("#editor").classList.add("opening");
   },
   onOpened(path, reopened) {
@@ -149,21 +151,23 @@ const documents = new Documents({
     commentStore.open(path, reopened); marks.attach(documents.active?.view ?? null, reopened);
     reading.opened(!reopened);
     bookBar.show(path);
-    if (!path) return;
+    if (!path) return morning?.still();
     countWords(documents.active.view.state);
     localStorage.setItem(LAST_KEY, path);
     localStorage.setItem(RECENT_KEY, JSON.stringify([path, ...recent().filter((p) => p !== path)].slice(0, RECENT)));
     workspaces.opened(path);
     history.replaceState(null, "", "?doc=" + encodeURIComponent(path));
     files.sync();
+    morning?.still();      // it stays over a document that opened again underneath
   },
   onFailed(path, message) { docState.failed(path, message); },
-  onChosen() { docState.chosen(); },
+  onChosen() { morning?.opening(documents.active.path); docState.chosen(); },
   onClosed() {
     commentStore.open(null); marks.attach(null);
     reading.opened(); showTitle(null); files.showCurrent(null); showStatus("", "saved"); $("#words").textContent = "";
     bookBar.show(null);
     history.replaceState(null, "", location.pathname);
+    morning?.still();
   },
 });
 const docState = new DocumentState({ saved: $("#save"), slow: $("#still-opening"), failed: $("#open-failed"), unsaved: $("#not-saved") },
@@ -477,15 +481,16 @@ $("#palette").addEventListener("openchange", (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
+  const covered = morning?.shown;      // the document is under the Morning page: nothing is done to it unseen
   // Escape leaves an earlier version, when nothing nearer wants the key: an open menu or dialog, a pane that is out, the page alone.
-  if (e.key === "Escape" && reading.version && !document.querySelector('[data-slot$="-content"][data-open]')
+  if (e.key === "Escape" && reading.version && !covered && !document.querySelector('[data-slot$="-content"][data-open]')
     && !["full", "slide-out", "slide-right-out"].some((c) => document.body.classList.contains(c))) { e.preventDefault(); reading.back(); return; }
-  if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "p") { e.preventDefault(); if (isFigure(documents.active?.path)) figureView.showSource(!figureView.sourceShown); else reading.setPreview(!reading.preview); }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "p") { e.preventDefault(); if (covered) return; if (isFigure(documents.active?.path)) figureView.showSource(!figureView.sourceShown); else reading.setPreview(!reading.preview); }
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") { e.preventDefault(); view.toggle("focus"); }
   if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.code === "KeyF") { e.preventDefault(); view.toggle("full"); }
   if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.code === "KeyN") { e.preventDefault(); files.create("document"); }
   if (e.code === "KeyM" && e.altKey && (e.ctrlKey || e.metaKey)) {
-    const selected = comments.selected();
+    const selected = !covered && comments.selected();
     if (selected) { e.preventDefault(); comments.compose(selected); }
   }
   if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
@@ -510,7 +515,7 @@ window.vesselWriter = {
   // where there is nowhere to put it: nothing open, or an earlier version on show.
   insertBlock(text) {
     const session = documents.active;
-    if (!session || reading.version || session.view.dom.inert) return false;
+    if (!session || reading.version || morning?.shown || session.view.dom.inert) return false;
     const { state } = session.view, { from, to } = state.selection.main;
     const insert = (from > state.doc.lineAt(from).from ? "\n" : "") + text.replace(/\n*$/, "\n");
     session.view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true });
@@ -565,7 +570,20 @@ const setOut = (part, out) => {
 parts.addEventListener("out", (e) => setOut(e.detail.part, true));
 parts.addEventListener("back", (e) => setOut(e.detail.part, false));
 parts.addEventListener("open", (e) => { documents.open(e.detail.path); window.focus(); });
+parts.addEventListener("morning", () => { morning?.show(); window.focus(); });
+// The Morning page. Nothing of it is loaded while it is switched off.
+if (!OFF.has("morning") && (!solo || solo === "documents")) {
+  try {
+    const { setUpMorning } = await import("./morning.js?v=n1");
+    morning = await setUpMorning({ bar: $(".ws-bar"), main: solo ? null : $("main"), stream: commentStore, documents, files, notice,
+      assistant: CONFIG.assistant || "Assistant", elsewhere: () => parts.openMorning(), onShow: () => small?.away(),
+      onClose() { showTitle(documents.path); files.showCurrent(documents.path); } });
+    if (!solo) COMMANDS["Morning"] = () => morning.show();
+  } catch (e) { clientLog("error", `next: the Morning page did not load: ${e.message}`); }
+}
 await Promise.all([files.sync(), Promise.race([workspaces.refresh(), new Promise((ok) => setTimeout(ok, 4000))])]);
-const wanted = [new URLSearchParams(location.search).get("doc"), workspaces.opening(), localStorage.getItem(LAST_KEY)].find((path) => path && files.has(path));
+const address = new URLSearchParams(location.search);      // as it was asked for: opening a document rewrites it
+const wanted = [address.get("doc"), workspaces.opening(), localStorage.getItem(LAST_KEY)].find((path) => path && files.has(path));
 if (wanted && !solo) documents.open(wanted);
+if (address.has("morning") && !solo) morning?.show(address.get("morning"), { push: false });
 window.vesselNext = { documents, files, parts, figureView, kits };      // for the browser tests

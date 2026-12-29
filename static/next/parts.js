@@ -4,7 +4,8 @@
 // over a BroadcastChannel, so everything stays in this browser.
 //
 // Events, in the writer's own window: "out" { part }, "back" { part }, "open" { path } when a document was chosen in
-// the list's window, and "insert" { path } when a figure was to go into the open document.
+// the list's window, "morning" when the Morning page was asked for there, and "insert" { path } when a figure was to go
+// into the open document.
 export const PARTS = { documents: ["Document list", 340, 900], chat: ["Chat", 520, 900], tickets: ["Tickets", 520, 900], figures: ["Figures", 520, 900], terminal: ["Terminal", 960, 700] };
 const MISSED_AFTER_MS = 4000, PING_MS = 2000;
 
@@ -51,6 +52,7 @@ export class Parts extends EventTarget {
       if (fresh) this.#tell("out", { part: data.part });
     } else if (data.kind === "gone") this.#back(data.part);
     else if (data.kind === "open") { this.#say({ kind: "taken" }); this.#tell("open", { path: data.path }); }
+    else if (data.kind === "morning") { this.#say({ kind: "taken" }); this.#tell("morning", {}); }
     else if (data.kind === "insert") this.#tell("insert", { path: data.path });
   }
 
@@ -71,9 +73,14 @@ export class Parts extends EventTarget {
   ask(passage) { this.#say({ kind: "ask", passage }); }
 
   // In the list's window: the document opens in the writer's own window, and where there is none, in a new one.
-  openDocument(path) {
-    const alone = setTimeout(() => { this.#taken = null; window.open(`${location.pathname}?doc=${encodeURIComponent(path)}`, "vwn-main"); }, 700);
+  openDocument(path) { this.#ask({ kind: "open", path }, "?doc=" + encodeURIComponent(path)); }
+
+  // The same for the Morning page.
+  openMorning() { this.#ask({ kind: "morning" }, "?morning"); }
+
+  #ask(message, address) {
+    const alone = setTimeout(() => { this.#taken = null; window.open(location.pathname + address, "vwn-main"); }, 700);
     this.#taken = () => { clearTimeout(alone); this.#taken = null; };
-    this.#say({ kind: "open", path });
+    this.#say(message);
   }
 }

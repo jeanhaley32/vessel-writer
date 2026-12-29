@@ -1,0 +1,423 @@
+// Browser test: the next page's Morning page (static/next/morning.js), with a stand-in for the relay's inject webhook.
+// Everything in the mornings is invented.
+//   node tests/next_morning.test.mjs <playwright-core dir> <chromium> [folder for screenshots]
+import { createRequire } from "node:module";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const [pwDir, chromiumPath, shots] = process.argv.slice(2);
+const { chromium } = createRequire(pwDir + "/")("playwright-core");
+const REPO = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const UVICORN = process.env.UVICORN || path.join(REPO, ".venv/bin/uvicorn");
+const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const failures = [];
+const same = (what, got, want) => {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  console.log(ok ? "ok" : "FAIL", what, ok ? "" : JSON.stringify(got));
+  if (!ok) failures.push({ what, got, want });
+};
+
+// The writer and the browser both keep UTC here, so that "today" is one day to both.
+const day = (back = 0) => new Date(Date.now() - back * 864e5).toISOString().slice(0, 10);
+const TODAY = day(), YESTERDAY = day(1), TOMORROW = day(-1);
+const at = (date, h, m = 0) => `${date}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00Z`;
+const HOSTILE = '<img src=x onerror="window.hit=1"><script>window.hit=1</script>';
+
+function morning(date, more = {}) {
+  const before = new Date(Date.parse(date + "T12:00Z") - 864e5).toISOString().slice(0, 10);
+  const ok = (id, name) => ({ id, name, ok: true, checked: at(date, 8, 40) });
+  return {
+    date, generated: at(date, 8, 45),
+    summary: "One alert is still going and a colleague is blocked on you. The afternoon is clear after two.",
+    sources: [ok("calendar", "Calendar"), ok("email", "Email"), { id: "slack", name: "Slack", ok: false, note: "the sign-in expired" },
+      ok("tickets", "Tickets"), ok("alerts", "Alerts")],
+    needs: [
+      { id: "disk", what: "Free up disk on the build runners", why: "The disk alert has been on since 3am, and at this rate the runners fill up at about 1pm.",
+        due: "Before 1pm", urgent: true, source: "alerts", link: "https://example.com/alerts/1" },
+      { id: "review", what: "Review the network change", why: "The staging move cannot start until it is approved, and it is booked for tomorrow.",
+        due: "Today", source: "tickets", link: "doc:plans/network change.md" },
+      { id: "quote", what: "Answer the storage quote", why: "The price holds until Thursday. They need the number of terabytes from you.",
+        due: "Thursday", source: "email", link: "mailto:sales@example.com" },
+      { id: "retro", what: "Pick one example for the 11:30 review", why: "You speak for five minutes and the notes have no example yet.",
+        due: "11:30", source: "calendar", link: "doc:plans/not there.md" }],
+    calendar: [
+      { title: "Stand-up", start: at(date, 9, 30), end: at(date, 9, 45), prep: "Say that the runner disk is yours." },
+      { title: "Platform planning", start: at(date, 10), end: at(date, 11), prep: "A date is wanted for the staging move." },
+      { title: "Incident review", start: at(date, 11, 30), end: at(date, 12, 15), prep: "You speak for five minutes, third in line." },
+      { title: "Lunch talk: tracing", start: at(date, 13), end: at(date, 14), optional: true },
+      { title: "Office hours", start: at(date, 13, 15), end: at(date, 14, 30), optional: true }],
+    alerts: { from: at(before, 9), to: at(date, 8, 43), items: [
+      { id: "a1", name: "Build runner disk above 85%", severity: "critical", fired: [[at(date, 3, 5), null]], week: 1, note: "Rising about 1% an hour." },
+      { id: "a2", name: "Queue delay above 5 minutes", severity: "warning", week: 11, note: "Clears by itself every time. The limit is probably too tight.",
+        fired: [[at(before, 14, 10), at(before, 14, 32)], [at(before, 19), at(before, 19, 25)], [at(date, 2), at(date, 2, 20)], [at(date, 6, 40), at(date, 7, 5)]] },
+      { id: "a3", name: "Certificate expires in 14 days", severity: "warning", fired: [[at(before, 16), at(before, 17, 45)]], note: "Renewed yesterday at 5:45pm." }] },
+    waiting: [
+      { from: "Bo Sample", where: "email", asks: "Is the 14th still right for the staging move?", since: at(before, 15, 20), link: "https://example.com/mail/4" },
+      { from: "Ada Example", where: "email", asks: "Can you look at the network change today?", since: at(before, 9, 5) },
+      { from: "Storage sales", where: "email", asks: "How many terabytes should the quote cover?", since: at(before, 18, 30) }],
+    tickets: {
+      changed: [{ id: "OPS-412", title: "Move staging to the new network", change: "Moved to review, and asks for you.", link: "https://example.com/t/412" },
+        { id: "OPS-398", title: "Shorten the deploy", change: "Merged last night. Deploys went from 14 minutes to 9." }],
+      stuck: [{ id: "OPS-377", title: "Move secrets to the new store", days: 9, why: "Waiting for access to be approved." }] },
+    ...more,
+  };
+}
+
+// The relay's inject webhook: keeps what it is sent, and refuses while `down`.
+const relay = { got: [], down: false };
+const sink = http.createServer((req, res) => {
+  let raw = "";
+  req.on("data", (c) => { raw += c; });
+  req.on("end", () => { if (!relay.down) relay.got.push(JSON.parse(raw).text); res.writeHead(relay.down ? 500 : 200).end("{}"); });
+});
+await new Promise((ok) => sink.listen(0, "127.0.0.1", ok));
+
+const port = await new Promise((ok) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
+const root = fs.mkdtempSync(path.join(tmpdir(), "nextmorning-")), base = `http://127.0.0.1:${port}/`;
+const env = { ...process.env, TZ: "UTC", WRITER_ROOT: root + "/docs", WRITER_STATE_DIR: root + "/state", WRITER_CLIENTLOG: root + "/c.log",
+  LISTEN_INJECT_URL: `http://127.0.0.1:${sink.address().port}/webhook/inject`, WRITER_ASSISTANT_NAME: "Helper" };
+for (const name of ["WRITER_GUEST", "SCHOOL_MODE", "WRITER_FEATURES_ON", "WRITER_FEATURES_OFF", "WRITER_TOKEN"]) delete env[name];
+const server = spawn(UVICORN, ["app:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", String(port), "--log-level", "warning"], { cwd: REPO, stdio: "ignore", env });
+const send = async (method, url, body) => { const r = await fetch(base + url, { method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) }); return r.ok ? r.json() : r.status; };
+const put = async (m) => { const r = await send("PUT", "api/morning/" + m.date, m); if (!r.ok) throw new Error("the morning was refused: " + r); return r; };
+const read = () => send("GET", "api/morning/latest");
+const stored = async (p) => (await send("GET", "api/doc?path=" + encodeURIComponent(p)))?.content;
+// Waits for a value, and answers with what there is in the end, so a failure shows it.
+async function until(get, want, ms = 10000) {
+  for (const end = Date.now() + ms; Date.now() < end; await pause(100)) if (JSON.stringify(await get()) === JSON.stringify(want)) return want;
+  return get();
+}
+
+let browser;
+try {
+  for (let i = 0; i < 80; i++) { try { if ((await fetch(base + "api/tree")).ok) break; } catch {} await pause(250); }
+  const NOTE = "# Note\n\nThe first line.\n", OTHER = "# Other\n\nOther text.\n";
+  await send("PUT", "api/doc", { path: "Note.md", content: NOTE });
+  await send("PUT", "api/doc", { path: "Other.md", content: OTHER });
+  await send("PUT", "api/doc", { path: "plans/network change.md", content: "# The network change\n\nThe plan.\n" });
+  browser = await chromium.launch({ executablePath: chromiumPath });
+  const errors = [];
+  async function context(options = {}) {
+    const made = await browser.newContext({ timezoneId: "UTC", locale: "en-US", ...options });
+    await made.clock.setFixedTime(new Date(at(TODAY, 8, 50)));
+    return made;
+  }
+  async function open(made, url = "next", init) {
+    const page = await made.newPage();
+    page.setDefaultTimeout(10000);
+    page.on("pageerror", (e) => errors.push(e.message));
+    const asked = [];
+    page.on("request", (r) => asked.push(r.url()));
+    if (init) await init(page);
+    await page.goto(base + url, { waitUntil: "load" });
+    await page.waitForFunction(() => window.vesselNext);
+    return Object.assign(page, { asked });
+  }
+  const wide = await context({ viewport: { width: 1600, height: 950 } });
+  const shot = async (page, name) => { if (shots) await page.screenshot({ path: path.join(shots, name + ".png") }); };
+  const address = (page) => page.evaluate(() => location.search);
+  const onShow = (page) => page.locator("main > .mo").isVisible();
+  const go = async (page, url) => { await page.goto(base + url, { waitUntil: "load" }); await page.waitForFunction(() => window.vesselNext); };
+  const docOpen = (page, want) => page.waitForFunction((p) => window.vesselNext.documents.path === p, want, { timeout: 8000 })
+    .then(() => want, () => page.evaluate(() => window.vesselNext.documents.path));
+  const text = (page, selector) => page.locator(selector).allInnerTexts().then((all) => all.map((t) => t.replace(/\s+/g, " ")));
+  const whats = (page) => text(page, ".mo-things .mo-what");
+  const badge = (page) => page.evaluate(() => { const c = document.querySelector("#morning-btn .mo-count"); return c.hidden ? "" : c.textContent; });
+  const thing = (id) => `.mo-things li[data-id="${id}"]`;
+  const act = (page, id, name) => page.click(`${thing(id)} [data-key="${name}:${id}"]`);
+  const editorText = (page) => page.evaluate(() => window.vesselNext.documents.active.content);
+  const row = (page, p) => page.click(`ui-tree-item[value="f:${p}"] ui-tree-item-label`);
+  const toast = async (page) => { await page.waitForSelector("#toast:not([hidden])"); const t = await page.locator("#toast").innerText(); await page.evaluate(() => { document.querySelector("#toast").hidden = true; }); return t; };
+
+  // ---- switched off: nothing of it is loaded or in the page ----
+  let page = await open(wide, "next?morning");
+  await pause(600);
+  same("off, there is no button and no page", [await page.locator("#morning-btn").count(), await page.locator(".mo").count()], [0, 0]);
+  same("nothing of it is asked for", page.asked.filter((u) => u.includes("morning") && !u.includes("next?morning")), []);
+  await page.keyboard.press("Control+k");
+  await page.locator("#palette input").fill("Morning");
+  await pause(300);
+  same("and the palette has no entry", await page.locator('#palette [data-slot="command-item"]:visible').count(), 0);
+  await page.close();
+
+  // ---- on, with nothing in it ----
+  await send("POST", "api/features", { set: { morning: true } });
+  page = await open(wide, "next?doc=Note.md");
+  await page.waitForSelector("#morning-btn");
+  same("Morning sits beside Today", await page.evaluate(() => { const a = document.querySelector("#today").getBoundingClientRect(), b = document.querySelector("#morning-btn").getBoundingClientRect();
+    return [Math.abs(a.top - b.top) < 2, b.left > a.right]; }), [true, true]);
+  await docOpen(page, "Note.md");
+  await page.click("#morning-btn");
+  await page.waitForSelector(".mo-say:has-text('fills it in')");
+  same("with no morning, a sentence says what this is", await page.locator(".mo-page").innerText(),
+    "Morning\n\nA page of what needs you today, from your calendar, messages, tickets and alerts. Helper fills it in, and has not put anything here yet.");
+  same("it is at ?morning", await address(page), "?morning");
+  same("the list, the top bar and the side pane stay", [await page.locator("#tree").isVisible(), await page.locator(".top").isVisible(), await page.locator("#side").isVisible()], [true, true, true]);
+
+  // ---- yesterday's, then today's, without a reload ----
+  await put(morning(YESTERDAY));
+  await page.waitForSelector(".mo-stale");
+  same("an old page says today is not filled in", (await page.locator(".mo-stale").innerText()).replace(/This is \w+'s/, "This is that day's"),
+    "Today has not been filled in yet. This is that day's page.");
+  same("and shows the last one, with its count on the button", [await whats(page).then((w) => w.length), await badge(page)], [4, "4"]);
+  await put(morning(TODAY));
+  await page.waitForSelector(".mo-stale", { state: "detached" });
+  same("today's arrives by itself", await page.locator(".mo h1").innerText(), new Date(TODAY + "T12:00Z").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" }));
+  same("the things are ranked as they were sent", [await text(page, ".mo-things .mo-rank"), (await whats(page))[0]], [["1", "2", "3", "4"], "Free up disk on the build runners"]);
+  same("a source that was not read is said to be", [await text(page, ".mo-sources .mo-failed"), await text(page, ".mo-waiting .mo-missing")],
+    [["Slack not checked: the sign-in expired"], ["Slack is missing from this list: the sign-in expired."]]);
+  same("who has waited longest is first", await text(page, ".mo-waiting .mo-head b"), ["Ada Example", "Bo Sample", "Storage sales"]);
+  same("the day has its meetings, and the gap after them", [await page.locator(".mo-meet").count(), await text(page, ".mo-today h2 small")], [5, ["5 meetings, longest gap 2 h 30 min"]]);
+  same("meetings that overlap stand side by side", await page.locator(".mo-meet.mo-maybe").evaluateAll((all) => { const [a, b] = all.map((e) => e.getBoundingClientRect()); return a.right <= b.left + 1; }), true);
+  same("alerts still going on are apart from the cleared ones", [await text(page, ".mo-alerts h3"), await text(page, ".mo-alerts h2 small"), await page.locator(".mo-track i").count()],
+    [["Still going on", "Fired and cleared"], ["1 going on, 2 cleared"], 6]);
+  same("tickets changed and stuck", [await page.locator(".mo-tickets .mo-rows li").count(), await text(page, ".mo-tickets .mo-warning-text")], [3, ["9 days"]]);
+  same("links go out in a new tab, and documents open here", await page.evaluate(() => [...document.querySelectorAll(".mo-things .mo-what a")].map((a) => [a.getAttribute("href"), a.target])),
+    [["https://example.com/alerts/1", "_blank"], ["?doc=plans%2Fnetwork%20change.md", ""], ["mailto:sales@example.com", "_blank"], ["?doc=plans%2Fnot%20there.md", ""]]);
+  const columns = (p) => p.evaluate(() => [".mo-needs", ".mo-today"].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; }));
+  const [needsAt, todayAt] = await columns(page);
+  same("with room, the calendar is beside what needs you", [todayAt[0] > needsAt[0], todayAt[1] === needsAt[1]], [true, true]);
+  await shot(page, "morning-wide-light");
+
+  // ---- done and tomorrow ----
+  const second = await open(wide, "next?morning");
+  await second.waitForSelector(".mo-things li");
+  await act(page, "disk", "done");
+  await page.waitForSelector(`${thing("disk")}.mo-done`);
+  same("done is struck through and no longer counted", [await badge(page), await page.locator(`${thing("disk")} .mo-why`).isVisible(), await text(page, ".mo-needs h2 small")], ["3", false, ["3 left"]]);
+  same("a second tab sees it without a reload", [await until(() => second.locator(`${thing("disk")}.mo-done`).count(), 1), await until(() => badge(second), "3")], [1, "3"]);
+  await act(page, "quote", "tomorrow");
+  await page.waitForSelector(thing("quote"), { state: "detached" });
+  same("put off leaves the list", [await badge(page), await text(page, ".mo-later")], ["2", ["1 thing put off until tomorrow. Bring back"]]);
+  await page.reload({ waitUntil: "load" });
+  await page.waitForSelector(".mo-things li");
+  same("both are kept after a reload", [await page.locator(`${thing("disk")}.mo-done`).count(), await page.locator(thing("quote")).count(), await badge(page)], [1, 0, "2"]);
+  await page.click('[data-key="back"]');
+  await page.waitForSelector(thing("quote"));
+  same("and can be brought back", [await badge(page), await page.locator(".mo-later").count()], ["3", 0]);
+  await act(page, "disk", "done");
+  await page.waitForSelector(`${thing("disk")}:not(.mo-done)`);
+  same("done can be undone", (await read()).marks, {});
+
+  // ---- a note and its answer ----
+  await act(page, "review", "note");
+  await page.keyboard.type("tell them the 14th is fine");
+  await put(morning(TODAY, { summary: "Read again at nine." }));      // the page is drawn anew under the typing
+  await page.waitForSelector(".mo-top p:has-text('nine')");
+  await page.keyboard.type(", and thanks");
+  same("what is being typed survives a redraw", [await page.locator(".mo-composer textarea").inputValue(), await page.evaluate(() => document.activeElement.tagName)], ["tell them the 14th is fine, and thanks", "TEXTAREA"]);
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".mo-note");
+  same("the note shows under the thing", await text(page, `${thing("review")} .mo-note`), ["You tell them the 14th is fine, and thanks"]);
+  same("and reached the assistant", await until(() => relay.got.length, 1), 1);
+  const note = (await read()).notes.review[0];
+  await send("POST", "api/morning/reply", { date: TODAY, id: "review", note: note.id, text: "Told them." });
+  await page.waitForSelector(".mo-reply");
+  same("its answer arrives by itself, in the other tab too", [await text(page, `${thing("review")} .mo-reply`), await until(() => text(second, ".mo-reply"), ["Helper Told them."])], [["Helper Told them."], ["Helper Told them."]]);
+  relay.down = true;
+  await act(page, "quote", "note");
+  await page.keyboard.type("ask for twenty");
+  await page.click(`${thing("quote")} [data-key="send:quote"]`);
+  await page.waitForSelector(".mo-undelivered");
+  same("a note that was not delivered says so", await text(page, ".mo-undelivered"), ["Not delivered to Helper. It will be found when this morning is next read."]);
+  relay.down = false;
+  await second.close();
+
+  // ---- hostile text is text ----
+  const bad = morning(TODAY, { summary: HOSTILE });
+  bad.needs.push({ id: "evil", what: HOSTILE, why: HOSTILE, due: HOSTILE, source: "email" });
+  bad.sources[2].note = HOSTILE; bad.calendar[0].title = HOSTILE; bad.waiting[0].asks = HOSTILE; bad.alerts.items[0].name = HOSTILE; bad.tickets.stuck[0].why = HOSTILE;
+  await put(bad);
+  await page.waitForSelector(thing("evil"));
+  same("hostile text is shown as text", [(await page.locator(`${thing("evil")} .mo-what`).innerText()), await page.locator(".mo img, .mo script").count(), await page.evaluate(() => window.hit ?? null)], [HOSTILE, 0, null]);
+  // the server refuses such a link; the page does not follow one either
+  const file = `${root}/state/mornings/${TODAY}.json`, record = JSON.parse(fs.readFileSync(file));
+  record.morning.needs[0].link = "javascript:window.hit=2"; record.morning.needs[1].link = "data:text/html,x";
+  fs.writeFileSync(file, JSON.stringify(record));
+  await page.reload({ waitUntil: "load" });
+  await page.waitForSelector(thing("evil"));
+  same("a link of another kind is plain text", await page.locator(`${thing("disk")} .mo-what a, ${thing("review")} .mo-what a`).count(), 0);
+  await put(morning(TODAY));
+
+  // ---- the document underneath ----
+  await go(page, "next?doc=Note.md");
+  await docOpen(page, "Note.md");
+  if (await page.locator("#preview").isVisible()) await page.click("#preview-toggle button");
+  await page.click(".cm-content");
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("Typed and left.");
+  await page.click("#morning-btn");      // at once, before the save that waits for a pause
+  await page.waitForSelector(".mo-things li");
+  same("the page covers the document, which is saved as it is", await until(() => stored("Note.md"), NOTE + "Typed and left."), NOTE + "Typed and left.");
+  await page.keyboard.type("unseen");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("unseen");
+  await page.keyboard.press("Control+Shift+P");
+  same("nothing is typed into what is covered", [await editorText(page), await page.evaluate(() => !!document.activeElement.closest("#editor"))], [NOTE + "Typed and left.", false]);
+  same("nothing from elsewhere is put in it either", await page.evaluate(() => window.vesselWriter.insertBlock("unseen")), false);
+  same("its row is not the current one, and the title is the morning's", [await page.locator("ui-tree-item[data-current], ui-tree-item-label[data-current]").count(), (await page.title()).startsWith("Morning, ")], [0, true]);
+  await page.goBack();
+  await page.waitForSelector("main > .mo", { state: "hidden" });
+  same("Back returns to the document", [await address(page), await editorText(page)], ["?doc=Note.md", NOTE + "Typed and left."]);
+  await page.click(".cm-content");
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" And on.");
+  same("which takes typing again", await until(() => stored("Note.md"), NOTE + "Typed and left. And on."), NOTE + "Typed and left. And on.");
+  await page.goForward();
+  await page.waitForSelector("main > .mo", { state: "visible" });
+  same("and Forward to the morning", await address(page), "?morning");
+
+  // the server cannot be reached: the text stays, through the morning and to another document only once it is stored
+  await page.click("#morning-btn");
+  same("the button leaves it too", [await onShow(page), await address(page)], [false, "?doc=Note.md"]);
+  const refused = (route) => (route.request().method() === "GET" ? route.continue() : route.abort());
+  await page.route(/api\/(doc|yupdate)(\?|$)/, refused);
+  await page.click(".cm-content");
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" Held.");
+  await page.click("#morning-btn");
+  await page.waitForSelector("main > .mo", { state: "visible" });
+  await row(page, "Other.md");
+  await pause(1500);
+  const whole = NOTE + "Typed and left. And on. Held.";
+  same("a document that cannot be saved stays open, as in any switch", [await onShow(page), await editorText(page)], [false, whole]);
+  await page.unroute(/api\/(doc|yupdate)(\?|$)/, refused);
+  same("and is stored once it can be", await until(() => stored("Note.md"), whole, 40000), whole);
+
+  // opening another document from the morning, and back to it
+  await page.click("#morning-btn");
+  await page.waitForSelector("main > .mo", { state: "visible" });
+  await row(page, "Other.md");
+  same("opening a document leaves the morning", [await docOpen(page, "Other.md"), await onShow(page), await address(page)], ["Other.md", false, "?doc=Other.md"]);
+  await page.goBack();
+  await page.waitForSelector("main > .mo", { state: "visible" });
+  same("and Back returns to it", await address(page), "?morning");
+  await row(page, "Other.md");
+  same("choosing the document underneath leaves it too", [await docOpen(page, "Other.md"), await onShow(page)], ["Other.md", false]);
+  same("no document was changed by any of it", [await stored("Note.md"), await stored("Other.md")], [whole, OTHER]);
+
+  // a document changed underneath does not take the page away
+  await page.click("#morning-btn");
+  await send("POST", "api/move", { old: "Other.md", new: "Renamed.md", kind: "document" });
+  await page.waitForFunction(() => window.vesselNext.documents.active?.path === "Renamed.md" && window.vesselNext.documents.path);
+  await pause(500);
+  same("renamed underneath, the morning stays", [await onShow(page), await address(page), await page.evaluate(() => document.querySelector("#work").inert)], [true, "?morning", true]);
+
+  // ---- a thing that links to a document ----
+  await page.click(`${thing("retro")} .mo-what a`);
+  same("a link to a document that is not there says so", [await toast(page), await onShow(page)], ["There is no document called “plans/not there.md” here.", true]);
+  await page.click(`${thing("review")} .mo-what a`);
+  same("a link to one opens it here", [await docOpen(page, "plans/network change.md"), await onShow(page)], ["plans/network change.md", false]);
+  await page.goBack();
+  await page.waitForSelector("main > .mo", { state: "visible" });
+
+  // ---- days, addresses, the palette ----
+  await page.click('[data-key="earlier"]');
+  await page.waitForSelector(`.mo-things button[disabled]`);
+  same("an earlier morning has its own address and cannot be ticked",
+    [await address(page), await page.locator(".mo-things button:not([disabled])").count(), await page.locator(".mo-stale").count()], [`?morning=${YESTERDAY}`, 0, 0]);
+  await page.click('[data-key="later"]');
+  await page.waitForSelector(`.mo-things button:not([disabled])`);
+  same("and Later goes back to the latest", await address(page), "?morning");
+  await page.goto(base + `next?morning=${YESTERDAY}`, { waitUntil: "load" });
+  await page.waitForSelector(`.mo-things button[disabled]`);
+  same("a day is reachable by its address", [await address(page), await page.locator(".mo h1").innerText()],
+    [`?morning=${YESTERDAY}`, new Date(YESTERDAY + "T12:00Z").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" })]);
+  await page.goto(base + "next?morning=2001-01-01", { waitUntil: "load" });
+  await page.waitForSelector(".mo-say");
+  same("a day with none says so", await page.locator(".mo-say").innerText(), "There is no morning for that day. Show the latest");
+  await page.click('[data-key="latest"]');
+  await page.waitForSelector(".mo-things li");
+  await go(page, "next?doc=Note.md");
+  await docOpen(page, "Note.md");
+  await page.keyboard.press("Control+k");
+  await page.locator("#palette input").fill("Morning");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".mo-things li");
+  same("the palette has it", [await onShow(page), await address(page)], [true, "?morning"]);
+
+  // ---- put off, it is back the next day ----
+  await act(page, "quote", "tomorrow");
+  await page.waitForSelector(thing("quote"), { state: "detached" });
+  const next = morning(TOMORROW);
+  next.needs = next.needs.slice(0, 1);
+  await put(next);
+  await page.waitForSelector(thing("quote"));
+  same("a thing put off is on the next morning, listed or not", await whats(page), ["Free up disk on the build runners", "Answer the storage quote"]);
+  fs.rmSync(`${root}/state/mornings/${TOMORROW}.json`);
+
+  // ---- theme and typeface ----
+  await page.reload({ waitUntil: "load" });
+  await page.waitForSelector(".mo-things li");
+  const look = () => page.evaluate(() => [getComputedStyle(document.querySelector(".mo")).backgroundColor, getComputedStyle(document.querySelector(".mo-what")).fontFamily.split(",")[0]]);
+  const light = await look();
+  await page.evaluate(() => { localStorage.setItem("vw_theme", "dark"); localStorage.setItem("vw_font", "mono"); });
+  await page.reload({ waitUntil: "load" });
+  await page.waitForSelector(".mo-things li");
+  const changed = await look();
+  same("it follows the theme and the typeface", [changed[0] !== light[0], changed[1] !== light[1], changed[1]], [true, true, "ui-monospace"]);
+  await page.evaluate(() => localStorage.removeItem("vw_font"));
+  await page.reload({ waitUntil: "load" });
+  await page.waitForSelector(".mo-things li");
+  await act(page, "disk", "done");
+  await page.waitForSelector(`${thing("disk")}.mo-done`);
+  await shot(page, "morning-wide-dark");
+
+  // ---- the list in a window of its own ----
+  await page.evaluate(() => localStorage.setItem("vw_theme", "light"));
+  await go(page, "next?doc=Note.md");
+  await docOpen(page, "Note.md");
+  const [list] = await Promise.all([wide.waitForEvent("page"), page.evaluate(() => window.vesselNext.parts.open("documents"))]);
+  list.on("pageerror", (e) => errors.push(e.message));
+  await list.waitForSelector("#morning-btn");
+  await list.click("#morning-btn");
+  await page.waitForSelector("main > .mo", { state: "visible" });
+  same("from the list's window, the morning shows in the writer's", [await onShow(page), await list.locator(".mo").count()], [true, 0]);
+  await list.close();
+  await page.close();
+
+  // ---- a narrow pane, and a phone ----
+  const narrow = await context({ viewport: { width: 1100, height: 800 } });
+  page = await open(narrow, "next?morning");
+  await page.waitForSelector(".mo-things li");
+  const [n1, t1] = await columns(page);
+  same("narrowed by the panes, it is one column", [n1[0] === t1[0], t1[1] > n1[1]], [true, true]);
+  await narrow.close();
+
+  const phone = await context({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  page = await open(phone, "next?morning");
+  await page.waitForSelector(".mo-things li");
+  same("on a phone it is one column with the calendar second", await page.evaluate(() => [".mo-needs", ".mo-today", ".mo-alerts", ".mo-waiting", ".mo-tickets"]
+    .map((s) => document.querySelector(s).getBoundingClientRect().top).every((top, i, all) => !i || top > all[i - 1])), true);
+  same("and nothing is wider than the screen", await page.evaluate(() => { const mo = document.querySelector(".mo"); return [mo.scrollWidth <= mo.clientWidth, document.documentElement.scrollWidth <= innerWidth,
+    [...mo.querySelectorAll(".mo-panel, .mo-panel *")].filter((e) => !e.closest(".mo-short") && e.getBoundingClientRect().right > innerWidth + 1).map((e) => e.className)]; }), [true, true, []]);
+  await shot(page, "morning-phone");
+  await page.click('.tabbar [data-tab="documents"]');
+  await row(page, "Note.md");
+  await page.waitForSelector("main > .mo", { state: "hidden" });
+  same("a document chosen in the drawer leaves it", await docOpen(page, "Note.md"), "Note.md");
+  await page.click('.tabbar [data-tab="documents"]');
+  await page.click("#morning-btn");
+  await page.waitForSelector("main > .mo", { state: "visible" });
+  await pause(400);
+  same("its button closes the drawer", await page.evaluate(() => document.body.classList.contains("slide-out")), false);
+  await phone.close();
+
+  // ---- switched off again ----
+  await send("POST", "api/features", { set: { morning: false } });
+  page = await open(wide, "next?morning");
+  await pause(600);
+  same("switched off, it is gone", [await page.locator("#morning-btn").count(), await page.locator(".mo").count()], [0, 0]);
+  same("no page errors", errors, []);
+} finally {
+  await browser?.close();
+  server.kill();
+  sink.close();
+  fs.rmSync(root, { recursive: true, force: true });
+}
+if (failures.length) { console.error(JSON.stringify(failures, null, 1)); process.exit(1); }

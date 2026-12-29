@@ -2,7 +2,8 @@
 // No page element is touched here.
 //
 // Events: "change" after anything in `comments`, `resolved` or `notes` changed, "renamed" { from, to } when the document
-// went to a new path, and "news" when the assistant said something new.
+// went to a new path, and "news" when the assistant said something new. The stream is the one the page always holds, so
+// other parts hear it here (morning-store.js): "stream" with each thing it says, "connected" when it is (back) up.
 import { api, clientLog } from "./api.js?v=n2";
 
 const AGAIN_MS = 3000;
@@ -77,13 +78,17 @@ export class CommentStore extends EventTarget {
   // It has no replay, so after a break the document's comments are read again.
   #connect() {
     const stream = new EventSource("api/comments/stream");
-    stream.onopen = () => { if (this.#lost) this.#load(); this.#lost = false; };
+    stream.onopen = () => { if (this.#lost) { this.#load(); this.#tell("connected"); } this.#lost = false; };
     stream.onerror = () => {
       this.#lost = true;
       if (stream.readyState === EventSource.CLOSED) setTimeout(() => this.#connect(), AGAIN_MS);
     };
     stream.onmessage = ({ data }) => {
-      try { this.#receive(JSON.parse(data)); } catch (e) { clientLog("error", "next: comment event failed: " + e); }
+      try {
+        const event = JSON.parse(data);
+        this.#tell("stream", event);
+        this.#receive(event);
+      } catch (e) { clientLog("error", "next: comment event failed: " + e); }
     };
   }
 
