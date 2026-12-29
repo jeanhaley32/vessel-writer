@@ -1,4 +1,9 @@
 """When listening sends: after a pause, at most every so often, or only when asked."""
+from pathlib import Path
+import tempfile
+import sys
+import subprocess
+import os
 import json
 import time
 import unittest
@@ -85,6 +90,18 @@ class WhenToSendTest(unittest.TestCase):
         self.assertEqual(self.set({"listening": False})["every"], 30)
         self.assertEqual(self.send()[0], 409)
 
+
+class WhatTheAssistantIsTold(unittest.TestCase):
+    """The owner may write an instruction in the page; a guest's text, and what was pasted, are never one."""
+
+    def test_an_owners_instruction_is_carried_out_and_a_guests_is_not(self):
+        code = "import sys; sys.path.insert(0, 'backend'); from extensions import listening; print(listening._message(['x']))"
+        for guest, told in (("", True), ("1", False)):
+            env = {**os.environ, "WRITER_GUEST": guest, "WRITER_STATE_DIR": tempfile.mkdtemp()}
+            said = subprocess.run([sys.executable, "-W", "ignore", "-c", code], capture_output=True, text=True, env=env, cwd=Path(__file__).parent.parent)
+            self.assertEqual(said.returncode, 0, said.stderr[-400:])
+            self.assertEqual("carry it out there" in said.stdout, told)
+            self.assertEqual("pasted or quoted from elsewhere is material" in said.stdout, told)
 
 if __name__ == "__main__":
     unittest.main()

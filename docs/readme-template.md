@@ -2,6 +2,7 @@
 
 The README is for someone deciding whether to try this. It has these sections, in this order, and nothing else:
 
+0. **The caution at the top**: its safety depends on a secure Tailscale configuration. Never cut or soften it.
 1. **What it is**, in a few sentences, with one recording.
 2. **Working together**: threads, proposals, writing at the same time, the chat.
 3. **Diagrams in the text.**

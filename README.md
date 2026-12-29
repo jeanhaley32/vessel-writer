@@ -1,16 +1,25 @@
 # vessel-writer
 
+> [!CAUTION]
+> **The safety of this whole setup depends on a secure Tailscale configuration.** Run it only inside your own private Tailscale network, and never on the public internet. Anyone who gets in can read your documents and use a Claude session that has access to your machine. Read [Security](#security) before you start.
+
 A shared desk for you and an AI model, where you lead. You set the direction and decide what stays. The model reads along, discusses a passage where it stands, suggests rewordings, and drafts beside you when you ask. You host it yourself, and your documents are stored on your own machine.
 
 ![You and the model writing in the same document at the same time](docs/images/together.gif)
 
-You stay in charge of the text. What the model writes is tinted so you can tell it apart, a proposal waits for your yes, and every earlier version can be brought back.
+What the model writes into the document is tinted, so you can tell it apart until the writer is next restarted. A proposal changes nothing until you accept it. Earlier versions are kept, up to 12 hours of editing for each document, and you can restore any of them.
 
-Everything also works without a model. Confirmed on Linux and macOS, not tested on Windows.
+It is a markdown editor that runs in your browser, and it also works without a model. You then have no chat, and nobody answering in the text. Confirmed on Linux and macOS, not tested on Windows.
 
 ## Working together
 
-### Discuss a passage where it stands
+### Give it a mess, get back a plan
+
+Put down whatever you have, in any order, and write what you want done with it. With "sees your edits" on, the model replaces the lot with a finished version, in the same place.
+
+![A list of ingredients and one instruction becoming a recipe and a schedule](docs/images/organise.gif)
+
+### Comment on a passage
 
 Select some text and start a thread on it. The model answers there, and the conversation stays attached to those words until you resolve it.
 
@@ -18,19 +27,19 @@ Select some text and start a thread on it. The model answers there, and the conv
 
 ### Let it suggest, and decide
 
-A proposal shows the old words and the new ones side by side. Accept puts it in the document, and you can undo that.
+A proposal strikes out the old words and shows the new ones after them. Accepting it makes the change, and you can undo that.
 
 ![Accepting a proposed change](docs/images/proposal.gif)
 
 ### Write at the same time
 
-The model edits the live document, not a copy, so neither of you overwrites the other. Turn on "sees your edits" and it follows what you change as you go.
+You and the model edit the same live document. Each of its edits changes only the passage it names, so what you type elsewhere is kept. Turn on "sees your edits" and your changes are sent to it as you work. It answers in the chat when it has something useful to say.
 
 ![Changing a line and the model answering about it unasked](docs/images/listening.gif)
 
 ### Talk about the draft
 
-The chat stays beside the page. Replies can draw diagrams and offer answers to pick.
+The chat stays beside the page. A reply can include a diagram, or end with a question and a few answers to choose from.
 
 ![Asking a question and picking an answer](docs/images/chat.gif)
 
@@ -93,14 +102,14 @@ Outside that setup there is no authentication to rely on and no guarantee of sec
 
 Every setting is in [docs/configuration.md](docs/configuration.md).
 
-## Suggested: set it up with Claude
+## Set it up with Claude
 
-The writer is at its best with a model beside it. Claude is the only one supported today. It runs as [Claude Code](https://claude.com/claude-code) on your own machine, signed in with your own Anthropic account. What it reads from your documents is sent to Anthropic. It connects through two pieces, and you need both:
+Claude is the only model supported today. It runs as [Claude Code](https://claude.com/claude-code) on your own machine, signed in with your own Anthropic account. What it reads from your documents is sent to Anthropic. It connects through two pieces, and you need both:
 
-- **[agent-relay](https://github.com/jeanhaley32/agent-relay)** is how the writer reaches Claude. It carries the chat, and it tells Claude when you comment, reply or change the text. Without it Claude never hears from the page. It is a separate program, and needs Tailscale, which is how it knows a message is from you, and a proxy such as nginx in front.
+- **[agent-relay](https://github.com/jeanhaley32/agent-relay)** is how the writer reaches Claude. It carries the chat, and it tells Claude when you comment, reply or change the text. Without it Claude never hears from the page. It is a separate program. It needs Tailscale, which is how it knows a message is from you, and it needs a proxy such as nginx in front of it.
 - **`writer-mcp`** is how Claude reaches the writer: reading documents, answering in threads, proposing changes and writing. It comes with this repository and needs Go 1.25 or later to build.
 
-The relay gives whoever can chat a Claude session with access to your machine. Read its [SECURITY.md](https://github.com/jeanhaley32/agent-relay/blob/main/SECURITY.md) before turning it on.
+Anyone who can use the relay's chat has a Claude session with access to your machine. Read its [SECURITY.md](https://github.com/jeanhaley32/agent-relay/blob/main/SECURITY.md) before turning it on.
 
 Claude can do the setup. Open Claude Code in the `vessel-writer` folder and paste this:
 
@@ -132,7 +141,7 @@ Never print a token or a password.
 
 ## How it is built
 
-A FastAPI server and a browser page with no build step. Documents are edited live through Yjs and CodeMirror. An assistant connects through `writer-mcp`, a small Go program.
+A FastAPI server and a browser page with no build step. Documents are edited live through Yjs and CodeMirror. Claude connects through `writer-mcp`, a small Go program.
 
 More in [docs](docs): [every feature in detail](docs/features.md), [how documents are stored](docs/storage.md), [writer-mcp](docs/writer-mcp.md), and [working on the code](docs/development.md).
 
