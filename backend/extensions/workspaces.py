@@ -12,7 +12,7 @@ import threading
 
 from fastapi import APIRouter, HTTPException
 
-from vfs import norm
+from vfs import followed, norm
 
 from . import registry, statefile
 
@@ -155,6 +155,22 @@ def _folder_deleted(path: str, lost: list, **_):
             _save(found)
 
 
+def _on_repath(documents: dict, renamed_folders: dict, **_):
+    with _lock:
+        found = _load()
+        before = repr(found)
+        for w in found:
+            w["open"] = documents.get(w.get("open"), w.get("open"))
+            for i in w["items"]:
+                if i["kind"] == "folder":
+                    i["path"] = followed(i["path"], renamed_folders)
+                elif i["kind"] == "doc":
+                    i["path"] = documents.get(i["path"], i["path"])
+        if repr(found) != before:
+            _save(found)
+
+
 registry.on("on_rename", _moved)
+registry.on("on_repath", _on_repath)
 registry.on("on_rmdir", _folder_deleted)
 registry.route(router)

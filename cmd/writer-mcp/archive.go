@@ -102,7 +102,11 @@ type orphansOut struct {
 	Comments []map[string]any `json:"comments"`
 }
 
-func trimFolder(folder string) string { return strings.Trim(strings.TrimSpace(folder), "/") }
+// trimFolder is cleanPath for an argument that may be left out: "" is the whole writer.
+func trimFolder(folder string) string {
+	folder, _ = cleanPath(folder)
+	return folder
+}
 
 // parseSince reads a day as this machine's midnight, the way a person means it.
 func parseSince(value string) (time.Time, error) {
@@ -241,7 +245,7 @@ func deleteFolder(ctx context.Context, c *Client, in folderArgs) (*mcp.CallToolR
 func listOrphans(ctx context.Context, c *Client, in orphanArgs) (*mcp.CallToolResult, orphansOut, error) {
 	var out orphansOut
 	err := c.do(ctx, "GET", query("/api/comments/orphans", map[string]string{
-		"path": strings.TrimPrefix(strings.TrimSpace(in.Path), "/"), "folder": trimFolder(in.Folder)}), nil, &out)
+		"path": trimFolder(in.Path), "folder": trimFolder(in.Folder)}), nil, &out)
 	return nil, out, err
 }
 

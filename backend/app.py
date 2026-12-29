@@ -170,7 +170,7 @@ def mkdir(body: PathBody):
 @app.post("/api/rmdir")
 async def rmdir(body: RmdirBody):      # on the loop, as delete is: no save can come between the delete and the end of its session
     try:
-        res = vfs.rmdir(body.path, body.recursive)
+        res = vfs.rmdir(_named(body.path, folder=True), body.recursive)
     except ValueError as e:
         raise HTTPException(409, str(e))
     for d in res.get("deleted_docs", []):
@@ -178,7 +178,7 @@ async def rmdir(body: RmdirBody):      # on the loop, as delete is: no save can 
     for d in res.get("deleted_docs", []):
         registry.fire("on_delete", vfs=vfs, path=d)
     res["workspace_items"] = []          # what the workspaces lost with it, which Undo puts back
-    registry.fire("on_rmdir", vfs=vfs, path=body.path, lost=res["workspace_items"])
+    registry.fire("on_rmdir", vfs=vfs, path=res["removed_folder"], lost=res["workspace_items"])
     _deleted_on_guest_instance()
     return res
 
@@ -215,9 +215,15 @@ def _purge_document(path: str) -> None:
     _end_session(path)
 
 
+def _named(path: str, folder: bool = False) -> str:
+    """The path a request means. A tab or a link from before a rename at start-up (VFS.clean_paths) still says the old
+    name, which norm() can turn into another's."""
+    return vfs.former(path, folder) or path
+
+
 @app.get("/api/doc")
 async def get_doc(path: str, collab: bool = False):
-    doc = vfs.read(path)
+    doc = vfs.read(_named(path))
     if doc is None:
         raise HTTPException(404, "not found")
     if collab:
@@ -280,6 +286,8 @@ async def put_doc(body: SaveBody, request: Request):
     if body.author not in (None, "assistant"):
         raise HTTPException(400, "author must be \"assistant\" or absent")
     role = getattr(request.state, "role", None)
+    if not body.create:
+        body.path = _named(body.path)
     path = _norm(body.path)
     if body.create:
         if vfs.has_document(path):
@@ -812,6 +820,7 @@ def reconcile():
 
 @app.post("/api/move")
 async def move(body: MoveBody):
+    body.old = _named(body.old, folder=body.kind == "folder")
     try:
         res = vfs.move(body.old, body.new, body.kind)
     except ValueError as e:
@@ -827,7 +836,7 @@ async def move(body: MoveBody):
 
 @app.post("/api/delete")
 async def delete(body: PathBody):
-    res = vfs.delete(body.path)
+    res = vfs.delete(_named(body.path))
     _end_session(res["deleted"])
     # tombstone marker propagates to recall so deleted writing stops surfacing
     registry.fire("on_delete", vfs=vfs, path=res["deleted"])
@@ -837,10 +846,10 @@ async def delete(body: PathBody):
 
 @app.post("/api/undelete")
 def undelete(body: PathBody):
-    res = vfs.undelete(body.path)
+    res = vfs.undelete(_named(body.path))
     if res["restored"] is None:
         raise HTTPException(404, "that document is gone")
-    registry.fire("on_undelete", vfs=vfs, path=body.path)
+    registry.fire("on_undelete", vfs=vfs, path=res["restored"])
     return res
 
 
@@ -1580,3 +1589,19 @@ def _first_matching_route(method: str, path: str):
 
 
 include_extension_routers()
+
+
+def _carry_renames() -> None:
+    """A store from before norm() stripped each segment: rename what it would no longer find, and have what is keyed by
+    path follow. A rename stays recorded as not carried until all of that has run, so that a crash has it run again."""
+    vfs.clean_paths()
+    documents, folders = vfs.uncarried()
+    if not documents and not folders:
+        return
+    for old, new in [*folders.items(), *documents.items()]:
+        log.warning("renamed %r to %r: a name may not begin or end with a space", old, new)
+    if registry.fire("on_repath", vfs=vfs, documents=documents, renamed_folders=folders):
+        vfs.carried()
+
+
+_carry_renames()

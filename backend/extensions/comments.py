@@ -795,6 +795,11 @@ def _on_move(vfs=None, old=None, new=None, **_):
     _on_loop(_follow_move, old, new)
 
 
+def _on_repath(documents: dict, **_):
+    for old, new in documents.items():
+        _follow_move(old, new)
+
+
 def _remember_loop():
     global _loop
     _loop = asyncio.get_running_loop()
@@ -803,5 +808,6 @@ def _remember_loop():
 registry.on("on_board_deleted", _on_board_deleted)
 registry.on("on_purge", _on_purge)
 registry.on("on_move", _on_move)
+registry.on("on_repath", _on_repath)
 router.add_event_handler("startup", _remember_loop)
 registry.route(router)

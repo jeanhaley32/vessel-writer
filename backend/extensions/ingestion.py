@@ -299,6 +299,14 @@ def _on_move(vfs=None, old=None, new=None, **_):
     threading.Thread(target=lambda: _guard(_repath, old, new), daemon=True).start()
 
 
+def _on_repath(documents: dict, **_):
+    def work():         # one after another, off the start-up path: recall may be slow or away
+        for old, new in documents.items():
+            _guard(_repath, old, new)
+
+    threading.Thread(target=work, daemon=True).start()
+
+
 def _guard(fn, *a):
     try:
         fn(*a)
@@ -312,6 +320,7 @@ if PG_DSN:
     registry.on("on_undelete", _on_undelete)
     registry.on("on_purge", _on_purge)
     registry.on("on_move", _on_move)
+    registry.on("on_repath", _on_repath)
     log.info("ingestion extension armed (collection=%s)", COLLECTION)
 else:
     log.warning("ingestion disabled: INGEST_PG_DSN unset")

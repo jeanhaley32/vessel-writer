@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode"
 )
 
 // Client is a thin HTTP client to the writer.
@@ -86,17 +87,25 @@ func isNotFound(err error) bool {
 	return errors.As(err, &se) && se.code == http.StatusNotFound
 }
 
-// cleanPath normalises a document path the same way the writer's own
-// _clean_path does, so a leading slash or stray spaces is not an error the
-// model has to learn about by trial.
+// cleanPath normalises a path as the writer's norm does, so a leading slash or
+// stray spaces is not an error the model has to learn about by trial, and what
+// is compared here is the name the writer stores: each part stripped, and the
+// empty, "." and ".." ones dropped.
 func cleanPath(p string) (string, error) {
-	p = strings.TrimSpace(p)
-	p = strings.TrimPrefix(p, "/")
-	if p == "" {
+	var parts []string
+	for _, part := range strings.Split(p, "/") {
+		if part = strings.TrimFunc(part, isSpace); part != "" && part != "." && part != ".." {
+			parts = append(parts, part)
+		}
+	}
+	if len(parts) == 0 {
 		return "", fmt.Errorf("path is required")
 	}
-	return p, nil
+	return strings.Join(parts, "/"), nil
 }
+
+// isSpace is what Python's str.strip takes off.
+func isSpace(r rune) bool { return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f }
 
 func query(path string, kv map[string]string) string {
 	v := url.Values{}

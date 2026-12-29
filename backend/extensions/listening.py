@@ -389,9 +389,20 @@ def _on_assistant_edit(path=None, rebase=None, **_):
             _persist_locked()
 
 
+def _on_repath(documents: dict, **_):
+    """The baselines follow their documents, or the whole of each would be sent again as new."""
+    with _lock:
+        held = [(baselines, old) for baselines in (_pending, _last_sent) for old in documents if old in baselines]
+        for baselines, old in held:
+            baselines[documents[old]] = baselines.pop(old)
+        if held:
+            _persist_locked()
+
+
 # on_change, not on_save: on_save fires once per 30s version slot (it feeds
 # ingestion), so listening on it held edits for up to half a minute before the
 # settle timer even started.
 registry.on("on_change", _on_save)
 registry.on("on_assistant_edit", _on_assistant_edit)
+registry.on("on_repath", _on_repath)
 registry.route(router)

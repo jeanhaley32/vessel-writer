@@ -7,6 +7,12 @@ its current blob, so a rename touches no content. Everything lives under
 `$WRITER_ROOT` (`blobs/`, `index.sqlite`, and a `manifest.json` of path to hash),
 so the corpus can be read and backed up without the app running.
 
+No name in a path begins or ends with a space: each segment is stripped. A store
+that holds such names from before is renamed when the server starts. A name that
+is taken gets a number. Versions, comments, boards, workspaces, books, hidden
+folders and the links in documents that are not deleted follow, and each rename
+is logged and kept in the index.
+
 ```
 backend/
   app.py            FastAPI app: pages, document API, live co-editing sessions

@@ -11,7 +11,7 @@ import uuid
 
 from fastapi import APIRouter, HTTPException
 
-from vfs import norm
+from vfs import followed, norm
 
 from . import registry, statefile
 
@@ -87,5 +87,19 @@ def _moved(old: str, new: str, **_):
             _save(after)
 
 
+def _on_repath(documents: dict, renamed_folders: dict, **_):
+    with _lock:
+        books = _load()
+        after = {}
+        for folder, book in books.items():
+            new = followed(folder, renamed_folders)
+            if new != folder and (new in books or new in after):
+                new = folder        # never over another book
+            after[new] = {**book, "order": [documents.get(p, p) for p in book["order"]]}
+        if after != books:
+            _save(after)
+
+
 registry.on("on_rename", _moved)
+registry.on("on_repath", _on_repath)
 registry.route(router)
