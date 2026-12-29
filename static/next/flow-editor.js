@@ -569,6 +569,7 @@ export class FlowEditor {
   #choose(ids, arrow = null) {
     this.#chosen = new Set(ids);
     this.#arrow = arrow;
+    this.#hover = null;      // what the pointer rests on has its handles again when the pointer next moves: until then only what is chosen has any
     const one = this.#chosen.size === 1 && this.#thing(ids[0]) ? this.#called(ids[0]) : null, edge = this.#flow.edges[this.#arrowIndex];
     this.#said.textContent = one !== null ? `${this.#isArea(ids[0]) ? `The boundary ${one}` : one || "A box"}, chosen` : edge ? `The arrow from ${this.#called(edge.from)} to ${this.#called(edge.to)}, chosen` : ids.length ? `${ids.length} things chosen` : "";
     this.#mark();

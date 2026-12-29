@@ -40,14 +40,15 @@ div.flow-picture { display: flow-root; }      /* the margins that hold the pictu
 .flow-copy { fill: none; stroke: var(--accent); stroke-width: calc(var(--px) * 1.5); pointer-events: none; }
 .flow-guide { stroke: var(--accent); stroke-width: var(--px); opacity: .7; pointer-events: none; }
 .flow-band { fill: color-mix(in srgb, var(--accent) 8%, transparent); stroke: var(--accent); stroke-width: var(--px); pointer-events: none; }
+/* what is chosen is in the accent: its outline and the grips that size it. Where an arrow can be pulled from is quieter, until the pointer is on it */
 .flow-hold circle { fill: transparent; }
-.flow-hold .dot { fill: var(--paper); stroke: var(--accent); stroke-width: calc(var(--px) * 1.5); }
+.flow-hold .dot { fill: var(--paper); stroke: var(--ink-3); stroke-width: var(--px); }
 .flow-hold { cursor: crosshair; }
-.flow-hold:hover .dot, .flow-hold.target .dot { fill: var(--accent); }
+.flow-hold:hover .dot, .flow-hold.target .dot { fill: var(--accent); stroke: var(--accent); }
 .flow-side { cursor: pointer; }
-.flow-side path { fill: none; stroke: var(--accent); stroke-width: calc(var(--px) * 1.7); stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.flow-side path { fill: none; stroke: var(--ink-3); stroke-width: calc(var(--px) * 1.5); stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 .flow-side:hover path { stroke: var(--paper); }
-.flow-grip .dot { fill: var(--accent); stroke: var(--paper); stroke-width: var(--px); }
+.flow-grip .dot { fill: var(--paper); stroke: var(--accent); stroke-width: calc(var(--px) * 1.5); }
 .flow-grip .hit { fill: transparent; }
 
 .flow-bar { position: absolute; width: max-content; max-width: 640px; padding: 2px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel);
