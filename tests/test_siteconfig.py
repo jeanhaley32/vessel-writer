@@ -21,7 +21,8 @@ class SiteConfigTest(unittest.TestCase):
         try:
             status, page, _ = server.request("GET", "/")
             self.assertEqual(status, 200)
-            self.assertEqual(page_config(page), {"owner": "You", "assistant": "Assistant", "relay": "", "classic": "classic"})
+            self.assertEqual(page_config(page), {"owner": "You", "assistant": "Assistant", "relay": "", "classic": "classic",
+                                                  "off": ["morning"]})      # opt-in: off until asked for
             self.assertNotIn("{{", page)
             self.assertNotIn("Rodin", page)
         finally:
@@ -32,7 +33,8 @@ class SiteConfigTest(unittest.TestCase):
                                    "WRITER_RELAY_CHAT": "/relaychat/"})
         try:
             _, page, _ = server.request("GET", "/")
-            self.assertEqual(page_config(page), {"owner": "Ada", "assistant": "Babbage", "relay": "/relaychat", "classic": "classic"})
+            self.assertEqual(page_config(page), {"owner": "Ada", "assistant": "Babbage", "relay": "/relaychat", "classic": "classic",
+                                                  "off": ["morning"]})
             self.assertIn("Chat with Babbage", server.request("GET", "/classic")[1])      # the current page names it in the browser
         finally:
             server.stop()

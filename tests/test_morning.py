@@ -95,7 +95,7 @@ class Case(unittest.TestCase):
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
 class StorageTest(Case):
     def test_a_morning_is_stored_and_read_back(self):
-        self.assertEqual(self.call("GET", "/api/morning"), (200, {"dates": []}))
+        self.assertEqual(self.call("GET", "/api/morning"), (200, {"dates": [], "hide_private": False}))
         self.assertEqual(self.get(expect=404)["detail"], "there is no morning yet")
         sent = morning(day())
         out = self.put(sent)
@@ -188,6 +188,13 @@ class CheckTest(Case):
             (drop("needs", 0, "why"), "needs 1 (disk): why is missing"),
             (set_("needs", 0, "source", "weather"), "weather is not one of the sources"),
             (set_("needs", 0, "urgent", 1), "urgent must be true or false"),
+            (set_("needs", 0, "private", "yes"), "private must be true or false"),
+            (set_("calendar", 0, "private", 1), "private must be true or false"),
+            (set_("alerts", "items", 0, "private", "no"), "private must be true or false"),
+            (set_("waiting", 0, "private", 0), "private must be true or false"),
+            (set_("tickets", "changed", 0, "private", []), "private must be true or false"),
+            (set_("tickets", "stuck", 0, "private", "true"), "private must be true or false"),
+            (set_("summary_private", True), "'summary_private' is not a field"),
             (set_("needs", 0, "Due", "today"), "'Due' is not a field"),
             (set_("needs", 0, "link", "javascript:alert(1)"), "link must start with"),
             (set_("needs", 0, "link", "data:text/html,x"), "link must start with"),
@@ -426,6 +433,98 @@ class NoteTest(Case):
         self.note(day(), "disk", "one more", expect=429)
 
 
+def private_morning(on):
+    """One private thing of every kind, each with words that are nowhere else, and one open thing beside it."""
+    at = lambda h, m=0: f"{on}T{h:02}:{m:02}:00+00:00"
+    value = morning(on, needs=("disk",))
+    value["needs"].append(need("secret-need", "SECRET need", why="SECRET why", due="SECRET due", link="https://example.com/SECRET", private=True))
+    value["calendar"].append({"title": "SECRET meeting", "start": at(11), "end": at(12), "prep": "SECRET prep",
+                              "link": "https://example.com/SECRET-cal", "optional": True, "private": True})
+    value["alerts"]["items"].append({"id": "SECRET-a", "name": "SECRET alert", "severity": "warning", "note": "SECRET note",
+                                     "fired": [[at(2), None]], "private": True})
+    value["waiting"].append({"from": "SECRET person", "where": "email", "asks": "SECRET question", "since": at(1), "private": True})
+    value["tickets"]["changed"].append({"id": "SECRET-1", "title": "SECRET change", "change": "SECRET", "private": True})
+    value["tickets"]["stuck"].append({"id": "SECRET-2", "title": "SECRET stuck", "why": "SECRET", "days": 2, "private": True})
+    return value
+
+
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+class PrivateTest(Case):
+    def hide(self, value=True, expect=200):
+        status, out = self.call("POST", "/api/morning/private", {"hide": value})
+        self.assertEqual(status, expect, out)
+
+    def raw(self, path):
+        status, text, headers = self.server.request("GET", path)
+        self.assertEqual(status, 200, text)
+        return text, headers
+
+    def test_what_is_private_is_not_sent_while_hidden_and_all_is_for_the_assistant(self):
+        self.put(private_morning(day(1)))
+        self.note(day(1), "secret-need", "SECRET words on an older day")
+        self.put(private_morning(day()))
+        self.mark(day(), "secret-need", "done")
+        self.mark(day(), "disk", "done")
+        self.note(day(), "secret-need", "SECRET words")
+        whole = self.get()
+        self.assertEqual((whole["hide_private"], "private_hidden" in whole), (False, False))
+        self.assertIn("SECRET need", json.dumps(whole))
+
+        self.hide()
+        self.assertEqual(self.call("GET", "/api/morning")[1]["hide_private"], True)
+        for path in ("latest", day(), day(1), "latest?all=0"):
+            text, headers = self.raw(f"/api/morning/{path}")
+            self.assertNotIn("SECRET", text, path)
+            self.assertNotIn("secret-need", text, path)
+            self.assertEqual(headers["Cache-Control"], "no-store")
+        page = self.get()
+        self.assertEqual((page["hide_private"], page["private_hidden"]), (True, 6))
+        self.assertEqual(self.ids(page), (["disk"], []))
+        self.assertEqual((page["marks"], page["notes"], page["unanswered"]), ({"disk": "done"}, {}, []))
+        # the time stays taken, and says no more
+        self.assertEqual(page["morning"]["calendar"][1], {"title": "Private", "start": f"{day()}T11:00:00+00:00",
+                                                          "end": f"{day()}T12:00:00+00:00", "private": True})
+        self.assertEqual([len(page["morning"]["alerts"]["items"]), len(page["morning"]["waiting"]),
+                          len(page["morning"]["tickets"]["changed"]), len(page["morning"]["tickets"]["stuck"])], [1, 1, 1, 1])
+
+        everything = self.get("latest?all=1")
+        self.assertIn("SECRET need", json.dumps(everything))
+        self.assertEqual(everything["morning"], private_morning(day()))
+        self.assertIn("SECRET words on an older day", json.dumps(everything["unanswered"]))
+        self.assertIn("SECRET words", json.dumps(self.put(private_morning(day()))["unanswered"]), "the put answers the assistant")
+
+        self.hide(False)
+        self.assertIn("SECRET need", self.raw("/api/morning/latest")[0])
+
+    def test_a_private_thing_put_off_is_still_private_the_next_day(self):
+        self.put(private_morning(day(1)))
+        self.mark(day(1), "secret-need", "tomorrow")
+        self.put(morning(day()))
+        self.hide()
+        text, _ = self.raw("/api/morning/latest")
+        self.assertNotIn("SECRET", text)
+        self.assertEqual(json.loads(text)["private_hidden"], 1)
+
+    def test_the_choice_outlives_a_restart_and_a_damaged_one_hides(self):
+        self.put(private_morning(day()))
+        self.hide()
+        kept = Path(self.server.tmp) / "state" / "morning.json"
+        self.assertEqual(json.loads(kept.read_text()), {"hide_private": True})
+        state = {"morning": {"hide_private": True}}
+        other = Server(env_extra={"WRITER_FEATURES_ON": "morning"}, state=state)
+        self.addCleanup(other.stop)
+        self.assertEqual(self.call("GET", "/api/morning", server=other)[1]["hide_private"], True)
+        for damaged in ("{half", "[]", "{}", '"no"'):
+            kept.write_text(damaged)
+            self.assertNotIn("SECRET", self.raw("/api/morning/latest")[0], damaged)
+        self.hide(False)
+        self.assertEqual(self.get()["hide_private"], False)
+
+    def test_it_takes_true_or_false(self):
+        for bad in (None, "yes", 1):
+            self.hide(bad, expect=400)
+
+
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
 class StreamTest(Case):
     def test_open_pages_hear_of_a_morning_a_mark_and_a_note_on_the_comments_stream(self):
@@ -448,12 +547,22 @@ class StreamTest(Case):
         self.assertEqual(events(2)[1], {"type": "morning", "date": day()})
         self.note(day(), "disk", "private words")
         self.assertEqual({json.dumps(e) for e in events(4)}, {json.dumps({"type": "morning", "date": day()})}, "no more than the date is said")
+        heard_before = len(events(4))
+        self.call("POST", "/api/morning/private", {"hide": True})
+        self.assertIn({"type": "morning", "hide_private": True}, events(heard_before + 1))
+
+
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+class DocumentedTest(Case):
+    def test_the_example_in_the_docs_is_taken(self):
+        text = (Path(__file__).resolve().parent.parent / "docs" / "morning.md").read_text()
+        self.put(json.loads(text.split("```json\n")[1].split("```")[0]))
 
 
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
 class NotOfferedTest(Case):
     ROUTES = (("GET", "/api/morning"), ("GET", "/api/morning/latest"), ("PUT", f"/api/morning/{day()}"),
-              ("POST", "/api/morning/mark"), ("POST", "/api/morning/note"), ("POST", "/api/morning/reply"))
+              ("POST", "/api/morning/mark"), ("POST", "/api/morning/note"), ("POST", "/api/morning/reply"), ("POST", "/api/morning/private"))
 
     def closed(self, server, headers):
         for method, path in self.ROUTES:

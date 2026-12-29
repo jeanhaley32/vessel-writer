@@ -1,7 +1,7 @@
 // Draws one morning: what needs the owner, the alerts and who is waiting beside the day's meetings and the tickets.
 // Everything in a morning came through the assistant from mail, chat and tickets, so text is only ever set as text,
 // and a link is followed only when it is http, https, slack, mailto or a document of this writer.
-import { things } from "./morning-store.js?v=n1";
+import { things } from "./morning-store.js?v=n2";
 
 const DAY_PX = 58, HOUR = 36e5, SHORT = 45 * 6e4, DRAWN_AT_LEAST = 27 * 6e4;      // the last: what a meeting's box covers
 const WEB = /^(https?:|slack:|mailto:)/i, DOC = /^doc:/i;
@@ -72,6 +72,9 @@ function notes(of, { assistant }) {
     ...note.replies.map((reply) => el("p", "mo-reply", el("b", "", assistant), " ", el("span", "", reply.text)))))) : null;
 }
 
+// While some are hidden, an empty list is not said to be empty: what is private may be all there is.
+const unless = (page, words) => (page.private_hidden ? "" : words);
+
 function needs(page, how) {
   const all = things(page), put = all.filter((t) => t.mark === "tomorrow"), listed = all.filter((t) => t.mark !== "tomorrow");
   const list = el("ol", "mo-things", ...listed.map(({ item, mark, notes: said }, i) => {
@@ -97,9 +100,9 @@ function needs(page, how) {
   const back = button("Bring back", "back", () => how.mark(put.map((t) => t.item.id), "none"));
   back.disabled = !page.latest;
   // what was being written about may have left the page with a newer morning; the words are not thrown away
-  const orphan = how.writing && !listed.some((t) => t.item.id === how.writing);
-  return el("section", "mo-panel mo-needs", heading("Needs you", left ? `${left} left` : listed.length ? "all done" : "nothing"),
-    list, !listed.length && !put.length && el("p", "mo-quiet", "Nothing needs you."),
+  const orphan = !page.hide_private && how.writing && !listed.some((t) => t.item.id === how.writing);      // hidden is not gone
+  return el("section", "mo-panel mo-needs", heading("Needs you", left ? `${left} left` : unless(page, listed.length ? "all done" : "nothing")),
+    list, !listed.length && !put.length && !page.private_hidden && el("p", "mo-quiet", "Nothing needs you."),
     put.length > 0 && el("p", "mo-later", `${many(put.length, "thing")} put off until tomorrow. `, back),
     orphan && el("div", "mo-orphan", el("p", "mo-missing", "What you were writing about is no longer on this page. Your words:"), how.composer(how.writing, false)));
 }
@@ -136,7 +139,7 @@ function calendar(page, how) {
     const gap = e.from - free;
     if (gap >= HOUR) { place(el("p", "mo-free", `${long(gap)} free`), y_(free) + ((gap / HOUR) * DAY_PX) / 2 - 9); most = Math.max(most, gap); }
     if (e.edge) break;
-    const box = el("div", "mo-meet" + (e.optional ? " mo-maybe" : "") + (e.to - e.from < SHORT ? " mo-short" : ""),
+    const box = el("div", "mo-meet" + (page.hide_private && e.private ? " mo-private" : "") + (e.optional ? " mo-maybe" : "") + (e.to - e.from < SHORT ? " mo-short" : ""),
       el("b", "", link(e.title, e.link, how.openDoc)), " ", el("span", "mo-num mo-quiet", time(e.start)), e.prep && el("p", "", e.prep));
     box.style.height = Math.max(26, y_(e.to) - y_(e.from)) + "px";
     box.style.setProperty("--lane", e.lane);
@@ -175,9 +178,9 @@ function alerts(page, how) {
   };
   const list = (title, rows) => (rows.length ? [el("h3", "", title), el("ul", "", ...rows.map(row))] : []);
   const s = sourceOf(page, "alerts");
-  return panel(page, "alerts", "Alerts", `${on.length} going on, ${off.length} cleared`, "alerts",
+  return panel(page, "alerts", "Alerts", items.length ? `${on.length} going on, ${off.length} cleared` : unless(page, "0 going on, 0 cleared"), "alerts",
     items.length > 0 && el("div", "mo-axis", el("span"), el("span", "", el("span", "", time(from)), el("span", "", time(to)))),
-    ...list("Still going on", on), ...list("Fired and cleared", off), !items.length && s?.ok && el("p", "mo-quiet", "Nothing fired."));
+    ...list("Still going on", on), ...list("Fired and cleared", off), !items.length && s?.ok && !page.private_hidden && el("p", "mo-quiet", "Nothing fired."));
 }
 
 const rows = (list, head, sub) => el("ul", "mo-rows", ...list.map((item) => el("li", "", el("div", "mo-head", ...head(item)), el("p", "", ...sub(item)))));
@@ -185,7 +188,7 @@ const rows = (list, head, sub) => el("ul", "mo-rows", ...list.map((item) => el("
 function waiting(page, how) {
   const list = [...page.morning.waiting].sort((a, b) => Date.parse(a.since) - Date.parse(b.since));
   const bad = page.morning.sources.filter((s) => !s.ok && !OWN_PANEL.includes(s.id));
-  return el("section", "mo-panel mo-waiting", heading("Waiting on you", list.length ? "oldest first" : bad.length ? "not all checked" : "nobody", !list.length && bad.length > 0),
+  return el("section", "mo-panel mo-waiting", heading("Waiting on you", list.length ? "oldest first" : bad.length ? "not all checked" : unless(page, "nobody"), !list.length && bad.length > 0),
     ...bad.map((s) => el("p", "mo-missing", `${s.name} is missing from this list: ${s.note}.`)),
     rows(list, (i) => [el("b", "", link(i.from, i.link, how.openDoc)), el("span", "mo-num mo-quiet", long(Date.parse(page.morning.generated) - Date.parse(i.since)))],
       (i) => [i.asks, " ", el("span", "", `(${i.where})`)]));
@@ -193,7 +196,7 @@ function waiting(page, how) {
 
 function tickets(page, how) {
   const { changed, stuck } = page.morning.tickets, title = (i) => el("b", "", link(i.title, i.link, how.openDoc));
-  return panel(page, "tickets", "Tickets", `${changed.length} changed, ${stuck.length} stuck`, "tickets",
+  return panel(page, "tickets", "Tickets", changed.length || stuck.length ? `${changed.length} changed, ${stuck.length} stuck` : unless(page, "0 changed, 0 stuck"), "tickets",
     changed.length > 0 && el("h3", "", "Changed since yesterday"),
     changed.length > 0 && rows(changed, (i) => [title(i), el("span", "mo-num mo-quiet", i.id)], (i) => [i.change]),
     stuck.length > 0 && el("h3", "", "Stuck"),
@@ -201,7 +204,7 @@ function tickets(page, how) {
 }
 
 // The whole page for `page`, as GET /api/morning/{date} says it. `how`: assistant, today, mark(ids, mark), write(id),
-// writing (the id a note is being written on), composer(id, listed), openDoc(path), go(date).
+// writing (the id a note is being written on), composer(id, listed), openDoc(path), go(date), hide(on).
 export function drawMorning(page, how) {
   const { morning, dates, date } = page, at = dates.indexOf(date);
   const go = (label, i) => {
@@ -210,14 +213,17 @@ export function drawMorning(page, how) {
     return b;
   };
   const old = page.latest && date < how.today, days = (noon(how.today) - noon(date)) / 864e5;
+  const hide = button(page.hide_private ? "Show private" : "Hide private", "private", () => how.hide(!page.hide_private));
+  hide.setAttribute("aria-pressed", String(page.hide_private));
   return [
     el("header", "mo-top", el("div", "", el("h1", "", longDay(date)), el("p", "", morning.summary)),
-      el("nav", "mo-days", go("Earlier", at + 1), go("Later", at - 1))),
+      el("nav", "mo-days", page.private_hidden > 0 && el("span", "mo-quiet mo-hidden", `${page.private_hidden} private hidden`),
+        hide, go("Earlier", at + 1), go("Later", at - 1))),
     old && el("p", "mo-stale", "Today has not been filled in yet. This is ",
       days < 7 ? `${noon(date).toLocaleDateString([], { weekday: "long" })}'s page.` : `the page of ${longDay(date)}.`),
     el("ul", "mo-sources", ...morning.sources.map((s) => el("li", s.ok ? "" : "mo-failed", s.name, " ",
       el("span", s.ok ? "mo-num mo-quiet" : "", s.ok ? time(s.checked) : `not checked: ${s.note}`)))),
     el("div", "mo-pair", el("div", "mo-stack", needs(page, how), alerts(page, how), waiting(page, how)),
       el("div", "mo-stack", calendar(page, how), tickets(page, how))),
-  ];
+  ].filter(Boolean);      // replaceChildren would write "false"
 }

@@ -14,11 +14,11 @@ import (
 // An invented morning with every field, as a model would send it.
 const sentMorning = `{"date":"2026-12-29","summary":"Quiet.","generated":"2026-12-29T08:00:00Z",
 "sources":[{"id":"calendar","name":"Calendar","ok":true,"checked":"2026-12-29T08:00:00Z"},{"id":"email","name":"Email","ok":false,"note":"signed out"}],
-"needs":[{"id":"disk","what":"Free disk","why":"Fills by noon.","source":"calendar","due":"Today","urgent":true,"link":"doc:plans/disk.md"}],
-"calendar":[{"title":"Stand-up","start":"2026-12-29T09:30:00Z","end":"2026-12-29T09:45:00Z","prep":"Say so.","optional":true,"link":"https://example.com/c"}],
-"alerts":{"from":"2026-12-28T08:00:00Z","to":"2026-12-29T08:00:00Z","items":[{"id":"a","name":"Disk","severity":"critical","fired":[["2026-12-29T03:00:00Z",null]],"note":"Rising.","week":2,"link":"https://example.com/a"}]},
-"waiting":[{"from":"Ada","where":"email","asks":"The date?","since":"2026-12-28T15:00:00Z","link":"mailto:ada@example.com"}],
-"tickets":{"changed":[{"id":"T-1","title":"Move","change":"In review.","link":"slack://channel"}],"stuck":[{"id":"T-2","title":"Secrets","days":9,"why":"Access.","link":"https://example.com/t"}]}}`
+"needs":[{"id":"disk","what":"Free disk","why":"Fills by noon.","source":"calendar","due":"Today","urgent":true,"link":"doc:plans/disk.md","private":true}],
+"calendar":[{"title":"Stand-up","start":"2026-12-29T09:30:00Z","end":"2026-12-29T09:45:00Z","prep":"Say so.","optional":true,"link":"https://example.com/c","private":true}],
+"alerts":{"from":"2026-12-28T08:00:00Z","to":"2026-12-29T08:00:00Z","items":[{"id":"a","name":"Disk","severity":"critical","fired":[["2026-12-29T03:00:00Z",null]],"note":"Rising.","week":2,"link":"https://example.com/a","private":true}]},
+"waiting":[{"from":"Ada","where":"email","asks":"The date?","since":"2026-12-28T15:00:00Z","link":"mailto:ada@example.com","private":true}],
+"tickets":{"changed":[{"id":"T-1","title":"Move","change":"In review.","link":"slack://channel","private":true}],"stuck":[{"id":"T-2","title":"Secrets","days":9,"why":"Access.","link":"https://example.com/t","private":true}]}}`
 
 // What the model sends reaches the writer unchanged: a field the types left out would vanish on the way, and the
 // writer would refuse the morning or draw less than was meant.
@@ -82,7 +82,7 @@ func TestMorningPutPassesOnWhatTheWriterFoundWrong(t *testing.T) {
 func TestMorningGetAsksForTheDayOrTheLatest(t *testing.T) {
 	var paths []string
 	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
-		paths = append(paths, r.Method+" "+r.URL.Path)
+		paths = append(paths, r.Method+" "+r.URL.RequestURI())
 		w.Write([]byte(`{"date":"2026-12-29"}`))
 	})
 	defer srv.Close()
@@ -91,7 +91,7 @@ func TestMorningGetAsksForTheDayOrTheLatest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if strings.Join(paths, ",") != "GET /api/morning/latest,GET /api/morning/2026-12-29" {
+	if strings.Join(paths, ",") != "GET /api/morning/latest?all=1,GET /api/morning/2026-12-29?all=1" {
 		t.Fatalf("asked %v", paths)
 	}
 }

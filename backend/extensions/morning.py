@@ -10,6 +10,10 @@ lists it again. Marks and notes go on the latest morning only, so a day that is 
 A morning is private. It stays in this writer's state folder, and what goes out on a stream is only its date.
 Everything in it came through the assistant from mail, chat and tickets, so it is checked here and drawn as text.
 
+The owner shares the screen at times, so the assistant marks what is private and one switch hides it, kept in
+<state dir>/morning.json. What is hidden is left out of what the page is sent, not only of what it draws. That keeps
+it off a screen; it is not access control, and ?all=1, which the assistant asks with, still answers everything.
+
 Open pages follow along on the comments' stream, which every page already holds: one more held connection a tab
 would use up what a browser allows over plain http. A "morning" event names the date, and the page reads it again.
 """
@@ -26,7 +30,7 @@ import uuid
 from datetime import date as Date, datetime, timedelta
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
 import siteconfig
@@ -36,6 +40,7 @@ from . import comments, features, registry
 log = logging.getLogger("vessel-writer.morning")
 
 DIR = siteconfig.STATE_DIR / "mornings"
+SETTINGS = siteconfig.STATE_DIR / "morning.json"
 KEPT = 60
 MAX_BYTES = 256 * 1024       # one morning as sent
 NEEDS_MAX = 5
@@ -217,7 +222,7 @@ def check(sent, date: str) -> tuple[dict, list[str]]:
     for n, value in enumerate(c.items("", sent, "needs", NEEDS_MAX), 1):
         where = _named("needs", n, value, "id", "what")
         need = c.record(where, value, {"id": _ident, "what": _text(300), "why": _text(1000), "source": _ident},
-                        {"due": _text(100), "urgent": _flag, "link": _link})
+                        {"due": _text(100), "urgent": _flag, "link": _link, "private": _flag})
         if "source" in need and need["source"] not in listed:
             c.no(f"{where}: source {need['source']} is not one of the sources")
         if "id" in need:
@@ -230,7 +235,7 @@ def check(sent, date: str) -> tuple[dict, list[str]]:
     for n, value in enumerate(c.items("", sent, "calendar", 60), 1):
         where = _named("calendar", n, value, "title")
         meeting = c.record(where, value, {"title": _text(300), "start": _time, "end": _time},
-                           {"prep": _text(1000), "optional": _flag, "link": _link})
+                           {"prep": _text(1000), "optional": _flag, "link": _link, "private": _flag})
         start, end = _instant(meeting.get("start")), _instant(meeting.get("end"))
         if start and end and end < start:
             c.no(f"{where}: ends before it starts")
@@ -247,7 +252,7 @@ def check(sent, date: str) -> tuple[dict, list[str]]:
     for n, value in enumerate(c.items("alerts: ", alerts, "items", 60) if isinstance(alerts, dict) else [], 1):
         where = _named("alert", n, value, "name", "id")
         alert = c.record(where, value, {"id": _text(64), "name": _text(300), "note": _text(1000), "severity": _severity},
-                         {"week": _count, "link": _link}, parts=("fired",))
+                         {"week": _count, "link": _link, "private": _flag}, parts=("fired",))
         alert["fired"] = []
         times = c.items(f"{where}: ", value, "fired", 200) if isinstance(value, dict) else []
         if isinstance(value, dict) and value.get("fired") == []:
@@ -269,7 +274,7 @@ def check(sent, date: str) -> tuple[dict, list[str]]:
     for n, value in enumerate(c.items("", sent, "waiting", 60), 1):
         morning["waiting"].append(c.record(_named("waiting", n, value, "from"), value,
                                            {"from": _text(200), "where": _text(200), "asks": _text(1000), "since": _time},
-                                           {"link": _link}))
+                                           {"link": _link, "private": _flag}))
 
     tickets = sent.get("tickets")
     c.record("tickets", tickets, {}, parts=("changed", "stuck"))
@@ -277,7 +282,8 @@ def check(sent, date: str) -> tuple[dict, list[str]]:
     for key, more in (("changed", {"change": _text(1000)}), ("stuck", {"why": _text(1000), "days": _count})):
         for n, value in enumerate(c.items("tickets: ", tickets, key, 60) if isinstance(tickets, dict) else [], 1):
             morning["tickets"][key].append(c.record(_named("ticket", n, value, "id", "title"), value,
-                                                    {"id": _text(64), "title": _text(300), **more}, {"link": _link}))
+                                                    {"id": _text(64), "title": _text(300), **more},
+                                                    {"link": _link, "private": _flag}))
     return morning, c.problems
 
 
@@ -311,22 +317,38 @@ def _load(date: str) -> dict | None:
     return record if isinstance(record, dict) and isinstance(record.get("morning"), dict) else None
 
 
-def _save(date: str, record: dict) -> None:
-    path = _file(date)
+def _write(path: Path, value: dict) -> None:
+    """Whole or not at all, and said when not: unlike statefile, nothing here may seem kept when it was not."""
     try:
-        DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
-        handle, part = tempfile.mkstemp(dir=DIR, suffix=".part")
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        handle, part = tempfile.mkstemp(dir=path.parent, suffix=".part")
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as out:
-                json.dump(record, out, ensure_ascii=False)
+                json.dump(value, out, ensure_ascii=False)
                 out.flush()
                 os.fsync(out.fileno())
             os.replace(part, path)
         finally:
             Path(part).unlink(missing_ok=True)
     except OSError as e:
-        log.error("the morning of %s was not written: %s", date, e)
-        raise HTTPException(500, "the morning could not be stored, so nothing was changed")
+        log.error("%s was not written: %s", path.name, e)
+        raise HTTPException(500, "it could not be stored, so nothing was changed")
+
+
+def _save(date: str, record: dict) -> None:
+    _write(_file(date), record)
+
+
+def _hiding() -> bool:
+    """Whether private things are hidden. A setting that is there and cannot be read hides them: showing what was
+    to be hidden is the mistake that cannot be taken back."""
+    try:
+        return json.loads(SETTINGS.read_text(encoding="utf-8"))["hide_private"] is not False
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        log.warning("%s cannot be read, so private things stay hidden: %s", SETTINGS.name, e)
+        return True
 
 
 def _read(date: str) -> dict:
@@ -385,7 +407,31 @@ def _view(date: str, dates: list[str]) -> dict:
     record = _read(date)
     notes = {item: [{**n, "delivered": _delivery(n)} for n in said] for item, said in record["notes"].items()}
     return {"date": date, "latest": date == dates[0], "dates": dates, "morning": record["morning"],
-            "carried": record["carried"], "marks": record["marks"], "notes": notes, "unanswered": _unanswered(dates)}
+            "carried": record["carried"], "marks": record["marks"], "notes": notes, "unanswered": _unanswered(dates),
+            "hide_private": _hiding()}
+
+
+def _without_private(view: dict) -> dict:
+    """The page's view while private things are hidden. A private meeting keeps its time, so that the day's gaps stay
+    true. Ticks and notes go only with a thing that is still there, and private_hidden says how many are not."""
+    morning, hidden = view["morning"], 0
+
+    def open_(items):
+        nonlocal hidden
+        kept = [item for item in items if not item.get("private")]
+        hidden += len(items) - len(kept)
+        return kept
+
+    needs, carried = open_(morning["needs"]), open_(view["carried"])
+    there = {item["id"] for item in [*needs, *carried]}
+    calendar = [{"title": "Private", "start": e["start"], "end": e["end"], "private": True} if e.get("private") else e
+                for e in morning["calendar"]]
+    hidden += sum(bool(e.get("private")) for e in morning["calendar"])
+    morning = {**morning, "needs": needs, "calendar": calendar, "waiting": open_(morning["waiting"]),
+               "alerts": {**morning["alerts"], "items": open_(morning["alerts"]["items"])},
+               "tickets": {key: open_(items) for key, items in morning["tickets"].items()}}
+    return {**view, "morning": morning, "carried": carried, "unanswered": [], "private_hidden": hidden,
+            **{key: {i: value for i, value in view[key].items() if i in there} for key in ("marks", "notes")}}
 
 
 def _changed(date: str) -> None:
@@ -396,17 +442,20 @@ def _changed(date: str) -> None:
 
 @router.get("/api/morning")
 async def mornings():
-    return {"dates": _dates()}
+    return {"dates": _dates(), "hide_private": _hiding()}
 
 
 @router.get("/api/morning/{date}")
-async def one_morning(date: str):
+async def one_morning(date: str, response: Response, all: bool = False):
+    """`all` is for the assistant, which gets everything, marked. Without it, what is hidden is not sent."""
     dates = _dates()
     if date == "latest":
         if not dates:
             raise HTTPException(404, "there is no morning yet")
         date = dates[0]
-    return _view(date, dates)
+    response.headers["Cache-Control"] = "no-store"      # nothing hidden later is to come back out of a cache
+    view = _view(date, dates)
+    return view if all or not view["hide_private"] else _without_private(view)
 
 
 def _refused(problems: list[str]) -> JSONResponse:
@@ -445,6 +494,17 @@ async def put_morning(date: str, request: Request):
     _changed(date)
     return {"ok": True, "date": date, "carried": [item["id"] for item in record["carried"]],
             "unanswered": _unanswered(_dates())}
+
+
+@router.post("/api/morning/private")
+async def hide_private(body: dict):
+    """Hide what is private, or show it, on every device."""
+    hide = body.get("hide")
+    if not isinstance(hide, bool):
+        raise HTTPException(400, "hide must be true or false")
+    _write(SETTINGS, {"hide_private": hide})
+    comments._publish({"type": "morning", "hide_private": hide})      # said, so that a page hides before it reads again
+    return {"ok": True, "hide_private": hide}
 
 
 def _thing(body: dict, latest_only: bool) -> tuple[str, dict, dict]:

@@ -574,11 +574,11 @@ parts.addEventListener("morning", () => { morning?.show(); window.focus(); });
 // The Morning page. Nothing of it is loaded while it is switched off.
 if (!OFF.has("morning") && (!solo || solo === "documents")) {
   try {
-    const { setUpMorning } = await import("./morning.js?v=n1");
-    morning = await setUpMorning({ bar: $(".ws-bar"), main: solo ? null : $("main"), stream: commentStore, documents, files, notice,
+    const { setUpMorning } = await import("./morning.js?v=n6");
+    morning = await setUpMorning({ bar: $(".ws-bar"), main: solo ? null : $("main"), stream: commentStore, keys: $("#keys dl"), documents, files, notice,
       assistant: CONFIG.assistant || "Assistant", elsewhere: () => parts.openMorning(), onShow: () => small?.away(),
       onClose() { showTitle(documents.path); files.showCurrent(documents.path); } });
-    if (!solo) COMMANDS["Morning"] = () => morning.show();
+    if (!solo) Object.assign(COMMANDS, { Morning: () => morning.show(), "Hide or show private": () => morning.togglePrivate() });
   } catch (e) { clientLog("error", `next: the Morning page did not load: ${e.message}`); }
 }
 await Promise.all([files.sync(), Promise.race([workspaces.refresh(), new Promise((ok) => setTimeout(ok, 4000))])]);

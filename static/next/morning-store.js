@@ -1,5 +1,8 @@
 // The Morning page as the server holds it, and the calls that change it. No page element is touched here.
 //
+// While private things are hidden the server does not send them, so what is held here has none. When the word to hide
+// comes, what is held is dropped at once, before the page is read again.
+//
 // Events: "change" after anything in `latest`, `shown` or `failed` changed.
 import { api, clientLog } from "./api.js?v=n2";
 
@@ -18,13 +21,18 @@ export class MorningStore extends EventTarget {
   latest = undefined;    // the latest morning, null when there is none, undefined until it is read
   shown = undefined;     // the morning of `date`, the same way
   failed = false;
+  hiding = null;         // "asked" while a hide is on its way and "failed" when it did not arrive: nothing is read meanwhile
   #asked = 0; #timer = null;
 
   // `stream` tells what the server says to every open page (comment-store.js): a "morning" event names a day that
   // changed, and after a break the stream has no replay, so "connected" reads again too.
   constructor(stream) {
     super();
-    stream.addEventListener("stream", ({ detail }) => { if (detail.type === "morning") this.refresh(); });
+    stream.addEventListener("stream", ({ detail }) => {
+      if (detail.type !== "morning") return;
+      if (detail.hide_private) { this.hiding = null; this.#forget(); }      // the server has it
+      this.refresh();
+    });
     stream.addEventListener("connected", () => this.refresh());
     this.refresh();
   }
@@ -34,8 +42,16 @@ export class MorningStore extends EventTarget {
     return this.refresh();
   }
 
+  // Drops what is held, and whatever is being read: it may have private things in it.
+  #forget() {
+    this.#asked++;
+    this.latest = this.shown = undefined;
+    this.dispatchEvent(new Event("change"));
+  }
+
   async refresh() {
     clearTimeout(this.#timer);
+    if (this.hiding) return;
     const asked = ++this.#asked, date = this.date;
     try {
       const latest = await read("latest");
@@ -59,4 +75,19 @@ export class MorningStore extends EventTarget {
 
   mark(id, mark) { return this.#post("mark", { id, mark }); }
   note(id, text) { return this.#post("note", { id, text }); }
+
+  // Hides what is private, or shows it, on every device.
+  async hide(on) {
+    if (on) { this.hiding = "asked"; this.#forget(); }      // off this screen now, not when the server has answered
+    try { await api("POST", "api/morning/private", { hide: on }); }
+    catch (e) {
+      if (on) { this.hiding = "failed"; this.dispatchEvent(new Event("change")); }
+      throw e;
+    }
+    this.hiding = null;
+    await this.refresh();
+  }
+
+  // Whether private things are hidden now.
+  async hidden() { return (this.latest ?? this.shown)?.hide_private ?? (await api("GET", "api/morning")).hide_private; }
 }

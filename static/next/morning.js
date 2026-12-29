@@ -2,10 +2,10 @@
 // (?morning, ?morning=2026-12-29) and the way back. The document underneath stays open, its session saving what was
 // typed; it is only covered, and made inert so that nothing is typed into it unseen. Loaded only where the part is on.
 import { api } from "./api.js?v=n2";
-import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n1";
-import { MorningStore, things } from "./morning-store.js?v=n1";
+import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n4";
+import { MorningStore, things } from "./morning-store.js?v=n2";
 
-const STYLE = "static/next/morning.css?v=n1";
+const STYLE = "static/next/morning.css?v=n4";
 const REDRAW_MS = 60000, NOTE_CAP = 2000;      // redrawn for the time: the line at now, and a day that has ended
 
 const dayIn = (text) => (/^\d{4}-\d{2}-\d{2}$/.test(text) ? text : null);      // it goes into the server's address
@@ -21,11 +21,12 @@ class Morning {
   #main; #root; #page; #button; #count; #store; #documents; #files; #notice; #assistant; #onShow; #onClose;
   #address = "?morning"; #timer = null;
   #writing = null; #drafts = new Map(); #sending = false;      // the id a note is being written on, and what was written
+  #refocus = null;      // the control to give the focus back to once the page is drawn again
 
   // `bar` is the list's top row. `main` is where a document shows, null in a window that has none (the list's own),
-  // where the button asks `elsewhere()`. `stream` is comment-store.js's. `onShow()` clears what is over the page, and
-  // `onClose()` puts back what the page says of the document.
-  constructor({ bar, main, stream, documents, files, notice, assistant, elsewhere, onShow, onClose }) {
+  // where the button asks `elsewhere()`. `stream` is comment-store.js's. `keys` is the list of keyboard shortcuts.
+  // `onShow()` clears what is over the page, and `onClose()` puts back what the page says of the document.
+  constructor({ bar, main, stream, keys, documents, files, notice, assistant, elsewhere, onShow, onClose }) {
     this.#main = main; this.#documents = documents; this.#files = files; this.#notice = notice; this.#assistant = assistant;
     this.#onShow = onShow; this.#onClose = onClose;
     this.#count = el("b", "mo-count");
@@ -44,6 +45,25 @@ class Morning {
     this.#root.setAttribute("aria-label", "Morning");
     main.append(this.#root);
     window.addEventListener("popstate", () => this.#followAddress());
+    keys.append(el("dt", "", "Hide or show what is private (Morning)"), el("dd", "", el("kbd", "", "Ctrl"), " ", el("kbd", "", "Alt"), " ", el("kbd", "", "P")));
+    document.addEventListener("keydown", (e) => {      // not AltGr, which types a letter with P on some layouts
+      if (!(e.ctrlKey || e.metaKey) || !e.altKey || e.shiftKey || e.code !== "KeyP" || e.getModifierState("AltGraph")) return;
+      e.preventDefault();
+      this.togglePrivate();
+    });
+  }
+
+  // For the palette and the shortcut. Said in a word where the page is not on show.
+  async togglePrivate() {
+    let hide;
+    try { hide = !await this.#store.hidden(); }
+    catch (e) { this.#notice(`Not changed: ${reason(e)}`); return; }
+    if (await this.#hide(hide) && !this.shown) this.#notice(`What is private in the Morning page is now ${hide ? "hidden" : "shown"}.`);
+  }
+
+  async #hide(on) {
+    try { await this.#store.hide(on); return true; }
+    catch (e) { this.#notice(`${on ? "Not hidden" : "Still hidden"}: ${reason(e)}`); return false; }
   }
 
   // Asked for: by the button, the palette or the address.
@@ -132,24 +152,34 @@ class Morning {
   #draw() {
     const { shown: page, failed, date } = this.#store;
     const active = this.#root.contains(document.activeElement) ? document.activeElement : null;
-    const key = active?.dataset.key, caret = active?.tagName === "TEXTAREA" ? [active.selectionStart, active.selectionEnd] : null;
+    const key = active?.dataset.key ?? this.#refocus, caret = active?.tagName === "TEXTAREA" ? [active.selectionStart, active.selectionEnd] : null;
     const say = (...words) => el("p", "mo-say", ...words);
     let content;
-    if (page === undefined) content = [say(failed ? "The morning could not be read. Trying again." : "Loading the morning…")];
+    if (this.#store.hiding === "failed") {
+      content = [say("What is private could not be hidden, so nothing is shown here. ", button("Try again", "private", () => this.#press(true)))];
+    } else if (page === undefined) content = [say(failed ? "The morning could not be read. Trying again." : "Loading the morning…")];
     else if (page === null) {
       content = date ? [say("There is no morning for that day. ", button("Show the latest", "latest", () => this.show(null, { push: false })))]
         : [el("h1", "", "Morning"), say(`A page of what needs you today, from your calendar, messages, tickets and alerts. ${this.#assistant} fills it in, and has not put anything here yet.`)];
     } else {
       content = drawMorning(page, { assistant: this.#assistant, today: isoDay(new Date()), writing: this.#writing,
         mark: (ids, mark) => this.#mark(ids, mark), write: (id) => this.#write(id), composer: (id, listed) => this.#composer(id, listed),
-        openDoc: (path) => this.#openDoc(path), go: (to) => this.show(to === page.dates[0] ? null : to, { push: false }) });
+        openDoc: (path) => this.#openDoc(path), go: (to) => this.show(to === page.dates[0] ? null : to, { push: false }),
+        hide: (on) => this.#press(on) });
       if (failed) content.unshift(el("p", "mo-stale", "The server could not be reached, so this may be out of date."));
     }
     this.#page.replaceChildren(...content);
     const again = key && this.#root.querySelector(`[data-key="${CSS.escape(key)}"]`);
     if (!again) return;
+    this.#refocus = null;
     again.focus({ preventScroll: true });
     if (caret) again.setSelectionRange(...caret);
+  }
+
+  // The page's own button: it keeps the focus through the page being read again.
+  #press(on) {
+    this.#refocus = "private";
+    this.#hide(on);
   }
 
   // ---- what can be done to a thing ----

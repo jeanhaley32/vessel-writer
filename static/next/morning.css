@@ -18,7 +18,9 @@
 .mo-top { display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-5); align-items: end; justify-content: space-between; }
 .next .mo h1 { font: 600 var(--fs-6)/1.1 var(--text); letter-spacing: -.015em; }
 .next .mo .mo-top p { max-width: 62ch; margin-top: var(--s-1); color: var(--ink-3); font-family: var(--text); }
-.mo-days { display: flex; gap: var(--s-2); }
+.mo-days { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; }
+.mo-hidden { font-size: var(--fs-2); }
+.next .mo .mo-days button[aria-pressed="true"] { background: color-mix(in srgb, var(--ink) 9%, transparent); font-weight: 600; }
 .mo-say { max-width: 60ch; color: var(--ink-2); }
 .next .mo .mo-stale { padding: var(--s-2) var(--s-3); border-left: 4px solid var(--warn); border-radius: var(--r);
   background: color-mix(in srgb, var(--warn) 18%, var(--surface)); }
@@ -90,6 +92,7 @@
 .mo-meet p { font-size: var(--fs-2); color: var(--ink-3); }
 .mo-meet.mo-short { white-space: nowrap; text-overflow: ellipsis; padding-block: 2px; }
 .next .mo .mo-meet.mo-short p { display: inline; margin-left: var(--s-2); }
+.mo-meet.mo-private { color: var(--ink-3); }
 .mo-meet.mo-maybe { border: 1px dashed var(--ink-3); background: none; }
 .mo-free { position: absolute; left: 62px; font-size: var(--fs-2); color: var(--ok); }
 .mo-nowline { position: absolute; left: 0; width: 50px; z-index: 2; border-top: 2px solid var(--bad); }
@@ -119,6 +122,12 @@
 .mo-head .mo-num { flex: none; max-width: 45%; }
 .mo-rows p { font-size: var(--fs-2); color: var(--ink-3); }
 
-/* the count beside the word on the list's button */
-.mo-count { margin-left: var(--s-2); color: var(--accent); font-weight: 600; }
+/* the count beside the word on the list's button. With three controls in the bar, a list at its usual width has the
+   workspace on a line of its own and Today beside Morning under it. */
+.mo-count { color: var(--accent); font-weight: 600; }
+.next .ws-bar:has(> #morning-btn) { flex-wrap: wrap; container-type: inline-size; }
+@container (max-width: 320px) {
+  .next .ws-bar .ws-pick:not(.ws-today) { flex-basis: 100%; }      /* ui-sdk's menu is no box: its button is what is laid out */
+  .next .ws-bar .ws-today { flex: 1; justify-content: center; }
+}
 .ws-bar #morning-btn[aria-pressed="true"] { color: var(--ink); border-color: var(--accent); background: var(--bg); }

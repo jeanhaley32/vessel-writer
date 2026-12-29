@@ -151,6 +151,7 @@ try {
   await page.waitForSelector("#morning-btn");
   same("Morning sits beside Today", await page.evaluate(() => { const a = document.querySelector("#today").getBoundingClientRect(), b = document.querySelector("#morning-btn").getBoundingClientRect();
     return [Math.abs(a.top - b.top) < 2, b.left > a.right]; }), [true, true]);
+  same("and the workspace's name is not squeezed out", await page.evaluate(() => { const n = document.querySelector(".ws-name"); return n.scrollWidth <= n.clientWidth; }), true);
   await docOpen(page, "Note.md");
   await page.click("#morning-btn");
   await page.waitForSelector(".mo-say:has-text('fills it in')");
@@ -168,6 +169,7 @@ try {
   await put(morning(TODAY));
   await page.waitForSelector(".mo-stale", { state: "detached" });
   same("today's arrives by itself", await page.locator(".mo h1").innerText(), new Date(TODAY + "T12:00Z").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" }));
+  same("the page holds what was drawn and no stray text", await page.evaluate(() => [...document.querySelector(".mo-page").childNodes].filter((n) => n.nodeType !== 1).map((n) => n.textContent)), []);
   same("the things are ranked as they were sent", [await text(page, ".mo-things .mo-rank"), (await whats(page))[0]], [["1", "2", "3", "4"], "Free up disk on the build runners"]);
   same("a source that was not read is said to be", [await text(page, ".mo-sources .mo-failed"), await text(page, ".mo-waiting .mo-missing")],
     [["Slack not checked: the sign-in expired"], ["Slack is missing from this list: the sign-in expired."]]);
@@ -380,6 +382,112 @@ try {
   same("from the list's window, the morning shows in the writer's", [await onShow(page), await list.locator(".mo").count()], [true, 0]);
   await list.close();
   await page.close();
+
+  // ---- hiding what is private ----
+  // Every private thing says SECRET and nothing else does, so any trace of one, anywhere in the page, can be found.
+  const secret = morning(TODAY);
+  secret.needs = [{ id: "open", what: "An open thing", why: "Anyone may see it.", source: "tickets" },
+    { id: "SECRET-need", what: "SECRET need", why: "SECRET why", due: "SECRET due", source: "email", link: "https://example.com/SECRET", private: true }];
+  secret.calendar.push({ title: "SECRET appointment", start: at(TODAY, 15, 30), end: at(TODAY, 16, 30), prep: "SECRET prep", private: true });
+  secret.alerts.items.push({ id: "SECRET-a", name: "SECRET alert", severity: "warning", note: "SECRET note", fired: [[at(TODAY, 4), null]], private: true });
+  secret.waiting.push({ from: "SECRET person", where: "email", asks: "SECRET question", since: at(YESTERDAY, 8), private: true });
+  secret.tickets.changed.push({ id: "SECRET-1", title: "SECRET change", change: "SECRET", private: true });
+  secret.tickets.stuck.push({ id: "SECRET-2", title: "SECRET stuck", why: "SECRET", days: 3, private: true });
+  fs.rmSync(`${root}/state/mornings/${TODAY}.json`);
+  await put(secret);
+  // From before the page's first element, whether a private word was ever in it.
+  const watch = (p) => p.addInitScript(() => {
+    window.sawSecret = false;
+    new MutationObserver(() => { if (document.documentElement?.outerHTML.includes("SECRET")) window.sawSecret = true; })
+      .observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+  });
+  const sent = [];
+  const listen = (p) => p.on("response", async (r) => { if (/api\/morning(\/|\?|$)/.test(r.url())) sent.push(await r.text().catch(() => "")); });
+  const trace = (p) => p.evaluate(() => document.documentElement.outerHTML.includes("SECRET") || document.title.includes("SECRET")
+    || [...document.querySelectorAll("textarea, input")].some((f) => f.value.includes("SECRET")));
+  const hideButton = (p) => p.locator('.mo [data-key="private"]');
+  const pressed = async (p) => [await hideButton(p).innerText(), await hideButton(p).getAttribute("aria-pressed")];
+
+  page = await open(wide, "next?morning", watch);
+  await page.waitForSelector(".mo-things li");
+  same("shown, the private things are on the page, and the watch sees them", [await trace(page), await page.evaluate(() => window.sawSecret), await pressed(page), await badge(page)],
+    [true, true, ["Hide private", "false"], "2"]);
+  const freeBefore = [await text(page, ".mo-today h2 small"), await text(page, ".mo-free")];
+  const other = await open(wide, "next?morning");
+  await other.waitForSelector(".mo-things li");
+  // a note half written on a private thing, in the other tab
+  await act(other, "SECRET-need", "note");
+  await other.keyboard.type("SECRET draft");
+
+  listen(page); listen(other);
+  await hideButton(page).click();
+  await page.waitForSelector(".mo-hidden");
+  same("hidden, no trace of them is in the page", [await trace(page), await page.locator(".mo-things li").count(), await badge(page)], [false, 1, "1"]);
+  same("only how many, beside the button, which is pressed and keeps the focus", [await text(page, ".mo-hidden"), await pressed(page), await page.evaluate(() => document.activeElement.dataset.key)],
+    [["6 private hidden"], ["Show private", "true"], "private"]);
+  same("the private meeting keeps its time, and the gaps stay true",
+    [await text(page, ".mo-meet.mo-private"), [await text(page, ".mo-today h2 small"), await text(page, ".mo-free")]], [["Private 3:30 PM"], freeBefore]);
+  await other.waitForSelector(".mo-hidden");
+  same("another tab follows at once, the half written note with it", [await trace(other), await other.locator(".mo-composer").count()], [false, 0]);
+  await pause(500);
+  same("and what the pages were sent has none of them", [sent.length > 2, sent.filter((body) => body.includes("SECRET"))], [true, []]);
+
+  await page.reload({ waitUntil: "load" });
+  await page.waitForSelector(".mo-things li");
+  await pause(400);
+  same("it is kept after a reload, and nothing private was there even before the first paint",
+    [await trace(page), await page.evaluate(() => window.sawSecret), await pressed(page)], [false, false, ["Show private", "true"]]);
+  const elsewhere = await context({ viewport: { width: 390, height: 844 } });
+  const away = await open(elsewhere, "next?morning", watch);
+  await away.waitForSelector(".mo-things li");
+  await pause(400);
+  same("and another device opens with it hidden", [await trace(away), await away.evaluate(() => window.sawSecret)], [false, false]);
+  await elsewhere.close();
+
+  await hideButton(page).click();
+  await page.waitForSelector(".mo-what:has-text('SECRET need')");
+  await other.waitForSelector(".mo-what:has-text('SECRET need')");
+  same("Show private brings them back, in both", [await page.locator(".mo-things li").count(), await badge(page), await page.locator(".mo-hidden").count()], [2, "2", 0]);
+  same("and the note that was being written", await other.locator(".mo-composer textarea").inputValue(), "SECRET draft");
+
+  await page.keyboard.press("Control+Alt+p");
+  await page.waitForSelector(".mo-hidden");
+  same("Ctrl Alt P hides", await trace(page), false);
+  await page.keyboard.press("Control+k");
+  await page.locator("#palette input").fill("private");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".mo-what:has-text('SECRET need')");
+  same("the palette has it too, and the shortcuts list the key", await page.locator("#keys dt", { hasText: "private" }).count(), 1);
+  await other.close();
+
+  // only private things: it is not said that there is nothing
+  secret.needs = secret.needs.slice(1);
+  fs.rmSync(`${root}/state/mornings/${TODAY}.json`);
+  await put(secret);
+  await page.waitForSelector(thing("open"), { state: "detached" });
+  await hideButton(page).click();
+  await page.waitForSelector(".mo-hidden");
+  same("with only private things to do, the list is not said to be empty", [await text(page, ".mo-needs h2"), await page.locator(".mo-needs .mo-quiet").count()], [["Needs you"], 0]);
+  await hideButton(page).click();
+  await page.waitForSelector(".mo-things li");
+
+  // the word does not reach the server: nothing is left on the screen
+  const lost = (route) => route.abort();
+  await page.route("**/api/morning/private", lost);
+  await hideButton(page).click();
+  await page.waitForSelector(".mo-say:has-text('could not be hidden')");
+  await toast(page);
+  await put(secret);      // and a new word of the morning does not bring them back
+  await pause(600);
+  same("when hiding fails, the page is left blank", [await trace(page), await page.locator(".mo-things").count()], [false, 0]);
+  await page.unroute("**/api/morning/private", lost);
+  await hideButton(page).click();
+  await page.waitForSelector(".mo-hidden");
+  same("and Try again hides", [await trace(page), await pressed(page)], [false, ["Show private", "true"]]);
+  await hideButton(page).click();
+  await page.waitForSelector(".mo-things li");
+  await page.close();
+  await put(morning(TODAY));
 
   // ---- a narrow pane, and a phone ----
   const narrow = await context({ viewport: { width: 1100, height: 800 } });
