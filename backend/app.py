@@ -909,12 +909,12 @@ async def restore(path: str, hash: str):
 #
 # Sessions live in memory. A restart ends them; tabs notice the new session id
 # on reconnect and reload.
-_ysessions: dict[str, dict] = {}                   # path -> {"id", "doc", "seed", "lock", "pending"}
+_ysessions: dict[str, dict] = {}                   # path -> {"id", "doc", "seed", "lock", "pending", "used"}
 _ysubs: dict[str, set[asyncio.Queue]] = {}         # path -> set of subscriber queues
 SYNC_PROTOCOL = 2
 
 
-MAX_SESSIONS = 200          # live editing sessions; each holds a whole document in memory
+MAX_SESSIONS = 200          # live editing sessions; each holds a whole document in memory. See _drop_idle_session
 MAX_SUBSCRIBERS = 256       # open sync streams across all documents
 MAX_GUEST_SUBSCRIBERS = 32  # ... of which the guest's own login may hold this many
 _guest_ysubs: set[asyncio.Queue] = set()
@@ -924,8 +924,9 @@ MAX_AWARENESS_BYTES = 8 * 1024
 def _session(path: str, content: str) -> dict:
     session = _ysessions.get(path)
     if session is not None:
+        session["used"] = time.monotonic()
         return session
-    if len(_ysessions) >= MAX_SESSIONS:
+    if len(_ysessions) >= MAX_SESSIONS and not _drop_idle_session():
         raise HTTPException(429, "too many documents are open for live editing right now")
     seeder = Doc(client_id=secrets.randbits(30) + 1)
     if content:
@@ -934,9 +935,26 @@ def _session(path: str, content: str) -> dict:
     doc = Doc(client_id=secrets.randbits(30) + 1)
     doc.apply_update(seed)
     session = {"id": secrets.token_hex(8), "doc": doc, "seed": base64.b64encode(seed).decode(), "seed_text": content,
-               "lock": asyncio.Lock(), "pending": []}
+               "lock": asyncio.Lock(), "pending": [], "used": time.monotonic()}
     _ysessions[path] = session
     return session
+
+
+def _drop_idle_session() -> bool:
+    """Make room: end the session used longest ago that holds nothing of its own, that is, no tab listening, no
+    update waiting, no write under way, and the text that is stored. A tab that comes back to it rejoins, as after a
+    restart. False when there is none."""
+    for path, session in sorted(_ysessions.items(), key=lambda item: item[1]["used"]):
+        if _ysubs.get(path) or session["pending"] or session["lock"].locked():
+            continue
+        try:
+            stored = vfs.read(path)
+        except OSError:
+            continue        # it cannot be told that the text is stored, and the session may hold the only good copy
+        if stored is not None and stored["content"] == _session_text(session):
+            del _ysessions[path]
+            return True
+    return False
 
 
 def _session_text(session: dict) -> str:
@@ -1334,6 +1352,7 @@ async def yupdate(body: YUpdateBody, request: Request):
     except Exception:
         raise HTTPException(400, "update must be a base64 Yjs update")
     _track_pending(session, update)
+    session["used"] = time.monotonic()
     _broadcast(_norm(body.path), body.update)
     if guest_role:
         _measure_guest_session(_norm(body.path), session, update)
@@ -1401,6 +1420,8 @@ async def ysync(path: str, request: Request, v: int = 1):
                 subscribers.discard(q)
                 if not subscribers:
                     del _ysubs[path]
+            if path in _ysessions:
+                _ysessions[path]["used"] = time.monotonic()      # a tab left it just now
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

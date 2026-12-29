@@ -2,13 +2,23 @@
 
     .venv/bin/python -m unittest discover -s tests -p 'test_sessions.py'
 """
+import base64
 import json
 import os
+import secrets
+import subprocess
+import sys
+import tempfile
 import unittest
 import urllib.request
 from urllib.parse import urlencode
 
-from test_auth import Server, auth
+from test_auth import REPO, Server, auth
+
+try:
+    from pycrdt import Doc, Text
+except ImportError:
+    Doc = Text = None
 
 
 class Writer(unittest.TestCase):
@@ -98,6 +108,135 @@ class GoneDocumentTest(Writer):
         self.put("a.md", "new", create=True)
         self.assertEqual(told(), "ended")
         self.assertEqual(self.open("a.md")["content"], "new")
+
+
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+class FullTest(Writer):
+    """As many documents have been opened as there may be sessions."""
+
+    MOST = 200
+    TEXT = "The first paragraph.\n\nThe last paragraph."
+
+    def setUp(self):
+        super().setUp()
+        for i in range(self.MOST):
+            self.put(f"d{i}.md", self.TEXT)
+            self.open(f"d{i}.md")
+        self.put("more.md", "one more")
+
+    def try_to_open(self, path):
+        return self.call("GET", "/api/doc?" + urlencode({"path": path, "collab": 1}))[0]
+
+    def tab_left_longest_ago(self):
+        """A tab on d0, whose session is then the one to drop: every other has been used since."""
+        tab = Tab(self, "d0.md")
+        for i in range(1, self.MOST):
+            self.open(f"d{i}.md")
+        return tab
+
+    def test_the_session_used_longest_ago_makes_room(self):
+        self.open("d0.md")
+        self.assertEqual(self.try_to_open("more.md"), 200)
+        self.assertEqual([self.live(p) for p in ("d0.md", "d1.md", "d2.md", "more.md")], [True, False, True, True])
+
+    def test_a_session_that_holds_something_stays(self):
+        self.watch("d0.md")      # a tab is listening
+        tab = Tab(self, "d1.md")      # typing that reached the session and has not been saved
+        tab.post(tab.type(" typed"))
+        tab = Tab(self, "d2.md")      # an update waiting for one that has not arrived
+        tab.type(" lost")
+        tab.post(tab.type(" later"))
+        self.assertEqual(self.try_to_open("more.md"), 200)
+        self.assertEqual([self.live(f"d{i}.md") for i in range(4)], [True, True, True, False])
+
+    def test_it_is_still_full_when_every_session_holds_something(self):
+        for i in range(self.MOST):
+            tab = Tab(self, f"d{i}.md")
+            tab.post(tab.type("!"))
+        self.assertEqual(self.try_to_open("more.md"), 429)
+        self.assertTrue(all(self.live(f"d{i}.md") for i in range(self.MOST)))
+
+    def test_a_tab_that_comes_back_to_a_dropped_session_loses_nothing(self):
+        tab = self.tab_left_longest_ago()
+        self.assertEqual(self.try_to_open("more.md"), 200)
+        self.assertFalse(self.live("d0.md"))
+        tab.type(" typed while away")
+        changed = self.TEXT.replace("first", "opening")
+        self.put("d0.md", changed, external=True)
+        status, body = self.call("PUT", "/api/doc", {"path": "d0.md", "content": tab.content, "collab": True, "session": tab.session})
+        self.assertEqual(status, 409, body)      # so the tab hands its text over as a write against what it had
+        self.put("d0.md", tab.content, external=True, base=self.TEXT)
+        self.assertEqual(self.text("d0.md"), changed + " typed while away")
+
+    def test_and_so_when_its_session_has_been_opened_again(self):
+        tab = self.tab_left_longest_ago()
+        self.assertEqual(self.try_to_open("more.md"), 200)
+        self.assertFalse(self.live("d0.md"))
+        tab.type(" typed while away")
+        again = Tab(self, "d0.md")
+        again.text.insert(0, "From another tab.\n\n")
+        again.post(again.doc.get_update())
+        self.assertEqual(tab.post(tab.type("."))[0], 409)      # an update is not taken for the new session
+        self.put("d0.md", tab.content, external=True, base=self.TEXT)
+        self.assertEqual(self.open("d0.md")["content"], "From another tab.\n\n" + self.TEXT + " typed while away.")
+
+
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+class HeldSessionTest(unittest.TestCase):
+    def test_a_session_being_written_to_stays_and_so_does_one_whose_stored_text_cannot_be_read(self):
+        tmp = tempfile.mkdtemp()
+        env = {**os.environ, "WRITER_ROOT": tmp + "/root", "WRITER_STATE_DIR": tmp + "/state", "WRITER_CLIENTLOG": tmp + "/c.log"}
+        code = f"""
+import asyncio, sys
+sys.path.insert(0, {str(REPO / "backend")!r})
+import app
+app.MAX_SESSIONS = 2
+for name in ("held.md", "gone.md", "idle.md", "new.md"):
+    app.vfs.save(name, name)
+
+async def main():
+    held = app._session("held.md", "held.md")
+    app._session("gone.md", "gone.md")
+    digest = app.vfs.read("gone.md")["hash"]
+    (app.vfs.blobs.dir / digest[:2] / digest).unlink()
+    async with held["lock"]:
+        try:
+            app._session("idle.md", "idle.md")
+        except app.HTTPException as e:
+            print(e.status_code, sorted(app._ysessions))
+    app._session("idle.md", "idle.md")
+    print(sorted(app._ysessions))
+
+asyncio.run(main())
+"""
+        out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.splitlines(), ["429 ['gone.md', 'held.md']", "['gone.md', 'idle.md']"])
+
+
+class Tab:
+    """A Yjs copy of a live session, as the page's editor holds it."""
+
+    def __init__(self, case, path):
+        opened = case.open(path)
+        self.case, self.path, self.session = case, path, opened["ysession"]
+        self.doc = Doc(client_id=secrets.randbits(30) + 1)
+        self.doc.apply_update(base64.b64decode(opened["yseed"]))
+        self.text = self.doc.get("content", type=Text)
+
+    @property
+    def content(self):
+        return str(self.text)
+
+    def type(self, keys):
+        """The update for typing `keys` at the end, without sending it."""
+        before = self.doc.get_state()
+        self.text.insert(len(self.content.encode()), keys)
+        return self.doc.get_update(before)
+
+    def post(self, update):
+        return self.case.call("POST", "/api/yupdate", {"path": self.path, "v": 2, "session": self.session,
+                                                       "update": base64.b64encode(update).decode()})
 
 
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
