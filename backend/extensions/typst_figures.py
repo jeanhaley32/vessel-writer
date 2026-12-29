@@ -166,7 +166,10 @@ def check_kit(name: str, text: str) -> None:
     """A kit's text is held to what a figure's source is."""
     if len(text.encode()) > MAX_SOURCE:
         raise FigureError(413, f'the kit "{name}" is over the {MAX_SOURCE // 1024} KB limit')
-    check_packages(text)
+    try:
+        check_packages(text)
+    except FigureError as exc:
+        raise FigureError(exc.status, f'kit "{name}": {exc.message}')
 
 
 def check_packages(source: str) -> None:
@@ -641,8 +644,8 @@ class RenderBody(BaseModel):
     parts: bool = False
 
 
-@router.post("/api/typst/render")
-async def render_route(request: Request):
+async def read_body(request: Request, model: type[BaseModel], like: str):
+    """The request's JSON as `model`, refused before it is read when it says it is too large for any source."""
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > MAX_SOURCE * 4 + 1024:
         raise HTTPException(413, f"the figure's source is over the {MAX_SOURCE // 1024} KB limit")
@@ -650,9 +653,14 @@ async def render_route(request: Request):
     if len(raw) > MAX_SOURCE * 4 + 1024:
         raise HTTPException(413, f"the figure's source is over the {MAX_SOURCE // 1024} KB limit")
     try:
-        body = RenderBody(**json.loads(raw))
+        return model(**json.loads(raw))
     except (ValueError, TypeError):
-        raise HTTPException(400, 'send JSON like {"source": "...", "theme": "light"}')
+        raise HTTPException(400, f"send JSON like {like}")
+
+
+@router.post("/api/typst/render")
+async def render_route(request: Request):
+    body = await read_body(request, RenderBody, '{"source": "...", "theme": "light"}')
     try:
         svg, cached = await run_in_threadpool(render, body.source, body.theme, body.parts)
     except FigureError as exc:

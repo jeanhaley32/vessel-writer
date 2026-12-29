@@ -127,6 +127,7 @@ function showTitle(path) {
   $("#empty").hidden = !!path;
   $(".page-tools").hidden = !path;
   if (path) $("#download").href = "api/export?path=" + encodeURIComponent(path);
+  $("#download-typst").hidden = !isFigure(path);
 }
 function showStatus(text, kind) { docState.status(text, kind); }
 
@@ -180,6 +181,12 @@ figures.addEventListener("kits", () => {
   figureView.redraw();
   kits?.refresh();
 });
+// a figure as one file that compiles without the writer (backend/extensions/typst_standalone.py)
+$("#download-typst").onclick = async () => {
+  const path = documents.path;
+  await documents.active?.save();
+  download("standalone=1&path=" + encodeURIComponent(path), notice);
+};
 // the panel a link between documents opens (doclinks.js) is a document on show too
 new MutationObserver((changes, watch) => {
   const body = changes.flatMap((c) => [...c.addedNodes]).find((node) => node.id === "doc-peek")?.querySelector(".doc-peek-body");

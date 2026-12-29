@@ -231,6 +231,15 @@ try {
     '// #kit(pieces: ())\n#kit(name: "k", pieces: (\n  +,\n))',
   ]);
 
+  // ---- as one file ----
+  await open("Page.md");
+  await soon("a document that is no figure has no .typ download", () => visible("#download-typst"), false);
+  await open("figures/Shop.typ");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click("#download-typst")]);
+  const file = fs.readFileSync(await download.path(), "utf8");
+  same("a figure downloads with the helpers and its kit", [download.suggestedFilename(), file.includes("#let flow("), file.includes('#kit(\n  name: "Architecture"'),
+    file.endsWith(await text())], ["Shop.typ", true, true, true]);
+
   // ---- a phone ----
   const phone = await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })).newPage();
   phone.on("pageerror", (e) => errors.push(e.message));

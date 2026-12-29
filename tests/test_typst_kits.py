@@ -6,6 +6,7 @@ read one, and the routes against a real server.
 The compile tests need what test_typst_figures needs and skip without it.
 """
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -21,6 +22,7 @@ from test_auth import TOKEN, Server  # noqa: E402
 if tf:
     from extensions import typst_kits as kits
     from extensions import typst_kit_routes as routes
+    from extensions import typst_standalone
 
 MINE = """#kit(name: "Mine", pieces: (
   (id: "box", name: "Box", colour: 4, meaning: "A box of mine", size: (80pt, 30pt)),
@@ -41,6 +43,7 @@ class Documents(CacheDir):
     """Kits read from a dictionary standing in for the writer's documents."""
     def setUp(self):
         super().setUp()
+        tf.TIMEOUT = 30      # these are not tests of the time limit, and a busy machine is slow (CacheDir puts it back)
         self.docs, self.hidden = {}, set()
         self.bound = kits._read, kits._paths
         kits.bind_documents(self.docs.get, lambda: [p for p in self.docs if p not in self.hidden])
@@ -104,7 +107,7 @@ class WhichKitsTest(Documents):
         self.mine('#import "@preview/evil:1.0.0": *\n' + MINE)
         status, message = self.refused(chart('("a", "A")'))
         self.assertEqual(status, 422)
-        self.assertIn("not available", message)
+        self.assertIn('kit "Mine": package "@preview/evil:1.0.0" is not available', message)
         self.mine(MINE + "// " + "x" * tf.MAX_SOURCE)
         status, message = self.refused(chart('("a", "A")'))
         self.assertEqual(status, 413)
@@ -283,12 +286,45 @@ class KeyTest(Documents):
             self.assertGreater(drawing_height(tf.render(source, theme)[0]), drawing_height(tf.render(source.replace("key: true, ", ""), theme)[0]))
 
 
+def compiled_alone(text):
+    """The cleaned drawing of a file by the typst binary itself, in a folder that holds nothing else."""
+    with tempfile.TemporaryDirectory() as folder:
+        Path(folder, "figure.typ").write_text(text)
+        subprocess.run([str(tf.BINARY), "compile", "--root", folder, "--ignore-system-fonts", "--package-cache-path", str(tf.PACKAGES),
+                        "--package-path", str(tf.PACKAGES), "--format", "svg", "figure.typ", "out.svg"],
+                       cwd=folder, check=True, capture_output=True, timeout=60)
+        return tf.sanitize_svg(Path(folder, "out.svg").read_text())
+
+
+@NEEDS_TYPST
+class StandaloneTest(Documents):
+    def test_it_compiles_on_its_own_to_the_same_drawing(self):
+        self.mine()
+        for source in (
+            chart('("a", "Reader", (kind: "person")), ("b", "Store", (kind: "db"))', ', edges: (("a", "b", (kind: "message")),), key: true', "Architecture"),
+            chart('("a", "A", (kind: "box")), ("b", "B", (kind: "stamp"))', ', edges: (("a", "b", (kind: "soft")),), key: true'),
+            '#flow(kit: "Architecture", key: true, (("a", "A", (kind: "app")),))\n#v(4pt)\n' + chart('("b", "B", (kind: "mark"))'),
+            '#flow((("a", "No kit"), ("b", "At all")))',
+            kits.BUILTIN["Architecture"],
+        ):
+            alone = typst_standalone.standalone(source)
+            self.assertTrue(alone.endswith(source))
+            self.assertEqual(compiled_alone(alone), tf.render(source, "light")[0], source)
+
+    def test_it_carries_the_kits_and_only_those_named(self):
+        self.mine()
+        self.docs["kits/Other.typ"] = '#kit(name: "Other")'
+        alone = typst_standalone.standalone(chart('("a", "A")'))
+        self.assertIn("A box of mine", alone)
+        self.assertNotIn('#kit(name: "Other")', alone)
+
+
 @NEEDS_TYPST
 class KitRoutesTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.cache = tempfile.TemporaryDirectory()
-        cls.server = Server(token=TOKEN, env_extra={"WRITER_TYPST_CACHE": cls.cache.name})
+        cls.server = Server(token=TOKEN, env_extra={"WRITER_TYPST_CACHE": cls.cache.name, "WRITER_TYPST_TIMEOUT": "30"})
         cls.auth = {"Authorization": f"Bearer {TOKEN}"}
 
     @classmethod
@@ -327,11 +363,25 @@ class KitRoutesTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/typst/kit?name=Mine")[0], 404)
         self.assertEqual(self.call("POST", "/api/typst/render", render)[0], 422)
 
+    def test_a_figure_is_exported_as_one_file(self):
+        source = chart('("a", "A", (kind: "db"))', ", key: true", "Architecture")
+        self.call("PUT", "/api/doc", {"path": "figures/one.typ", "content": source, "create": True})
+        self.call("PUT", "/api/doc", {"path": "note.md", "content": "words", "create": True})
+        status, body, headers = self.server.request("GET", "/api/export?path=figures/one.typ&standalone=1", None, self.auth)
+        self.assertEqual(status, 200)
+        self.assertIn('filename="one.typ"', headers["Content-Disposition"])
+        self.assertIn("<path", compiled_alone(body))
+        self.assertEqual(self.server.request("GET", "/api/export?path=figures/one.typ", None, self.auth)[1], source)
+        for query in ("path=note.md&standalone=1", "all=1&standalone=1", "folder=figures&standalone=1"):
+            self.assertEqual(self.server.request("GET", "/api/export?" + query, None, self.auth)[0], 400, query)
+
     def test_text_is_checked_before_it_is_saved(self):
         status, body = self.call("POST", "/api/typst/kit", {"text": MINE})
         self.assertEqual((status, [p["id"] for p in body["pieces"]]), (200, ["box", "stamp", "mark"]))
         status, body = self.call("POST", "/api/typst/kit", {"text": '#kit(name: "x", pieces: ((id: "a",'})
         self.assertEqual(status, 422)
+        self.assertEqual(self.call("POST", "/api/typst/kit", {"txt": "x"})[0], 400)
+        self.assertEqual(self.call("POST", "/api/typst/kit", {"text": "x" * (tf.MAX_SOURCE * 5)})[0], 413)
 
     def test_it_needs_the_owner(self):
         for method, path, body in (("GET", "/api/typst/kits", None), ("GET", "/api/typst/kit?name=Architecture", None),

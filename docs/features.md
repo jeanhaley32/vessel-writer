@@ -55,6 +55,10 @@ What each part does and the rules it follows. The [README](../README.md) is the 
 - **Figures.** A document named `*.typ` is a diagram of its own, edited beside its picture on the next page,
   listed in the Figures pane, and embedded in a markdown document with `![caption](figures/name.typ)`
   (`docs/typst-figures.md`). Switched off under Features, what makes and lists them goes; embeds still draw.
+- **Component kits.** A flowchart can be built from named pieces (Database, Service, Queue and the rest of the built-in
+  Architecture kit, or kits of your own in `kits/`), with a key of those it uses. A blank figure begins from a kit, its
+  pieces are added from under the picture, and **New piece** writes one into the kit. A figure downloads as a single
+  Typst file that compiles without the writer (`docs/typst-figures.md`, "Component kits").
 - **Typst figures.** A ```` ```typst ```` block, in a document or a chat reply, is
   drawn as a figure in the theme's colours: a flowchart, sequence diagram, timeline or callout
   from a few lines of house helpers, or hand-drawn with CeTZ or fletcher

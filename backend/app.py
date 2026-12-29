@@ -49,6 +49,7 @@ from extensions import hidden
 from extensions import comments
 from extensions import board as boards
 from extensions import typst_kits
+from extensions import typst_standalone
 
 log = logging.getLogger("vessel-writer")
 ROOT = siteconfig.WRITER_ROOT
@@ -220,12 +221,15 @@ async def get_doc(path: str, collab: bool = False):
 
 
 @app.get("/api/export")
-def export(path: str | None = None, folder: str | None = None, all: bool = False):
-    """One document as a file, or a folder or everything as a zip. Reads only: nothing is written or counted."""
+def export(path: str | None = None, folder: str | None = None, all: bool = False, standalone: bool = False):
+    """One document as a file, or a folder or everything as a zip. Reads only: nothing is written or counted.
+    standalone: a figure (.typ) with all it needs to compile without the writer."""
     if [path is not None, folder is not None, all].count(True) != 1:
         raise HTTPException(400, "give exactly one of path, folder or all")
+    if standalone and not _norm(path or "").lower().endswith(".typ"):
+        raise HTTPException(400, "only a figure, a .typ document, can be exported on its own")
     if path is not None:
-        return _export_document(path)
+        return _export_document(path, standalone)
     if folder is not None and not _norm(folder):
         raise HTTPException(400, "name a folder, or use all=1 for everything")
     return _export_zip(_norm(folder or ""))
@@ -236,11 +240,12 @@ def _download_headers(name: str, **extra: str) -> dict:
             "Cache-Control": "no-store, private", **extra}
 
 
-def _export_document(path: str) -> Response:
+def _export_document(path: str, standalone: bool = False) -> Response:
     doc = vfs.read(path, live_only=True)
     if doc is None:
         raise HTTPException(404, "not found")
-    return Response(doc["content"].encode("utf-8"), media_type="text/markdown; charset=utf-8",
+    content = typst_standalone.standalone(doc["content"]) if standalone else doc["content"]
+    return Response(content.encode("utf-8"), media_type="text/plain; charset=utf-8" if standalone else "text/markdown; charset=utf-8",
                     headers=_download_headers(exporter.document_name(doc["path"])))
 
 

@@ -64,7 +64,8 @@ class KitText(BaseModel):
 
 
 @router.post("/api/typst/kit")
-async def check_kit(request: Request, body: KitText):
+async def check_kit(request: Request):
+    body = await tf.read_body(request, KitText, '{"text": "..."}')
     return await _describe("draft", body.text)
 
 

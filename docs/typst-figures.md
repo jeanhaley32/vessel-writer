@@ -34,13 +34,15 @@ moving a figure does not rewrite the embeds (no link between documents is rewrit
 embed as a picture that does not load.
 
 For what is built over the picture, `static/next/figure-view.js` says what it offers: the source, replacing a range
-of it as one edit, a place for a toolbar and an event for each new drawing.
+of it as one edit, a place for a toolbar and an event for each new drawing. `static/next/figure-kits.js`, the palette of
+a kit's pieces, says at its top how an editor takes over where a dragged piece is put down.
 
 ## The helpers
 
 | Call | Draws |
 |---|---|
-| `flow(nodes, edges: (), dir: "right", gap: auto, check: false)` | a flowchart, laid out for you |
+| `flow(nodes, edges: (), dir: "right", gap: auto, check: false, kit: none, key: false)` | a flowchart, laid out for you |
+| `kit(name:, pieces: (), arrows: ())` | the pieces a flowchart can name, see "Component kits" below |
 | `seq(who, steps)` | a sequence diagram |
 | `callout(kind, body, title: auto)` | a boxed note |
 | `timeline(..events, dir: "right")` | events along a line |
@@ -146,6 +148,88 @@ An edge takes a dictionary too, for where it takes hold of each box and how it l
 A node of shape `"text"` is words with no box, placed, sized and coloured like any other, and arrows can run to it. With a
 `size` the words wrap at its width (or at their longest word). Text that has a place and no arrow is left out of the
 automatic layout altogether.
+
+### Component kits
+
+A kit is a set of ready-made boxes and arrows. A chart names the kit, and a node or an edge takes a `kind`
+from it in its dictionary:
+
+```typst
+#flow(kit: "Architecture", key: true, (
+  ("reader", "Reader", (kind: "person")),
+  ("web", "Web app", (kind: "app")),
+  ("orders", "Orders", (kind: "service")),
+  ("store", "Orders store", (kind: "db")),
+  ("jobs", "Jobs", (kind: "queue")),
+), edges: (
+  ("reader", "web", (kind: "request")),
+  ("web", "orders", (kind: "request")),
+  ("orders", "store", (kind: "request")),
+  ("orders", "jobs", "order placed", (kind: "message")),
+))
+```
+
+- The piece gives the box its shape, colour, size and, if it has one, its drawing. **What the node says itself wins**:
+  `("x", "Name", "pill", 4, (kind: "db"))` is a pill in colour 4. A node that says a shape does not take the piece's
+  own drawing either.
+- An arrow kind gives the edge its line, heads, colour and width, and again the edge's own flags and keys win.
+- `key: true` draws under the chart what each piece and arrow kind in it means: only those used, in the kit's order. It
+  needs a kit. An arrow or a box with no `kind` is not in the key.
+- Write the kit's name in the call as plain text (`kit: "Architecture"`): the server reads it there to hand the kit to
+  the compile. A figure can name up to four. A kit or a kind that is not there is an error that says what there is.
+- With no `kit`, a `kind` in text draws nothing, as any other unknown key.
+- A chart with no nodes draws as a dashed box that says it is empty.
+
+The **Architecture** kit is built in: `person`, `app`, `service`, `worker`, `db`, `queue`, `cache`, `gateway` and
+`outside`, and the arrows `request` (solid) and `message` (dashed). Colour 3 is people, 1 programs, 5 data, 2 outside.
+
+#### A kit of your own
+
+A kit is the document `kits/<name>.typ`, written and versioned like any other. It is one call with plain data:
+
+```typst
+#kit(
+  name: "Network",
+  pieces: (
+    (id: "host", name: "Host", shape: "rect", colour: 1, meaning: "A machine", size: (80pt, 30pt)),
+    (id: "disk", name: "Disk", colour: 5, meaning: "A disk", draw: (label, colour) => box(
+      inset: 8pt, radius: 12pt, stroke: (paint: colour, thickness: 2pt), label)),
+    (id: "sun", name: "Sun", meaning: "Outside", draw: circle(radius: 10pt, fill: tint(dia(2)))),
+  ),
+  arrows: (
+    (id: "cable", name: "Cable", heads: "none", width: 2pt),
+    (id: "radio", name: "Radio", line: "dotted", colour: 4, meaning: "Over the air"),
+  ),
+)
+```
+
+| Of a piece | Is | Left out |
+|---|---|---|
+| `id` | what a node's `kind` says | needed |
+| `name`, `meaning` | on its button, and in the key | the id; the name |
+| `shape` | any of `flow`'s shapes but `"text"` | `"rect"` |
+| `colour` | 1 to 6 | as the shape's |
+| `size` | `(width, height)`, as a node's | as its text needs |
+| `group` | a word for what it belongs with | none |
+| `draw` | a drawing of its own in place of the shape: content, with the label set under it, or a function `(label, colour) => content` that places the label itself | the shape |
+
+An arrow kind has `id`, `name`, `meaning`, `line` (`"solid"`, `"dashed"`, `"dotted"`), `heads` (`"end"`, `"start"`,
+`"both"`, `"none"`), `colour` and `width`. A list with one item needs a comma after it.
+
+Opened on its own, a kit draws as a sheet of its pieces. A document `kits/Architecture.typ` takes the place of the
+built-in one. A kit is compiled in the same sandbox as a figure, under the same size, package and time limits, and can
+be read by whoever can read the document: a deleted one is gone, and one in a hidden folder is in no list.
+
+On the next page, **New figure, From a kit** makes a blank chart with its key on. Under a figure that names a kit are
+its pieces: a click (or a tap) adds one, unjoined, and a piece can be dragged onto the picture. **New piece** writes one
+into the kit, **Copy to edit** makes the document of a built-in kit, and **Edit kit** opens its text, which is where a
+piece gets a drawing of its own.
+
+#### As one file
+
+The `.typ` button beside Download, on a figure, saves it with everything it needs: the helpers below, the kits it
+names, then its own text (`GET /api/export?path=figures/x.typ&standalone=1`). `typst compile x.typ` draws it with no
+writer, given the Typst version and packages the file's first lines name, in the light theme's colours.
 
 ### seq
 
@@ -283,6 +367,10 @@ edge in its list (for a chart with no `edges`, of the arrow in the chain):
 | `(0pt, 0pt)` | the same with 400000: the top left corner of the rectangle |
 | the points of node i | an invisible eight-sided shape, 500000 + i: the points from `"top"` clockwise |
 | edge k | its line and heads, `stroke-width` as asked for + (k + 1) millionths |
+
+`GET /api/typst/kits` lists the kits, `GET /api/typst/kit?name=` answers one's text, pieces and arrow kinds, and
+`POST /api/typst/kit {text}` says what a text would hold before it is saved (`backend/extensions/typst_kit_routes.py`).
+A kit's key is outside the parts and moves none of them.
 
 One unit of the drawing's `viewBox` is 1pt, so the scale to the page is the drawn width over the `viewBox`'s. Reading them
 is `static/next/flow-picture.js`, and `static/next/flow-model.js` finds the same nodes and edges in the source.

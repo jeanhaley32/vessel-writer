@@ -56,14 +56,14 @@ def named_in(source: str) -> list[str] | None:
     return list(dict.fromkeys(name for name in found if name is not None)) if found else None
 
 
-def _string(value: str) -> str:
+def quoted(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)      # a valid name needs no escape Typst reads differently
 
 
 def sandbox_files(texts: dict[str, str]) -> dict[str, str]:
     """The files for a compile: each kit, and kits.typ, whose flow() has them at hand."""
-    offered = "".join(f"  {_string(name)}: include {_string(path_of(name))},\n" for name in texts)
-    known = "".join(f"{_string(name)}, " for name in names())
+    offered = "".join(f"  {quoted(name)}: include {quoted(path_of(name))},\n" for name in texts)
+    known = "".join(f"{quoted(name)}, " for name in names())
     wrapper = ('#import "house.typ" as house\n'
                f"#let flow = house.flow.with(known: ({known}), kits: ({offered or ':'}))\n")
     return {"kits.typ": wrapper, **{path_of(name): HEADER + body for name, body in texts.items()}}
