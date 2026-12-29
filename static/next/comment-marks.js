@@ -209,6 +209,12 @@ export class CommentMarks {
   // { id, from, to, hidden, loose } of each comment that is in the editor.
   get items() { return this.#view?.state.field(field).items ?? []; }
 
+  // The line its text is on now, counted from 1; null for one that has no place.
+  lineOf(id) {
+    const item = this.items.find((c) => c.id === id);
+    return !item || item.loose || item.hidden ? null : this.#view.state.doc.lineAt(item.from).number;
+  }
+
   // Brings the editor in step with the store, once nothing is being typed.
   #sync() {
     clearTimeout(this.#timer);
@@ -305,6 +311,23 @@ export class CommentMarks {
 }
 
 // ---- the rendered view ----
+// How a piece of the source reads once it is drawn: without its asterisks, link addresses and list markers.
+function asDrawn(quote) {
+  const page = document.implementation.createHTMLDocument("");      // nothing in it loads
+  page.body.innerHTML = window.vesselMarkdown.sanitize(window.marked.parse(quote, { gfm: true }));
+  return page.body.textContent.trim();
+}
+
+// A proposal whose passage cannot be told in the drawn text is said at the end of its block, so that it is never unseen.
+function sayAt(block, { id, proposal }) {
+  const words = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, (n) => (n.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT));
+  while (words.nextNode());
+  const text = proposal ? `Proposed here: ${proposal}` : "Proposed here: a deletion";
+  const said = Object.assign(document.createElement("ins"), { className: "next-proposal", textContent: text });
+  said.dataset.comment = id;
+  if (words.currentNode === block) block.append(said); else words.currentNode.after(said);
+}
+
 // The quoted text of each comment, marked where it first reads that way; a match across elements is marked piece by piece.
 // A proposal's is struck out, with its new words after it, as they are written: not drawn as markdown, and never as markup.
 export function markRendered(article, comments) {
@@ -320,8 +343,12 @@ export function markRendered(article, comments) {
     // a proposal is looked for from its line's block, so that of two copies the one it would change is struck
     const block = proposal !== undefined && line && [...article.children].find((el) => Number(el.dataset.to) >= line);
     const before = block ? nodes.slice(0, Math.max(0, nodes.findIndex((n) => block.contains(n)))) : [];
-    const span = findQuote(nodes.map((n) => n.data).join(""), quote, before.reduce((sum, n) => sum + n.length, 0));
-    if (!span) continue;
+    const text = nodes.map((n) => n.data).join(""), blockAt = before.reduce((sum, n) => sum + n.length, 0);
+    const span = findQuote(text, quote, blockAt) ?? findQuote(text, asDrawn(quote), blockAt);
+    if (!span) {
+      if (block) sayAt(block, { id, proposal });
+      continue;
+    }
     let start = 0, last = null;
     for (let node of nodes) {
       const from = Math.max(0, span.from - start), to = Math.min(node.length, span.to - start);

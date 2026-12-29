@@ -34,6 +34,7 @@ async function becomes(read, want, ms = 8000) {
 }
 
 const TEXT = "# Note\n\nThe quick brown fox.\n\nA second line to change.\n\nThe third line goes.\n\nThe fourth stays put.\n\nthe cat and the dog\n";
+const MARKED = "# Marked\n\nTwo parts, **alpha** and **beta**. More text.\n\nSee [the guide](https://example.com/a_b) first.\n\n- one item\n- **Label:** the second item\n\nThe first **half** of a line.\n\nThis is where **it** ends.\n";
 const MARKUP = '<img src=x onerror="window.hit=1"><script>window.hit=1</script> **not bold**';
 let browser;
 try {
@@ -105,6 +106,29 @@ try {
   await card.waitFor({ state: "visible" });
   same("the card of a resting pointer shows before and after", await change(card), ["quick brown", "slow red"]);
   await page.mouse.move(5, 500);
+
+  // ---- a quote with markdown in it ----
+  await send("PUT", "api/doc", { path: "Marked.md", content: MARKED });
+  const drawn = await open({ viewport: { width: 1200, height: 800 } }, "Marked.md");
+  const inView = (id) => drawn.evaluate((i) => [[...document.querySelectorAll(`#preview mark[data-comment="${i}"] del`)].map((n) => n.textContent).join(""),
+    document.querySelector(`#preview ins[data-comment="${i}"]`)?.textContent ?? ""], id);
+  if (!await drawn.locator("#preview h1").isVisible()) await drawn.click("#preview-toggle button");
+  await drawn.waitForSelector("#preview h1");
+  for (const [what, quote, want] of [
+    ["bold", "Two parts, **alpha** and **beta**. More text.", "Two parts, alpha and beta. More text."],
+    ["a link", "See [the guide](https://example.com/a_b) first.", "See the guide first."],
+    ["a list item", "- **Label:** the second item", "Label: the second item"],
+  ]) {
+    const id = await propose("Marked.md", quote, "new words");
+    same(`a proposal quoting ${what} is struck in the rendered view`, await becomes(() => inView(id), [want, "new words"]), [want, "new words"]);
+  }
+  const half = await propose("Marked.md", "half** of", "part** of");
+  same("one that cannot be placed is said in its block", await becomes(() => inView(half), ["", "Proposed here: part** of"]), ["", "Proposed here: part** of"]);
+  same("which is the paragraph it is about", await drawn.evaluate((i) => document.querySelector(`#preview ins[data-comment="${i}"]`).closest("p").textContent.startsWith("The first"), half), true);
+  const gone = await propose("Marked.md", "it** ends", "");
+  same("so is a deletion", await becomes(() => inView(gone), ["", "Proposed here: a deletion"]), ["", "Proposed here: a deletion"]);
+  if (shots) await drawn.screenshot({ path: path.join(shots, "marked.png") });
+  await drawn.close();
 
   // ---- not over an earlier version ----
   await page.click("#versions button");
