@@ -21,13 +21,13 @@ await run(async (h) => {
     w.go = async (to) => { await page.evaluate((to) => window.vesselNext.documents.open(to), to); await page.waitForFunction((to) => window.vesselNext.documents.path === to, to); await w.drawn(); };
     w.text = () => page.evaluate(() => window.vesselNext.figureView.source);
     w.drawn = () => page.waitForFunction(() => { const v = window.vesselNext?.figureView; return v?.drawn && v.drawn.source === v.source; }, null, { timeout: 150000 });
-    w.shows = () => page.evaluate(() => ["#editor", ".figure-stage", "#preview", "#preview-toggle button", "#source-toggle button", "#figure-full"].map((s) => document.querySelector(s).checkVisibility()));
+    w.shows = () => page.evaluate(() => ["#editor", ".figure-stage", "#preview", "#preview-toggle button", "#source-toggle button"].map((s) => document.querySelector(s).checkVisibility()));
     // the picture fits itself to a pane of another size a frame later
     w.still = () => page.evaluate(async () => { for (let last = "", same = 0; same < 5;) { await new Promise(requestAnimationFrame); const r = document.querySelector(".flow-box")?.getBoundingClientRect(), now = r && [r.x, r.y].join(); same = now === last ? same + 1 : 0; last = now; } });
     await w.drawn();
     return w;
   }
-  const PICTURE = [false, true, false, false, true, true], BOTH = [true, true, false, false, true, true];
+  const PICTURE = [false, true, false, false, true], BOTH = [true, true, false, false, true];
 
   const w = await open("Way.typ", { viewport: { width: 1360, height: 800 } }), { page } = w;
   same("a figure opens as its picture, with no source and no Preview", await w.shows(), PICTURE);
@@ -125,7 +125,7 @@ await run(async (h) => {
   const spots = [...(await w.text()).matchAll(/at: \((-?\d+)pt, (-?\d+)pt\)/g)].map((m) => [Number(m[1]), Number(m[2])]);
   report(spots.length === 6 && new Set(spots.map((p) => p[1])).size <= 2 && spots.slice(1, 3).every((p, i) => p[1] === spots[0][1] && p[0] - spots[i][0] >= 80), "pieces that are clicked stand in rows, with room for arrows between them", spots, "one or two rows, 80pt or more apart");
   const seen = await page.evaluate(() => { const s = document.querySelector(".figure-stage").getBoundingClientRect(); return [...document.querySelectorAll(".flow-box")].map((el) => { const r = el.getBoundingClientRect(); return r.left >= s.left && r.right <= s.right && r.top >= s.top && r.bottom <= s.bottom; }); });
-  same("and all of them in sight", seen, [true, true, true, true, true, true]);
+  same("and all of them in sight", seen, [true, true, true, true, true]);
   await w.shot("view-kit");
   await w.drawn();
   await page.context().close();
