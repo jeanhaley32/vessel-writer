@@ -33,6 +33,7 @@
 <link rel="stylesheet" href="static/next/ruler.css?v=n3">
 <link rel="stylesheet" href="static/next/state.css?v=n1">
 <link rel="stylesheet" href="static/next/notes.css?v=n8">
+<link rel="stylesheet" href="static/next/diagram-viewer.css?v=n1">
 <link rel="stylesheet" href="static/next/figure.css?v=n3P">
 <link rel="stylesheet" href="static/next/flow-editor.css?v=6Q">
 <link rel="stylesheet" href="static/next/figure-kits.css?v=n6Q">
@@ -55,7 +56,6 @@
     <symbol id="i-term" viewBox="0 0 16 16"><path d="M2.5 3.5h11v9h-11zM5 6.5 7 8l-2 1.5M8.5 10H11"/></symbol>
     <symbol id="i-tools" viewBox="0 0 16 16"><path d="M2.5 2.5h4.5v4.5H2.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5H2.5zM9 9h4.5v4.5H9z"/></symbol>
     <symbol id="i-code" viewBox="0 0 16 16"><path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5"/></symbol>
-    <symbol id="i-full" viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></symbol>
     <symbol id="i-side" viewBox="0 0 16 16"><path d="M2.5 3.5h11v9h-11zM6 3.5v9"/></symbol>
   </svg>
 
@@ -149,7 +149,6 @@
           <span class="page-tools" hidden>
             <ui-toggle id="preview-toggle"><button type="button" class="tool" title="Read it as it will look (Ctrl Shift P)">Preview</button></ui-toggle>
             <ui-toggle id="source-toggle" hidden><button type="button" class="tool" title="The figure's Typst source, beside the picture (Ctrl Shift P)" aria-label="Edit source"><svg class="i" aria-hidden="true"><use href="#i-code"/></svg><span>Edit source</span></button></ui-toggle>
-            <button type="button" class="tool" id="figure-full" title="The picture full screen, to read and zoom" aria-label="Full screen" hidden><svg class="i" aria-hidden="true"><use href="#i-full"/></svg><span>Full screen</span></button>
             <ui-toggle id="notes-toggle" hidden><button type="button" class="tool" title="Show the notes, written &lt;!-- like this --&gt;, and add or change them">Notes</button></ui-toggle>
             <ui-popover id="versions">
               <ui-popover-trigger><button type="button" class="tool" title="Earlier versions of this document"><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span>History</span></button></ui-popover-trigger>
@@ -578,6 +577,6 @@
   <script src="static/markdown.js?v=md3"></script>
   <script src="static/diagrams.js?v=slow1"></script>
   <script src="static/typst-figures.js?v=tf5J"></script>
-  <script type="module" src="static/next/next.js?v=n78Q"></script>
+  <script type="module" src="static/next/next.js?v=n79Q"></script>
 </body>
 </html>

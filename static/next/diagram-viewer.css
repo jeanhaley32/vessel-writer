@@ -1,0 +1,16 @@
+/* A diagram or figure over the whole page, to read (diagrams.js). The stage takes every touch: the page under it neither
+   scrolls nor zooms. */
+.diagram-viewer { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); outline: none; }
+.diagram-viewer-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; overscroll-behavior: contain;
+  cursor: grab; user-select: none; -webkit-user-select: none; }
+.diagram-viewer-stage:active { cursor: grabbing; }
+.diagram-viewer-canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.diagram-viewer-bar { position: absolute; top: max(var(--s-3), env(safe-area-inset-top)); right: max(var(--s-3), env(safe-area-inset-right));
+  display: flex; align-items: center; gap: var(--s-1); padding: var(--s-1); border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); }
+.diagram-viewer-bar button { min-width: 36px; min-height: 36px; padding: 0 var(--s-2); border: 0; border-radius: var(--r); background: none; color: var(--ink);
+  font: inherit; cursor: pointer; touch-action: manipulation; }
+.diagram-viewer-bar button:not(:disabled):hover { background: var(--bg); color: var(--accent); }
+.diagram-viewer-bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.diagram-viewer-bar button:disabled { opacity: .45; cursor: default; }
+.diagram-viewer-level { min-width: 3.4em; text-align: center; color: var(--ink-3); font-size: var(--fs-1); font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) { .diagram-viewer-bar button { min-width: 44px; min-height: 44px; } }

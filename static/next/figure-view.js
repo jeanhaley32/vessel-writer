@@ -4,7 +4,6 @@
 //   sourceShown, showSource(on, { line, column })   whether the source is there, for the figure on show, as long as this page is
 //                      open; shown, it has the caret, at that place of it if one is given. "layout" event: it was, or was not
 //   wantSource(path)   that figure's source is shown when it is opened
-//   fullScreen(from)   the picture to read and zoom, over the whole page; `from` has the focus again after it
 //
 // For what is built over the picture (a graphical editor):
 //   tools              an empty element beside the picture, under it where that is narrow (`narrow`), for a toolbar
@@ -40,7 +39,6 @@ export class FigureView extends EventTarget {
     this.stage = root.querySelector(".figure-stage");
     this.says = root.querySelector(".figure-says");
     this.#picture = new Picture(this.stage, {
-      viewer: true,
       parts: true,
       // not in the middle of a drag, and not one that is behind the source: the next one is on its way
       wanted: (source) => { const wanted = !this.#busy && source === this.source; if (!wanted) { this.#asked = null; if (!this.#busy) this.#later(EDITED_AFTER_MS); } return wanted; },
@@ -75,13 +73,6 @@ export class FigureView extends EventTarget {
       view.dispatch({ selection: { anchor: Math.min(at.from + column - 1, at.to) }, scrollIntoView: true });
     }
     view.focus();
-  }
-
-  fullScreen(from) {
-    const svg = this.drawn?.svg?.cloneNode(true);
-    if (!svg) return;
-    svg.removeAttribute("style");      // where the editor had it
-    window.vesselDiagrams.openViewer({ svg, sheet: new CSSStyleSheet() }, from);
   }
 
   // The session of the figure on show, or null for none.
