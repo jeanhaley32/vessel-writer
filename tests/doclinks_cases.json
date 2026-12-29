@@ -1,0 +1,55 @@
+{
+  "lines": [
+    ["see [[two]] and [[b/two|the second]]", ["two", "b/two"]],
+    ["[[ spaced out ]] and ![[not-a-link]]", ["spaced out"]],
+    ["[x](<a b.md>) [y](https://e.test/a_(b)) https://e.test/c.", ["a b.md", "https://e.test/a_(b)", "https://e.test/c"]],
+    ["![p](p.png) `[[code]]` - [ ] task - [x] done", []],
+    ["``a ` [[in code]]`` then [z](z.md \"a title\")", ["z.md"]],
+    ["[a](a%20b.md) [b](../up.md#part) [c](?doc=c.md) [d](mailto:x@e.test)", ["a%20b.md", "../up.md#part", "?doc=c.md", "mailto:x@e.test"]],
+    ["[[a]](b) [e](f(1).md)", ["a", "f(1).md"]],
+    ["<http://writer.test/writer/?doc=a.md> [spaces](a b.md)", ["http://writer.test/writer/?doc=a.md"]]
+  ],
+  "docs": [
+    { "path": "a/README.md", "title": "A" },
+    { "path": "b/README.md", "title": "Bee" },
+    { "path": "b/two.md", "title": "Second page" },
+    { "path": "figures/x.typ", "title": "x.typ" },
+    { "path": "journal/How to bullet journal.md", "title": "How to bullet journal" },
+    { "path": "odd/100% sure.md", "title": "" },
+    { "path": "odd/a+b.md", "title": "" }
+  ],
+  "here": "http://writer.test/writer/?doc=a.md",
+  "resolve": [
+    ["how to bullet journal", "", "journal/How to bullet journal.md"],
+    ["journal/How to bullet journal.md", "", "journal/How to bullet journal.md"],
+    ["/journal/How to bullet journal", "", "journal/How to bullet journal.md"],
+    ["journal/How%20to%20bullet%20journal.md", "", "journal/How to bullet journal.md"],
+    ["http://writer.test/writer/?doc=journal%2FHow%20to%20bullet%20journal.md", "", "journal/How to bullet journal.md"],
+    ["http://writer.test:80/writer/?doc=b/two.md", "", "b/two.md"],
+    ["?doc=odd%2Fa%2Bb.md", "", "odd/a+b.md"],
+    ["?doc=odd/a+b.md", "", null],
+    ["http://elsewhere.test/writer/?doc=b/two.md", "", null],
+    ["https://writer.test/writer/?doc=b/two.md", "", null],
+    ["Second page", "", "b/two.md"],
+    ["README", "b/two.md", "b/README.md"],
+    ["README", "", "a/README.md"],
+    ["../a/README.md", "b/two.md", "a/README.md"],
+    ["two", "b/README.md", "b/two.md"],
+    ["TWO.md#heading", "a/README.md", "b/two.md"],
+    ["x.typ", "figures/y.md", "figures/x.typ"],
+    ["100% sure", "", "odd/100% sure.md"],
+    ["100%25 sure", "", "odd/100% sure.md"],
+    ["Nothing", "", null],
+    ["javascript:alert(1)", "", null]
+  ],
+  "figures": [
+    ["figures/x.typ", "figures/x.typ"],
+    ["./figures/x.typ", "figures/x.typ"],
+    ["/figures/two%20words.typ", "figures/two words.typ"],
+    ["figures/100%.typ", "figures/100%.typ"],
+    ["figures/x.png", null],
+    ["https://e.test/x.typ", null],
+    ["//e.test/x.typ", null],
+    ["?x.typ", null]
+  ]
+}

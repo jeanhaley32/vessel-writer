@@ -7,6 +7,10 @@ const source = readFileSync(new URL("../static/doclinks.js", import.meta.url), "
 const stubs = "const Decoration = {}, WidgetType = class {}, ViewPlugin = { fromClass() {} }, EditorView = {}, drawMarks = () => {};\n";
 const { linksIn, resolve } = await import("data:text/javascript," + encodeURIComponent(stubs + source.replace(/^import .*$/gm, "")));
 const HERE = "http://writer.test/writer/?doc=a.md";
+// the cases the server's reading is tried on too (tests/test_doclinks.py)
+const cases = JSON.parse(readFileSync(new URL("doclinks_cases.json", import.meta.url), "utf8"));
+const store = readFileSync(new URL("../static/next/figure-store.js", import.meta.url), "utf8");
+const { figureTarget } = await import("data:text/javascript," + encodeURIComponent("const api = 0, noteSpans = 0;\n" + store.replace(/^import .*$/gm, "")));
 const docs = [{ path: "journal/How to bullet journal.md", title: "How to bullet journal" }, { path: "a/README.md", title: "A" }, { path: "b/README.md", title: "Bee" }, { path: "b/two.md", title: "Second page" }];
 const to = (target, from = "") => resolve(target, docs, from, HERE);
 
@@ -26,4 +30,10 @@ test("elsewhere, nowhere, and what may not be opened", () => {
   assert.equal(to("https://jean.test/work-writer/?doc=x.md").url, "https://jean.test/work-writer/?doc=x.md");
   assert.equal(to("Nothing").missing, "Nothing");
   assert.equal(to("javascript:alert(1)").missing, "javascript:alert(1)");
+});
+
+test("the cases shared with the server", () => {
+  for (const [line, targets] of cases.lines) assert.deepEqual(linksIn(line).map((l) => l.target), targets, line);
+  for (const [target, from, want] of cases.resolve) assert.equal(resolve(target, cases.docs, from, cases.here).doc ?? null, want, target);
+  for (const [src, want] of cases.figures) assert.equal(figureTarget(src), want, src);
 });

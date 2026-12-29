@@ -27,6 +27,11 @@ What each part does and the rules it follows. The [README](../README.md) is the 
 - **Files.** Folders, drag-to-move, rename in place, and a delete that can be
   undone. `POST /api/reap` purges what has stayed deleted past a grace
   period (seven days by default); run it from a timer.
+- **Links after a rename or a move.** When documents link to what was renamed or
+  moved (wiki links, markdown links, embedded figures), the page lists them and
+  asks whether to update them. Only the link targets change, in the form they
+  were written. Links in code and comments, and documents in hidden folders, are
+  left as they are.
 - **Export.** Any document downloads as its own markdown file, any folder as a
   zip, and the whole writer as one zip, from the document list: a row's menu
   has Download (Download folder (.zip) on a folder), and a line under the list
