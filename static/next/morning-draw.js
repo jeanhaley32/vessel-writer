@@ -1,7 +1,7 @@
 // Draws one morning: what needs the owner, the alerts and who is waiting beside the day's meetings and the tickets.
 // Everything in a morning came through the assistant from mail, chat and tickets, so text is only ever set as text,
 // and a link is followed only when it is http, https, slack, mailto or a document of this writer.
-import { things } from "./morning-store.js?v=n2";
+import { talkOf, things, unseen } from "./morning-store.js?v=n3";
 
 const DAY_PX = 58, HOUR = 36e5, SHORT = 45 * 6e4, DRAWN_AT_LEAST = 27 * 6e4;      // the last: what a meeting's box covers
 const WEB = /^(https?:|slack:|mailto:)/i, DOC = /^doc:/i;
@@ -64,12 +64,55 @@ function panel(page, name, title, aside, id, ...children) {
       : "This panel is empty because of that, not because it is quiet."}`), ...children);
 }
 
-function notes(of, { assistant }) {
-  return of.length ? el("ul", "mo-notes", ...of.map((note) => el("li", "",
-    el("p", "mo-note", el("b", "", "You"), " ", el("span", "", note.text)),
-    note.delivered === false && !note.replies.length && el("p", "mo-undelivered",
-      `Not delivered to ${assistant}. It will be found when this morning is next read.`),
-    ...note.replies.map((reply) => el("p", "mo-reply", el("b", "", assistant), " ", el("span", "", reply.text)))))) : null;
+// ---- the conversation on a row. `ref` names it: the part, a colon, the row's id ----
+const newIn = (talk) => talk.messages.filter(unseen).length;
+
+function talkButton(how, ref, name, className) {
+  const node = button("Talk", "talk:" + ref, () => how.toggle(ref), className);
+  node.setAttribute("aria-label", `Talk about ${name}`);
+  node.setAttribute("aria-expanded", String(how.open.has(ref)));
+  return node;
+}
+
+// "3 messages" on a row that has a conversation, how many of them are new, and whether it is handled.
+function line(how, ref, talk) {
+  if (!talk) return null;
+  const fresh = newIn(talk);
+  return el("p", "mo-line", fresh > 0 && el("i", "mo-dot"),
+    button(many(talk.messages.length, "message"), "count:" + ref, () => how.toggle(ref), "mo-plain"),
+    fresh > 0 && el("span", "mo-new", `${fresh} new`),
+    talk.handled && el("span", "mo-handled", "Handled"),
+    talk.handled && button("Undo", "unhandle:" + ref, () => how.unhandle(ref), "mo-plain"));
+}
+
+function thread(how, ref, talk) {
+  if (!how.open.has(ref)) return null;
+  const messages = talk?.messages ?? [];
+  const node = el("div", "mo-thread", ...messages.map((message, i) => {
+    const mine = message.by === "owner";
+    return el("div", `mo-msg mo-by-${message.by}` + (unseen(message) ? " mo-unseen" : ""),
+      el("p", "", el("b", "", mine ? "You" : how.assistant), " ", el("span", "", message.text)),
+      mine && message.delivered === false && !messages.slice(i + 1).some((m) => m.by === "assistant")
+        && el("p", "mo-undelivered", `Not delivered to ${how.assistant}. It will be found when this morning is next read.`));
+  }), how.composer(ref));
+  node.dataset.thread = ref;
+  return node;
+}
+
+// A row outside the needs: a quiet control to talk, and under the row what has been said.
+function talkable(node, page, how, part, id, name) {
+  const ref = `${part}:${id}`, talk = talkOf(page, part, id);
+  how.drawn.add(ref);
+  node.classList.add("mo-talkable");
+  node.append(...[talkButton(how, ref, name, "tool mo-talk"), line(how, ref, talk), thread(how, ref, talk)].filter(Boolean));
+  return node;
+}
+
+// Rows the latest listing left out, kept for what was said on them.
+function gone(page, how, part, name) {
+  const list = page.kept[part] ?? [];
+  return list.length ? [el("h3", "", "No longer listed"), el("ul", "mo-rows", ...list.map((item) =>
+    talkable(el("li", "", el("div", "mo-head", el("b", "", link(name(item), item.link, how.openDoc)))), page, how, part, item.id, name(item))))] : [];
 }
 
 // While some are hidden, an empty list is not said to be empty: what is private may be all there is.
@@ -77,34 +120,32 @@ const unless = (page, words) => (page.private_hidden ? "" : words);
 
 function needs(page, how) {
   const all = things(page), put = all.filter((t) => t.mark === "tomorrow"), listed = all.filter((t) => t.mark !== "tomorrow");
-  const list = el("ol", "mo-things", ...listed.map(({ item, mark, notes: said }, i) => {
-    const done = mark === "done", id = item.id;
+  const list = el("ol", "mo-things", ...listed.map(({ item, mark, talk }, i) => {
+    const done = mark === "done", id = item.id, ref = "needs:" + id;
+    how.drawn.add(ref);
     const act = (label, verb, run) => {
       const b = button(label, `${verb}:${id}`, run);
       b.disabled = !page.latest;
       return b;
     };
-    const row = el("li", done ? "mo-done" : "", el("span", "mo-rank", String(i + 1)),
+    const row = el("li", [done && "mo-done", talk?.handled && "mo-is-handled"].filter(Boolean).join(" "), el("span", "mo-rank", String(i + 1)),
       el("div", "mo-body", el("p", "mo-what", link(item.what, item.link, how.openDoc)), el("p", "mo-why", item.why),
         el("p", "mo-meta", item.due && el("span", item.urgent ? "mo-now" : "", item.due),
           el("span", "mo-quiet", sourceOf(page, item.source)?.name ?? item.source_name ?? item.source)),
-        notes(said, how),
-        page.latest && how.writing === id && how.composer(id)),
+        line(how, ref, talk),
+        thread(how, ref, talk)),
       el("div", "mo-acts", done ? act("Undo", "done", () => how.mark([id], "none")) : act("Done", "done", () => how.mark([id], "done")),
         !done && act("Tomorrow", "tomorrow", () => how.mark([id], "tomorrow")),
-        act("Note", "note", () => how.write(id))));
+        talkButton(how, ref, item.what, "tool boxed")));
     row.dataset.id = id;
     return row;
   }));
-  const left = listed.filter((t) => !t.mark).length;
+  const left = listed.filter((t) => !t.mark && !t.talk?.handled).length;
   const back = button("Bring back", "back", () => how.mark(put.map((t) => t.item.id), "none"));
   back.disabled = !page.latest;
-  // what was being written about may have left the page with a newer morning; the words are not thrown away
-  const orphan = !page.hide_private && how.writing && !listed.some((t) => t.item.id === how.writing);      // hidden is not gone
   return el("section", "mo-panel mo-needs", heading("Needs you", left ? `${left} left` : unless(page, listed.length ? "all done" : "nothing")),
     list, !listed.length && !put.length && !page.private_hidden && el("p", "mo-quiet", "Nothing needs you."),
-    put.length > 0 && el("p", "mo-later", `${many(put.length, "thing")} put off until tomorrow. `, back),
-    orphan && el("div", "mo-orphan", el("p", "mo-missing", "What you were writing about is no longer on this page. Your words:"), how.composer(how.writing, false)));
+    put.length > 0 && el("p", "mo-later", `${many(put.length, "thing")} put off until tomorrow. `, back));
 }
 
 // Meetings that overlap stand side by side.
@@ -146,13 +187,35 @@ function calendar(page, how) {
     box.style.setProperty("--lane", e.lane);
     box.style.setProperty("--lanes", e.lanes);
     box.title = [e.title, e.prep].filter(Boolean).join("\n");
+    if (e.id) {      // a hidden meeting is only its time, with none
+      const talk = talkOf(page, "calendar", e.id);
+      box.classList.add("mo-boxed");
+      if (talk) box.classList.add("mo-talked");
+      if (talk && newIn(talk)) box.append(el("i", "mo-dot"));
+      box.append(talkButton(how, "calendar:" + e.id, e.title, "mo-box-talk"));
+    }
     place(box, y_(e.from));
     free = Math.max(free, e.to);
   }
   const now = Date.now();
   if (isoDay(new Date(now)) === date && now >= at(first) && now <= at(last)) place(el("div", "mo-nowline"), y_(now));
   const count = many(listed.length, "meeting");
-  return panel(page, "today", "Today", most ? `${count}, longest gap ${long(most)}` : count, "calendar", (whole || listed.length > 0) && day);
+  return panel(page, "today", "Today", most ? `${count}, longest gap ${long(most)}` : count, "calendar", (whole || listed.length > 0) && day,
+    talks(page, how));
+}
+
+// A box in the timeline has no room, so a meeting's conversation is under it, with the meeting's name.
+function talks(page, how) {
+  const about = [...[...page.morning.calendar].sort((a, b) => Date.parse(a.start) - Date.parse(b.start)), ...(page.kept.calendar ?? [])
+    .map((e) => ({ ...e, gone: true }))].filter((e) => e.id);
+  const rows = about.map((e) => {
+    const ref = "calendar:" + e.id, talk = talkOf(page, "calendar", e.id);
+    how.drawn.add(ref);
+    if (!talk && !how.open.has(ref)) return null;
+    return el("li", "", el("p", "mo-meeting", el("b", "", e.title), " ", el("span", "mo-num mo-quiet", time(e.start)), e.gone && el("span", "mo-quiet", " No longer listed")),
+      line(how, ref, talk), thread(how, ref, talk));
+  }).filter(Boolean);
+  return rows.length ? el("ul", "mo-talks", ...rows) : null;
 }
 
 function alerts(page, how) {
@@ -172,40 +235,45 @@ function alerts(page, how) {
     }
     track.setAttribute("role", "img");
     track.setAttribute("aria-label", `fired ${many(item.fired.length, "time")}, ${long(total)} in all`);
-    return el("li", "mo-tape", el("p", "", el("span", "mo-name", link(item.name, item.link, how.openDoc)), " ",
+    return talkable(el("li", "mo-tape", el("p", "", el("span", "mo-name", link(item.name, item.link, how.openDoc)), " ",
       el("span", `mo-num mo-${item.severity}-text`, open ? `on for ${long(b - Date.parse(open[0]))}`
         : item.fired.length > 1 ? `${item.fired.length} times` : long(total))), track,
-      el("p", "mo-about", item.note, item.week > 3 && ` Fired ${item.week} times this week.`));
+      el("p", "mo-about", item.note, item.week > 3 && ` Fired ${item.week} times this week.`)), page, how, "alerts", item.id, item.name);
   };
   const list = (title, rows) => (rows.length ? [el("h3", "", title), el("ul", "", ...rows.map(row))] : []);
   const s = sourceOf(page, "alerts");
   return panel(page, "alerts", "Alerts", items.length ? `${on.length} going on, ${off.length} cleared` : unless(page, "0 going on, 0 cleared"), "alerts",
     items.length > 0 && el("div", "mo-axis", el("span"), el("span", "", el("span", "", time(from)), el("span", "", time(to)))),
-    ...list("Still going on", on), ...list("Fired and cleared", off), !items.length && s?.ok && !page.private_hidden && el("p", "mo-quiet", "Nothing fired."));
+    ...list("Still going on", on), ...list("Fired and cleared", off), !items.length && s?.ok && !page.private_hidden && el("p", "mo-quiet", "Nothing fired."),
+    ...gone(page, how, "alerts", (i) => i.name));
 }
 
-const rows = (list, head, sub) => el("ul", "mo-rows", ...list.map((item) => el("li", "", el("div", "mo-head", ...head(item)), el("p", "", ...sub(item)))));
+const rows = (page, how, part, list, name, head, sub) => el("ul", "mo-rows", ...list.map((item) =>
+  talkable(el("li", "", el("div", "mo-head", ...head(item)), el("p", "", ...sub(item))), page, how, part, item.id, name(item))));
 
 function waiting(page, how) {
   const list = [...page.morning.waiting].sort((a, b) => Date.parse(a.since) - Date.parse(b.since));
   const bad = page.morning.sources.filter((s) => !s.ok && !OWN_PANEL.includes(s.id));
   return el("section", "mo-panel mo-waiting", heading("Waiting on you", list.length ? "oldest first" : bad.length ? "not all checked" : unless(page, "nobody"), !list.length && bad.length > 0),
     ...bad.map((s) => el("p", "mo-missing", `${s.name} is missing from this list: ${s.note}.`)),
-    rows(list, (i) => [el("b", "", link(i.from, i.link, how.openDoc)), el("span", "mo-num mo-quiet", long(Date.parse(page.morning.generated) - Date.parse(i.since)))],
-      (i) => [i.asks, " ", el("span", "", `(${i.where})`)]));
+    rows(page, how, "waiting", list, (i) => i.from,
+      (i) => [el("b", "", link(i.from, i.link, how.openDoc)), el("span", "mo-num mo-quiet", long(Date.parse(page.morning.generated) - Date.parse(i.since)))],
+      (i) => [i.asks, " ", el("span", "", `(${i.where})`)]), ...gone(page, how, "waiting", (i) => i.from));
 }
 
 function tickets(page, how) {
   const { changed, stuck } = page.morning.tickets, title = (i) => el("b", "", link(i.title, i.link, how.openDoc));
   return panel(page, "tickets", "Tickets", changed.length || stuck.length ? `${changed.length} changed, ${stuck.length} stuck` : unless(page, "0 changed, 0 stuck"), "tickets",
     changed.length > 0 && el("h3", "", "Changed since yesterday"),
-    changed.length > 0 && rows(changed, (i) => [title(i), el("span", "mo-num mo-quiet", i.id)], (i) => [i.change]),
+    changed.length > 0 && rows(page, how, "tickets", changed, (i) => i.title, (i) => [title(i), el("span", "mo-num mo-quiet", i.id)], (i) => [i.change]),
     stuck.length > 0 && el("h3", "", "Stuck"),
-    stuck.length > 0 && rows(stuck, (i) => [title(i), el("span", "mo-num mo-warning-text", many(i.days, "day"))], (i) => [i.why]));
+    stuck.length > 0 && rows(page, how, "tickets", stuck, (i) => i.title, (i) => [title(i), el("span", "mo-num mo-warning-text", many(i.days, "day"))], (i) => [i.why]),
+    ...gone(page, how, "tickets", (i) => i.title));
 }
 
-// The whole page for `page`, as GET /api/morning/{date} says it. `how`: assistant, today, mark(ids, mark), write(id),
-// writing (the id a note is being written on), composer(id, listed), openDoc(path), go(date), hide(on).
+// The whole page for `page`, as GET /api/morning/{date} says it. `how`: assistant, today, mark(ids, mark), open (the refs
+// of the conversations that are unfolded), toggle(ref), composer(ref, listed), unhandle(ref), drafting(ref), openDoc(path),
+// go(date, ref), hide(on), and drawn, a set this fills with the refs of the rows that are on the page.
 export function drawMorning(page, how) {
   const { morning, dates, date } = page, at = dates.indexOf(date);
   const go = (label, i) => {
@@ -216,6 +284,10 @@ export function drawMorning(page, how) {
   const old = page.latest && date < how.today, days = (noon(how.today) - noon(date)) / 864e5;
   const hide = button(page.hide_private ? "Show private" : "Hide private", "private", () => how.hide(!page.hide_private));
   hide.setAttribute("aria-pressed", String(page.hide_private));
+  const columns = el("div", "mo-pair", el("div", "mo-stack", needs(page, how), alerts(page, how), waiting(page, how)),
+    el("div", "mo-stack", calendar(page, how), tickets(page, how)));
+  // what was being written about may have left the page with a newer morning; the words are not thrown away. Hidden is not gone.
+  const lost = page.hide_private ? [] : [...how.open].filter((ref) => how.drafting(ref) && !how.drawn.has(ref));
   return [
     el("header", "mo-top", el("div", "", el("h1", "", longDay(date)), el("p", "", morning.summary)),
       el("nav", "mo-days", page.private_hidden > 0 && el("span", "mo-quiet mo-hidden", `${page.private_hidden} private hidden`),
@@ -224,7 +296,11 @@ export function drawMorning(page, how) {
       days < 7 ? `${noon(date).toLocaleDateString([], { weekday: "long" })}'s page.` : `the page of ${longDay(date)}.`),
     el("ul", "mo-sources", ...morning.sources.map((s) => el("li", s.ok ? "" : "mo-failed", s.name, " ",
       el("span", s.ok ? "mo-num mo-quiet" : "", s.ok ? time(s.checked) : `not checked: ${s.note}`)))),
-    el("div", "mo-pair", el("div", "mo-stack", needs(page, how), alerts(page, how), waiting(page, how)),
-      el("div", "mo-stack", calendar(page, how), tickets(page, how))),
+    ...page.elsewhere.filter((other) => other.date !== date).map((other) => el("p", "mo-elsewhere", el("i", "mo-dot"),
+      `New from ${how.assistant} on the page of ${longDay(other.date)}, about `,
+      button(other.what || "one row", `elsewhere:${other.part}:${other.id}`, () => how.go(other.date, `${other.part}:${other.id}`), "mo-plain"))),
+    ...lost.map((ref) => el("div", "mo-orphan", el("p", "mo-missing", "What you were writing about is no longer on this page. Your words:"),
+      how.composer(ref, false))),
+    columns,
   ].filter(Boolean);      // replaceChildren would write "false"
 }

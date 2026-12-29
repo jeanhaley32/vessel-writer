@@ -8,10 +8,38 @@ import { api, clientLog } from "./api.js?v=n2";
 
 const AGAIN_MS = 5000;
 
-// The things that need the owner: those listed, then those carried over, each with the owner's tick and notes.
+const own = (map, id) => (map && Object.hasOwn(map, id) ? map[id] : undefined);      // an id is the assistant's to choose
+
+// The conversation on a row, { messages, handled }, when it has one.
+export const talkOf = (page, part, id) => own(own(page.talk, part), id);
+export const unseen = (message) => message.by === "assistant" && !message.seen;
+
+// The things that need the owner: those listed, then those carried over, each with the owner's tick and its conversation.
 export function things(page) {
-  const own = (map, id) => (Object.hasOwn(map, id) ? map[id] : undefined);      // an id is the assistant's to choose
-  return [...page.morning.needs, ...page.carried].map((item) => ({ item, mark: own(page.marks, item.id), notes: own(page.notes, item.id) ?? [] }));
+  return [...page.morning.needs, ...page.carried].map((item) => ({ item, mark: own(page.marks, item.id), talk: talkOf(page, "needs", item.id) }));
+}
+
+export const left = (page) => things(page).filter((t) => !t.mark && !t.talk?.handled).length;
+
+// A row's own words for itself, wherever it is on the page.
+export function wordsOf(page, part, id) {
+  const { morning } = page;
+  const rows = { needs: [...morning.needs, ...page.carried], calendar: morning.calendar, alerts: morning.alerts.items, waiting: morning.waiting,
+    tickets: [...morning.tickets.changed, ...morning.tickets.stuck] }[part] ?? [];
+  const row = [...rows, ...(page.kept[part] ?? [])].find((r) => r.id === id);
+  return row?.what ?? row?.name ?? row?.title ?? row?.from ?? "";
+}
+
+// What the assistant has said that the owner has not seen, on this page's day or on a day it does not show.
+export function news(page) {
+  const found = [];
+  for (const [part, on] of Object.entries(page.talk)) {
+    for (const [id, talk] of Object.entries(on)) {
+      for (const m of talk.messages.filter(unseen)) found.push({ part, id, date: page.date, key: m.id, text: m.text, about: wordsOf(page, part, id) });
+    }
+  }
+  for (const { date, part, id, what } of page.elsewhere) found.push({ part, id, date, key: `${date}/${part}/${id}`, text: what });
+  return found;
 }
 
 const read = (date) => api("GET", "api/morning/" + date).catch((e) => { if (e.status !== 404) throw e; return null; });
@@ -74,7 +102,9 @@ export class MorningStore extends EventTarget {
   }
 
   mark(id, mark) { return this.#post("mark", { id, mark }); }
-  note(id, text) { return this.#post("note", { id, text }); }
+  say(part, id, text) { return this.#post("note", { part, id, text }); }
+  unhandle(part, id) { return this.#post("handled", { part, id, handled: false }); }
+  seen(part, id, messages) { return this.#post("seen", { part, id, messages }); }
 
   // Hides what is private, or shows it, on every device.
   async hide(on) {

@@ -129,7 +129,7 @@ try {
   const whats = (page) => text(page, ".mo-things .mo-what");
   const badge = (page) => page.evaluate(() => { const c = document.querySelector("#morning-btn .mo-count"); return c.hidden ? "" : c.textContent; });
   const thing = (id) => `.mo-things li[data-id="${id}"]`;
-  const act = (page, id, name) => page.click(`${thing(id)} [data-key="${name}:${id}"]`);
+  const act = (page, id, name) => page.click(`${thing(id)} [data-key="${name === "talk" ? "talk:needs" : name}:${id}"]`);
   const editorText = (page) => page.evaluate(() => window.vesselNext.documents.active.content);
   const row = (page, p) => page.click(`ui-tree-item[value="f:${p}"] ui-tree-item-label`);
   const toast = async (page) => { await page.waitForSelector("#toast:not([hidden])"); const t = await page.locator("#toast").innerText(); await page.evaluate(() => { document.querySelector("#toast").hidden = true; }); return t; };
@@ -207,26 +207,28 @@ try {
   same("done can be undone", (await read()).marks, {});
 
   // ---- a note and its answer ----
-  await act(page, "review", "note");
+  await act(page, "review", "talk");
   await page.keyboard.type("tell them the 14th is fine");
   await put(morning(TODAY, { summary: "Read again at nine." }));      // the page is drawn anew under the typing
   await page.waitForSelector(".mo-top p:has-text('nine')");
   await page.keyboard.type(", and thanks");
   same("what is being typed survives a redraw", [await page.locator(".mo-composer textarea").inputValue(), await page.evaluate(() => document.activeElement.tagName)], ["tell them the 14th is fine, and thanks", "TEXTAREA"]);
   await page.keyboard.press("Enter");
-  await page.waitForSelector(".mo-note");
-  same("the note shows under the thing", await text(page, `${thing("review")} .mo-note`), ["You tell them the 14th is fine, and thanks"]);
+  await page.waitForSelector(".mo-msg");
+  same("the message shows under the thing, the box emptied for the next", [await text(page, `${thing("review")} .mo-msg`), await page.locator(`${thing("review")} textarea`).inputValue()],
+    [["You tell them the 14th is fine, and thanks"], ""]);
   same("and reached the assistant", await until(() => relay.got.length, 1), 1);
-  const note = (await read()).notes.review[0];
+  const note = (await read()).talk.needs.review.messages[0];
   await send("POST", "api/morning/reply", { date: TODAY, id: "review", note: note.id, text: "Told them." });
-  await page.waitForSelector(".mo-reply");
-  same("its answer arrives by itself, in the other tab too", [await text(page, `${thing("review")} .mo-reply`), await until(() => text(second, ".mo-reply"), ["Helper Told them."])], [["Helper Told them."], ["Helper Told them."]]);
+  await page.waitForSelector(".mo-by-assistant");
+  await act(second, "review", "talk");
+  same("its answer arrives by itself, in the other tab too", [await text(page, `${thing("review")} .mo-by-assistant`), await until(() => text(second, ".mo-by-assistant"), ["Helper Told them."])], [["Helper Told them."], ["Helper Told them."]]);
   relay.down = true;
-  await act(page, "quote", "note");
+  await act(page, "quote", "talk");
   await page.keyboard.type("ask for twenty");
-  await page.click(`${thing("quote")} [data-key="send:quote"]`);
+  await page.click(`${thing("quote")} [data-key="send:needs:quote"]`);
   await page.waitForSelector(".mo-undelivered");
-  same("a note that was not delivered says so", await text(page, ".mo-undelivered"), ["Not delivered to Helper. It will be found when this morning is next read."]);
+  same("a message that was not delivered says so", await text(page, ".mo-undelivered"), ["Not delivered to Helper. It will be found when this morning is next read."]);
   relay.down = false;
   await second.close();
 
@@ -321,10 +323,12 @@ try {
   // ---- days, addresses, the palette ----
   await page.click('[data-key="earlier"]');
   await page.waitForSelector(`.mo-things button[disabled]`);
-  same("an earlier morning has its own address and cannot be ticked",
-    [await address(page), await page.locator(".mo-things button:not([disabled])").count(), await page.locator(".mo-stale").count()], [`?morning=${YESTERDAY}`, 0, 0]);
+  const ticks = '.mo-things .mo-acts button:not([data-key^="talk:"])';
+  same("an earlier morning has its own address, cannot be ticked, and can be talked about",
+    [await address(page), await page.locator(`${ticks}:not([disabled])`).count(), await page.locator('.mo-acts [data-key^="talk:"]:disabled').count(), await page.locator(".mo-stale").count()],
+    [`?morning=${YESTERDAY}`, 0, 0, 0]);
   await page.click('[data-key="later"]');
-  await page.waitForSelector(`.mo-things button:not([disabled])`);
+  await page.waitForSelector(`${ticks}:not([disabled])`);
   same("and Later goes back to the latest", await address(page), "?morning");
   await page.goto(base + `next?morning=${YESTERDAY}`, { waitUntil: "load" });
   await page.waitForSelector(`.mo-things button[disabled]`);
@@ -415,8 +419,8 @@ try {
   const freeBefore = [await text(page, ".mo-today h2 small"), await text(page, ".mo-free")];
   const other = await open(wide, "next?morning");
   await other.waitForSelector(".mo-things li");
-  // a note half written on a private thing, in the other tab
-  await act(other, "SECRET-need", "note");
+  // a message half written on a private thing, in the other tab
+  await act(other, "SECRET-need", "talk");
   await other.keyboard.type("SECRET draft");
 
   listen(page); listen(other);

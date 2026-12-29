@@ -40,7 +40,6 @@
 .mo-things li { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: var(--s-1) var(--s-3); align-items: start; padding: var(--s-3) 0;
   border-top: 1px solid var(--rule); }
 .mo-things li:first-child { border-top: 0; padding-top: 0; }
-.mo-things .mo-notes li, .mo-things .mo-notes li:first-child { display: block; padding: var(--s-1) 0 0; border: 0; }
 .mo-rank { font: 500 var(--fs-5)/1 ui-monospace, Menlo, Consolas, monospace; color: var(--accent); }
 .mo-body { min-width: 0; }
 .mo-what { font: 600 var(--fs-4)/1.3 var(--text); text-wrap: pretty; }
@@ -51,10 +50,30 @@
 .mo-done .mo-what { text-decoration: line-through; font-weight: 400; color: var(--ink-3); }
 .mo-done :is(.mo-why, .mo-meta) { display: none; }
 .next .mo .mo-later { padding-top: var(--s-3); border-top: 1px solid var(--rule); color: var(--ink-3); font-size: var(--fs-2); }
-.next .mo .mo-notes { margin-top: var(--s-2); padding-left: var(--s-3); border-left: 2px solid var(--rule); font-size: var(--fs-2); }
-.mo-note, .mo-reply { white-space: pre-wrap; }
-.mo-reply b { color: var(--agent); }
+.mo-is-handled .mo-what { color: var(--ink-3); }
+
+/* ---- the conversation on a row ---- */
+.mo-thread { display: grid; gap: var(--s-2); margin-top: var(--s-2); padding-left: var(--s-3); border-left: 2px solid var(--rule); font-size: var(--fs-2); }
+.mo-msg p { white-space: pre-wrap; }
+.mo-by-assistant b { color: var(--agent); }
+.mo-unseen { background: var(--mark); box-shadow: inset 0 -1px 0 var(--mark-line); }
 .mo-undelivered { color: var(--warn); }
+.next .mo .mo-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-3); margin-top: var(--s-1); font-size: var(--fs-2); }
+.next .mo .mo-plain { padding: 0; border: 0; background: none; color: var(--ink-3); font: inherit; text-align: left; cursor: pointer;
+  text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
+.next .mo .mo-plain:hover { color: var(--ink); text-decoration-color: var(--accent); }
+.mo-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.mo-new { color: var(--accent); font-weight: 600; }
+.mo-handled { padding: 0 var(--s-2); border: 1px solid var(--ok); border-radius: var(--r); color: var(--ok); font-size: var(--fs-1); font-weight: 600; }
+
+/* Outside the needs the way to talk stays out of sight until the row is pointed at or has the focus. Room is kept
+   for it, so that nothing moves when it comes. */
+.mo-talkable { position: relative; }
+.next .mo :is(.mo-rows li, .mo-tape).mo-talkable { padding-right: 52px; }
+.next .mo .mo-talk { position: absolute; top: var(--s-1); right: 0; font-size: var(--fs-2); opacity: 0; }
+.mo-talkable:hover > .mo-talk, .mo-talkable:focus-within > .mo-talk, .next .mo .mo-talk[aria-expanded="true"] { opacity: 1; }
+.mo-tape > :is(.mo-line, .mo-thread) { grid-column: 1 / -1; }
+.next .mo .mo-elsewhere { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-2); }
 .mo-composer { display: grid; gap: var(--s-2); margin-top: var(--s-2); }
 .mo-composer textarea { box-sizing: border-box; width: 100%; padding: var(--s-2); border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface);
   color: var(--ink); font: var(--fs-3)/1.4 var(--ui); resize: vertical; }
@@ -93,6 +112,14 @@
 .mo-meet.mo-short { white-space: nowrap; text-overflow: ellipsis; padding-block: 2px; }
 .next .mo .mo-meet.mo-short p { display: inline; margin-left: var(--s-2); }
 .mo-meet.mo-private { color: var(--ink-3); }
+.mo-meet.mo-boxed { padding-right: 44px; }
+.next .mo .mo-box-talk { position: absolute; top: 0; right: 0; bottom: 0; width: 42px; padding: 0; border: 0; background: none; color: var(--ink-2);
+  font: var(--fs-1) var(--ui); cursor: pointer; opacity: 0; }
+.mo-meet:hover > .mo-box-talk, .mo-meet:focus-within > .mo-box-talk, .mo-meet.mo-talked > .mo-box-talk, .next .mo .mo-box-talk[aria-expanded="true"] { opacity: 1; }
+.mo-meet > .mo-dot { position: absolute; top: 3px; right: 40px; }
+.mo-talks li { padding: var(--s-2) 0; border-top: 1px solid var(--rule); }
+.next .mo .mo-talks { margin-top: var(--s-3); }
+.mo-meeting b { font-weight: 600; }
 .mo-meet.mo-maybe { border: 1px dashed var(--ink-3); background: none; }
 .mo-free { position: absolute; left: 62px; font-size: var(--fs-2); color: var(--ok); }
 .mo-nowline { position: absolute; left: 0; width: 50px; z-index: 2; border-top: 2px solid var(--bad); }
@@ -131,3 +158,9 @@
   .next .ws-bar .ws-today { flex: 1; justify-content: center; }
 }
 .ws-bar #morning-btn[aria-pressed="true"] { color: var(--ink); border-color: var(--accent); background: var(--bg); }
+
+/* a finger cannot point without pressing, so there the way to talk is always shown */
+@media (hover: none), (any-pointer: coarse) {
+  .next .mo :is(.mo-talk, .mo-box-talk) { opacity: 1; }
+  .next .mo .mo-plain { min-height: 40px; min-width: 40px; }
+}

@@ -2,14 +2,15 @@
 // (?morning, ?morning=2026-12-29) and the way back. The document underneath stays open, its session saving what was
 // typed; it is only covered, and made inert so that nothing is typed into it unseen. Loaded only where the part is on.
 import { api } from "./api.js?v=n2";
-import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n6";
-import { MorningStore, things } from "./morning-store.js?v=n2";
+import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n9";
+import { left, MorningStore, news, talkOf, unseen } from "./morning-store.js?v=n3";
 
-const STYLE = "static/next/morning.css?v=n4";
+const STYLE = "static/next/morning.css?v=n6";
 const REDRAW_MS = 60000, NOTE_CAP = 2000;      // redrawn for the time: the line at now, and a day that has ended
 
 const dayIn = (text) => (/^\d{4}-\d{2}-\d{2}$/.test(text) ? text : null);      // it goes into the server's address
 const reason = (e) => { try { return JSON.parse(e.message).detail || e.message; } catch { return e.message; } };
+const rowOf = (ref) => [ref.slice(0, ref.indexOf(":")), ref.slice(ref.indexOf(":") + 1)];      // [part, id]
 
 export async function setUpMorning(options) {
   await new Promise((ok) => document.head.append(Object.assign(el("link"), { rel: "stylesheet", href: STYLE, onload: ok, onerror: ok })));
@@ -18,22 +19,28 @@ export async function setUpMorning(options) {
 
 class Morning {
   shown = false;
-  #main; #root; #page; #button; #count; #store; #documents; #files; #notice; #assistant; #onShow; #onClose;
+  #main; #root; #page; #button; #count; #dot; #store; #documents; #files; #notice; #assistant; #arrivals; #onShow; #onClose;
   #address = "?morning"; #timer = null;
-  #writing = null; #drafts = new Map(); #sending = false;      // the id a note is being written on, and what was written
+  // by ref (morning-draw.js): the conversations unfolded, what is written in them, and those a message is leaving
+  #open = new Set(); #drafts = new Map(); #sending = new Set();
+  #told = new Set();      // messages the server has been told were seen
+  #heard = new Set(); #listening = false;      // news already known of, and whether the first reading is done
   #refocus = null;      // the control to give the focus back to once the page is drawn again
 
   // `bar` is the list's top row. `main` is where a document shows, null in a window that has none (the list's own),
   // where the button asks `elsewhere()`. `stream` is comment-store.js's. `keys` is the list of keyboard shortcuts.
   // `onShow()` clears what is over the page, and `onClose()` puts back what the page says of the document.
-  constructor({ bar, main, stream, keys, documents, files, notice, assistant, elsewhere, onShow, onClose }) {
+  // `arrivals` says what came while the page is not on show.
+  constructor({ bar, main, stream, keys, documents, files, notice, arrivals, assistant, elsewhere, onShow, onClose }) {
     this.#main = main; this.#documents = documents; this.#files = files; this.#notice = notice; this.#assistant = assistant;
-    this.#onShow = onShow; this.#onClose = onClose;
+    this.#arrivals = arrivals; this.#onShow = onShow; this.#onClose = onClose;
     this.#count = el("b", "mo-count");
     this.#count.hidden = true;
+    this.#dot = el("i", "mo-dot");
+    this.#dot.hidden = true;
     this.#button = button("Morning", "morning", () => (main ? this.#toggle() : elsewhere()), "ws-pick ws-today");
     this.#button.id = "morning-btn";
-    this.#button.append(this.#count);
+    this.#button.append(this.#count, this.#dot);
     bar.append(this.#button);
     this.#store = new MorningStore(stream);
     this.#store.addEventListener("change", () => this.#changed());
@@ -45,6 +52,7 @@ class Morning {
     this.#root.setAttribute("aria-label", "Morning");
     main.append(this.#root);
     window.addEventListener("popstate", () => this.#followAddress());
+    document.addEventListener("visibilitychange", () => this.#seen());
     keys.append(el("dt", "", "Hide or show what is private (Morning)"), el("dd", "", el("kbd", "", "Ctrl"), " ", el("kbd", "", "Alt"), " ", el("kbd", "", "P")));
     document.addEventListener("keydown", (e) => {      // not AltGr, which types a letter with P on some layouts
       if (!(e.ctrlKey || e.metaKey) || !e.altKey || e.shiftKey || e.code !== "KeyP" || e.getModifierState("AltGraph")) return;
@@ -75,6 +83,7 @@ class Morning {
     this.shown = true;
     if (!was) this.#cover(true);
     this.#onShow();
+    this.#arrivals.seen("morning");
     this.#store.ask(date);
     this.still();
     this.#draw();
@@ -116,7 +125,8 @@ class Morning {
     this.#main.classList.toggle("mo-on", on);
     this.#button.setAttribute("aria-pressed", String(on));
     clearInterval(this.#timer);
-    if (!on) return;
+    // Off show, nothing of it stays in the page: what is private may be hidden while nobody is redrawing it.
+    if (!on) { this.#page.replaceChildren(); return; }
     this.#timer = setInterval(() => { if (document.activeElement?.tagName !== "TEXTAREA") this.#draw(); }, REDRAW_MS);
     if (this.#main.contains(document.activeElement)) document.activeElement.blur();
     const session = this.#documents.active;      // what was typed goes to the server now, as it does before any switch
@@ -135,13 +145,36 @@ class Morning {
 
   #changed() {
     const { latest } = this.#store;
-    if (latest !== undefined) {
-      const left = latest ? things(latest).filter((t) => !t.mark).length : 0;
-      this.#count.textContent = left || "";
-      this.#count.hidden = !left;
-      this.#button.title = left ? `${left} ${left === 1 ? "thing" : "things"} left this morning` : "What needs you today";
+    // dropped to be read again, with what is private perhaps to be hidden: its words leave the notice too
+    if (latest === undefined) this.#arrivals?.seen("morning");
+    else {
+      const count = latest ? left(latest) : 0, fresh = latest ? news(latest) : [];
+      this.#count.textContent = count || "";
+      this.#count.hidden = !count;
+      this.#dot.hidden = !fresh.length;
+      this.#button.title = [count ? `${count} ${count === 1 ? "thing" : "things"} left this morning` : "What needs you today",
+        fresh.length && `new from ${this.#assistant}`].filter(Boolean).join(", ");
+      this.#announce(fresh);
     }
     if (this.shown) { this.#title(); this.#draw(); }
+  }
+
+  // A word at the bottom of the page for what has just come, as for the chat and the comments. What was already there
+  // when the page was opened is left to the dot.
+  #announce(fresh) {
+    for (const item of fresh) {
+      if (this.#heard.has(item.key)) continue;
+      this.#heard.add(item.key);
+      if (this.#listening && !this.shown && this.#root) {
+        this.#arrivals.tell({ from: "morning", who: this.#assistant, text: item.text, quote: item.about, open: () => this.#goTo(item.date, `${item.part}:${item.id}`) });
+      }
+    }
+    this.#listening = true;
+  }
+
+  #goTo(date, ref) {
+    this.#open.add(ref);
+    this.show(date === this.#store.latest?.date ? null : date, { push: !this.shown });
   }
 
   #title() {
@@ -152,8 +185,8 @@ class Morning {
   #draw() {
     const { shown: page, failed, date } = this.#store;
     const active = this.#root.contains(document.activeElement) ? document.activeElement : null;
-    const key = active?.dataset.key ?? this.#refocus, caret = active?.tagName === "TEXTAREA" ? [active.selectionStart, active.selectionEnd] : null;
-    const say = (...words) => el("p", "mo-say", ...words);
+    const key = this.#refocus ?? active?.dataset.key, caret = active?.tagName === "TEXTAREA" ? [active.selectionStart, active.selectionEnd] : null;
+    const say = (...words) => el("p", "mo-say", ...words), drawn = new Set();
     let content;
     if (this.#store.hiding === "failed") {
       content = [say("What is private could not be hidden, so nothing is shown here. ", button("Try again", "private", () => this.#press(true)))];
@@ -162,18 +195,34 @@ class Morning {
       content = date ? [say("There is no morning for that day. ", button("Show the latest", "latest", () => this.show(null, { push: false })))]
         : [el("h1", "", "Morning"), say(`A page of what needs you today, from your calendar, messages, tickets and alerts. ${this.#assistant} fills it in, and has not put anything here yet.`)];
     } else {
-      content = drawMorning(page, { assistant: this.#assistant, today: isoDay(new Date()), writing: this.#writing,
-        mark: (ids, mark) => this.#mark(ids, mark), write: (id) => this.#write(id), composer: (id, listed) => this.#composer(id, listed),
-        openDoc: (path) => this.#openDoc(path), go: (to) => this.show(to === page.dates[0] ? null : to, { push: false }),
+      content = drawMorning(page, { assistant: this.#assistant, today: isoDay(new Date()), open: this.#open, drawn,
+        mark: (ids, mark) => this.#mark(ids, mark), toggle: (ref) => this.#toggleTalk(ref), composer: (ref, listed) => this.#composer(ref, listed),
+        drafting: (ref) => !!this.#drafts.get(ref)?.trim(), unhandle: (ref) => this.#unhandle(ref), openDoc: (path) => this.#openDoc(path),
+        go: (to, ref) => { if (ref) this.#open.add(ref); this.show(to === page.dates[0] ? null : to, { push: false }); },
         hide: (on) => this.#press(on) });
       if (failed) content.unshift(el("p", "mo-stale", "The server could not be reached, so this may be out of date."));
     }
     this.#page.replaceChildren(...content);
     const again = key && this.#root.querySelector(`[data-key="${CSS.escape(key)}"]`);
-    if (!again) return;
-    this.#refocus = null;
-    again.focus({ preventScroll: true });
-    if (caret) again.setSelectionRange(...caret);
+    if (page) this.#refocus = null;
+    if (again) {
+      again.focus({ preventScroll: true });
+      if (caret && key === active.dataset.key) again.setSelectionRange(...caret);
+    }
+    this.#seen();
+  }
+
+  // What an unfolded conversation shows, on a page that is on show in a window that is, has been seen.
+  #seen() {
+    const page = this.#store.shown;
+    if (!this.shown || !page || document.visibilityState !== "visible") return;
+    for (const box of this.#root.querySelectorAll("[data-thread]")) {
+      const [part, id] = rowOf(box.dataset.thread);
+      const ids = (talkOf(page, part, id)?.messages ?? []).filter(unseen).map((m) => m.id).filter((m) => !this.#told.has(m));
+      if (!ids.length) continue;
+      for (const m of ids) this.#told.add(m);
+      this.#store.seen(part, id, ids).catch(() => { for (const m of ids) this.#told.delete(m); });      // told again at the next drawing
+    }
   }
 
   // The page's own button: it keeps the focus through the page being read again.
@@ -188,39 +237,51 @@ class Morning {
     catch (e) { this.#notice(`Not saved: ${reason(e)}`); this.#store.refresh(); }
   }
 
-  #write(id) {
-    this.#writing = this.#writing === id ? null : id;
+  #toggleTalk(ref) {
+    if (this.#open.has(ref)) { this.#fold(ref); return; }
+    this.#open.add(ref);
     this.#draw();
-    this.#root.querySelector(".mo-composer textarea")?.focus();
+    this.#root.querySelector(`[data-key="${CSS.escape("draft:" + ref)}"]`)?.focus();
   }
 
-  #composer(id, listed = true) {
-    const box = el("textarea"), send = button("Send", "send:" + id, () => this.#send(id), "tool boxed primary");
-    Object.assign(box, { rows: 2, maxLength: NOTE_CAP, value: this.#drafts.get(id) ?? "", placeholder: `A word for ${this.#assistant} on this` });
-    box.dataset.key = "draft:" + id;
-    box.setAttribute("aria-label", "Your note on this");
-    box.oninput = () => this.#drafts.set(id, box.value);
+  #fold(ref) {
+    this.#open.delete(ref);      // what is written in it is kept
+    this.#refocus = "talk:" + ref;
+    this.#draw();
+  }
+
+  #composer(ref, listed = true) {
+    const box = el("textarea"), send = button("Send", "send:" + ref, () => this.#send(ref), "tool boxed primary");
+    Object.assign(box, { rows: 2, maxLength: NOTE_CAP, value: this.#drafts.get(ref) ?? "", placeholder: `Write to ${this.#assistant} about this` });
+    box.dataset.key = "draft:" + ref;
+    box.setAttribute("aria-label", "Your message");
+    box.oninput = () => this.#drafts.set(ref, box.value);
     box.onkeydown = (e) => {
-      if (e.key === "Escape") { e.preventDefault(); this.#write(id); }
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.#send(id); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.#fold(ref); }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.#send(ref); }
     };
-    send.disabled = !listed || this.#sending;
-    return el("div", "mo-composer", box, el("div", "mo-row", send, button("Cancel", "cancel:" + id, () => this.#write(id))));
+    send.disabled = !listed || this.#sending.has(ref);
+    return el("div", "mo-composer", box, el("div", "mo-row", send, button("Close", "close:" + ref, () => this.#fold(ref))));
   }
 
-  async #send(id) {
-    const text = (this.#drafts.get(id) ?? "").trim();
-    if (!text || this.#sending) return;
-    this.#sending = true;
-    try {
-      await this.#store.note(id, text);
-      if (this.#drafts.get(id)?.trim() === text) {      // not what was typed since
-        this.#drafts.delete(id);
-        if (this.#writing === id) this.#writing = null;
-      }
-    } catch (e) { this.#notice(`The note was not sent: ${reason(e)}`); }
-    this.#sending = false;
+  async #send(ref) {
+    const text = (this.#drafts.get(ref) ?? "").trim();
+    if (!text || this.#sending.has(ref)) return;
+    this.#sending.add(ref);
+    this.#drafts.delete(ref);      // the box is free for the next one while this is on its way
+    this.#draw();
+    try { await this.#store.say(...rowOf(ref), text); }
+    catch (e) {
+      this.#drafts.set(ref, [text, this.#drafts.get(ref)].filter(Boolean).join("\n"));
+      this.#notice(`The message was not sent: ${reason(e)}`);
+    }
+    this.#sending.delete(ref);
     if (this.shown) this.#draw();
+  }
+
+  async #unhandle(ref) {
+    try { await this.#store.unhandle(...rowOf(ref)); }
+    catch (e) { this.#notice(`Not saved: ${reason(e)}`); this.#store.refresh(); }
   }
 
   async #openDoc(path) {

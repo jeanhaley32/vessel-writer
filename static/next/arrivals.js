@@ -20,10 +20,7 @@ export class Arrivals {
   // { from: which part it is of ("chat", "comments"), who, text, quote?, open() }
   tell(arrival) {
     this.#waiting.push(arrival);
-    const [first] = this.#waiting, many = this.#waiting.length > 1;
-    this.#who.textContent = many ? `${this.#waiting.length} new from ${arrival.who}` : arrival.who;
-    const said = plain(arrival.text);
-    this.#text.textContent = many ? said : (first.quote ? `“${short(first.quote, 60)}”  ${said}` : said);
+    this.#say();
     this.#el.classList.toggle("quiet", ["full", "focus"].some((c) => document.body.classList.contains(c)));
     this.#el.hidden = false;
     this.#soon();
@@ -32,10 +29,22 @@ export class Arrivals {
   // The part came into view by other means: what was waiting for it has been seen.
   seen(from) {
     this.#waiting = this.#waiting.filter((a) => a.from !== from);
-    if (!this.#waiting.length) this.clear();
+    if (!this.#waiting.length) this.clear(); else this.#say();      // none of its words stay up
   }
 
-  clear() { this.#waiting = []; this.#el.hidden = true; clearTimeout(this.#timer); }
+  #say() {
+    const [first] = this.#waiting, last = this.#waiting.at(-1), many = this.#waiting.length > 1;
+    this.#who.textContent = many ? `${this.#waiting.length} new from ${last.who}` : last.who;
+    const said = plain(last.text);
+    this.#text.textContent = many ? said : (first.quote ? `“${short(first.quote, 60)}”  ${said}` : said);
+  }
+
+  clear() {
+    this.#waiting = [];
+    this.#el.hidden = true;
+    this.#who.textContent = this.#text.textContent = "";      // and not left in the page, hidden
+    clearTimeout(this.#timer);
+  }
 
   #open() {
     const last = this.#waiting.at(-1);
