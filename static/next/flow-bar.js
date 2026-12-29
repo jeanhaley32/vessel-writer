@@ -1,12 +1,20 @@
 // The small bar beside what is chosen in a flowchart, and the one for the whole chart: buttons and menus that say what is
 // wanted, `act(name, value)`. What it does to the source is flow-editor.js's.
-import { SHAPES, DIRECTIONS } from "./flow-model.js?v=2J";
+import { SHAPES, DIRECTIONS } from "./flow-model.js?v=3Q";
 
 export function make(tag, props = {}, ...children) {
   const el = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) if (key in el && key !== "value") el[key] = value; else el.setAttribute(key, value);
   el.append(...children);
   return el;
+}
+
+function drawn(d) {
+  const [svg, path] = ["svg", "path"].map((tag) => document.createElementNS("http://www.w3.org/2000/svg", tag));
+  svg.setAttribute("viewBox", "0 0 16 16"); svg.setAttribute("class", "i"); svg.setAttribute("aria-hidden", "true");
+  path.setAttribute("d", d);
+  svg.append(path);
+  return svg;
 }
 
 const COLOURS = [["1", "Colour 1"], ["2", "Colour 2"], ["3", "Colour 3"], ["4", "Colour 4"], ["5", "Colour 5"], ["6", "Colour 6"]];
@@ -33,9 +41,15 @@ const BARS = {
     { act: "delete", label: "Delete", title: "Delete (Del)" },
   ],
   chart: [
-    { act: "add", label: "Box", title: "Add a box: click where it goes" },
-    { act: "text", label: "Text", title: "Add text: click where it goes" },
-    { menu: "dir", label: "Chart", options: DIRECTIONS.map((dir) => [dir, { right: "Runs to the right", down: "Runs down", left: "Runs to the left", up: "Runs up" }[dir]]), more: [["tidy", "Tidy: release all"]] },
+    { act: "select", icon: "M4 2.5 12.5 8 8.6 9.1 6.6 13z", label: "Select", title: "Select (V)", tool: true },
+    { act: "pan", icon: "M5 9V4.2a1 1 0 0 1 2 0V7.5M7 7V3.4a1 1 0 0 1 2 0V7.5M9 7V4.2a1 1 0 0 1 2 0V9.5c0 2.6-1.4 4-3.6 4-2 0-3-1-4.2-3.8-.5-1.1.8-1.7 1.4-.8L5 9.6", label: "Move the canvas", title: "Move the canvas (H, or hold Space)", tool: true },
+    { act: "add", icon: "M2.5 4h11v8h-11z", label: "Box", title: "Add a box: click where it goes, or draw it (R)", tool: true },
+    { act: "ellipse", icon: "M2 8a6 4.3 0 1 0 12 0a6 4.3 0 1 0-12 0z", label: "Ellipse", title: "Add an ellipse (O)", tool: true },
+    { act: "diamond", icon: "M8 2.5 13.5 8 8 13.5 2.5 8z", label: "Diamond", title: "Add a diamond (D)", tool: true },
+    { act: "text", icon: "M3.5 5.5V4h9v1.5M8 4v8.5M6.5 12.5h3", label: "Text", title: "Add text: click where it goes (T)", tool: true },
+    { act: "arrow", icon: "M3 13 13 3M7.5 3H13v5.5", label: "Arrow", title: "Draw an arrow from one box to another (A)", tool: true },
+    { act: "keys", icon: "M5.8 6a2.2 2.2 0 1 1 3.3 1.9C8.3 8.4 8 8.8 8 9.7M8 12.2v.1", label: "Keys", title: "The keys (?)" },
+    { menu: "chart", label: "Chart", options: [], more: DIRECTIONS.map((dir) => ["arrange:" + dir, { right: "Arrange again, to the right", down: "Arrange again, down", left: "Arrange again, to the left", up: "Arrange again, up" }[dir]]) },
   ],
 };
 
@@ -50,8 +64,10 @@ export class FlowBar {
     for (const type of ["pointerdown", "dblclick"]) this.el.addEventListener(type, (e) => e.stopPropagation());      // not a press on the picture
   }
 
-  #button({ act: name, label, title }, act) {
-    const button = make("button", { type: "button", className: "tool", title }, label);
+  #button({ act: name, label, title, icon, tool }, act) {
+    const button = make("button", { type: "button", className: icon ? "tool flow-tool" : "tool", title }, icon ? drawn(icon) : label);
+    if (icon) button.setAttribute("aria-label", label);
+    if (tool) button.setAttribute("aria-pressed", "false");
     button.dataset.act = name;
     button.addEventListener("click", () => act(name));
     return make("ui-toolbar-button", {}, button);
@@ -80,7 +96,7 @@ export class FlowBar {
     group.addEventListener("valuechange", (e) => act(name, e.detail.value));
     const others = more.map(([value, text]) => { const item = make("ui-menu-item", {}, text); item.setAttribute("value", value); return item; });
     const button = make("button", { type: "button", className: "tool" }, label);
-    const menu = make("ui-menu", {}, make("ui-menu-trigger", {}, button), make("ui-menu-content", {}, group, ...(others.length ? [make("ui-menu-separator"), ...others] : [])));
+    const menu = make("ui-menu", {}, make("ui-menu-trigger", {}, button), make("ui-menu-content", {}, group, ...(others.length ? [...(options.length ? [make("ui-menu-separator")] : []), ...others] : [])));
     menu.dataset.menu = name;
     menu.addEventListener("action", (e) => { if (more.some(([value]) => value === e.detail.value)) act(e.detail.value); });
     return menu;
@@ -92,8 +108,9 @@ export class FlowBar {
     // the elements are fetched when the first of them is in the page, and take a value only from then on
     const ready = !!customElements.get("ui-menu");
     if (!ready) { if (!this.#waiting) customElements.whenDefined("ui-menu").then(() => this.show(this.#waiting)); this.#waiting = state; }
-    for (const { el, menu, one, placed, kit, options } of this.#entries) {
+    for (const { el, act, tool, menu, one, placed, kit, options } of this.#entries) {
       el.hidden = !!((one && state.count > 1) || (placed && !state.placed) || (kit && !options.length));
+      if (tool) el.firstElementChild.setAttribute("aria-pressed", String(state.tool === act));
       if (menu && ready) el.querySelector("ui-menu-radio-group").value = state[menu] ?? null;
     }
   }

@@ -36,11 +36,14 @@ moving a figure does not rewrite the embeds (no link between documents is rewrit
 embed as a picture that does not load.
 
 A flowchart there can be edited on its picture: click a box or an arrow for what can be done with it, double click to
-rename, drag to move (Alt lets go of the grid), pull an arrow out of one of the points round a box, Tab and the arrow keys
-for the same without a mouse. Every action is a small edit of the source, written at once, so Ctrl Z takes it back, there is nothing to save, and the
+rename, drag to move (Ctrl lets go of the grid, Alt leaves a copy), pull an arrow out of one of the points round a box, Tab and the
+arrow keys for the same without a mouse. V, R, O, D, T, A and H choose, add a box, an ellipse, a diamond or text, draw an arrow and
+move the canvas; **?** lists all the keys. They are the picture's while nothing is being typed anywhere. Every action is a small edit of the source, written at once, so Ctrl Z takes it back, there is nothing to save, and the
 rest of the text stays as it was written. The picture shows it at once too, and is drawn by Typst when nothing has been done for a
 second or so. Dragging a box gives a place to that box only. Adding, joining or deleting gives every box the place it has, as the
-layout would otherwise put them elsewhere; "Tidy: release all" in the Chart menu gives them all back to it. A chart whose boxes or arrows come from code (a variable, a loop), and a figure that is no flowchart, says that it is
+layout would otherwise put them elsewhere; "Arrange again" in the Chart menu, to the right, down, to the left or up, gives them all
+back to it. The arrows at the sides of a chosen box add a joined one like it there, or join it to the one that is there already;
+dragged, they are where an arrow is pulled from. A chart whose boxes or arrows come from code (a variable, a loop), and a figure that is no flowchart, says that it is
 edited in its source.
 
 For what is built over the picture, `static/next/figure-view.js` says what it offers: the source, replacing a range

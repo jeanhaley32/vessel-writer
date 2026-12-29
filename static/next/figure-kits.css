@@ -2,7 +2,8 @@
 /* in the rail beside the picture, and in the strip under it where that is narrow (figure.css): the pieces, then what is done with the kit */
 .kit-palette { display: flex; flex: none; flex-direction: column; gap: var(--s-2); min-width: 0; }
 .kit-head { display: grid; gap: var(--s-1); font: var(--fs-1) var(--ui); }
-.kit-head .tool { justify-content: center; padding: 2px var(--s-1); font-size: var(--fs-1); white-space: normal; }
+.kit-head .tool { justify-content: center; padding: 2px 0; font-size: var(--fs-1); white-space: normal; }
+.figure-view:not(.narrow) .kit-head { position: sticky; bottom: calc(-1 * var(--s-2)); padding: var(--s-2) 0; border-top: 1px solid var(--rule); background: var(--paper); }      /* in sight however many pieces there are */
 .kit-name { min-width: 0; color: var(--ink-3); overflow-wrap: anywhere; text-align: center; }
 .kit-problem { max-height: 6em; margin: 0; overflow: auto; color: var(--bad); font-size: var(--fs-1); white-space: pre-wrap; overflow-wrap: anywhere; }
 .kit-problem[hidden] { display: none; }

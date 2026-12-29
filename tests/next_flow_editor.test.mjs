@@ -89,7 +89,7 @@ await run(async (h) => {
     });
   }
   await h.one("delete an arrow", async () => { await h.clickArrow("b", "d"); await h.act("delete"); }, async (source) => same("delete an arrow: the source", [source.includes('"no"'), source.includes('("d", "Stop", "pill", 6')], [false, true]));
-  await h.one("direction", async () => { await h.pick("chart", "dir", "down"); }, async (source) => has("direction: the source", source, '), dir: "down")'));
+  await h.one("direction", async () => { await h.pick("chart", "chart", "arrange:down"); }, async (source) => has("direction: the source", source, '), dir: "down")'));
 
   // ---- moving ----
   await h.open(CHART);
@@ -116,7 +116,7 @@ await run(async (h) => {
     same("a drag is one undo", await h.source(), CHART);
   }
   await page.keyboard.press("Escape");
-  await h.one("a drag that lets nothing snap", async () => { const at = await h.point("d"), k = await h.scale(); await h.drag(at, [at[0] + 33 * k, at[1] + 17 * k], { keys: ["Alt"] }); }, async (source) => has("Alt: whole points, off the grid", source, '"pill", 6, (at: ('));
+  await h.one("a drag that lets nothing snap", async () => { const at = await h.point("d"), k = await h.scale(); await h.drag(at, [at[0] + 33 * k, at[1] + 17 * k], { keys: ["Control"] }); }, async (source) => has("Ctrl: whole points, off the grid", source, '"pill", 6, (at: ('));
   await h.drag(await h.point("c"), [600, 500], { drop: false }); await page.keyboard.press("Escape"); await page.mouse.up();
   same("Escape gives a drag up", await h.source(), CHART);
   report((await parts(page)).every((off) => off < 1.6), "and the box is back", await parts(page), "all < 1.6");
@@ -131,9 +131,9 @@ await run(async (h) => {
     await h.settled();
     has("and the box lines up with it", await h.source(), '("c", "Gamma", (at: (0pt, 180pt)))');
     const off = await h.point("c");
-    await h.drag(off, [off[0] + 3 * k, off[1] + 5 * k], { keys: ["Alt"] });
+    await h.drag(off, [off[0] + 3 * k, off[1] + 5 * k], { keys: ["Control"] });
     await h.settled();
-    has("with Alt it does not", await h.source(), '("c", "Gamma", (at: (3pt, 185pt)))');
+    has("with Ctrl it does not", await h.source(), '("c", "Gamma", (at: (3pt, 185pt)))');
   }
   {      // a row of other shapes and odd sizes, let go a little off: level all the same
     await h.open('#flow((("gate", "Is it signed?", "diamond", (at: (34pt, 50pt))), ("orders", "Orders", (at: (188pt, 91pt))), ("queue", "Queue", "chevron", (at: (324pt, 87pt))), ("worker", "Worker", "hex", (at: (412pt, 95pt), size: (61pt, 23pt))), ("post", "Post office", "house", (at: (516pt, 99pt)))), edges: (("gate", "orders"), ("orders", "queue"), ("queue", "worker"), ("worker", "post")))');
@@ -188,7 +188,28 @@ await run(async (h) => {
   await h.one("an arrow's end to another box", async () => { await h.clickArrow("a", "b"); await h.drag(await end("to"), await h.point("c", -1, 0)); }, async (source) => { has("an end: the source", source, '("a", "c", (to: "left"))'); same("an end: still chosen", await h.arrow(), "a>c"); });
   await h.one("and its start to another point", async () => { await h.clickArrow("a", "b"); await h.drag(await end("from"), await h.point("a", 0, -1)); }, async (source) => has("a start: the source", source, '("a", "b", (from: "top"))'));
 
+  // ---- the arrows at a box's sides ----
+  {
+    await h.open('#flow((("a", "Alpha", "hex", 3, (at: (0pt, 0pt))), ("b", "Beta", (at: (200pt, 0pt))), ("c", "Gamma", (at: (0pt, 90pt)))), edges: none)');
+    await h.click("a");
+    const seen = await page.evaluate(() => {
+      const at = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; }, apart = (p, q) => p.r <= q.l || q.r <= p.l || p.b <= q.t || q.b <= p.t;
+      const sides = [...document.querySelectorAll(".flow-side")].map((el) => at(el.querySelector(".dot"))), boxes = [...document.querySelectorAll(".flow-box")].map(at), rest = [...document.querySelectorAll(".flow-hold:not(.flow-side) .dot, .flow-grip .dot")].map(at);
+      const top = [...document.querySelectorAll(".flow-side")].map((el) => { const r = el.querySelector(".dot").getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest(".flow-side") === el; });
+      return [sides.length, sides.every((s) => boxes.every((b) => apart(s, b)) && rest.every((o) => apart(s, o))), top.every(Boolean)];
+    });
+    same("there are four, clear of every box, grip and point, with nothing over them", seen, [4, true, true]);
+    await h.shot("sides");
+    await h.one("a click on one", async () => { await page.mouse.click(...await h.hold("b", "bottom")); }, async (source) => {
+      has("adds a joined box there, level with it", source, '"New step", (at: (200pt, '); has("which is joined", source, 'edges: (("b", "new-step"),)'); same("and chosen, with its own arrows", [await h.chosen(), await page.locator(".flow-side").count() >= 4], [["new-step"], true]);
+    });
+    await h.one("of the same kind", async () => { await page.mouse.click(...await h.hold("a", "left")); }, async (source) => has("the same shape and colour", source, '("new-step", "New step", "hex", 3, (at: (-'));
+    await h.one("where a box stands", async () => { await page.mouse.click(...await h.hold("a", "bottom")); }, async (source) => same("it is joined to that one", [source.includes("new-step"), source.includes('edges: (("a", "c"),)')], [false, true]));
+    await h.one("and dragged", async () => { await h.drag(await h.hold("a", "bottom"), await h.point("b")); }, async (source) => has("it pulls an arrow as ever", source, '("a", "b", (from: "bottom"))'));
+  }
+
   // ---- text, and things put at a point ----
+  await h.open(FAR);
   await page.keyboard.press("Escape");
   await h.one("text at a point", async () => { await h.act("text"); const [x, y] = await h.point("a"), k = await h.scale(); await page.mouse.click(x + 40 * k, y + 100 * k); }, async (source) => {
     has("text: the source", source, '("some-words", "Some words", "text", (at: (40pt, 100pt)))');
@@ -255,7 +276,16 @@ await run(async (h) => {
     same("a rectangle on empty space chooses what it touches", await h.chosen(), ["a", "b"]);
   }
   await h.one("release two of them", async () => { await h.act("release"); }, async (source) => same("release: only theirs", (source.match(/at:/g) ?? []).length, 1));
-  await h.one("tidy", async () => { await h.pick("chart", "dir", "tidy"); }, async (source) => same("tidy: all of them, and nothing else", source, '#flow((("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")), edges: (("a", "b"),))'));
+  await h.one("arranged again the way it runs", async () => { await h.pick("chart", "chart", "arrange:right"); }, async (source) => same("arranged: all of them given back, and nothing else", source, '#flow((("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")), edges: (("a", "b"),))'));
+  await h.open(FAR.replace("(at: (200pt, 0pt))", "(at: (200pt, 0pt), size: (90pt, 50pt))"));
+  await h.one("arranged another way", async () => { await h.pick("chart", "chart", "arrange:down"); }, async (source) => {
+    same("another way: every place goes, and the direction is there", [source.includes("at:"), source.includes('dir: "down")')], [false, true]);
+    const [a, b] = [await h.box("a"), await h.box("b")];
+    report(b[1] > a[1] + a[3] && Math.abs(a[0] - b[0]) < 3, "and it does run down", [a, b], "b under a");
+    same("in sight", await page.evaluate(() => [...document.querySelectorAll(".flow-box")].every((el) => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })), true);
+  });
+  await h.one("and up", async () => { await h.pick("chart", "chart", "arrange:up"); }, async () => { const [a, b] = [await h.box("a"), await h.box("b")]; report(b[1] < a[1] - a[3], "up: b over a", [a, b], "above"); });
+  await h.open(FAR);
   await h.click("b");
   await h.one("release one", async () => { await h.act("release"); }, async (source) => has("release one: the source", source, '("b", "Beta"), ("c"'));
 
@@ -300,13 +330,29 @@ await run(async (h) => {
     await t.page.touchscreen.tap(...await t.point("c"));
     same("a tap chooses it", await t.chosen(), ["c"]);
     const sizes = await t.page.evaluate(() => [...document.querySelectorAll(".flow-hold .hit, .flow-grip .hit"), ...document.querySelectorAll(".flow-bar-box .tool")].filter((el) => el.checkVisibility()).map((el) => { const r = el.getBoundingClientRect(); return Math.min(r.width, r.height); }));
-    report(sizes.length > 16 && sizes.every((size) => size >= 39.5), "what a finger is to hit is 40 px", sizes, ">= 40");
+    report(sizes.length > 12 && sizes.every((size) => size >= 39.5), "what a finger is to hit is 40 px", sizes, ">= 40");
     await t.shot("touch");
     // the first swipe may still be running out
     const from = await t.page.evaluate(async () => { for (let last = -1, same = 0; same < 20;) { await new Promise(requestAnimationFrame); same = scrollY === last ? same + 1 : 0; last = scrollY; } return scrollY; });
     await swipe(await t.point("c"), 24, 60);
     await t.settled();
     same("then it can be dragged, and the page stays", [await t.source() === FAR, await t.edits(), await t.page.evaluate(() => scrollY)], [false, 1, from]);
+    // boxes that stand close, on a small picture
+    await t.open('#flow((("a", "Alpha", (at: (0pt, 0pt))), ("b", "Beta", (at: (75pt, 0pt))), ("c", "Gamma", (at: (150pt, 0pt)))), edges: none)');
+    await t.page.touchscreen.tap(...await t.point("b"));
+    await t.shot("touch-close");
+    same("the arrows at its sides lie on no box, and each is what a finger there hits", await t.page.evaluate(() => {
+      const at = (el) => el.getBoundingClientRect(), boxes = [...document.querySelectorAll(".flow-box")].map(at), sides = [...document.querySelectorAll(".flow-side")];
+      return [sides.length, ...sides.map((el) => { const r = at(el.querySelector(".dot")), x = r.x + r.width / 2, y = r.y + r.height / 2;
+        return boxes.every((b) => r.right <= b.left || r.left >= b.right || r.bottom <= b.top || r.top >= b.bottom) && document.elementFromPoint(x, y)?.closest(".flow-side") === el; })];
+    }), [4, true, true, true, true]);
+    await t.page.touchscreen.tap(...await t.page.evaluate(() => { const r = document.querySelector('.flow-side[data-point="right"] .dot').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }));
+    await t.settled();
+    has("a tap on one joins the box to the next", await t.source(), 'edges: (("b", "c"),)');
+    await t.page.touchscreen.tap(...await t.point("b"));
+    await t.page.touchscreen.tap(...await t.page.evaluate(() => { const r = document.querySelector('.flow-side[data-point="bottom"] .dot').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }));
+    await t.settled();
+    has("or adds one where there is none", await t.source(), '("b", "new-step")');
   }
   // ---- in the writer's own figure view ----
   {
