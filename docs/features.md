@@ -128,7 +128,8 @@ What each part does and the rules it follows. The [README](../README.md) is the 
 - **Being shown a passage** (the `/next` page). While you are in the chat, the assistant can put a document in front of
   you, scroll to a section or to passages, leave them bright while the rest dims, and number them, with a few words beside
   each number. It only happens while your focus is in the chat (on a phone, while the chat is up, which the document then
-  comes in front of): never while you are writing or in another window. The focus and your draft stay in the chat. The
+  comes in front of), or in a conversation on a row of the Morning page: never while you are writing or in another window.
+  The Morning page makes way and the way back returns to it. The focus and your draft stay in the chat. The
   marks follow the text while either of you rewrites it, are never part of the document, and go with Escape or the next
   one. A button by the title, and the browser's Back, return you to where you were: document, scroll, view and caret.
   View, Follow switches it off, on every device. The assistant is told whether a page showed it, and if not, why, never

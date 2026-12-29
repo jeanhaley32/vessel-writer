@@ -209,7 +209,7 @@ class ReportTest(Case):
         out = self.reported(stream, {"page": "a", "shown": False, "reason": "away"}, {"page": "b", "shown": False, "reason": "document"})
         self.assertEqual((out["shown"], out["reason"]), (False, "the cursor was in the document, not the chat"))
         out = self.reported(stream, {"page": "a", "shown": False, "reason": "morning"})
-        self.assertEqual(out["reason"], "the Morning page was up (1 page more did not answer)")
+        self.assertEqual(out["reason"], "the focus was on the Morning page, not in the chat or a conversation there (1 page more did not answer)")
 
     def test_a_page_opening_the_document_is_waited_for_longer(self):
         stream, = self.pages(1)

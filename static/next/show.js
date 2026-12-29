@@ -1,6 +1,7 @@
 // The assistant pointing (backend/extensions/show.py): a document opened, its section or passages left bright while the
-// rest of the text is dimmed (show-marks.js draws that). Only while the focus is in the chat, which keeps it; on a phone,
-// while the chat is the sheet over the page, which the show takes away, and the chat's tab brings back. Every page
+// rest of the text is dimmed (show-marks.js draws that). Only while the focus is in the chat, which keeps it, or in a
+// conversation on a row of the Morning page, which makes way; on a phone also while the chat is the sheet over the page,
+// which the show takes away, and the chat's tab brings back. Every page
 // that hears a show tells the server what it did: shown, or not and why, by a name the server has words for. After a move
 // there is a way back: the button by the title, and the browser's Back.
 import { EditorView } from "../vendor/editor/vessel-editor.bundle.mjs?v=ed2";
@@ -18,7 +19,7 @@ function focusedIn() {
   const at = document.activeElement;
   if (!at || at === document.body) return "nowhere";
   if (at.closest(".chat")) return null;
-  const parts = { '[data-slot$="-content"], dialog': "dialog", "#figure-view": "figure", "#editor, #preview": "document", ".comments": "comments",
+  const parts = { '[data-slot$="-content"], dialog': "dialog", ".mo": "morning", "#figure-view": "figure", "#editor, #preview": "document", ".comments": "comments",
     ".tickets": "tickets", ".figures": "figures", ".terminal": "terminal", ".docs": "list", ".top, .status, .page-bar, .tabbar": "toolbar", main: "document" };
   return Object.entries(parts).find(([selector]) => at.closest(selector))?.[1] ?? "elsewhere";
 }
@@ -37,7 +38,7 @@ function locate(doc, { line, col, quote }) {
 }
 
 export class Show {
-  #documents; #reading; #preview; #button; #morning; #small; #figure; #notice; #asked = 0; #here = null;      // the path what is lit belongs to
+  #documents; #reading; #preview; #button; #morning; #small; #figure; #toChat; #notice; #asked = 0; #here = null;      // the path what is lit belongs to
   #view = null;          // the editor of the open document
   #follow = true;        // the owner's switch, kept by the server, which tells no page to move while it is off
   #target = null;        // where this is taking the page, so that it is not taken for the owner's own switch
@@ -48,22 +49,33 @@ export class Show {
   #count = 0;
 
   // `button` is the way back. `small()` and `morning()` are those parts, where there are. `figure(path)` asks for a
-  // figure's source to be on show. `ready` resolves true where this instance has the server's side of it.
-  constructor({ stream, documents, reading, preview, button, morning, small, figure, notice }) {
+  // figure's source to be on show, and `toChat()` gives the chat's box the focus where the chat is on show. `ready`
+  // resolves true where this instance has the server's side of it.
+  constructor({ stream, documents, reading, preview, button, morning, small, figure, toChat, notice }) {
     this.#documents = documents; this.#reading = reading; this.#preview = preview; this.#button = button;
-    this.#morning = morning; this.#small = small; this.#figure = figure; this.#notice = notice;
+    this.#morning = morning; this.#small = small; this.#figure = figure; this.#toChat = toChat; this.#notice = notice;
     stream.addEventListener("stream", ({ detail }) => this.#heard(detail));
     for (const type of ["keydown", "pointerdown", "wheel", "touchstart"]) {
       preview.parentElement.addEventListener(type, (e) => { if (e.key !== "Escape") this.#touched++; }, { capture: true, passive: true });
     }
     button.onclick = () => this.goBack();
     this.#escape();
-    window.addEventListener("popstate", (e) => { const spot = this.#spots.get(e.state?.vwnShow); if (spot) this.#restore(spot); });
+    // An entry of a way back is taken here alone: in the capture phase, ahead of the Morning page's own reading of the
+    // address, which would show the page or open a document a second time.
+    window.addEventListener("popstate", (e) => {
+      const spot = this.#spots.get(e.state?.vwnShow);
+      if (!spot) return;
+      e.stopImmediatePropagation();
+      this.#restore(spot);
+    }, true);
     this.ready = this.#read();
     stream.addEventListener("connected", () => this.#read());      // it may have been switched elsewhere meanwhile
   }
 
   get follows() { return this.#follow; }
+
+  // Where this is taking the page: the Morning page stays over it until it is there (next.js).
+  get taking() { return this.#target; }
 
   async setFollow(on) {
     this.#follow = on;
@@ -103,16 +115,16 @@ export class Show {
   #why(show) {
     const documents = this.#documents;
     if (!document.hasFocus()) return "away";
-    if (this.#morning()?.shown) return "morning";
-    const small = this.#small();
-    if (!small?.chatInFront) {      // a phone with its chat up: nothing is under anyone's hands
+    const small = this.#small(), morning = this.#morning();
+    if (!small?.chatInFront && !morning?.talking) {      // a phone with its chat up: nothing is under anyone's hands
       if (small?.covered) return "covered";
       const at = focusedIn();
       if (at) return at;
     }
+    if (morning?.unsent) return "writing";
     if (documents.opening && documents.opening !== this.#target) return "opening";      // the owner's choice; a show's own gives way
     if (documents.path !== show.path) return this.#reading.writing ? "writing" : null;
-    return this.#reading.version ? "version" : null;
+    return this.#reading.version && !morning?.shown ? "version" : null;      // under the Morning page it is not on show
   }
 
   clear() {
@@ -149,7 +161,8 @@ export class Show {
     const why = this.#why(show);
     if (why) { answer(show.id, { shown: false, reason: why }); return; }
     const asked = ++this.#asked;
-    const spot = this.#leaving ?? this.#where();      // the first place, where a newer show overtakes one on its way
+    // the first place, where a newer show overtakes one on its way; the Morning page is always a place of its own
+    const spot = (!this.#morning()?.shown && this.#leaving) || this.#where();
     this.#leaving = spot;
     this.#target = show.path;
     try {
@@ -167,12 +180,25 @@ export class Show {
       if (show.passages.length || show.target || show.heading) this.#figure(show.path);
       answer(show.id, { opening: true });
       // a phone's sheet closes as the document opens, and the focus goes to nothing
-      const left = () => !document.hasFocus() || !["nowhere", null].includes(focusedIn());
+      // left: the focus has gone somewhere else since (on a phone it may have been on the chat's tab all along)
+      const was = document.activeElement;
+      const left = () => !document.hasFocus() || this.#morning()?.unsent
+        || (document.activeElement !== was && !this.#morning()?.talking && !["nowhere", null].includes(focusedIn()));
       const failed = await documents.open(show.path, { quietly: true, unless: () => asked !== this.#asked || touched !== this.#touched || left() });
       if (documents.path !== show.path) { not(asked !== this.#asked ? "replaced" : failed || "left"); return; }
-      if (spot) reading.setPreview(spot.preview, false);      // the view they were in
+      if (spot?.path) reading.setPreview(spot.preview, false);      // the view they were in
     }
     this.#small()?.away();      // the document in front, the chat's draft kept
+    const morning = this.#morning();
+    if (morning?.shown) {      // only now that the document is there to be seen
+      morning.leave();
+      if (reading.version) reading.back(false);
+      if (document.activeElement === document.body) this.#toChat();
+      if (spot?.morning) {      // the way back is there from this moment
+        this.#offer(spot);
+        spot = this.#leaving = null;
+      }
+    }
     // what was just written may not have arrived yet
     const wanted = [...show.passages, ...(show.target ? [show.target] : [])];
     for (let i = 0; i < 20 && wanted.some((p) => !locate(documents.active.view.state.doc, p)); i++) await new Promise((ok) => setTimeout(ok, 100));
@@ -233,21 +259,23 @@ export class Show {
 
   // ---- the way back ----
   #where() {
-    const session = this.#documents.active;
-    if (!session) return null;
+    const session = this.#documents.active, morning = this.#morning()?.shown ? this.#morning().place : null;
+    if (!session && !morning) return null;
+    const place = { url: location.pathname + location.search, morning, path: session?.path ?? null };
+    if (!session) return place;
     const { view } = session, { anchor, head } = view.state.selection.main;
-    return { url: location.pathname + location.search, path: session.path, preview: this.#reading.preview, version: this.#reading.version,
-      anchor, head, text: view.state.doc.toString(), focused: view.hasFocus, top: view.scrollDOM.scrollTop, snapshot: view.scrollSnapshot(), read: this.#preview.scrollTop };
+    return { ...place, preview: this.#reading.preview, version: this.#reading.version, anchor, head, text: view.state.doc.toString(),
+      focused: view.hasFocus, top: view.scrollDOM.scrollTop, snapshot: view.scrollSnapshot(), read: this.#preview.scrollTop };
   }
 
   // Offered where the page was in fact moved. The first place is kept while the owner has done nothing in the document
   // since: several shows in a row are one trip away from it.
   #offer(spot) {
     const { view } = this.#documents.active, now = this.#reading.preview ? this.#preview.scrollTop : view.scrollDOM.scrollTop;
-    if (spot.path === this.#documents.path && Math.abs(now - (spot.preview ? spot.read : spot.top)) <= MOVED_PX) return;
-    const kept = this.#back?.touched === this.#touched ? this.#back : null;
+    if (!spot.morning && spot.path === this.#documents.path && Math.abs(now - (spot.preview ? spot.read : spot.top)) <= MOVED_PX) return;
+    const kept = !spot.morning && this.#back?.touched === this.#touched ? this.#back : null;
     if (kept) { history.replaceState({ vwnShowTo: kept.n }, ""); return; }
-    const here = location.pathname + location.search;
+    const here = location.pathname + "?doc=" + encodeURIComponent(this.#documents.path);
     this.#back = { ...spot, n: ++this.#count, touched: this.#touched };
     this.#spots.set(this.#back.n, this.#back);
     history.replaceState({ vwnShow: this.#back.n }, "", spot.url);
@@ -266,21 +294,24 @@ export class Show {
     if (history.state?.vwnShowTo === back.n) history.back(); else this.#restore(back);      // the browser's own Back, where that is it
   }
 
-  // Document, view, caret and scroll, as they were.
+  // Document, view, caret and scroll, as they were; and the Morning page over them, where it was.
   async #restore(spot) {
-    const documents = this.#documents, reading = this.#reading;
-    if (documents.path !== spot.path && reading.writing) { this.#notice("Finish the note you are writing first."); return; }
+    const documents = this.#documents, reading = this.#reading, elsewhere = !!spot.path && documents.path !== spot.path;
+    if (elsewhere && reading.writing) { this.#notice("Finish the note you are writing first."); return; }
     this.#asked++;      // a show on its way is given up
     this.#leaving = null;
     this.clear();
     this.#forget();
     this.#target = spot.path;
+    // the Morning page first, so that the document under it is not seen on the way
+    if (spot.morning) this.#morning()?.back(spot.morning); else this.#morning()?.leave();
     try {
-      if (documents.path !== spot.path) {
+      if (elsewhere) {
         await documents.open(spot.path, { quietly: !spot.focused });
         if (documents.path !== spot.path) return;
       }
       this.#small()?.away();
+      if (!spot.path) return;
       if (reading.preview !== spot.preview) reading.setPreview(spot.preview, false);
       const { view } = documents.active, now = view.state.doc.toString();
       view.dispatch({ selection: { anchor: placeIn(spot.text, now, spot.anchor), head: placeIn(spot.text, now, spot.head) } });

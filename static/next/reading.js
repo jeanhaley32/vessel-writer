@@ -162,10 +162,10 @@ export class Reading {
     } catch (e) { this.#notice("That version could not be read: " + e.message); }
   }
 
-  back() {
+  back(focus = true) {
     this.version = null;
     this.#draw();
-    if (!this.covering) this.#documents.active?.focus();
+    if (focus && !this.covering) this.#documents.active?.focus();
   }
 
   // The server puts the old text in as an edit of the live document, so everyone who has it open sees it, and what is

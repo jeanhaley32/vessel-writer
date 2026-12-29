@@ -25,11 +25,11 @@ on the rows, private things included, and under `unanswered` those the owner
 spoke last in. The third writes on any row, by `part` and `id` (`part` left out
 means `needs`), and with `handled` says the row is dealt with.
 `doc_show` points the owner at a document, a section or up to eight passages in it (`path`, `heading`, `quote`,
-`passages` of `quote`, `note`, `before`, `occurrence`; or `clear`). Their page acts on it only while they are in its chat.
+`passages` of `quote`, `note`, `before`, `occurrence`; or `clear`). Their page acts on it only while they are in its chat, or in a conversation on a row of the Morning page, which then makes way.
 The call waits a few seconds for the pages to say what they did and answers `shown` (true, false, or null when none
 answered, which is not a failure), `reason` in words, `pages` and `answered` (how many were open and answered), and, by
 passage number, `passages` (found, and how many times), `lit` and `missed`. The reasons for false are that the owner was
-not in the chat (and where the focus was), was in another window, on the Morning page, had something half written that
+not in the chat (and where the focus was), was in another window, had something half written that
 would be covered or an earlier version on show, that the document would not open or save, or that Follow is off.
 The first four board tools take an optional `board`, `main`
 when omitted. `board_snapshot` runs `tools/board_snapshot.py` (`-python`,

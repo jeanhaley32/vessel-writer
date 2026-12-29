@@ -40,11 +40,11 @@ import { Listening } from "./listening.js?v=n2";
 import { noteExtensions } from "./notes.js?v=n2";
 import { Parts } from "./parts.js?v=n3";
 import { sizeRail } from "./rail-width.js?v=n1";
-import { Reading, versionRows } from "./reading.js?v=n18";
+import { Reading, versionRows } from "./reading.js?v=n19";
 import { Ruler } from "./ruler.js?v=n3";
 import { SlidingPane } from "./slide.js?v=n6";
 import { showExtension } from "./show-marks.js?v=n3";
-import { answerAsPart, Show } from "./show.js?v=n9";
+import { answerAsPart, Show } from "./show.js?v=n10";
 import { SidePane } from "./side.js?v=n7";
 import { SmallScreen } from "./small.js?v=s4";
 import { DocumentState } from "./state.js?v=n1";
@@ -147,7 +147,7 @@ const documents = new Documents({
   onNotice: notice,
   onOpening(path) {
     show?.opening(path);
-    morning?.opening(path);
+    if (show?.taking !== path) morning?.opening(path);      // a show closes it itself, once the document is there
     small?.away(); showTitle(path); files.showCurrent(path); docState.opening(path); showStatus("opening…", "saving"); $("#editor").classList.add("opening");
   },
   onOpened(path, reopened) {
@@ -563,7 +563,7 @@ side.finish();
 if (!solo) watchForUpdate($("#updated"), { build: CONFIG.build, stream: commentStore, documents, notice });
 if (solo) answerAsPart(commentStore);
 else show = new Show({ stream: commentStore, documents, reading, preview: $("#preview"), button: $("#show-back"), notice, morning: () => morning,
-  small: () => small, figure: (path) => { if (isFigure(path)) figureView.wantSource(path); } });
+  small: () => small, figure: (path) => { if (isFigure(path)) figureView.wantSource(path); }, toChat: () => { if (hasChat && side.shows("chat")) chat?.focus(); } });
 if (show) show.ready.then((there) => {
   if (there) view.add("follow", { label: `Follow ${CONFIG.assistant || "Assistant"}`, is: () => show.follows, set: (on) => show.setFollow(on) });
 });
@@ -589,7 +589,7 @@ parts.addEventListener("morning", () => { morning?.show(); window.focus(); });
 // The Morning page. Nothing of it is loaded while it is switched off.
 if (!OFF.has("morning") && (!solo || solo === "documents")) {
   try {
-    const { setUpMorning } = await import("./morning.js?v=n16");
+    const { setUpMorning } = await import("./morning.js?v=n17");
     morning = await setUpMorning({ bar: $(".ws-bar"), main: solo ? null : $("main"), stream: commentStore, keys: $("#keys dl"), documents, files, notice,
       arrivals, assistant: CONFIG.assistant || "Assistant", elsewhere: () => parts.openMorning(), onShow: () => small?.away(),
       onClose() { showTitle(documents.path); files.showCurrent(documents.path); } });

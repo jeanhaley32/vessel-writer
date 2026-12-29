@@ -441,13 +441,166 @@ try {
   await toggle();
   same("and on again", await send("GET", "api/show"), { follow: true });
 
-  // ---- the Morning page ----
+  // ---- the Morning page: a show takes the owner from it, and the way back returns there ----
+  const day = (back) => new Date(Date.now() - back * 864e5).toISOString().slice(0, 10);
+  const TODAY = day(0), YESTERDAY = day(1);
+  const morning = (date) => {
+    const at = (h) => `${date}T${String(h).padStart(2, "0")}:00:00Z`;
+    return { date, generated: at(8), summary: "Much to do.",
+      sources: ["calendar", "email", "tickets", "alerts"].map((id) => ({ id, name: id, ok: true, checked: at(8) })),
+      needs: [{ id: "disk", what: "Free the disk", why: "It is filling.", source: "alerts" }, { id: "review", what: "Review the change", why: "Somebody waits.", source: "tickets" },
+        { id: "salary", what: "A SECRET MATTER", why: "Keep it off a shared screen.", source: "email", private: true }],
+      calendar: [], alerts: { from: at(0), to: at(8), items: [] },
+      waiting: Array.from({ length: 40 }, (_, i) => ({ id: "w" + i, from: "Person " + i, where: "email", asks: "Is this answered yet?", since: at(1) })),
+      tickets: { changed: [], stuck: [] } };
+  };
   await send("POST", "api/features", { set: { morning: true } });
+  for (const date of [YESTERDAY, TODAY]) await send("PUT", "api/morning/" + date, morning(date));
   await page.reload();
   await page.waitForSelector("#morning-btn");
-  await page.click("#morning-btn");
+  await page.waitForFunction(() => window.vesselNext.documents.path);
+  if (await page.locator("#editor").isHidden()) await page.click("#preview-toggle button");
+
+  const mo = page.locator("main > .mo");
+  const key = (k) => page.locator(`.mo [data-key="${k}"]`);
+  const talkBox = () => key("draft:needs:disk");
+  const state = () => page.evaluate(() => {
+    const root = document.querySelector("main > .mo");
+    return { up: !root.hidden, address: location.search, scroll: Math.round(root.scrollTop), open: [...root.querySelectorAll(".mo-composer textarea")].map((t) => t.dataset.key),
+      under: window.vesselNext.documents.path, entries: history.length };
+  });
+  const focusAt = () => page.evaluate(() => {
+    const at = document.activeElement;
+    return !at || at === document.body ? "nothing" : at.closest(".chat") ? "chat" : at.closest(".mo") ? "morning" : at.closest("#editor, #preview") ? "document" : at.tagName;
+  });
+  // every frame from here: what could be seen with the Morning page not up
+  const watch = () => page.evaluate(() => {
+    window.bare = [];
+    const look = () => { if (document.querySelector("main > .mo").hidden) window.bare.push(window.vesselNext.documents.path); window.looking = requestAnimationFrame(look); };
+    cancelAnimationFrame(window.looking);
+    look();
+  });
+  const bare = () => page.evaluate(() => { cancelAnimationFrame(window.looking); return [...new Set(window.bare)]; });
+  const openMorning = async (date) => {
+    await page.click("#morning-btn");
+    await mo.waitFor();
+    if (date) { await page.evaluate((d) => { history.pushState(null, "", "?morning=" + d); dispatchEvent(new PopStateEvent("popstate")); }, date); await pause(500); }
+    await page.waitForSelector(".mo-things li");
+  };
+  const toMorning = async () => { if (!(await state()).up) await openMorning(); };
+  await page.evaluate(() => window.vesselNext.documents.open("Other.md"));
+  await page.waitForFunction(() => window.vesselNext.documents.path === "Other.md");
+
+  await openMorning(YESTERDAY);
+  await key("talk:needs:disk").click();
+  await page.keyboard.press("Escape");      // folded, then opened again, to be left open and empty
+  await key("talk:needs:disk").click();
+  await mo.evaluate((root) => { root.scrollTop = 500; });
+  const left = await state();
   await chat();
-  same("the Morning page is up", await why({ path: "Note.md" }), [false, "the Morning page was up"]);
+  const from = await show({ path: "Note.md", passages: passages.slice(0, 2) });
+  const there = await state();
+  same("from the chat, the Morning page makes way for the document", [from.shown, there.up, there.under, there.address], [true, false, "Note.md", "?doc=Note.md"]);
+  same("with one entry in the history for it", there.entries - left.entries, 1);
+  same("and the passages lit, the chat still in the focus", [await page.locator(".cm-shown").count() > 0, await inChat()], [true, true]);
+  same("a way back is offered", await back.isVisible(), true);
+
+  await watch();
+  await back.click();
+  await pause(800);
+  const returned = await state();
+  same("back is the Morning page: its day, its scroll, its open conversation, and the document under it", returned, { ...left, entries: there.entries });
+  same("the document under it is never seen on the way", (await bare()).filter((p) => p !== "Note.md"), []);
+  same("nothing lit is left", await page.locator(".cm-shown, mark.next-shown, .show-tag").count(), 0);
+  await page.goForward();
+  await pause(800);
+  same("forward is the document again", [(await state()).up, (await state()).under], [false, "Note.md"]);
+  await page.goBack();
+  await pause(800);
+  same("and back the page, once", [(await state()).up, (await state()).address], [true, `?morning=${YESTERDAY}`]);
+
+  await mo.evaluate((root) => { root.scrollTop = 500; });
+  const again = await state();
+  await chat();
+  await show({ path: "Note.md", passages: passages.slice(0, 2) });
+  await watch();
+  await page.goBack();
+  await pause(800);
+  same("the browser's Back does the same as the button", await state(), { ...again, entries: (await state()).entries });
+  same("without the document showing first", (await bare()).filter((p) => p !== "Note.md"), []);
+  await page.goBack();
+  await pause(800);
+  same("and one more Back is what came before the Morning page, with no extra step between", [(await state()).up, (await state()).address === left.address], [true, false]);
+
+  await toMorning();
+  await chat();
+  const underneath = await show({ path: (await state()).under });
+  same("the document lying underneath comes back into view", [underneath.shown, (await state()).up], [true, false]);
+
+  // from a row's own box
+  await openMorning();
+  if (!await talkBox().count()) await key("talk:needs:disk").click();
+  await talkBox().click();
+  const inBox = await show({ path: "Note.md", passages: passages.slice(0, 2) });
+  same("from an empty Talk box", [inBox.shown, (await state()).up], [true, false]);
+  same("the focus goes to the chat, which is on show, and never into the document", await focusAt(), "chat");
+
+  await openMorning();
+  await talkBox().fill("take me to the far part");
+  same("words not yet sent keep the page where it is", await why({ path: "Other.md" }), [false, "something half written would have been covered"]);
+  same("from the chat too, while that box is open", await (async () => { await chat(); return why({ path: "Other.md" }); })(), [false, "something half written would have been covered"]);
+  await talkBox().press("Escape");
+  await chat();
+  same("folded away, the draft is kept and is no reason", [(await show({ path: "Other.md" })).shown, (await state()).up], [true, false]);
+  await openMorning();
+  await key("talk:needs:disk").click();
+  same("and it is there when the page is", await talkBox().inputValue(), "take me to the far part");
+
+  await talkBox().click();
+  await key("send:needs:disk").click();
+  await pause(500);
+  same("sending leaves the focus in the box", await page.evaluate(() => document.activeElement?.dataset.key), "draft:needs:disk");
+  same("and a show comes from there", (await show({ path: "Note.md", passages: passages.slice(0, 2) })).shown, true);
+  await openMorning();
+  if (!await talkBox().count()) await key("talk:needs:disk").click();
+  await talkBox().fill("and again");
+  await talkBox().press("Enter");
+  await pause(500);
+  await key("talk:needs:disk").focus();
+  same("on the row's controls just after sending, the same", (await show({ path: "Other.md" })).shown, true);
+  await openMorning();
+  await key("talk:needs:review").focus();
+  same("on another row's controls, not", await why({ path: "Note.md" }), [false, "the focus was on the Morning page, not in the chat or a conversation there"]);
+  await mo.focus();
+  same("nor on the page itself", await why({ path: "Note.md" }), [false, "the focus was on the Morning page, not in the chat or a conversation there"]);
+
+  // the chat not on show: the focus goes nowhere
+  await page.click('.top [data-part="chat"]');
+  await pause(400);
+  if (!await talkBox().count()) await key("talk:needs:disk").click();
+  await talkBox().click();
+  same("with the chat shut, a Talk box is enough", (await show({ path: "Note.md", passages: passages.slice(0, 2) })).shown, true);
+  same("and the focus goes to nothing", await focusAt(), "nothing");
+  await page.click('.top [data-part="chat"]');
+  await pause(400);
+
+  // what is private stays so
+  await openMorning();
+  await send("POST", "api/morning/private", { hide: true });
+  await page.waitForFunction(() => !document.querySelector("main > .mo").textContent.includes("A SECRET MATTER"));
+  await chat();
+  await show({ path: "Note.md", passages: passages.slice(0, 2) });
+  await page.evaluate(() => {
+    window.leaked = false;
+    new MutationObserver(() => { window.leaked ||= document.body.textContent.includes("A SECRET MATTER"); }).observe(document.body, { childList: true, subtree: true });
+  });
+  await page.goBack();
+  await pause(800);
+  same("back to the page, what is private is still hidden, and was at no moment drawn",
+    [(await state()).up, await mo.textContent().then((t) => t.includes("A SECRET MATTER")), await page.evaluate(() => window.leaked)], [true, false, false]);
+  await send("POST", "api/morning/private", { hide: false });
+  await page.click("#morning-btn");
+  await pause(500);
 
   // ---- a phone, where the chat is over the page ----
   const phone = await browser.newPage({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
@@ -472,6 +625,17 @@ try {
   same("up, the chat is enough: the box need not have the focus", (await show({ path: "Note.md", quote: "The end." })).shown, true);
   same("for the same document too the sheet goes", await sheet(), false);
   same("on the document, a phone is not moved", (await show({ path: "Other.md" })).shown, false);
+  await phone.click("#show-back").catch(() => {});
+  await phone.evaluate(() => document.querySelector("#morning-btn").click());
+  await phone.locator("main > .mo").waitFor();
+  await tab();
+  same("on a phone the chat's sheet over the Morning page", [(await show({ path: "Note.md", passages: passages.slice(0, 2) })).shown, await phone.locator("main > .mo").isHidden(), await sheet()], [true, true, false]);
+  await phone.click("#show-back");
+  await pause(600);
+  same("and back to the Morning page", await phone.locator("main > .mo").isVisible(), true);
+  await phone.click('.mo [data-key="talk:needs:disk"]');
+  await phone.locator('.mo [data-key="draft:needs:disk"]').click();
+  same("a Talk box on a phone", [(await show({ path: "Note.md", passages: passages.slice(0, 2) })).shown, await phone.evaluate(() => document.activeElement === document.body)], [true, true]);
   await phone.click('.tabbar [data-tab="comments"]');
   same("nor behind another sheet", await why({ path: "Other.md" }), [false, "on that small screen something was over the document"]);
   await phone.close();

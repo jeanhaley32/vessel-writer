@@ -7,6 +7,7 @@ import { left, MorningStore, news, talkOf, unseen } from "./morning-store.js?v=n
 
 const STYLE = "static/next/morning.css?v=n8";
 const REDRAW_MS = 60000, NOTE_CAP = 2000;      // redrawn for the time: the line at now, and a day that has ended
+const JUST_SENT_MS = 120000;                   // how long after a message its row is still where the talking is
 
 const dayIn = (text) => (/^\d{4}-\d{2}-\d{2}$/.test(text) ? text : null);      // it goes into the server's address
 const reason = (e) => { try { return JSON.parse(e.message).detail || e.message; } catch { return e.message; } };
@@ -26,6 +27,8 @@ class Morning {
   #told = new Set();      // messages the server has been told were seen
   #heard = new Set(); #listening = false;      // news already known of, and whether the first reading is done
   #refocus = null;      // the control to give the focus back to once the page is drawn again
+  #sent = null;         // { ref, at }: the last message sent from a row
+  #scroll = null;       // where the page is to be scrolled once it is drawn
 
   // `bar` is the list's top row. `main` is where a document shows, null in a window that has none (the list's own),
   // where the button asks `elsewhere()`. `stream` is comment-store.js's. `keys` is the list of keyboard shortcuts.
@@ -88,6 +91,32 @@ class Morning {
     this.still();
     this.#draw();
     if (!was) this.#root.focus({ preventScroll: true });
+  }
+
+  // ---- for show.js, which takes the owner from here to a document and back ----
+  // Whether the focus says the owner is talking with the assistant on a row: in its box, or on its controls just after sending.
+  get talking() {
+    const at = document.activeElement;
+    if (!this.shown || !this.#root.contains(at)) return false;
+    if (at.closest(".mo-composer")) return true;
+    const sent = this.#sent;
+    return !!sent && Date.now() - sent.at < JUST_SENT_MS && ["talk:", "send:", "close:"].some((what) => at.dataset.key === what + sent.ref);
+  }
+
+  // Whether an open box holds words that have not been sent.
+  get unsent() { return this.shown && [...this.#root.querySelectorAll(".mo-composer textarea")].some((box) => !!box.value.trim()); }
+
+  // Where the page is, to be come back to.
+  get place() { return { date: this.#store.shown?.date ?? this.#store.date, scroll: this.#root.scrollTop, open: [...this.#open] }; }
+
+  // Off show for a document that is already underneath. The address and its history are the caller's.
+  leave() { if (this.shown) this.#uncover(); }
+
+  // On show again as it was left, the address likewise the caller's.
+  back({ date, scroll, open }) {
+    this.#open = new Set(open);
+    this.#scroll = scroll;
+    this.show(date === this.#store.latest?.date ? null : date, { push: false });
   }
 
   // A document was asked for: the page gets out of its way, and Back returns to it.
@@ -209,6 +238,7 @@ class Morning {
       again.focus({ preventScroll: true });
       if (caret && key === active.dataset.key) again.setSelectionRange(...caret);
     }
+    if (page && this.#scroll !== null) { this.#root.scrollTop = this.#scroll; this.#scroll = null; }
     this.#seen();
   }
 
@@ -261,6 +291,7 @@ class Morning {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (listed) this.#send(ref); }
     };
     send.disabled = !listed || this.#sending.has(ref);
+    send.onmousedown = (e) => e.preventDefault();      // the focus stays in the box
     return el("div", "mo-composer", box, el("div", "mo-row", send, button("Close", "close:" + ref, () => this.#fold(ref))));
   }
 
@@ -268,6 +299,8 @@ class Morning {
     const text = (this.#drafts.get(ref) ?? "").trim();
     if (!text || this.#sending.has(ref)) return;
     this.#sending.add(ref);
+    this.#sent = { ref, at: Date.now() };
+    if (document.activeElement?.dataset.key === "send:" + ref) this.#refocus = "draft:" + ref;      // sent by keyboard: the button is disabled meanwhile
     this.#drafts.delete(ref);      // the box is free for the next one while this is on its way
     this.#draw();
     try { await this.#store.say(...rowOf(ref), text); }

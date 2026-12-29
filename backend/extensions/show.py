@@ -46,7 +46,7 @@ REASONS = {
     "nowhere": "nothing had the focus: the cursor was not in the chat",
     "elsewhere": "the focus was in another part of the page, not the chat",
     "part": "that window is one part of the writer on its own, with no document beside it",
-    "morning": "the Morning page was up",
+    "morning": "the focus was on the Morning page, not in the chat or a conversation there",
     "writing": "something half written would have been covered",
     "version": "an earlier version of the document was on show",
     "opening": "another document was already being opened",
