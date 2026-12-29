@@ -258,7 +258,7 @@ class Morning {
     box.oninput = () => this.#drafts.set(ref, box.value);
     box.onkeydown = (e) => {
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.#fold(ref); }
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.#send(ref); }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (listed) this.#send(ref); }
     };
     send.disabled = !listed || this.#sending.has(ref);
     return el("div", "mo-composer", box, el("div", "mo-row", send, button("Close", "close:" + ref, () => this.#fold(ref))));

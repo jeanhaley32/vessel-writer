@@ -376,6 +376,15 @@ class FollowTest(TalkCase):
         self.assertEqual(sorted({d for d, _, _, _ in self.stored()}), [day(58)])
         self.assertEqual(len(self.stored()), len(rows))
 
+    def test_a_day_is_not_dropped_while_the_one_to_hand_its_talk_to_is_damaged(self):
+        self.everywhere(full(day(59)))
+        record = json.loads((self.folder() / f"{day(59)}.json").read_text())
+        for back in range(58, 0, -1):
+            (self.folder() / f"{day(back)}.json").write_text(json.dumps({**record, "talk": {}}).replace(day(59), day(back)))
+        (self.folder() / f"{day(58)}.json").write_text("{half")
+        self.put(full(day()))
+        self.assertTrue((self.folder() / f"{day(59)}.json").exists())
+
     def test_a_damaged_day_is_put_aside_and_not_written_over(self):
         self.everywhere(full(day()))
         (self.folder() / f"{day()}.json").write_text("{half")

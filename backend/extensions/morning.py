@@ -436,6 +436,8 @@ def _prune() -> None:
     dates = _dates()
     for n in range(len(dates) - 1, KEPT - 1, -1):      # the oldest first, so that it is handed on and on
         old, after = _load(dates[n]), _load(dates[n - 1])
+        if old and old["talk"] and after is None:
+            continue      # nothing to hand it to until that day is put again: better one day too many
         if old and after:
             rows, moved = talk.listed(after), False
             for part, on in old["talk"].items():
