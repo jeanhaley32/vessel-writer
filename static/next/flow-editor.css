@@ -69,7 +69,7 @@ div.flow-picture { display: flow-root; }      /* the margins that hold the pictu
 /* what is chosen: how it looks, what it is joined to, the rest, each set apart */
 .flow-bar ui-toolbar { align-items: center; }
 .flow-bar ui-toolbar-separator { align-self: stretch; flex: none; width: 1px; margin: var(--s-1) 3px; background: var(--line); }
-.flow-bar :is([data-act="delete"], [data-menu="delete"] > ui-menu-trigger .tool) { color: var(--ink-3); }
+.flow-bar :is([data-act="delete"], [data-menu="delete"] > ui-menu-trigger .tool) { color: var(--ink-2); }
 .flow-bar :is([data-act="delete"], [data-menu="delete"] > ui-menu-trigger .tool):is(:hover, :focus-visible, [data-open]) { color: var(--bad); }
 /* a word that opens a list says so, and a colour shows which it is */
 .flow-bar:not(.flow-bar-chart) [data-slot="menu-trigger"]::after { content: ""; margin-left: -2px; border: solid transparent; border-width: 4px 3.5px 0; border-top-color: currentColor; opacity: .55; }
