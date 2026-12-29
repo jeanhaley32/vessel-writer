@@ -50,6 +50,7 @@ import { SmallScreen } from "./small.js?v=s4";
 import { DocumentState } from "./state.js?v=n1";
 import { TerminalPane } from "./terminal.js?v=n1";
 import { setUpTools } from "./tools.js?v=n3";
+import { watchForUpdate } from "./updated.js?v=n1";
 import { View } from "./view.js?v=n7";
 import { Workspaces } from "./workspace-store.js?v=n2";
 import { WorkspacePicker } from "./workspaces.js?v=n3";
@@ -559,6 +560,7 @@ if (figureActions && (!solo || solo === "figures")) {
   parts.addEventListener("insert", (e) => figureActions.insert(e.detail.path));
 }
 side.finish();
+if (!solo) watchForUpdate($("#updated"), { build: CONFIG.build, stream: commentStore, documents, notice });
 if (solo) answerAsPart(commentStore);
 else show = new Show({ stream: commentStore, documents, reading, preview: $("#preview"), button: $("#show-back"), notice, morning: () => morning,
   small: () => small, figure: (path) => { if (isFigure(path)) figureView.wantSource(path); } });

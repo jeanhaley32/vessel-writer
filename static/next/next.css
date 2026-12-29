@@ -180,6 +180,7 @@ body.next.full { grid-template-rows: minmax(0, 1fr); }      /* the bars are gone
 #title button:focus-visible { outline: 2px solid var(--accent); }
 #connection { font-size: var(--fs-1); margin-right: var(--s-3); }
 #connection .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+#updated { margin-left: var(--s-3); color: var(--accent); font-weight: 600; }
 #connection[data-state="open"] .dot { background: var(--ok); }
 #connection[data-state="offline"] { color: var(--bad); font-weight: 600; }
 #connection[data-state="offline"] .dot { background: var(--bad); }

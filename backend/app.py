@@ -1569,8 +1569,22 @@ def next_page():
         shown["opens"] = "edit"      # documents open in the editor, not in the rendered view
     if _next_is_the_page():
         shown["classic"] = "classic"      # where the page before this one is, for what this one cannot do yet
+    page = (STATIC / "next" / "next.html").read_text()
+    shown["build"] = _build(page)
     config = json.dumps(shown).replace("</", "<\\/")
-    return HTMLResponse((STATIC / "next" / "next.html").read_text().replace("/*{{config}}*/null", config))
+    # not kept: a browser that starts again puts back a kept page without asking whether there is a newer one
+    return HTMLResponse(page.replace("/*{{config}}*/null", config), headers={"Cache-Control": "no-store"})
+
+
+def _build(page: str) -> str:
+    """Which version of the page this is. Every change to one of its files changes a ?v= that leads to it."""
+    return hashlib.sha256(page.encode()).hexdigest()[:12]
+
+
+@app.get("/api/build")
+def build():
+    """For an open page, to tell whether it is still the one that would be sent now."""
+    return {"build": _build((STATIC / "next" / "next.html").read_text())}
 
 
 class VersionedStatic(StaticFiles):
