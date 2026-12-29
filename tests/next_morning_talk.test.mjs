@@ -116,7 +116,7 @@ try {
   same("no note button is left, Talk is where it was", [await text(page, '.mo-things .mo-acts [data-key^="talk:"]'), await page.locator('.mo [data-key^="note:"]').count()], [["Talk", "Talk"], 0]);
   await page.mouse.move(0, 0);
   const alertKey = "talk:alerts:runner-disk";
-  same("the alert's control is out of sight until wanted", [await opacity(page, alertKey), await page.locator(".mo-thread, .mo-line").count()], ["0", 0]);
+  same("the alert's control is quiet until wanted", [await opacity(page, alertKey), await page.locator(".mo-thread, .mo-line").count()], ["0.6", 0]);
   await page.hover(".mo-tape:has-text('runner disk') .mo-name");
   same("shows on hover", await opacity(page, alertKey), "1");
   await page.mouse.move(0, 0);
