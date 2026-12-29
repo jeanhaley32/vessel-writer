@@ -32,6 +32,7 @@ type morningNeed struct {
 }
 
 type morningMeeting struct {
+	ID       string `json:"id,omitempty" jsonschema:"the calendar's own id for the event; with it a conversation follows the meeting when it moves"`
 	Title    string `json:"title"`
 	Start    string `json:"start" jsonschema:"ISO 8601 with offset, e.g. 2026-12-29T09:30:00-05:00"`
 	End      string `json:"end"`
@@ -42,7 +43,7 @@ type morningMeeting struct {
 }
 
 type morningAlert struct {
-	ID       string      `json:"id"`
+	ID       string      `json:"id" jsonschema:"stable from day to day, and no other alert's"`
 	Name     string      `json:"name"`
 	Severity string      `json:"severity" jsonschema:"critical or warning"`
 	Fired    [][]*string `json:"fired" jsonschema:"each time it fired as [start, end], end null while it is still going"`
@@ -59,6 +60,7 @@ type morningAlerts struct {
 }
 
 type morningWaiting struct {
+	ID    string `json:"id,omitempty" jsonschema:"the message's own id; with it a conversation follows however this is worded"`
 	From  string `json:"from" jsonschema:"who is waiting"`
 	Where string `json:"where" jsonschema:"email, or the chat and channel"`
 	Asks  string `json:"asks" jsonschema:"what they ask, in a sentence"`
@@ -69,7 +71,7 @@ type morningWaiting struct {
 }
 
 type morningChanged struct {
-	ID     string `json:"id"`
+	ID     string `json:"id" jsonschema:"the ticket's id; a ticket is listed once, here or under stuck"`
 	Title  string `json:"title"`
 	Change string `json:"change" jsonschema:"what changed since yesterday, in a sentence"`
 	Link   string `json:"link,omitempty"`
@@ -113,10 +115,18 @@ type morningGetArgs struct {
 }
 
 type morningReplyArgs struct {
-	Date string `json:"date" jsonschema:"the day the note is on"`
-	ID   string `json:"id" jsonschema:"the id of the thing the note is on"`
-	Note string `json:"note" jsonschema:"the id of the note being answered"`
-	Text string `json:"text" jsonschema:"your answer, plain text, at most 2000 characters"`
+	Part    string `json:"part,omitempty" jsonschema:"needs (the default), calendar, alerts, waiting or tickets"`
+	ID      string `json:"id" jsonschema:"the row's id, as morning_get gives it"`
+	Text    string `json:"text" jsonschema:"your message, plain text, at most 2000 characters"`
+	Handled bool   `json:"handled,omitempty" jsonschema:"true when the row is dealt with: the page shows Handled, and the owner can take it off"`
+	Date    string `json:"date,omitempty" jsonschema:"a day the row is on; the message goes to the latest morning with its conversation"`
+	Note    string `json:"note,omitempty" jsonschema:"not needed: the id of the owner's message being answered"`
+}
+
+type morningReplyOut struct {
+	OK   bool   `json:"ok"`
+	ID   string `json:"id"`
+	Date string `json:"date" jsonschema:"the day the message is on"`
 }
 
 var morningDate = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
@@ -151,14 +161,21 @@ func morningGet(ctx context.Context, c *Client, in morningGetArgs) (*mcp.CallToo
 	return nil, out, err
 }
 
-func morningReply(ctx context.Context, c *Client, in morningReplyArgs) (*mcp.CallToolResult, postOut, error) {
-	if err := checkMorningDate(in.Date); err != nil {
-		return nil, postOut{}, err
+var morningParts = map[string]bool{"": true, "needs": true, "calendar": true, "alerts": true, "waiting": true, "tickets": true}
+
+func morningReply(ctx context.Context, c *Client, in morningReplyArgs) (*mcp.CallToolResult, morningReplyOut, error) {
+	if in.Date != "" {
+		if err := checkMorningDate(in.Date); err != nil {
+			return nil, morningReplyOut{}, err
+		}
 	}
-	if in.ID == "" || in.Note == "" || in.Text == "" {
-		return nil, postOut{}, fmt.Errorf("id, note and text are all required")
+	if !morningParts[in.Part] {
+		return nil, morningReplyOut{}, fmt.Errorf("part must be needs, calendar, alerts, waiting or tickets, got %q", in.Part)
 	}
-	var out postOut
+	if in.ID == "" || in.Text == "" {
+		return nil, morningReplyOut{}, fmt.Errorf("id and text are required")
+	}
+	var out morningReplyOut
 	err := c.do(ctx, "POST", "/api/morning/reply", in, &out)
 	return nil, out, err
 }
@@ -166,7 +183,10 @@ func morningReply(ctx context.Context, c *Client, in morningReplyArgs) (*mcp.Cal
 const morningPutDescription = "Fill in the owner's Morning page for one day. It is one page they read first thing: what " +
 	"needs them, today's meetings, the alerts, who is waiting on them and their tickets. Send the whole morning; " +
 	"sending the same date again replaces it and keeps what the owner ticked and wrote. First call morning_get to " +
-	"see what they marked done or put off and which notes are unanswered.\n" +
+	"see what they marked done or put off and which conversations wait for you.\n" +
+	"Every row has a conversation the owner can write in, and it follows the row to the next morning that lists " +
+	"the same id. So keep ids the same from day to day, give meetings and people waiting the id their calendar or " +
+	"mailbox has, and list each alert and ticket once.\n" +
 	"needs: only what takes the owner themself, most important first, as the page numbers them in your order. What " +
 	"breaks or blocks somebody today comes first, then what is due today. Five at most, fewer is better, none is a " +
 	"fine answer. why says why it is today, not what it is.\n" +
@@ -192,18 +212,21 @@ func registerMorningTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Too
 
 	mcp.AddTool(s, add(&mcp.Tool{
 		Name: "morning_get",
-		Description: "Read the latest Morning page, or one day's: the morning as it was put, what was carried over, the " +
-			"owner's marks (done or tomorrow, by id), their notes with the answers, and under unanswered every recent " +
-			"note that still waits for one. delivered false means that note never reached you any other way.",
+		Description: "Read the latest Morning page, or one day's: the morning as it was put, every row with its id, what " +
+			"was carried over or kept, the owner's marks (done or tomorrow, by id), the conversations by part and id under " +
+			"talk, and under unanswered every conversation the owner spoke last in, with part, id, the row's own words and " +
+			"the messages. delivered false means their message never reached you any other way.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in morningGetArgs) (*mcp.CallToolResult, map[string]any, error) {
 		return morningGet(ctx, c, in)
 	})
 
 	mcp.AddTool(s, add(&mcp.Tool{
 		Name: "morning_reply",
-		Description: "Answer a note the owner wrote on one thing of the Morning page. The answer shows under the note. " +
-			"Say what you did or what you need, briefly.",
-	}), func(ctx context.Context, _ *mcp.CallToolRequest, in morningReplyArgs) (*mcp.CallToolResult, postOut, error) {
+		Description: "Write in the conversation on one row of the Morning page: an answer to the owner, or a message of " +
+			"your own about any row, given by part and id. The row is marked until they have seen it. Say what you did " +
+			"or what you need, briefly, and set handled when there is nothing left for them to do about it. The same " +
+			"rule as for the page: no secrets.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in morningReplyArgs) (*mcp.CallToolResult, morningReplyOut, error) {
 		return morningReply(ctx, c, in)
 	})
 }

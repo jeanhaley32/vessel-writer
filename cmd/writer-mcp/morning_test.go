@@ -15,9 +15,9 @@ import (
 const sentMorning = `{"date":"2026-12-29","summary":"Quiet.","generated":"2026-12-29T08:00:00Z",
 "sources":[{"id":"calendar","name":"Calendar","ok":true,"checked":"2026-12-29T08:00:00Z"},{"id":"email","name":"Email","ok":false,"note":"signed out"}],
 "needs":[{"id":"disk","what":"Free disk","why":"Fills by noon.","source":"calendar","due":"Today","urgent":true,"link":"doc:plans/disk.md","private":true}],
-"calendar":[{"title":"Stand-up","start":"2026-12-29T09:30:00Z","end":"2026-12-29T09:45:00Z","prep":"Say so.","optional":true,"link":"https://example.com/c","private":true}],
+"calendar":[{"id":"event-1","title":"Stand-up","start":"2026-12-29T09:30:00Z","end":"2026-12-29T09:45:00Z","prep":"Say so.","optional":true,"link":"https://example.com/c","private":true}],
 "alerts":{"from":"2026-12-28T08:00:00Z","to":"2026-12-29T08:00:00Z","items":[{"id":"a","name":"Disk","severity":"critical","fired":[["2026-12-29T03:00:00Z",null]],"note":"Rising.","week":2,"link":"https://example.com/a","private":true}]},
-"waiting":[{"from":"Ada","where":"email","asks":"The date?","since":"2026-12-28T15:00:00Z","link":"mailto:ada@example.com","private":true}],
+"waiting":[{"id":"message-1","from":"Ada","where":"email","asks":"The date?","since":"2026-12-28T15:00:00Z","link":"mailto:ada@example.com","private":true}],
 "tickets":{"changed":[{"id":"T-1","title":"Move","change":"In review.","link":"slack://channel","private":true}],"stuck":[{"id":"T-2","title":"Secrets","days":9,"why":"Access.","link":"https://example.com/t","private":true}]}}`
 
 // What the model sends reaches the writer unchanged: a field the types left out would vanish on the way, and the
@@ -97,18 +97,27 @@ func TestMorningGetAsksForTheDayOrTheLatest(t *testing.T) {
 }
 
 func TestMorningReplyPosts(t *testing.T) {
-	var body map[string]any
+	var body []byte
 	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
-		json.NewDecoder(r.Body).Decode(&body)
-		w.Write([]byte(`{"ok":true,"id":"r1"}`))
+		body, _ = io.ReadAll(r.Body)
+		w.Write([]byte(`{"ok":true,"id":"r1","date":"2026-12-30"}`))
 	})
 	defer srv.Close()
-	_, out, err := morningReply(context.Background(), c, morningReplyArgs{Date: "2026-12-29", ID: "disk", Note: "n1", Text: "Done."})
-	if err != nil || out.ID != "r1" {
-		t.Fatalf("%v %+v", err, out)
-	}
-	if body["date"] != "2026-12-29" || body["id"] != "disk" || body["note"] != "n1" || body["text"] != "Done." {
-		t.Fatalf("posted %v", body)
+	for _, tc := range []struct {
+		in   morningReplyArgs
+		want string
+	}{
+		// the arguments there were before there were conversations, and nothing added to them
+		{morningReplyArgs{Date: "2026-12-29", ID: "disk", Note: "n1", Text: "Done."}, `{"id":"disk","text":"Done.","date":"2026-12-29","note":"n1"}`},
+		{morningReplyArgs{Part: "alerts", ID: "a1", Text: "Fixed.", Handled: true}, `{"part":"alerts","id":"a1","text":"Fixed.","handled":true}`},
+	} {
+		_, out, err := morningReply(context.Background(), c, tc.in)
+		if err != nil || out.ID != "r1" || out.Date != "2026-12-30" {
+			t.Fatalf("%v %+v", err, out)
+		}
+		if string(body) != tc.want {
+			t.Fatalf("posted %s, want %s", body, tc.want)
+		}
 	}
 }
 
@@ -119,7 +128,10 @@ func TestMorningToolsRefuseLocally(t *testing.T) {
 		if _, _, err := morningPut(ctx, c, morningPutArgs{Morning: morning{Date: date}}); err == nil {
 			t.Errorf("put with date %q was sent", date)
 		}
-		if _, _, err := morningReply(ctx, c, morningReplyArgs{Date: date, ID: "a", Note: "b", Text: "c"}); err == nil {
+		if date == "" {
+			continue // a reply may leave the day out
+		}
+		if _, _, err := morningReply(ctx, c, morningReplyArgs{Date: date, ID: "a", Text: "c"}); err == nil {
 			t.Errorf("reply with date %q was sent", date)
 		}
 	}
@@ -128,7 +140,9 @@ func TestMorningToolsRefuseLocally(t *testing.T) {
 			t.Errorf("get with date %q was sent", date)
 		}
 	}
-	if _, _, err := morningReply(ctx, c, morningReplyArgs{Date: "2026-12-29", ID: "a", Note: "b"}); err == nil {
-		t.Error("an empty reply was sent")
+	for _, in := range []morningReplyArgs{{ID: "a"}, {Text: "c"}, {Part: "sources", ID: "a", Text: "c"}} {
+		if _, _, err := morningReply(ctx, c, in); err == nil {
+			t.Errorf("%+v was sent", in)
+		}
 	}
 }
