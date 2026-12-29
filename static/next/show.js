@@ -110,7 +110,7 @@ export class Show {
       const at = focusedIn();
       if (at) return at;
     }
-    if (documents.opening) return "opening";
+    if (documents.opening && documents.opening !== this.#target) return "opening";      // the owner's choice; a show's own gives way
     if (documents.path !== show.path) return this.#reading.writing ? "writing" : null;
     return this.#reading.version ? "version" : null;
   }
@@ -137,12 +137,18 @@ export class Show {
     this.rendered();
   }
 
+  // A show that is acted on overtakes the one before; one that is not changes nothing.
   async #receive(show) {
-    const asked = ++this.#asked, documents = this.#documents, reading = this.#reading;
-    const not = (reason) => answer(show.id, { shown: false, reason });
-    if (show.clear) { this.clear(); answer(show.id, { shown: true }); return; }
+    if (show.clear) {
+      this.#asked++;
+      this.#leaving = this.#target = null;
+      this.clear();
+      answer(show.id, { shown: true });
+      return;
+    }
     const why = this.#why(show);
-    if (why) { not(why); return; }
+    if (why) { answer(show.id, { shown: false, reason: why }); return; }
+    const asked = ++this.#asked;
     const spot = this.#leaving ?? this.#where();      // the first place, where a newer show overtakes one on its way
     this.#leaving = spot;
     this.#target = show.path;

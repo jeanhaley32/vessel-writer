@@ -41,7 +41,7 @@ export class Documents {
     this.#options.onChosen?.();
     if (this.opening) this.#stay();      // back to the one that is still here
     else if (active.over) this.#reopen(active);
-    active.focus();
+    if (!how.quietly) active.focus();
   }
 
   // ---- to another document ----

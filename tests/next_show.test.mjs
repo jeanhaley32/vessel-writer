@@ -370,6 +370,43 @@ try {
   }
   await page.click("#preview-toggle button");
 
+  // ---- shows close together ----
+  await page.evaluate(() => window.vesselNext.documents.open("Other.md"));
+  await page.waitForFunction(() => window.vesselNext.documents.path === "Other.md");
+  let release;
+  const held = new Promise((ok) => { release = ok; });
+  await page.route("**/api/doc?collab=1&path=Home.md", async (route) => { await held; await route.continue(); });
+  await chat();
+  const first = show({ path: "Home.md" });
+  await pause(500);      // on its way, and not arrived
+  const second = show({ path: "Note.md", passages: passages.slice(0, 2) });
+  const overtaken = await first;
+  same("the later of two wins", [(await second).shown, overtaken.shown, overtaken.reason, await where()], [true, false, "a newer show took its place", "Note.md"]);
+  same("and the chat keeps the focus", await inChat(), true);
+  release();
+  await page.unroute("**/api/doc?collab=1&path=Home.md");
+
+  await page.route("**/api/doc?collab=1&path=Home.md", async (route) => { await pause(1500); await route.continue(); });
+  await chat();
+  const going = show({ path: "Home.md" });
+  await pause(500);
+  const sooner = show({ path: "Note.md" });      // back to the one it is leaving
+  same("even back to the one being left", [(await sooner).shown, (await going).shown, await where()], [true, false, "Note.md"]);
+  await pause(1500);
+  same("which is where it stays", await where(), "Note.md");
+  same("with the chat still in the focus", await inChat(), true);
+
+  await chat();
+  const slow = show({ path: "Home.md" });
+  await pause(500);
+  await page.evaluate(() => { document.hasFocus = () => false; });
+  const refused = show({ path: "Note.md" });
+  await pause(100);
+  await page.evaluate(() => { delete document.hasFocus; });
+  const [made, not] = [await slow, await refused];
+  same("one that is not acted on leaves the one on its way", [not.shown, made.shown, await where()], [false, true, "Home.md"]);
+  await page.unroute("**/api/doc?collab=1&path=Home.md");
+
   // ---- the Follow switch ----
   const follow = page.locator('#view ui-menu-checkbox-item[value="follow"]');
   const toggle = async () => { await page.click("#view ui-menu-trigger > button"); await follow.waitFor(); await follow.click(); await page.keyboard.press("Escape"); await pause(300); };
