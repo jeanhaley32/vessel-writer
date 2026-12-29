@@ -25,7 +25,7 @@ Select some text and start a thread on it. The model answers there, and the conv
 
 ![Commenting on a selection and getting an answer in the thread](docs/images/thread.gif)
 
-### Let it suggest, and decide
+### Accept or reject its suggestions
 
 A proposal strikes out the old words and shows the new ones after them. Accepting it makes the change, and you can undo that.
 
