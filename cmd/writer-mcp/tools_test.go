@@ -66,8 +66,9 @@ func TestThereIsNoOtherToolThatCanReplaceOrDeleteADocument(t *testing.T) {
 	// short list the owner asked for, kept here by name: a new tool with such a
 	// name fails until somebody decides that it belongs. doc_replace writes only
 	// over the text the model has read, doc_delete can be undone, folder_delete
-	// takes only an empty folder and deleted_list only reads.
-	allowed := map[string]bool{"doc_replace": true, "doc_delete": true, "folder_delete": true, "deleted_list": true}
+	// takes only an empty folder and deleted_list only reads. morning_put writes
+	// the Morning page, which is the assistant's own and no document.
+	allowed := map[string]bool{"doc_replace": true, "doc_delete": true, "folder_delete": true, "deleted_list": true, "morning_put": true}
 	for _, name := range registeredNames(t) {
 		if allowed[name] {
 			continue
@@ -95,13 +96,14 @@ func TestTheExpectedToolsAreAllRegistered(t *testing.T) {
 		"lesson_start", "lesson_narrate", "lesson_say", "lesson_panels", "lesson_sheet",
 		"lesson_end", "lesson_resume", "lesson_state", "lesson_recall", "lesson_look", "lesson_atlas",
 		"lesson_person", "lesson_thing",
+		"morning_put", "morning_get", "morning_reply",
 	} {
 		if !got[want] {
 			t.Errorf("tool %q is not registered", want)
 		}
 	}
-	if len(got) != 40 {
-		t.Errorf("expected exactly 40 tools, got %d: %v", len(got), names)
+	if len(got) != 43 {
+		t.Errorf("expected exactly 43 tools, got %d: %v", len(got), names)
 	}
 }
 

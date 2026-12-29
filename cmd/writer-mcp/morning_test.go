@@ -1,0 +1,134 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// An invented morning with every field, as a model would send it.
+const sentMorning = `{"date":"2026-12-29","summary":"Quiet.","generated":"2026-12-29T08:00:00Z",
+"sources":[{"id":"calendar","name":"Calendar","ok":true,"checked":"2026-12-29T08:00:00Z"},{"id":"email","name":"Email","ok":false,"note":"signed out"}],
+"needs":[{"id":"disk","what":"Free disk","why":"Fills by noon.","source":"calendar","due":"Today","urgent":true,"link":"doc:plans/disk.md"}],
+"calendar":[{"title":"Stand-up","start":"2026-12-29T09:30:00Z","end":"2026-12-29T09:45:00Z","prep":"Say so.","optional":true,"link":"https://example.com/c"}],
+"alerts":{"from":"2026-12-28T08:00:00Z","to":"2026-12-29T08:00:00Z","items":[{"id":"a","name":"Disk","severity":"critical","fired":[["2026-12-29T03:00:00Z",null]],"note":"Rising.","week":2,"link":"https://example.com/a"}]},
+"waiting":[{"from":"Ada","where":"email","asks":"The date?","since":"2026-12-28T15:00:00Z","link":"mailto:ada@example.com"}],
+"tickets":{"changed":[{"id":"T-1","title":"Move","change":"In review.","link":"slack://channel"}],"stuck":[{"id":"T-2","title":"Secrets","days":9,"why":"Access.","link":"https://example.com/t"}]}}`
+
+// What the model sends reaches the writer unchanged: a field the types left out would vanish on the way, and the
+// writer would refuse the morning or draw less than was meant.
+func TestMorningPutSendsTheMorningAsItWasGiven(t *testing.T) {
+	var method, path string
+	var got []byte
+	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
+		method, path = r.Method, r.URL.Path
+		got, _ = io.ReadAll(r.Body)
+		w.Write([]byte(`{"ok":true,"date":"2026-12-29","carried":[],"unanswered":[]}`))
+	})
+	defer srv.Close()
+
+	ctx := context.Background()
+	server := mcp.NewServer(&mcp.Implementation{Name: "writer", Version: "test"}, nil)
+	registerTools(server, c, &Snapshotter{})
+	near, far := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(ctx, near, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "model", Version: "test"}, nil).Connect(ctx, far, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	var sent map[string]any
+	if err := json.Unmarshal([]byte(sentMorning), &sent); err != nil {
+		t.Fatal(err)
+	}
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "morning_put", Arguments: map[string]any{"morning": sent}})
+	if err != nil || res.IsError {
+		t.Fatalf("the tool failed: %v %+v", err, res.Content)
+	}
+	if method != "PUT" || path != "/api/morning/2026-12-29" {
+		t.Fatalf("sent %s %s", method, path)
+	}
+	var arrived map[string]any
+	if err := json.Unmarshal(got, &arrived); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := json.Marshal(sent)
+	have, _ := json.Marshal(arrived)
+	if string(want) != string(have) {
+		t.Fatalf("the writer was sent something else:\nwant %s\nhave %s", want, have)
+	}
+}
+
+func TestMorningPutPassesOnWhatTheWriterFoundWrong(t *testing.T) {
+	c, srv := newClient(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		w.Write([]byte(`{"detail":"the morning was not stored","problems":["needs 1 (disk): why is missing"]}`))
+	})
+	defer srv.Close()
+	_, _, err := morningPut(context.Background(), c, morningPutArgs{Morning: morning{Date: "2026-12-29"}})
+	if err == nil || !strings.Contains(err.Error(), "needs 1 (disk): why is missing") {
+		t.Fatalf("the problems did not reach the model: %v", err)
+	}
+}
+
+func TestMorningGetAsksForTheDayOrTheLatest(t *testing.T) {
+	var paths []string
+	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		w.Write([]byte(`{"date":"2026-12-29"}`))
+	})
+	defer srv.Close()
+	for _, date := range []string{"", "2026-12-29"} {
+		if _, _, err := morningGet(context.Background(), c, morningGetArgs{Date: date}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if strings.Join(paths, ",") != "GET /api/morning/latest,GET /api/morning/2026-12-29" {
+		t.Fatalf("asked %v", paths)
+	}
+}
+
+func TestMorningReplyPosts(t *testing.T) {
+	var body map[string]any
+	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&body)
+		w.Write([]byte(`{"ok":true,"id":"r1"}`))
+	})
+	defer srv.Close()
+	_, out, err := morningReply(context.Background(), c, morningReplyArgs{Date: "2026-12-29", ID: "disk", Note: "n1", Text: "Done."})
+	if err != nil || out.ID != "r1" {
+		t.Fatalf("%v %+v", err, out)
+	}
+	if body["date"] != "2026-12-29" || body["id"] != "disk" || body["note"] != "n1" || body["text"] != "Done." {
+		t.Fatalf("posted %v", body)
+	}
+}
+
+func TestMorningToolsRefuseLocally(t *testing.T) {
+	c := toolsOnDeadWriter(t)
+	ctx := context.Background()
+	for _, date := range []string{"", "../doc", "2026-12-29/x", "today"} {
+		if _, _, err := morningPut(ctx, c, morningPutArgs{Morning: morning{Date: date}}); err == nil {
+			t.Errorf("put with date %q was sent", date)
+		}
+		if _, _, err := morningReply(ctx, c, morningReplyArgs{Date: date, ID: "a", Note: "b", Text: "c"}); err == nil {
+			t.Errorf("reply with date %q was sent", date)
+		}
+	}
+	for _, date := range []string{"../doc", "latest?x=1"} {
+		if _, _, err := morningGet(ctx, c, morningGetArgs{Date: date}); err == nil {
+			t.Errorf("get with date %q was sent", date)
+		}
+	}
+	if _, _, err := morningReply(ctx, c, morningReplyArgs{Date: "2026-12-29", ID: "a", Note: "b"}); err == nil {
+		t.Error("an empty reply was sent")
+	}
+}
