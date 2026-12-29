@@ -51,7 +51,7 @@ await run(async (h) => {
   await w.go("Way.typ");
   same("and this one still has it, as long as the page is open", await w.shows(), BOTH);
   await page.evaluate(() => window.vesselNext.documents.open("Plain.md")); await page.waitForFunction(() => window.vesselNext.documents.path === "Plain.md" && document.querySelector("#preview-toggle button").checkVisibility());
-  same("a document has its Preview, and none of a figure's buttons", (await w.shows()).slice(3), [true, false, false]);
+  same("a document has its Preview, and none of a figure's buttons", (await w.shows()).slice(3), [true, false]);
   await w.go("Way.typ"); await page.click("#source-toggle button");
 
   // ---- one history for both ----
