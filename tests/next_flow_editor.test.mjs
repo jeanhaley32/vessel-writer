@@ -291,9 +291,11 @@ await run(async (h) => {
     const sizes = await t.page.evaluate(() => [...document.querySelectorAll(".flow-hold .hit, .flow-grip .hit"), ...document.querySelectorAll(".flow-bar-box .tool")].filter((el) => el.checkVisibility()).map((el) => { const r = el.getBoundingClientRect(); return Math.min(r.width, r.height); }));
     report(sizes.length > 16 && sizes.every((size) => size >= 39.5), "what a finger is to hit is 40 px", sizes, ">= 40");
     await t.shot("touch");
+    // the first swipe may still be running out
+    const from = await t.page.evaluate(async () => { for (let last = -1, same = 0; same < 20;) { await new Promise(requestAnimationFrame); same = scrollY === last ? same + 1 : 0; last = scrollY; } return scrollY; });
     await swipe(await t.point("c"), 24, 60);
     await t.settled();
-    same("then it can be dragged, and the page stays", [await t.source() === FAR, await t.edits(), await t.page.evaluate(() => scrollY < 10)], [false, 1, true]);      // a few px are the picture's own growth
+    same("then it can be dragged, and the page stays", [await t.source() === FAR, await t.edits(), await t.page.evaluate(() => scrollY)], [false, 1, from]);
   }
   // ---- in the writer's own figure view ----
   {
