@@ -146,3 +146,5 @@ input.flow-layer-name { box-sizing: border-box; width: 100%; min-width: 0; min-h
 .figure-view.narrow > .flow-layers li { grid-template-columns: 44px minmax(0, 1fr) 44px 44px; }
 .figure-view.narrow > .flow-layers :is(li .tool, .flow-layer-name, .row .tool, header .tool) { min-height: 44px; }
 .figure-view.narrow > .flow-layers header .tool { min-width: 44px; justify-content: center; }
+/* docked under a narrow picture the buttons are a finger's size and stand in one line: words only */
+.figure-says > .flow-bar:not(.flow-bar-chart) [data-slot="menu-trigger"]::after, .figure-says > .flow-bar .flow-coloured[data-colour] > ui-menu-trigger .tool::before { content: none; }
