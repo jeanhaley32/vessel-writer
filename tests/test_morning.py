@@ -381,6 +381,105 @@ class MarkTest(Case):
 
 
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+class WorkingOnTest(Case):
+    """The three places above the list."""
+
+    def do(self, what, expect=200, **body):
+        status, out = self.call("POST", f"/api/morning/{what}", body)
+        self.assertEqual(status, expect, out)
+        return out
+
+    def slots(self, page=None):
+        return [held and held.get("id") for held in (page or self.get())["slots"]]
+
+    def test_a_need_is_taken_out_of_the_list_and_sent_back_to_its_number(self):
+        self.put(morning(day(), needs=("disk", "review", "quote")))
+        self.assertEqual(self.do("take", id="review")["place"], 1)
+        page = self.get()
+        self.assertEqual((self.slots(page), self.ids(page), page["numbers"]), (["review", None, None], (["disk", "quote"], []), {"disk": 1, "quote": 3}))
+        self.assertEqual({k: page["slots"][0][k] for k in ("what", "source_name", "next", "turn")},
+                         {"what": "Deal with review", "source_name": "Tickets", "next": "", "turn": "assistant"})
+        self.do("take", id="review", expect=409)
+        self.do("take", id="nothing", expect=404)
+        self.do("slot", id="review", back=True)
+        page = self.get()
+        self.assertEqual((self.slots(page), self.ids(page)[0], page["numbers"]["review"]), ([None] * 3, ["disk", "review", "quote"], 2))
+
+    def test_it_stays_from_day_to_day_with_its_conversation_and_goes_back_to_a_later_list(self):
+        self.put(morning(day(1)))
+        self.do("take", id="review")
+        self.note(day(1), "review", "where were we")
+        self.put(morning(day(1), needs=("disk",)))
+        self.assertEqual(self.slots(), ["review", None, None])
+        self.put(morning(day(), needs=("disk", need("review", "Worded anew"))))
+        page = self.get()
+        self.assertEqual((self.slots(page), self.ids(page), page["slots"][0]["what"]), (["review", None, None], (["disk"], []), "Worded anew"))
+        self.put(morning(day(), needs=("disk",)))
+        self.assertEqual(self.said(self.get(), "review"), [("owner", "where were we")])
+        self.do("slot", id="review", back=True)
+        for _ in range(2):      # a refresh of the day does not take it off
+            self.assertEqual(self.ids(self.get()), (["disk"], ["review"]))
+            self.put(morning(day(), needs=("disk",)))
+        self.assertEqual(self.said(self.get(), "review"), [("owner", "where were we")])
+
+    def test_done_empties_the_place_and_ticks_the_row(self):
+        self.put(morning(day()))
+        self.do("take", id="disk")
+        self.do("slot", id="disk", done=True)
+        page = self.get()
+        self.assertEqual((self.slots(page), page["marks"], self.ids(page)[0]), ([None] * 3, {"disk": "done"}, ["disk", "review"]))
+
+    def test_with_all_taken_one_has_to_go_back(self):
+        self.put(morning(day(), needs=("a", "b", "c", "d")))
+        for ident in "abc":
+            self.do("take", id=ident)
+        self.do("take", id="d", expect=409)
+        self.do("take", id="d", replace=4, expect=400)
+        self.do("take", id="d", replace=2)
+        self.assertEqual((self.slots(), self.ids(self.get())[0]), (["a", "d", "c"], ["b"]))
+
+    def test_the_assistant_says_the_next_step_and_only_suggests(self):
+        server = self.start({}, token="t")
+        send = lambda what, body: self.call("POST", f"/api/morning/{what}", body, server=server, headers=TOKEN)[0]
+        self.call("PUT", f"/api/morning/{day()}", morning(day()), server=server, headers=TOKEN)
+        self.assertEqual(send("take", {"id": "disk"}), 403)
+        self.assertEqual(send("suggest", {"id": "disk", "why": "It blocks two others."}), 200)
+        page = self.call("GET", "/api/morning/latest", server=server, headers=TOKEN)[1]
+        self.assertEqual((page["slots"], page["suggested"]), ([None] * 3, {"id": "disk", "what": "Deal with disk", "why": "It blocks two others."}))
+        self.put(morning(day()))
+        self.do("take", id="disk")
+        self.do("slot", id="disk", next="Approve the clean-up", turn="owner")
+        self.assertEqual([self.get()["slots"][0][k] for k in ("next", "turn")], ["Approve the clean-up", "owner"])
+        self.do("slot", id="disk", turn="nobody", expect=400)
+        self.do("suggest", id="disk", expect=409)
+        self.do("suggest", id="review")
+        self.do("take", id="review")
+        self.assertIsNone(self.get()["suggested"])
+
+    def test_a_private_one_is_only_a_place_that_is_taken(self):
+        self.put(morning(day(), needs=("disk", need("SECRET", private=True), need("SECRET-2", private=True))))
+        self.do("take", id="SECRET")
+        self.do("suggest", id="SECRET-2")
+        self.do("private", hide=True)
+        self.put(morning(day(), needs=("disk", need("SECRET"), need("SECRET-2", private=True))))      # private once, it stays so
+        page = self.get()
+        self.assertEqual((page["slots"], page["suggested"]), ([{"private": True}, None, None], None))
+        self.assertNotIn("SECRET", json.dumps(page))
+
+    def test_a_damaged_file_is_said_and_never_written_over(self):
+        self.put(morning(day()))
+        file = Path(self.server.tmp) / "state" / "morning-now.json"
+        for broken in ("{", '{"slots": []}'):
+            file.write_text(broken)
+            page = self.get()
+            self.assertEqual((page["damaged"], "slots" in page, self.ids(page)[0]), (["What you are working on"], False, ["disk", "review"]))
+            self.put(morning(day()))
+            self.do("take", id="disk", expect=500)
+            self.do("suggest", id=None, expect=500)
+            self.assertEqual(file.read_text(), broken)
+
+
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
 class NoteTest(Case):
     def setUp(self):
         self.sink = _Sink()

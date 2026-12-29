@@ -3,6 +3,7 @@
 import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -16,10 +17,21 @@ const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const failures = [];
 const same = (what, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); console.log(ok ? "ok" : "FAIL", what, ok ? "" : JSON.stringify(got)); if (!ok) failures.push({ what, got, want }); };
 
+// The relay the chat talks to: it keeps what it is sent and says nothing.
+const said = [];
+const relay = http.createServer((req, res) => {
+  const open = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type" };
+  if (req.url.startsWith("/stream")) { res.writeHead(200, { "content-type": "text/event-stream", ...open }).write(": hello\n\n"); return; }
+  let raw = "";
+  req.on("data", (c) => { raw += c; });
+  req.on("end", () => { if (raw) said.push(JSON.parse(raw)); res.writeHead(200, open).end("{}"); });
+});
+await new Promise((ok) => relay.listen(0, "127.0.0.1", ok));
+
 const port = await new Promise((ok) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const root = fs.mkdtempSync(path.join(tmpdir(), "nextshow-")), base = `http://127.0.0.1:${port}/`;
 const env = { ...process.env, WRITER_ROOT: root + "/docs", WRITER_STATE_DIR: root + "/state", WRITER_CLIENTLOG: root + "/c.log", LISTEN_INJECT_URL: "http://127.0.0.1:9/",
-  WRITER_RELAY_CHAT: "ws://127.0.0.1:9/", WRITER_ASSISTANT_NAME: "Helper" };
+  WRITER_RELAY_CHAT: `http://127.0.0.1:${relay.address().port}`, WRITER_ASSISTANT_NAME: "Helper" };
 const server = spawn(UVICORN, ["app:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", String(port), "--log-level", "warning", "--timeout-graceful-shutdown", "1"], { cwd: REPO, stdio: "ignore", env });
 const send = async (method, url, body) => { const r = await fetch(base + url, { method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) }); return r.ok ? r.json() : r.status; };
 
@@ -645,6 +657,56 @@ try {
   await page.click("#morning-btn");
   await pause(300);
 
+  // ---- working on now: "Work on this" ----
+  const busy = morning(TODAY);
+  busy.needs = [["one", "The first thing"], ["two", "Read the note", "doc:Note.md"], ["three", "The third thing"], ["four", "The fourth thing"]]
+    .map(([id, what, link]) => ({ id, what, why: "Somebody waits.", source: "tickets", ...(link && { link }) }));
+  await send("PUT", "api/morning/" + TODAY, busy);
+  await page.evaluate(() => window.vesselNext.documents.open("Other.md"));
+  await page.waitForFunction(() => window.vesselNext.documents.path === "Other.md");
+  await openMorning();
+  const inList = () => page.$$eval(".mo-things li", (all) => all.map((li) => li.dataset.id));
+  const places = () => page.$$eval(".mo-places li", (all) => all.map((li) => li.dataset.row ?? li.textContent));
+  await box.fill("a draft in the chat");
+  await key("work:two").click();
+  await page.waitForFunction(() => window.vesselNext.documents.path === "Note.md");
+  await pause(500);
+  same("it tells the assistant in the chat, the row's words quoted, and the draft there stays", [said.map(({ text, quote }) => [text, quote]), await box.inputValue()],
+    [[["Let's work on this: number 2 on the Morning page (id two).", "Read the note\ndoc:Note.md"]], "a draft in the chat"]);
+  same("the document it links to is opened", (await state()).up, false);
+  await page.goBack();
+  await mo.waitFor();
+  await page.waitForSelector(".mo-places");
+  same("Back returns to the page, where the row has moved from the list to a place", [await places(), (await inList()).includes("two"), await page.$$eval(".mo-things .mo-rank", (all) => all.slice(0, 3).map((e) => e.textContent))],
+    [["needs:two", "Free", "Free"], false, ["1", "3", "4"]]);
+  await send("POST", "api/morning/slot", { id: "two", next: "Say whether the end is right", turn: "owner" });
+  await page.waitForSelector(".mo-yours");
+  same("its next step and whose turn it is are said", (await page.locator(".mo-places .mo-step").innerText()).replace(/\s+/g, " "), "Your turn Say whether the end is right");
+  await key("talk:needs:two").click();
+  same("it can be talked about there", await page.locator('.mo-places [data-key="draft:needs:two"]').count(), 1);
+  await page.keyboard.press("Escape");
+  await key("work:one").click();
+  await page.waitForSelector('.mo-places [data-row="needs:one"]');
+  await send("POST", "api/morning/suggest", { id: "three", why: "It is short." });
+  await page.waitForSelector(".mo-next");
+  same("a suggestion is only said", [await page.locator(".mo-next p").innerText(), await places()], ["Helper suggests next: The third thing. It is short.", ["needs:two", "needs:one", "Free"]]);
+  if (shots) await shot("working-on-now");
+  await key("take-next").click();
+  await page.waitForSelector('.mo-places [data-row="needs:three"]');
+  same("until the owner takes it up", await page.locator(".mo-next").count(), 0);
+  await key("work:four").click();
+  await page.click('#move .choices button:has-text("Read the note")');
+  await page.waitForSelector('.mo-places [data-row="needs:four"]');
+  same("with all three taken, the one chosen goes back to the list", [await places(), (await inList()).includes("two")], [["needs:four", "needs:one", "needs:three"], true]);
+  await key("slot-done:four").click();
+  await page.waitForSelector('.mo-things li.mo-done[data-id="four"]');
+  await key("slot-back:one").click();
+  await page.waitForSelector('.mo-things li[data-id="one"]');
+  same("done ticks it and frees the place, and back frees it too", await places(), ["Free", "Free", "needs:three"]);
+  await page.click("#morning-btn");
+  await box.fill("");
+  await send("PUT", "api/morning/" + TODAY, morning(TODAY));
+
   // ---- a phone, where the chat is over the page ----
   const phone = await browser.newPage({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
   phone.on("pageerror", (e) => errors.push(e.message));
@@ -678,7 +740,9 @@ try {
   same("and back to the Morning page", await phone.locator("main > .mo").isVisible(), true);
   await phone.evaluate(() => document.querySelector("#morning-btn").click());
   await tab();
-  same("the Morning page is put in front of the chat's sheet", [(await show({ morning: true, row: "review" })).shown, await phone.locator('.mo-shown[data-row="needs:review"]').isVisible(), await sheet(), await phone.locator("#show-back").isVisible()], [true, true, false, true]);
+  same("the Morning page is put in front of the chat's sheet", [(await show({ morning: true, row: "three" })).shown, await phone.locator('.mo-shown[data-row="needs:three"]').isVisible(), await sheet(), await phone.locator("#show-back").isVisible()], [true, true, false, true]);
+  same("the places are one under the other, inside the screen", await phone.$$eval(".mo-places li, .mo-places li *, .mo-things .mo-acts *", (all) => [all.length > 3, all.every((e) => e.getBoundingClientRect().right <= innerWidth)]), [true, true]);
+  if (shots) { await phone.evaluate(() => { document.querySelector(".mo").scrollTop = 0; }); await phone.screenshot({ path: path.join(shots, "phone-morning.png") }); }
   await phone.click("#show-back");
   await pause(500);
   same("and Back is the document", await phone.locator("main > .mo").isHidden(), true);
@@ -708,6 +772,8 @@ try {
 } finally {
   await browser?.close();
   server.kill();
+  relay.closeAllConnections();
+  relay.close();
   fs.rmSync(root, { recursive: true, force: true });
 }
 console.log(failures.length ? JSON.stringify(failures, null, 1) : "all passed");

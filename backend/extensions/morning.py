@@ -36,7 +36,7 @@ from fastapi.responses import JSONResponse
 
 import siteconfig
 
-from . import comments, features, morningtalk as talk, registry
+from . import comments, features, morningdesk as desk, morningtalk as talk, registry
 
 log = logging.getLogger("vessel-writer.morning")
 
@@ -47,6 +47,7 @@ MAX_BYTES = 256 * 1024       # one morning as sent
 NEEDS_MAX = 5
 AHEAD_DAYS = 2               # a date further ahead than this is a mistake, and would stay the latest for ever
 TEXT_CAP = 2000              # one message
+STEP_CAP = 500               # the next step of a thing being worked on, and why one is suggested
 MESSAGES_MAX = 100           # messages on one row in one day
 DAY_MESSAGES_MAX = 600       # and on all the rows of a day
 PROBLEMS_SHOWN = 30
@@ -391,9 +392,20 @@ def _neighbours(book: talk.Book, date: str) -> tuple[str | None, str | None]:
     return next((d for d in book.dates if d < date), None), next((d for d in reversed(book.dates) if d > date), None)
 
 
+def _worked_on(date: str, book: talk.Book) -> dict[str, dict]:
+    """The things in the places above the list, by id. They are there on the latest morning only: an earlier one stays
+    as it was. What cannot be read is said by _view."""
+    if book.dates and date < book.dates[0]:
+        return {}
+    try:
+        return desk.items(desk.now())
+    except desk.Damaged:
+        return {}
+
+
 def _carried(date: str, morning: dict, book: talk.Book, same_day: dict | None) -> list[dict]:
-    """The needs on the page besides those listed: what the day before put off, and what a refresh must not take
-    away, which is what was ticked or talked about."""
+    """The needs on the page besides those listed: what the day before put off, what is being worked on, and what a
+    refresh must not take away, which is what was ticked, talked about or sent back to the list."""
     carried, have = [], {need["id"] for need in morning["needs"]}
 
     def keep(record, wanted):
@@ -408,9 +420,10 @@ def _carried(date: str, morning: dict, book: talk.Book, same_day: dict | None) -
     if day_before:
         keep(day_before, lambda i: day_before["marks"].get(i) == "tomorrow")
     if same_day:
-        keep(same_day, lambda i: i in same_day["marks"] or _talked(book, date, "needs", i))
+        keep(same_day, lambda i: i in same_day["marks"] or i in same_day.get("returned", []) or _talked(book, date, "needs", i))
     elif newer and older and book.day(older):      # put between two days: it must not part what they share
         keep(book.day(older), lambda i: i in book.rows(newer)["needs"] and _talked(book, older, "needs", i))
+    carried += [item for key, item in _worked_on(date, book).items() if key not in have]
     return carried
 
 
@@ -486,9 +499,25 @@ def _elsewhere(book: talk.Book) -> list[dict]:
 
 def _numbers(date: str, book: talk.Book) -> dict[str, int]:
     """The number of each need, by id: its place among the needs as they were put, so that a tick moves no other. One
-    put off keeps its place and has no number until it is brought back."""
-    marks = book.day(date)["marks"]
-    return {key: n for n, key in enumerate(book.rows(date)["needs"], 1) if marks.get(key) != "tomorrow"}
+    put off or being worked on keeps its place and has no number until it is back in the list."""
+    marks, taken = book.day(date)["marks"], _worked_on(date, book)
+    return {key: n for n, key in enumerate(book.rows(date)["needs"], 1) if marks.get(key) != "tomorrow" and key not in taken}
+
+
+def _now_shown(now: dict, needs: list[dict], marks: dict) -> dict:
+    """What is being worked on, each with its row as the morning has it, and what the assistant suggests next while
+    that is still in the list."""
+    rows = {need["id"]: need for need in needs}
+
+    def slot(held):
+        item = {**held["item"], **rows.get(held["item"]["id"], {})}
+        private = held["item"].get("private") or item.get("private")
+        return {**item, **({"private": True} if private else {}), "next": held["next"], "turn": held["turn"], "since": held["since"]}
+
+    said, taken = now["suggested"], desk.items(now)
+    need = rows.get(said["id"]) if said and said["id"] not in taken and said["id"] not in marks else None
+    return {"slots": [held and slot(held) for held in now["slots"]],
+            "suggested": need and {**{k: need[k] for k in ("id", "what", "private") if k in need}, "why": said["why"]}}
 
 
 def _view(date: str, book: talk.Book) -> dict:
@@ -509,12 +538,20 @@ def _view(date: str, book: talk.Book) -> dict:
     morning, kept = record["morning"], {}
     for part in talk.PARTS[1:]:
         rows[part], kept[part] = rows[part][:len(talk.sent_rows(morning, part))], rows[part][len(talk.sent_rows(morning, part)):]
+    now, damaged = {}, []
+    if date == book.dates[0]:
+        try:
+            now = _now_shown(desk.now(), rows["needs"], record["marks"])
+        except desk.Damaged:
+            damaged.append("What you are working on")
+    taken = {held["id"] for held in now.get("slots", []) if held}
+    listed = lambda needs: [n for n in needs if n["id"] not in taken]
     needs, changed = len(morning["needs"]), len(morning["tickets"]["changed"])
-    morning = {**morning, "needs": rows["needs"][:needs], "calendar": rows["calendar"], "waiting": rows["waiting"],
+    morning = {**morning, "needs": listed(rows["needs"][:needs]), "calendar": rows["calendar"], "waiting": rows["waiting"],
                "alerts": {**morning["alerts"], "items": rows["alerts"]},
                "tickets": {"changed": rows["tickets"][:changed], "stuck": rows["tickets"][changed:]}}
     return {"date": date, "latest": date == book.dates[0], "dates": book.dates, "morning": morning,
-            "carried": rows["needs"][needs:], "kept": kept, "marks": record["marks"], "numbers": _numbers(date, book), "talk": said_on,
+            "carried": listed(rows["needs"][needs:]), **now, "damaged": damaged, "kept": kept, "marks": record["marks"], "numbers": _numbers(date, book), "talk": said_on,
             "elsewhere": _elsewhere(book), "unanswered": _unanswered(book), "hide_private": _hiding(),
             "notes": {}}      # for a tab still running the page from before conversations
 
@@ -532,6 +569,11 @@ def _without_private(view: dict) -> dict:
         return kept
 
     needs, carried = open_("needs", morning["needs"]), open_("needs", view["carried"])
+    now = {}
+    if "slots" in view:      # a place that is taken is said to be, and by nothing else
+        shown, suggested = open_("needs", [held for held in view["slots"] if held]), view["suggested"]
+        now = {"slots": [held and (held if held in shown else {"private": True}) for held in view["slots"]],
+               "suggested": None if suggested and suggested.get("private") else suggested}
     calendar = [{"title": "Private", "start": e["start"], "end": e["end"], "private": True} if e.get("private") else e
                 for e in morning["calendar"]]      # no id: one made from a title would tell of it
     hidden += sum(bool(e.get("private")) for e in morning["calendar"])
@@ -540,7 +582,7 @@ def _without_private(view: dict) -> dict:
     morning = {**morning, "needs": needs, "calendar": calendar, "waiting": open_("waiting", morning["waiting"]),
                "alerts": {**morning["alerts"], "items": open_("alerts", morning["alerts"]["items"])},
                "tickets": {key: open_("tickets", rows) for key, rows in morning["tickets"].items()}}
-    return {**view, "morning": morning, "carried": carried, "kept": kept, "unanswered": [], "private_hidden": hidden,
+    return {**view, **now, "morning": morning, "carried": carried, "kept": kept, "unanswered": [], "private_hidden": hidden,
             "marks": {i: mark for i, mark in view["marks"].items() if i in there["needs"]},
             "numbers": {i: n for i, n in view["numbers"].items() if i in there["needs"]},
             "talk": {part: shown for part, on in view["talk"].items() if (shown := {i: said for i, said in on.items() if i in there[part]})},
@@ -624,6 +666,7 @@ async def put_morning(date: str, request: Request):
         book = _book()
     record = {"morning": morning, "carried": _carried(date, morning, book, same_day),
               "kept": _kept(date, morning, book, same_day), "marks": same_day["marks"] if same_day else {},
+              "returned": same_day.get("returned", []) if same_day else [],
               "talk": same_day["talk"] if same_day else {}, "notes": {}}
     _save(date, record)
     _prune()
@@ -699,6 +742,121 @@ async def mark(body: dict):
         record["marks"][key] = wanted
     _save(date, record)
     _changed(date)
+    return {"ok": True}
+
+
+# ---- what is being worked on ----
+
+def _now() -> dict:
+    try:
+        return desk.now()
+    except desk.Damaged as e:      # changed, it would be written over
+        raise HTTPException(500, f"what is being worked on cannot be read ({e} is damaged), so nothing was changed")
+
+
+def _owner_only(request: Request) -> None:
+    if getattr(request.state, "role", None) == "assistant":
+        raise HTTPException(403, "only the owner can do this")
+
+
+def _need_today(body: dict, book: talk.Book) -> tuple[str, str]:
+    """(the latest morning, the id of a need on it)"""
+    if not book.dates:
+        raise HTTPException(404, "there is no morning yet")
+    date, _, key = _row({"id": body.get("id"), "date": book.dates[0]}, book)
+    return date, key
+
+
+def _step(body: dict, key: str) -> str:
+    text = body.get(key) or ""
+    wrong = text and _text(STEP_CAP)(text)
+    if wrong or not isinstance(text, str):
+        raise HTTPException(400, f"{key} {wrong or 'must be text'}")
+    return text.strip()
+
+
+def _give_back(record: dict, item: dict, book: talk.Book, date: str) -> None:
+    """Into the list of the day again, which a refresh of that day does not take it off."""
+    if item["id"] not in book.rows(date)["needs"]:
+        record["carried"].append(item)
+    record["returned"] = [*record.get("returned", []), item["id"]]
+
+
+@router.post("/api/morning/take")
+async def take(body: dict, request: Request):
+    """The owner starting on a need: {id}, and with all the places taken {id, replace: 1 to 3}, whose thing goes back
+    to the list."""
+    _owner_only(request)
+    book, now, replace = _book(), _now(), body.get("replace")
+    date, key = _need_today(body, book)
+    if key in desk.items(now):
+        raise HTTPException(409, "that is being worked on already")
+    if replace is not None and (type(replace) is not int or not 1 <= replace <= desk.PLACES):
+        raise HTTPException(400, f"replace must be 1 to {desk.PLACES}")
+    if replace is None and None not in now["slots"]:
+        raise HTTPException(409, "all the places are taken: say which goes back to the list")
+    at = now["slots"].index(None) if replace is None else replace - 1
+    record, held = book.day(date), now["slots"][at]
+    if held:
+        _give_back(record, held["item"], book, date)
+    record["marks"].pop(key, None)
+    row = book.rows(date)["needs"][key]
+    names = {s["id"]: s["name"] for s in record["morning"]["sources"]}
+    now["slots"][at] = {"item": {"source_name": names.get(row["source"], row["source"]), **row, "id": key}, "next": "",
+                        "turn": "assistant", "since": time.time()}
+    if (now["suggested"] or {}).get("id") == key:
+        now["suggested"] = None
+    _save(date, record)
+    _write(desk.NOW, now)
+    _changed(date)
+    return {"ok": True, "place": at + 1}
+
+
+@router.post("/api/morning/slot")
+async def slot(body: dict, request: Request):
+    """One thing being worked on: {id, next?, turn?: owner | assistant}, {id, done: true}, or from the owner {id, back: true}."""
+    book, now = _book(), _now()
+    at = next((n for n, held in enumerate(now["slots"]) if held and held["item"]["id"] == body.get("id")), None)
+    if at is None:
+        raise HTTPException(404, "nothing with that id is being worked on")
+    if not book.dates:
+        raise HTTPException(404, "there is no morning yet")
+    held, date, turn = now["slots"][at], book.dates[0], body.get("turn")
+    if turn not in (None, *desk.TURNS):
+        raise HTTPException(400, f"turn must be {' or '.join(desk.TURNS)}")
+    if body.get("done") is True or body.get("back") is True:
+        if body.get("back") is True:
+            _owner_only(request)
+        _read(date)
+        record = book.day(date)
+        _give_back(record, held["item"], book, date)
+        if body.get("done") is True:
+            record["marks"][held["item"]["id"]] = "done"
+        now["slots"][at] = None
+        _save(date, record)
+    else:
+        if "next" in body:
+            held["next"] = _step(body, "next")
+        held["turn"] = turn or held["turn"]
+    _write(desk.NOW, now)
+    _changed(date)
+    return {"ok": True}
+
+
+@router.post("/api/morning/suggest")
+async def suggest(body: dict):
+    """What the assistant would work on next, {id, why?}, which the owner may take. {id: null} takes it back."""
+    book, now = _book(), _now()
+    if body.get("id") is None:
+        now["suggested"] = None
+    else:
+        date, key = _need_today(body, book)
+        if key in desk.items(now) or key in book.day(date)["marks"]:
+            raise HTTPException(409, "that is being worked on, done or put off already")
+        now["suggested"] = {"id": key, "why": _step(body, "why")}
+    _write(desk.NOW, now)
+    if book.dates:
+        _changed(book.dates[0])
     return {"ok": True}
 
 

@@ -2,10 +2,10 @@
 // (?morning, ?morning=2026-12-29) and the way back. The document underneath stays open, its session saving what was
 // typed; it is only covered, and made inert so that nothing is typed into it unseen. Loaded only where the part is on.
 import { api } from "./api.js?v=n2";
-import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n10";
-import { left, MorningStore, news, talkOf, unseen } from "./morning-store.js?v=n4";
+import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n12";
+import { left, MorningStore, news, talkOf, things, unseen } from "./morning-store.js?v=n6";
 
-const STYLE = "static/next/morning.css?v=n9";
+const STYLE = "static/next/morning.css?v=n11";
 const REDRAW_MS = 60000, NOTE_CAP = 2000;      // redrawn for the time: the line at now, and a day that has ended
 const MARKED_MS = 3000, SOON = 20;             // how long a row pointed at stays marked, and tenths of a second it is waited for
 const JUST_SENT_MS = 120000;                   // how long after a message its row is still where the talking is
@@ -21,7 +21,7 @@ export async function setUpMorning(options) {
 
 class Morning {
   shown = false;
-  #main; #root; #page; #button; #count; #dot; #store; #documents; #files; #notice; #assistant; #arrivals; #onShow; #onClose;
+  #main; #root; #page; #button; #count; #dot; #store; #documents; #files; #notice; #assistant; #arrivals; #choose; #tell; #onShow; #onClose;
   #address = "?morning"; #timer = null;
   // by ref (morning-draw.js): the conversations unfolded, what is written in them, and those a message is leaving
   #open = new Set(); #drafts = new Map(); #sending = new Set();
@@ -35,10 +35,11 @@ class Morning {
   // `bar` is the list's top row. `main` is where a document shows, null in a window that has none (the list's own),
   // where the button asks `elsewhere()`. `stream` is comment-store.js's. `keys` is the list of keyboard shortcuts.
   // `onShow()` clears what is over the page, and `onClose()` puts back what the page says of the document.
-  // `arrivals` says what came while the page is not on show.
-  constructor({ bar, main, stream, keys, documents, files, notice, arrivals, assistant, elsewhere, onShow, onClose }) {
+  // `arrivals` says what came while the page is not on show. `choose` asks for one of a list (ask.js), and
+  // `tell(text, quote)` sends a message in the chat and resolves with whether it went.
+  constructor({ bar, main, stream, keys, documents, files, notice, arrivals, assistant, choose, tell, elsewhere, onShow, onClose }) {
     this.#main = main; this.#documents = documents; this.#files = files; this.#notice = notice; this.#assistant = assistant;
-    this.#arrivals = arrivals; this.#onShow = onShow; this.#onClose = onClose;
+    this.#arrivals = arrivals; this.#choose = choose; this.#tell = tell; this.#onShow = onShow; this.#onClose = onClose;
     this.#count = el("b", "mo-count");
     this.#count.hidden = true;
     this.#dot = el("i", "mo-dot");
@@ -254,7 +255,8 @@ class Morning {
         : [el("h1", "", "Morning"), say(`A page of what needs you today, from your calendar, messages, tickets and alerts. ${this.#assistant} fills it in, and has not put anything here yet.`)];
     } else {
       content = drawMorning(page, { assistant: this.#assistant, today: isoDay(new Date()), open: this.#open, drawn,
-        mark: (id, mark) => this.#mark(id, mark), toggle: (ref) => this.#toggleTalk(ref), composer: (ref, listed) => this.#composer(ref, listed),
+        mark: (id, mark) => this.#save(this.#store.mark(id, mark)), work: (id) => this.#work(id),
+        slot: (id, change) => this.#save(this.#store.slot(id, change)), notNext: () => this.#save(this.#store.suggest(null)), toggle: (ref) => this.#toggleTalk(ref), composer: (ref, listed) => this.#composer(ref, listed),
         drafting: (ref) => !!this.#drafts.get(ref)?.trim(), unhandle: (ref) => this.#unhandle(ref), openDoc: (path) => this.#openDoc(path),
         go: (to, ref) => { if (ref) this.#open.add(ref); this.show(to === page.dates[0] ? null : to, { push: false }); },
         hide: (on) => this.#press(on) });
@@ -292,9 +294,26 @@ class Morning {
   }
 
   // ---- what can be done to a thing ----
-  async #mark(id, mark) {
-    try { await this.#store.mark(id, mark); }
-    catch (e) { this.#notice(`Not saved: ${reason(e)}`); this.#store.refresh(); }
+  async #save(saving) {
+    try { await saving; return true; }
+    catch (e) { this.#notice(`Not saved: ${reason(e)}`); this.#store.refresh(); return false; }
+  }
+
+  // Into one of the three places, said to the assistant in the chat, and its document opened where it links to one.
+  // What the row says came from elsewhere, so it goes as a quotation and not as the owner's own words.
+  async #work(id) {
+    const page = this.#store.shown, { item, number } = things(page).find((t) => t.item.id === id) ?? {};
+    if (!item) return;
+    let replace;
+    if (page.slots.every(Boolean)) {
+      replace = await this.#choose({ title: "All three places are taken. Which goes back to the list?",
+        choices: page.slots.map((held, i) => ({ value: i + 1, label: held.what ?? "Private" })) });
+      if (!replace) return;
+    }
+    if (!await this.#save(this.#store.take(id, replace))) return;
+    this.#tell(`Let's work on this${number ? `: number ${number}` : ""} on the Morning page (id ${id}).`, [item.what, item.link].filter(Boolean).join("\n"))
+      .then((went) => { if (!went) this.#notice(`${this.#assistant} was not told: the message did not go out.`); });
+    if (/^doc:/i.test(item.link ?? "")) this.#openDoc(item.link.slice(4));
   }
 
   #toggleTalk(ref) {

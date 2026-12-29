@@ -123,6 +123,18 @@ type morningReplyArgs struct {
 	Note    string `json:"note,omitempty" jsonschema:"not needed: the id of the owner's message being answered"`
 }
 
+type morningSlotArgs struct {
+	ID   string  `json:"id" jsonschema:"the id of a thing under slots"`
+	Next *string `json:"next,omitempty" jsonschema:"its next step, in a sentence, at most 500 characters"`
+	Turn string  `json:"turn,omitempty" jsonschema:"owner or assistant: who the next step is up to"`
+	Done bool    `json:"done,omitempty" jsonschema:"true when the thing is finished: its place is free and it is ticked done"`
+}
+
+type morningSuggestArgs struct {
+	ID  *string `json:"id" jsonschema:"the id of a need in the list; null takes the suggestion back"`
+	Why string  `json:"why,omitempty" jsonschema:"why that one next, in a sentence"`
+}
+
 type morningReplyOut struct {
 	OK   bool   `json:"ok"`
 	ID   string `json:"id"`
@@ -180,6 +192,24 @@ func morningReply(ctx context.Context, c *Client, in morningReplyArgs) (*mcp.Cal
 	return nil, out, err
 }
 
+func morningSlot(ctx context.Context, c *Client, in morningSlotArgs) (*mcp.CallToolResult, map[string]any, error) {
+	if in.ID == "" {
+		return nil, nil, fmt.Errorf("id is required")
+	}
+	if in.Next == nil && in.Turn == "" && !in.Done {
+		return nil, nil, fmt.Errorf("give next, turn or done")
+	}
+	var out map[string]any
+	err := c.do(ctx, "POST", "/api/morning/slot", in, &out)
+	return nil, out, err
+}
+
+func morningSuggest(ctx context.Context, c *Client, in morningSuggestArgs) (*mcp.CallToolResult, map[string]any, error) {
+	var out map[string]any
+	err := c.do(ctx, "POST", "/api/morning/suggest", in, &out)
+	return nil, out, err
+}
+
 const morningPutDescription = "Fill in the owner's Morning page for one day. It is one page they read first thing: what " +
 	"needs them, today's meetings, the alerts, who is waiting on them and their tickets. Send the whole morning; " +
 	"sending the same date again replaces it and keeps what the owner ticked and wrote. First call morning_get to " +
@@ -213,11 +243,28 @@ func registerMorningTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Too
 	mcp.AddTool(s, add(&mcp.Tool{
 		Name: "morning_get",
 		Description: "Read the latest Morning page, or one day's: the morning as it was put, every row with its id, what " +
-			"was carried over or kept, the owner's marks (done or tomorrow, by id), the numbers the needs have on the page (by id; one put off has none), the conversations by part and id under " +
+			"was carried over or kept, the owner's marks (done or tomorrow, by id), the numbers the needs have on the page (by id; one put off or being worked on has none), what they are working on now under slots, the conversations by part and id under " +
 			"talk, and under unanswered every conversation the owner spoke last in, with part, id, the row's own words and " +
 			"the messages. delivered false means their message never reached you any other way.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in morningGetArgs) (*mcp.CallToolResult, map[string]any, error) {
 		return morningGet(ctx, c, in)
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name: "morning_slot",
+		Description: "Keep one of the up to three things the owner is working on now up to date (morning_get lists them " +
+			"under slots, with next and turn): its next step, whose turn it is, or that it is done. Set them whenever they " +
+			"change, so the page says how each stands. The owner alone puts things there and sends them back.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in morningSlotArgs) (*mcp.CallToolResult, map[string]any, error) {
+		return morningSlot(ctx, c, in)
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name: "morning_suggest",
+		Description: "Suggest which need the owner works on next. It is only shown to them, with a button to take it up: " +
+			"nothing is started by it. A new suggestion replaces the last.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in morningSuggestArgs) (*mcp.CallToolResult, map[string]any, error) {
+		return morningSuggest(ctx, c, in)
 	})
 
 	mcp.AddTool(s, add(&mcp.Tool{

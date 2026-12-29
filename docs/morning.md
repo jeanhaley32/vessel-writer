@@ -10,6 +10,11 @@ those.
 
 ## What the owner can do
 
+- **Work on this** puts a need in one of the three places above the list, "Working on now", tells the assistant so in
+  the chat, and opens the document when its link is one. It leaves the list, conversation and all, and stays in its
+  place over the days, whatever is put, until **Done**, which ticks it, or **Back to the list**. With the three taken, it is
+  asked which goes back. The assistant keeps the next step and whose turn it is (`morning_slot`), and may suggest what to
+  take up next (`morning_suggest`): that is only shown, with a button, and nothing is started by it.
 - Each need has a number, the same one the assistant is given, so either can say "number 3". Numbers follow the order
   of the page, with what was carried over last, and are given when the morning is put: marking one does not move the
   others.
@@ -126,19 +131,28 @@ notes, as before there were conversations, is read with each note and answer as 
 is put aside as `<date>.damaged-<time>` if the day is put again. Whether private things are hidden is in `<state dir>/morning.json`; if that file cannot be read,
 they are hidden.
 
+What is being worked on is in `<state dir>/morning-now.json`, apart from the days. When that file cannot be read the page
+says so, and nothing is written over it.
+
 ## The routes
 
 | Route | What it does |
 |---|---|
 | `GET /api/morning` | the dates there are, latest first, and `hide_private` |
-| `GET /api/morning/{date}` or `/latest` | one morning, every row with its id, with `marks`, `numbers` (of the needs, by id; one put off has none), `talk[part][id]`, `elsewhere` and `unanswered`; private things left out while hidden, unless `?all=1` |
+| `GET /api/morning/{date}` or `/latest` | one morning, every row with its id, with `marks`, `numbers` (of the needs, by id; one put off or being worked on has none), `talk[part][id]`, `elsewhere` and `unanswered`; private things left out while hidden, unless `?all=1` |
 | `PUT /api/morning/{date}` | check and store a morning; answers with `carried`, `numbers` and `unanswered` |
 | `POST /api/morning/mark` | `{date, id, mark: done \| tomorrow \| none}` |
+| `POST /api/morning/take` | `{id, replace: 1 to 3}`, the owner's Work on this; `replace` only when all places are taken |
+| `POST /api/morning/slot` | `{id, next, turn: owner \| assistant}`, `{id, done: true}`, or the owner's `{id, back: true}` |
+| `POST /api/morning/suggest` | `{id, why}`, the assistant's; `{id: null}` takes it back |
 | `POST /api/morning/note` | `{date, part, id, text}`, the owner's message |
 | `POST /api/morning/reply` | `{part, id, text, handled, date, note}`, the assistant's; only `id` and `text` are required |
 | `POST /api/morning/handled` | `{date, part, id, handled: false}`, the owner's Undo |
 | `POST /api/morning/seen` | `{date, part, id, messages: [ids]}` |
 | `POST /api/morning/private` | `{hide: true \| false}` |
+
+The latest morning also has `slots`, three of a need with `next`, `turn` and `since`, or null for a free one, `suggested`
+(`id`, `what`, `why`, or null), and `damaged`, what could not be read. A thing in a slot is not under `needs` or `carried`.
 
 Where `part` is left out it means `needs`.
 

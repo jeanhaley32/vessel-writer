@@ -197,6 +197,8 @@ export class ChatPane {
   // A passage of the document to ask about: it waits above the box for the question.
   ask(passage) { this.#quoted(passage); this.focus(); }
   focus() { this.#box.focus(); }
+  // A message from another part of the page; what is in the box stays. Resolves with whether it went.
+  say(text, quote) { return this.#talk.send(text, { quote }); }
 
   #showState() {
     const { state, retryAt } = this.#talk;

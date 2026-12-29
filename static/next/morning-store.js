@@ -19,12 +19,16 @@ export function things(page) {
   return [...page.morning.needs, ...page.carried].map((item) => ({ item, number: own(page.numbers, item.id), mark: own(page.marks, item.id), talk: talkOf(page, "needs", item.id) }));
 }
 
+// What is being worked on, above the list: a place that is free is null, and one with a private thing in it while those are
+// hidden has no id. None on an earlier day.
+export const taken = (page) => (page.slots ?? []).filter((held) => held?.id);
+
 export const left = (page) => things(page).filter((t) => !t.mark && !t.talk?.handled).length;
 
 // A row's own words for itself, wherever it is on the page.
 export function wordsOf(page, part, id) {
   const { morning } = page;
-  const rows = { needs: [...morning.needs, ...page.carried], calendar: morning.calendar, alerts: morning.alerts.items, waiting: morning.waiting,
+  const rows = { needs: [...morning.needs, ...page.carried, ...taken(page)], calendar: morning.calendar, alerts: morning.alerts.items, waiting: morning.waiting,
     tickets: [...morning.tickets.changed, ...morning.tickets.stuck] }[part] ?? [];
   const row = [...rows, ...(page.kept[part] ?? [])].find((r) => r.id === id);
   return row?.what ?? row?.name ?? row?.title ?? row?.from ?? "";
@@ -102,6 +106,9 @@ export class MorningStore extends EventTarget {
   }
 
   mark(id, mark) { return this.#post("mark", { id, mark }); }
+  take(id, replace) { return this.#post("take", { id, ...(replace && { replace }) }); }
+  slot(id, change) { return this.#post("slot", { id, ...change }); }
+  suggest(id) { return this.#post("suggest", { id }); }
   say(part, id, text) { return this.#post("note", { part, id, text }); }
   unhandle(part, id) { return this.#post("handled", { part, id, handled: false }); }
   seen(part, id, messages) { return this.#post("seen", { part, id, messages }); }

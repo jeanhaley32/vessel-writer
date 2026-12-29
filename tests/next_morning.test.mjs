@@ -181,7 +181,7 @@ try {
   same("tickets changed and stuck", [await page.locator(".mo-tickets .mo-rows li").count(), await text(page, ".mo-tickets .mo-warning-text")], [3, ["9 days"]]);
   same("links go out in a new tab, and documents open here", await page.evaluate(() => [...document.querySelectorAll(".mo-things .mo-what a")].map((a) => [a.getAttribute("href"), a.target])),
     [["https://example.com/alerts/1", "_blank"], ["?doc=plans%2Fnetwork%20change.md", ""], ["mailto:sales@example.com", "_blank"], ["?doc=plans%2Fnot%20there.md", ""]]);
-  const columns = (p) => p.evaluate(() => [".mo-needs", ".mo-today"].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; }));
+  const columns = (p) => p.evaluate(() => [".mo-desk", ".mo-today"].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; }));
   const [needsAt, todayAt] = await columns(page);
   same("with room, the calendar is beside what needs you", [todayAt[0] > needsAt[0], todayAt[1] === needsAt[1]], [true, true]);
   await shot(page, "morning-wide-light");

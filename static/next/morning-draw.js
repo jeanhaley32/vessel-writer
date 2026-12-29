@@ -1,7 +1,7 @@
 // Draws one morning: what needs the owner, the alerts and who is waiting beside the day's meetings and the tickets.
 // Everything in a morning came through the assistant from mail, chat and tickets, so text is only ever set as text,
 // and a link is followed only when it is http, https, slack, mailto or a document of this writer.
-import { talkOf, things, unseen } from "./morning-store.js?v=n4";
+import { talkOf, things, unseen } from "./morning-store.js?v=n6";
 
 const DAY_PX = 58, HOUR = 36e5, SHORT = 45 * 6e4, DRAWN_AT_LEAST = 27 * 6e4;      // the last: what a meeting's box covers
 const WEB = /^(https?:|slack:|mailto:)/i, DOC = /^doc:/i;
@@ -137,6 +137,7 @@ function needs(page, how) {
         thread(how, ref, talk)),
       el("div", "mo-acts", done ? act("Undo", "done", () => how.mark(id, "none")) : !off && act("Done", "done", () => how.mark(id, "done")),
         off ? act("Bring back", "tomorrow", () => how.mark(id, "none")) : !done && act("Tomorrow", "tomorrow", () => how.mark(id, "tomorrow")),
+        !done && !off && page.latest && act("Work on this", "work", () => how.work(id)),
         talkButton(how, ref, item.what, "tool boxed")));
     row.dataset.id = id;
     row.dataset.row = ref;
@@ -145,6 +146,30 @@ function needs(page, how) {
   const left = listed.filter((t) => !t.mark && !t.talk?.handled).length;
   return el("section", "mo-panel mo-needs", heading("Needs you", left ? `${left} left` : unless(page, listed.length ? "all done" : "nothing")),
     list, !listed.length && !put.length && !page.private_hidden && el("p", "mo-quiet", "Nothing needs you."));
+}
+
+// The three places above the list, and what the assistant would put there next.
+function desk(page, how) {
+  if (!page.slots) return null;
+  const some = page.slots.some(Boolean), next = page.suggested;
+  const slot = (held) => {
+    if (!held) return el("li", "mo-free-place mo-quiet", "Free");
+    if (!held.id) return el("li", "mo-quiet", "Private");
+    const ref = "needs:" + held.id, talk = talkOf(page, "needs", held.id), mine = held.turn === "owner";
+    how.drawn.add(ref);
+    const node = el("li", "", el("p", "mo-what", link(held.what, held.link, how.openDoc)),
+      el("p", "mo-step", el("b", mine ? "mo-yours" : "mo-quiet", mine ? "Your turn" : `${how.assistant}'s turn`), " ",
+        held.next || el("span", "mo-quiet", "No next step yet.")),
+      line(how, ref, talk), thread(how, ref, talk),
+      el("div", "mo-acts", button("Done", "slot-done:" + held.id, () => how.slot(held.id, { done: true })),
+        button("Back to the list", "slot-back:" + held.id, () => how.slot(held.id, { back: true })), talkButton(how, ref, held.what, "tool boxed")));
+    node.dataset.row = ref;
+    return node;
+  };
+  return el("section", "mo-panel mo-desk", heading("Working on now", ""),
+    some ? el("ol", "mo-places", ...page.slots.map(slot)) : el("p", "mo-quiet", "Nothing yet. “Work on this” puts a thing from the list here."),
+    next && el("div", "mo-next", el("p", "", `${how.assistant} suggests next: `, el("b", "", next.what), next.why && `. ${next.why}`),
+      el("div", "mo-acts", button("Work on this", "take-next", () => how.work(next.id)), button("Not now", "not-next", () => how.notNext()))));
 }
 
 // Meetings that overlap stand side by side.
@@ -273,7 +298,7 @@ function tickets(page, how) {
     ...gone(page, how, "tickets", (i) => i.title));
 }
 
-// The whole page for `page`, as GET /api/morning/{date} says it. `how`: assistant, today, mark(id, mark), open (the refs
+// The whole page for `page`, as GET /api/morning/{date} says it. `how`: assistant, today, mark(id, mark), work(id), slot(id, change), notNext(), open (the refs
 // of the conversations that are unfolded), toggle(ref), composer(ref, listed), unhandle(ref), drafting(ref), openDoc(path),
 // go(date, ref), hide(on), and drawn, a set this fills with the refs of the rows that are on the page.
 export function drawMorning(page, how) {
@@ -286,11 +311,12 @@ export function drawMorning(page, how) {
   const old = page.latest && date < how.today, days = (noon(how.today) - noon(date)) / 864e5;
   const hide = button(page.hide_private ? "Show private" : "Hide private", "private", () => how.hide(!page.hide_private));
   hide.setAttribute("aria-pressed", String(page.hide_private));
-  const columns = el("div", "mo-pair", el("div", "mo-stack", needs(page, how), alerts(page, how), waiting(page, how)),
+  const columns = el("div", "mo-pair", el("div", "mo-stack", desk(page, how), needs(page, how), alerts(page, how), waiting(page, how)),
     el("div", "mo-stack", calendar(page, how), tickets(page, how)));
   // what was being written about may have left the page with a newer morning; the words are not thrown away. Hidden is not gone.
   const lost = page.hide_private ? [] : [...how.open].filter((ref) => how.drafting(ref) && !how.drawn.has(ref));
   return [
+    ...page.damaged.map((what) => el("p", "mo-stale", `${what} cannot be read: the file is damaged. It is left as it is, and nothing can be changed there until it is put right.`)),
     el("header", "mo-top", el("div", "", el("h1", "", longDay(date)), el("p", "", morning.summary)),
       el("nav", "mo-days", page.private_hidden > 0 && el("span", "mo-quiet mo-hidden", `${page.private_hidden} private hidden`),
         hide, go("Earlier", at + 1), go("Later", at - 1))),

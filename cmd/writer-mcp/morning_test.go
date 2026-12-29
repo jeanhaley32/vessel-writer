@@ -121,6 +121,32 @@ func TestMorningReplyPosts(t *testing.T) {
 	}
 }
 
+func TestMorningSlotAndSuggestPost(t *testing.T) {
+	var got string
+	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got = r.URL.Path + " " + string(body)
+		w.Write([]byte(`{"ok":true}`))
+	})
+	defer srv.Close()
+	ctx, empty, id := context.Background(), "", "disk"
+	morningSlot(ctx, c, morningSlotArgs{ID: "disk", Next: &empty, Turn: "owner"})
+	if got != `/api/morning/slot {"id":"disk","next":"","turn":"owner"}` {
+		t.Errorf("sent %s", got)
+	}
+	morningSuggest(ctx, c, morningSuggestArgs{ID: &id, Why: "It blocks two."})
+	if got != `/api/morning/suggest {"id":"disk","why":"It blocks two."}` {
+		t.Errorf("sent %s", got)
+	}
+	morningSuggest(ctx, c, morningSuggestArgs{})
+	if got != `/api/morning/suggest {"id":null}` {
+		t.Errorf("sent %s", got)
+	}
+	if _, _, err := morningSlot(ctx, c, morningSlotArgs{ID: "disk"}); err == nil {
+		t.Error("a slot with nothing to change was sent")
+	}
+}
+
 func TestMorningToolsRefuseLocally(t *testing.T) {
 	c := toolsOnDeadWriter(t)
 	ctx := context.Background()
