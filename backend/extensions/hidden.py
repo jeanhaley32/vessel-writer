@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
-from vfs import norm
+from vfs import followed, norm
 
 from . import registry, statefile
 
@@ -81,5 +81,13 @@ def _on_rename(old: str, new: str, **_) -> None:
         statefile.save(_STATE, {**statefile.load(_STATE, {}), "folders": sorted(set(now))})
 
 
+def _on_repath(renamed_folders: dict, **_) -> None:
+    """A hidden folder stays hidden under its new name."""
+    now = sorted({norm(followed(f, renamed_folders)) for f in folders()} - {""})
+    if now != folders():
+        statefile.save(_STATE, {**statefile.load(_STATE, {}), "folders": now})
+
+
 registry.on("on_rename", _on_rename)
+registry.on("on_repath", _on_repath)
 registry.route(router)

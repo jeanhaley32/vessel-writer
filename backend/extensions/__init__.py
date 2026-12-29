@@ -45,12 +45,16 @@ class Registry:
     def seal(self):
         self._sealed = True
 
-    def fire(self, event: str, **kwargs):
+    def fire(self, event: str, **kwargs) -> bool:
+        """Run the event's hooks. False when one of them raised."""
+        ran = True
         for fn in self._hooks.get(event, []):
             try:
                 fn(**kwargs)
             except Exception:  # an extension must never break a save
                 log.exception("extension hook %s failed", event)
+                ran = False
+        return ran
 
 
 registry = Registry()

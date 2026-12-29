@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import functools
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -43,6 +44,13 @@ CREATE TABLE IF NOT EXISTS folders (
     path       TEXT PRIMARY KEY,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS renames (  -- what clean_paths renamed
+    old     TEXT NOT NULL,
+    new     TEXT NOT NULL,
+    folder  INTEGER NOT NULL,
+    carried INTEGER NOT NULL DEFAULT 0,   -- 1 once what is keyed by path outside this index has followed
+    PRIMARY KEY (old, folder)
+);
 """
 
 # Version retention (per Jean 2026-09-08): the frontend autosaves every ~1.2s
@@ -67,15 +75,73 @@ class BadPath(ValueError):
     """A virtual path longer or deeper than any real document needs."""
 
 
+def _clean_name(name: str) -> str:
+    """One segment as norm() leaves it, "" for one it drops."""
+    name = name.strip()
+    return "" if name in (".", "..") else name
+
+
 def norm(path: str) -> str:
-    """Normalize a virtual path: strip surrounding slashes, drop empty, '.' and
-    '..' segments. A path can never name anything outside the virtual tree, and
-    is bounded, since every folder along it is a row."""
-    parts = [p for p in path.strip().strip("/").split("/") if p not in ("", ".", "..")]
+    """Normalize a virtual path: strip each segment, so that no name begins or
+    ends with a space, and drop empty, '.' and '..' ones. A path can never name
+    anything outside the virtual tree, is bounded, since every folder along it
+    is a row, and normalizing it again changes nothing."""
+    parts = [p for p in map(_clean_name, path.split("/")) if p]
     joined = "/".join(parts)
     if len(joined) > MAX_PATH_CHARS or len(parts) > MAX_PATH_SEGMENTS or any(len(p) > MAX_SEGMENT_CHARS for p in parts):
         raise BadPath("that path is too long or too deep")
     return joined
+
+
+def _free_name(name: str, raw: str, taken: set[str], document: bool) -> str:
+    """`name`, or when it is taken the first of "name (2)", "name (3)" ... that is not."""
+    stem, ext = os.path.splitext(name) if document else (name, "")
+    room, n = max(len(raw), 32), 1      # hardly longer than what it replaces, so that the path stays within its bounds
+    while name in taken:
+        n += 1
+        mark = f" ({n}){ext}"
+        name = stem[:max(room - len(mark), 1)].rstrip() + mark
+    return name
+
+
+def _renames(documents: list[str], folders: list[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """What to rename so that norm() leaves every stored path as it is: old -> new for the documents, and for the
+    folders, those that are only the path of their documents included. A name that is taken gets a number, so that
+    nothing is merged or replaced, and one that norm() would drop becomes "untitled"."""
+    nodes = {(path, True) for path in documents}
+    for path, document in [*((p, True) for p in documents), *((p, False) for p in folders)]:
+        parts = path.split("/")
+        nodes.update(("/".join(parts[:i]), False) for i in range(1, len(parts) + (not document)))
+    children: dict[str, list[tuple[str, bool]]] = {}
+    for path, document in nodes:
+        parent, _, name = path.rpartition("/")
+        children.setdefault(parent, []).append((name, document))
+    moved = {"": ""}                    # a folder's old path -> its new one
+    renamed_documents, renamed_folders = {}, {}
+    for parent in sorted(children, key=lambda p: p.count("/") + 1 if p else 0):      # a folder before what is in it
+        taken = {name for name, _ in children[parent] if name == _clean_name(name)}
+        for name, document in sorted(children[parent]):
+            new = name
+            if not name or name != _clean_name(name):
+                new = _free_name(_clean_name(name) or "untitled", name, taken, document)
+                taken.add(new)
+            old = f"{parent}/{name}" if parent else name
+            path = f"{moved[parent]}/{new}" if moved[parent] else new
+            if not document:
+                moved[old] = path
+            if path != old:
+                (renamed_documents if document else renamed_folders)[old] = path
+    return renamed_documents, renamed_folders
+
+
+def followed(path: str, folders: dict[str, str]) -> str:
+    """`path` once the folders in `folders` (old -> new) are renamed: the deepest that holds it, or is it, says how."""
+    parts = path.split("/")
+    for i in range(len(parts), 0, -1):
+        new = folders.get("/".join(parts[:i]))
+        if new is not None:
+            return "/".join([new, *parts[i:]])
+    return path
 
 
 def _under(folder: str) -> tuple[str, str]:
@@ -151,9 +217,9 @@ class VFS:
         listed = self.structure()
         for document in listed["documents"]:
             if words:
-                document["words"] = self._words(document["current_hash"])
+                document["words"] = self._if_readable(self._words, document["current_hash"])
             if headings and document["path"].endswith(".md"):
-                document["heading"] = self._heading(document["current_hash"])
+                document["heading"] = self._if_readable(self._heading, document["current_hash"])
         return listed
 
     @_locked
@@ -165,6 +231,13 @@ class VFS:
         content = self.blobs.get(r["current_hash"]).decode("utf-8", "replace")
         return {"path": r["path"], "title": r["title"], "hash": r["current_hash"],
                 "content": content, "created_at": r["created_at"], "updated_at": r["updated_at"]}
+
+    @_locked
+    def find(self, path: str, live_only: bool = False) -> str | None:
+        """The path of the document at `path` as it is stored, or None. Its text is not read."""
+        path = norm(path)
+        r = self.db.execute("SELECT deleted_at FROM documents WHERE path=?", (path,)).fetchone()
+        return path if r and not (live_only and r["deleted_at"] is not None) else None
 
     @_locked
     def live_documents(self, folder: str = "") -> list[dict]:
@@ -198,17 +271,19 @@ class VFS:
         ).fetchall()
         return [dict(x) for x in rows]
 
-    def _count_words(self, digest: str) -> int | None:
+    @staticmethod
+    def _if_readable(read, digest: str):
+        """read(digest), or None for a blob that cannot be read. Outside the caches, so that one put right is read."""
         try:
-            return len(self.blobs.get(digest).decode("utf-8", "replace").split())
+            return read(digest)
         except (OSError, ValueError):
             return None
 
+    def _count_words(self, digest: str) -> int:
+        return len(self.blobs.get(digest).decode("utf-8", "replace").split())
+
     def _first_heading(self, digest: str) -> str | None:
-        try:
-            text = self.blobs.get(digest).decode("utf-8", "replace")
-        except (OSError, ValueError):
-            return None
+        text = self.blobs.get(digest).decode("utf-8", "replace")
         fenced = False
         for line in text.split("\n"):
             if FENCE.match(line):
@@ -225,7 +300,7 @@ class VFS:
     def history_with_words(self, path: str) -> list[dict]:
         """The versions of history() with each one's word count, for the page's list of earlier versions. The
         counts are read outside the lock and remembered, so opening the list twice costs one pass over the blobs."""
-        return [dict(v, words=self._words(v["hash"])) for v in self.history(path)]
+        return [dict(v, words=self._if_readable(self._words, v["hash"])) for v in self.history(path)]
 
     @_locked
     def version_content(self, path: str, digest: str) -> str | None:
@@ -264,10 +339,19 @@ class VFS:
 
     def search(self, needle: str, folder: str = "", limit: int = 100) -> dict:
         """The lines of live documents that contain `needle`, whatever its case, in path order: at most
-        `limit` of them, and `more` when there are others. The documents are read outside the lock."""
-        needle, matches = needle.casefold(), []
+        `limit` of them, and `more` when there are others. The documents are read outside the lock.
+        `unreadable` names those that were passed over because their text could not be read."""
+        needle, matches, unreadable = needle.casefold(), [], []
+
+        def found(more: bool) -> dict:
+            return {"matches": matches, "more": more, **({"unreadable": unreadable} if unreadable else {})}
+
         for entry in self.live_documents(folder):
-            doc = self.read(entry["path"], live_only=True)
+            try:
+                doc = self.read(entry["path"], live_only=True)
+            except OSError:
+                unreadable.append(entry["path"])
+                continue
             if doc is None or needle not in doc["content"].casefold():
                 continue
             for number, line in enumerate(doc["content"].split("\n"), 1):
@@ -275,9 +359,9 @@ class VFS:
                 if at < 0:
                     continue
                 if len(matches) == limit:
-                    return {"matches": matches, "more": True}
+                    return found(True)
                 matches.append({"path": doc["path"], "line": number, "snippet": _snippet(line, at, len(needle))})
-        return {"matches": matches, "more": False}
+        return found(False)
 
     # --- writes ---
     @_locked
@@ -531,6 +615,40 @@ class VFS:
             self._gc_blob(h)
         self._emit_manifest()
         return {"purged": path, "found": True}
+
+    # --- paths stored before norm() stripped each segment ---
+    @_locked
+    def clean_paths(self) -> None:
+        """Rename what norm() would no longer find, a name that begins or ends with a space. Versions go with their
+        document. Each rename is recorded in the same transaction, for the caller to carry over what else is keyed by
+        path (uncarried, carried) and for a request that still says the old name (former). Does nothing a second time."""
+        documents, folders = _renames([r["path"] for r in self.db.execute("SELECT path FROM documents")], self.folders())
+        if not documents and not folders:
+            return
+        with self.db:
+            for table, renamed, folder in (("documents", documents, 0), ("folders", folders, 1)):
+                for old, new in renamed.items():
+                    self.db.execute(f"UPDATE {table} SET path=? WHERE path=?", (new, old))
+                    self.db.execute("INSERT OR REPLACE INTO renames(old, new, folder) VALUES(?,?,?)", (old, new, folder))
+        self._emit_manifest()
+
+    @_locked
+    def uncarried(self) -> tuple[dict[str, str], dict[str, str]]:
+        """The renames of documents and of folders, old -> new, that are not carried over yet."""
+        rows = self.db.execute("SELECT old, new, folder FROM renames WHERE NOT carried").fetchall()
+        return ({r["old"]: r["new"] for r in rows if not r["folder"]},
+                {r["old"]: r["new"] for r in rows if r["folder"]})
+
+    @_locked
+    def carried(self) -> None:
+        with self.db:
+            self.db.execute("UPDATE renames SET carried=1")
+
+    @_locked
+    def former(self, path: str, folder: bool = False) -> str | None:
+        """The path now of the document, or folder, that was renamed from exactly `path`, or None."""
+        r = self.db.execute("SELECT new FROM renames WHERE old=? AND folder=?", (path, folder)).fetchone()
+        return r["new"] if r else None
 
     def _emit_manifest(self):
         m = {r["path"]: r["current_hash"] for r in

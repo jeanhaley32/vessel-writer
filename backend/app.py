@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import parse_qs
 
+from anyio import from_thread
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -42,6 +43,7 @@ import mergework
 import pycrdt
 import siteconfig
 import textdiff
+from blobstore import BlobDamaged
 from vfs import VFS, BadPath, norm as _norm
 from extensions import features, registry
 from extensions import ingestion
@@ -62,8 +64,8 @@ if school.enabled() and not auth.enabled():
 if school.enabled() and school.missing_settings():
     raise SystemExit("vessel-writer: SCHOOL_MODE needs " + ", ".join(school.missing_settings()))
 vfs = VFS(ROOT)
-comments.bind_documents(lambda path: (vfs.read(path) or {}).get("path"))
-boards.bind_documents(lambda path: (vfs.read(path, live_only=True) or {}).get("path"))
+comments.bind_documents(vfs.find)
+boards.bind_documents(lambda path: vfs.find(path, live_only=True))
 typst_kits.bind_documents(lambda path: (vfs.read(path, live_only=True) or {}).get("content"),
                           lambda: [d["path"] for d in hidden.visible(vfs.structure())["documents"]])
 app = FastAPI(title="vessel-writer")
@@ -72,6 +74,13 @@ app = FastAPI(title="vessel-writer")
 @app.exception_handler(BadPath)
 async def bad_path(request: Request, exc: BadPath):
     return JSONResponse({"detail": str(exc)}, status_code=400)
+
+
+@app.exception_handler(BlobDamaged)
+async def blob_damaged(request: Request, exc: BlobDamaged):
+    log.error("%s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse({"detail": "the stored text of this document is damaged or cannot be read, so nothing was "
+                                   "changed. An earlier version may still be whole: see its history."}, status_code=500)
 
 
 app.add_middleware(features.FeatureGate)
@@ -167,15 +176,17 @@ def mkdir(body: PathBody):
 
 
 @app.post("/api/rmdir")
-def rmdir(body: RmdirBody):
+async def rmdir(body: RmdirBody):      # on the loop, as delete is: no save can come between the delete and the end of its session
     try:
-        res = vfs.rmdir(body.path, body.recursive)
+        res = vfs.rmdir(_named(body.path, folder=True), body.recursive)
     except ValueError as e:
         raise HTTPException(409, str(e))
     for d in res.get("deleted_docs", []):
+        _end_session(d)
+    for d in res.get("deleted_docs", []):
         registry.fire("on_delete", vfs=vfs, path=d)
     res["workspace_items"] = []          # what the workspaces lost with it, which Undo puts back
-    registry.fire("on_rmdir", vfs=vfs, path=body.path, lost=res["workspace_items"])
+    registry.fire("on_rmdir", vfs=vfs, path=res["removed_folder"], lost=res["workspace_items"])
     _deleted_on_guest_instance()
     return res
 
@@ -201,13 +212,26 @@ def _deleted_on_guest_instance() -> None:
         if oldest is None:
             break
         registry.fire("on_purge", vfs=vfs, path=oldest["path"])
-        vfs.purge(oldest["path"])
+        _purge_document(oldest["path"])
     guest.remeasure()
+
+
+def _purge_document(path: str) -> None:
+    """Purge, and end any session on it: one left behind would give its text to whatever has the path next. On the
+    loop, with no wait between the two, so that no save lands between them."""
+    vfs.purge(path)
+    _end_session(path)
+
+
+def _named(path: str, folder: bool = False) -> str:
+    """The path a request means. A tab or a link from before a rename at start-up (VFS.clean_paths) still says the old
+    name, which norm() can turn into another's."""
+    return vfs.former(path, folder) or path
 
 
 @app.get("/api/doc")
 async def get_doc(path: str, collab: bool = False):
-    doc = vfs.read(path)
+    doc = vfs.read(_named(path))
     if doc is None:
         raise HTTPException(404, "not found")
     if collab:
@@ -270,9 +294,13 @@ async def put_doc(body: SaveBody, request: Request):
     if body.author not in (None, "assistant"):
         raise HTTPException(400, "author must be \"assistant\" or absent")
     role = getattr(request.state, "role", None)
+    if not body.create:
+        body.path = _named(body.path)
     path = _norm(body.path)
-    if body.create and vfs.has_document(path):
-        raise HTTPException(409, "there is already a document with that name")
+    if body.create:
+        if vfs.has_document(path):
+            raise HTTPException(409, "there is already a document with that name")
+        _end_session(path)      # a tab may have reopened the deleted document of this name, which this is not
     session = _ysessions.get(path)
     if role in ("student", "guest") and body.author:
         raise HTTPException(400, "a student saves as himself" if role == "student" else "this login saves as itself")
@@ -294,7 +322,7 @@ async def put_doc(body: SaveBody, request: Request):
         return await _rejoin_put(body, role, path)
     if role == "guest":
         size = len(body.content.encode())
-        stored = len((vfs.read(body.path) or {}).get("content", "").encode())
+        stored = _stored_bytes(body.path)
         refusal = guest.admit(max(0, size - stored), shrinking=size <= stored)
         if refusal is not None:
             return refusal
@@ -322,6 +350,14 @@ async def put_doc(body: SaveBody, request: Request):
     res = _store(body.path, content, body.title, keep_previous=body.create)      # a name deleted a moment ago keeps its last version
     _fire_assistant_edit(body, res, before, body.content if body.external else content)
     return res
+
+
+def _stored_bytes(path: str) -> int:
+    """For a guest's allowance only. A text that cannot be read counts as none, which asks for more room, not less."""
+    try:
+        return len((vfs.read(path) or {}).get("content", "").encode())
+    except OSError:
+        return 0
 
 
 def _fire_assistant_edit(body: "SaveBody", res: dict, before: str, after: str) -> None:
@@ -438,7 +474,10 @@ async def _rejoin_content(path: str, ours: str, base: str, exact: bool = False) 
 
 
 def _store(path: str, content: str, title: str | None = None, keep_previous: bool = False) -> dict:
-    before = vfs.read(path) if comments.open_quoted(_norm(path)) else None
+    try:
+        before = vfs.read(path) if comments.open_quoted(_norm(path)) else None
+    except BlobDamaged:
+        before = None      # the comments stay as they are; what is written here does not come from what was read
     try:
         res = vfs.save(path, content, title, keep_previous)
     except ValueError as e:
@@ -683,8 +722,15 @@ async def _rewrite_links(path: str, splices_for) -> bool:
 
 
 def _live_text(path: str) -> str | None:
+    """The document's text now, or None when there is none to be had. For reading only: what gets None is passed over."""
     session = _ysessions.get(path)
-    return _session_text(session) if session is not None else (vfs.read(path, live_only=True) or {}).get("content")
+    if session is not None:
+        return _session_text(session)
+    try:
+        return (vfs.read(path, live_only=True) or {}).get("content")
+    except BlobDamaged as e:
+        log.warning("passed over %r: %s", path, e)
+        return None
 
 
 linkmoves.bind(vfs, _live_text, _rewrite_links)
@@ -800,6 +846,7 @@ def reconcile():
 
 @app.post("/api/move")
 async def move(body: MoveBody):
+    body.old = _named(body.old, folder=body.kind == "folder")
     try:
         res = vfs.move(body.old, body.new, body.kind)
     except ValueError as e:
@@ -815,7 +862,7 @@ async def move(body: MoveBody):
 
 @app.post("/api/delete")
 async def delete(body: PathBody):
-    res = vfs.delete(body.path)
+    res = vfs.delete(_named(body.path))
     _end_session(res["deleted"])
     # tombstone marker propagates to recall so deleted writing stops surfacing
     registry.fire("on_delete", vfs=vfs, path=res["deleted"])
@@ -825,10 +872,10 @@ async def delete(body: PathBody):
 
 @app.post("/api/undelete")
 def undelete(body: PathBody):
-    res = vfs.undelete(body.path)
+    res = vfs.undelete(_named(body.path))
     if res["restored"] is None:
         raise HTTPException(404, "that document is gone")
-    registry.fire("on_undelete", vfs=vfs, path=body.path)
+    registry.fire("on_undelete", vfs=vfs, path=res["restored"])
     return res
 
 
@@ -841,7 +888,7 @@ def reap(grace_days: float = 7):
     purged = []
     for t in vfs.tombstones(older_than_s=older):
         registry.fire("on_purge", vfs=vfs, path=t["path"])  # ingestion clears PG + Qdrant
-        vfs.purge(t["path"])
+        from_thread.run_sync(_purge_document, t["path"])    # sessions belong to the loop
         purged.append(t["path"])
     return {"grace_days": grace_days, "purged": purged, "count": len(purged)}
 
@@ -897,12 +944,12 @@ async def restore(path: str, hash: str):
 #
 # Sessions live in memory. A restart ends them; tabs notice the new session id
 # on reconnect and reload.
-_ysessions: dict[str, dict] = {}                   # path -> {"id", "doc", "seed", "lock", "pending"}
+_ysessions: dict[str, dict] = {}                   # path -> {"id", "doc", "seed", "lock", "pending", "used"}
 _ysubs: dict[str, set[asyncio.Queue]] = {}         # path -> set of subscriber queues
 SYNC_PROTOCOL = 2
 
 
-MAX_SESSIONS = 200          # live editing sessions; each holds a whole document in memory
+MAX_SESSIONS = 200          # live editing sessions; each holds a whole document in memory. See _drop_idle_session
 MAX_SUBSCRIBERS = 256       # open sync streams across all documents
 MAX_GUEST_SUBSCRIBERS = 32  # ... of which the guest's own login may hold this many
 _guest_ysubs: set[asyncio.Queue] = set()
@@ -912,8 +959,9 @@ MAX_AWARENESS_BYTES = 8 * 1024
 def _session(path: str, content: str) -> dict:
     session = _ysessions.get(path)
     if session is not None:
+        session["used"] = time.monotonic()
         return session
-    if len(_ysessions) >= MAX_SESSIONS:
+    if len(_ysessions) >= MAX_SESSIONS and not _drop_idle_session():
         raise HTTPException(429, "too many documents are open for live editing right now")
     seeder = Doc(client_id=secrets.randbits(30) + 1)
     if content:
@@ -922,9 +970,26 @@ def _session(path: str, content: str) -> dict:
     doc = Doc(client_id=secrets.randbits(30) + 1)
     doc.apply_update(seed)
     session = {"id": secrets.token_hex(8), "doc": doc, "seed": base64.b64encode(seed).decode(), "seed_text": content,
-               "lock": asyncio.Lock(), "pending": []}
+               "lock": asyncio.Lock(), "pending": [], "used": time.monotonic()}
     _ysessions[path] = session
     return session
+
+
+def _drop_idle_session() -> bool:
+    """Make room: end the session used longest ago that holds nothing of its own, that is, no tab listening, no
+    update waiting, no write under way, and the text that is stored. A tab that comes back to it rejoins, as after a
+    restart. False when there is none."""
+    for path, session in sorted(_ysessions.items(), key=lambda item: item[1]["used"]):
+        if _ysubs.get(path) or session["pending"] or session["lock"].locked():
+            continue
+        try:
+            stored = vfs.read(path)
+        except OSError:
+            continue        # it cannot be told that the text is stored, and the session may hold the only good copy
+        if stored is not None and stored["content"] == _session_text(session):
+            del _ysessions[path]
+            return True
+    return False
 
 
 def _session_text(session: dict) -> str:
@@ -1281,8 +1346,7 @@ def _live_session_bytes() -> int:
     """What open documents hold that the files do not: text past what is stored, and updates still waiting."""
     total = 0
     for path, session in list(_ysessions.items()):
-        stored = len((vfs.read(path) or {}).get("content", "").encode())
-        total += max(0, len(session["doc"].get("content", type=Text)) - stored) + sum(map(len, session["pending"]))
+        total += max(0, len(session["doc"].get("content", type=Text)) - _stored_bytes(path)) + sum(map(len, session["pending"]))
     return total
 
 
@@ -1322,6 +1386,7 @@ async def yupdate(body: YUpdateBody, request: Request):
     except Exception:
         raise HTTPException(400, "update must be a base64 Yjs update")
     _track_pending(session, update)
+    session["used"] = time.monotonic()
     _broadcast(_norm(body.path), body.update)
     if guest_role:
         _measure_guest_session(_norm(body.path), session, update)
@@ -1389,6 +1454,8 @@ async def ysync(path: str, request: Request, v: int = 1):
                 subscribers.discard(q)
                 if not subscribers:
                     del _ysubs[path]
+            if path in _ysessions:
+                _ysessions[path]["used"] = time.monotonic()      # a tab left it just now
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -1547,3 +1614,19 @@ def _first_matching_route(method: str, path: str):
 
 
 include_extension_routers()
+
+
+def _carry_renames() -> None:
+    """A store from before norm() stripped each segment: rename what it would no longer find, and have what is keyed by
+    path follow. A rename stays recorded as not carried until all of that has run, so that a crash has it run again."""
+    vfs.clean_paths()
+    documents, folders = vfs.uncarried()
+    if not documents and not folders:
+        return
+    for old, new in [*folders.items(), *documents.items()]:
+        log.warning("renamed %r to %r: a name may not begin or end with a space", old, new)
+    if registry.fire("on_repath", vfs=vfs, documents=documents, renamed_folders=folders):
+        vfs.carried()
+
+
+_carry_renames()

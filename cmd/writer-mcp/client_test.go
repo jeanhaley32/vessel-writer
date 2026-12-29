@@ -91,9 +91,13 @@ func TestSuccessDecodesTheFieldsWeActuallyUse(t *testing.T) {
 
 func TestCleanPathMatchesTheWritersOwnNormalisation(t *testing.T) {
 	for in, want := range map[string]string{
-		"  design/a.md ": "design/a.md",
-		"/design/a.md":   "design/a.md",
-		"a.md":           "a.md",
+		"  design/a.md ":    "design/a.md",
+		"/design/a.md":      "design/a.md",
+		"a.md":              "a.md",
+		"drafts /typo.md":   "drafts/typo.md",
+		"/ notes.md":        "notes.md",
+		"a/./ /.. /b.md / ": "a/b.md",
+		"a\u00a0/b\x1c":     "a/b",
 	} {
 		got, err := cleanPath(in)
 		if err != nil {
@@ -103,7 +107,7 @@ func TestCleanPathMatchesTheWritersOwnNormalisation(t *testing.T) {
 			t.Fatalf("cleanPath(%q) = %q, want %q", in, got, want)
 		}
 	}
-	for _, in := range []string{"", "   ", "/"} {
+	for _, in := range []string{"", "   ", "/", " / .. /"} {
 		if _, err := cleanPath(in); err == nil {
 			t.Fatalf("cleanPath(%q) should have refused an empty path", in)
 		}

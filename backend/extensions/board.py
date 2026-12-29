@@ -770,6 +770,12 @@ def _on_move(vfs=None, old=None, new=None, **_):
         _publish({"type": "moved", "old": old, "path": new})
 
 
+def _on_repath(documents: dict, **_):
+    for old, new in documents.items():
+        if new not in _boards:      # boards already under the new name are not written over
+            _on_move(old=old, new=new)
+
+
 def _on_purge(vfs=None, path=None, **_):
     if _boards.pop(path, None) is not None:
         _persist()
@@ -777,4 +783,5 @@ def _on_purge(vfs=None, path=None, **_):
 
 registry.on("on_move", _on_move)
 registry.on("on_purge", _on_purge)
+registry.on("on_repath", _on_repath)
 registry.route(router)

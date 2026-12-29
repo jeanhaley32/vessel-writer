@@ -15,10 +15,24 @@ import gzip
 import hashlib
 import os
 import re
+import zlib
 from pathlib import Path
 
 _GZIP_MAGIC = b"\x1f\x8b"
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
+
+
+class BlobDamaged(OSError):
+    """A blob that cannot be read, or does not hold what its name says. An OSError, as any failure to read is."""
+
+
+def _sync_folder(folder: Path) -> None:
+    """Make the names in `folder` last through a power cut."""
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 class BlobStore:
@@ -38,19 +52,38 @@ class BlobStore:
 
         The digest is always the hash of the ORIGINAL (uncompressed) content, so
         content-addressing is unchanged; blobs are just gzip-compressed at rest
-        (markdown compresses ~3-5x). A blob already on disk is never rewritten,
-        so legacy uncompressed blobs stay as they are and remain readable."""
+        (markdown compresses ~3-5x). A blob already on disk is rewritten only
+        if it is damaged, so legacy uncompressed blobs stay as they are and
+        remain readable."""
         digest = hashlib.sha256(content).hexdigest()
         p = self._path(digest)
-        if not p.exists():
+        if not self._is_whole(digest):
+            new_folder = not p.parent.exists()
             p.parent.mkdir(parents=True, exist_ok=True)
             tmp = p.with_suffix(".tmp")           # atomic write: temp then rename
-            tmp.write_bytes(gzip.compress(content, compresslevel=6, mtime=0))
+            with open(tmp, "wb") as f:
+                f.write(gzip.compress(content, compresslevel=6, mtime=0))
+                f.flush()
+                os.fsync(f.fileno())              # or a power cut can leave the name with nothing under it
             os.replace(tmp, p)
+            _sync_folder(p.parent)
+            if new_folder:
+                _sync_folder(self.dir)
         return digest
 
+    def _is_whole(self, digest: str) -> bool:
+        try:
+            self.get(digest)
+        except BlobDamaged:
+            return False
+        return True
+
     def get(self, digest: str) -> bytes:
-        raw = self._path(digest).read_bytes()
+        """The content named by `digest`. BlobDamaged when it cannot be had exactly; never something else."""
+        try:
+            raw = self._path(digest).read_bytes()
+        except OSError as e:
+            raise BlobDamaged(f"blob {digest[:12]} cannot be read ({type(e).__name__})") from e
         # New blobs are gzip; legacy blobs are raw. Decompress only when the
         # gzip magic is present AND the result hashes back to the digest — so a
         # (near-impossible) raw file that happens to start with the magic can
@@ -60,8 +93,10 @@ class BlobStore:
                 dec = gzip.decompress(raw)
                 if hashlib.sha256(dec).hexdigest() == digest:
                     return dec
-            except OSError:
+            except (OSError, EOFError, zlib.error):      # cut short, or not what gzip wrote
                 pass
+        if hashlib.sha256(raw).hexdigest() != digest:
+            raise BlobDamaged(f"blob {digest[:12]} does not hold what its name says")
         return raw
 
     def size(self, digest: str) -> int:

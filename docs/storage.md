@@ -2,10 +2,19 @@
 
 Every saved version is an immutable blob named by the SHA-256 of its content
 (gzip at rest). That makes change detection, version history and deduplication
-free. Folders, paths and names are metadata in a SQLite index that maps a path to
-its current blob, so a rename touches no content. Everything lives under
-`$WRITER_ROOT` (`blobs/`, `index.sqlite`, and a `manifest.json` of path to hash),
-so the corpus can be read and backed up without the app running.
+free. A blob is on disk before the index points at it. One that no longer holds
+what its name says is an error, never an empty document, and is written again
+when the same content is next saved. Folders, paths and names are metadata in a
+SQLite index that maps a path to its current blob, so a rename touches no
+content. Everything lives under `$WRITER_ROOT` (`blobs/`, `index.sqlite`, and a
+`manifest.json` of path to hash), so the corpus can be read and backed up
+without the app running.
+
+No name in a path begins or ends with a space: each segment is stripped. A store
+that holds such names from before is renamed when the server starts. A name that
+is taken gets a number. Versions, comments, boards, workspaces, books, hidden
+folders and the links in documents that are not deleted follow, and each rename
+is logged and kept in the index.
 
 ```
 backend/

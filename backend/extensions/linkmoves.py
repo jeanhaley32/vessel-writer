@@ -25,7 +25,7 @@ from doclinks import Documents, name_of
 from linkrewrite import Move, changes
 from vfs import norm
 
-from . import hidden, registry
+from . import comments, hidden, registry
 
 log = logging.getLogger("vessel-writer.ext")
 router = APIRouter()
@@ -180,4 +180,31 @@ async def _update(path: str, as_asked) -> tuple[bool, bool]:
     return await _rewrite(path, splices_for), stuck
 
 
+def _on_repath(documents: dict, **_) -> None:
+    """Links that named a renamed document by its old name, in the stored text. This runs before anything is served, so
+    there is no live session to write into, and what is replaced stays in the history."""
+    everything = _vfs.tree()
+    came_from = {new: old for old, new in documents.items()}
+    before = [{**d, "path": came_from.get(d["path"], d["path"])} for d in everything]
+    after = [_without_old_name(d, came_from[d["path"]]) if d["path"] in came_from else d for d in everything]
+    move = Move(Documents(before), Documents(after), documents)
+    for path in sorted(move.after.paths):
+        try:
+            text = _vfs.read(path)["content"]
+            found = changes(text, came_from.get(path, path), path, move) if _is_markdown(path, text) else []
+            updated = text
+            for change in reversed([c for c in found if c.new is not None]):
+                updated = updated[:change.at] + change.new + updated[change.at + len(change.old):]
+            if updated == text:
+                continue
+            if any(now is None for _, now in comments.moved_quotes(path, text, updated, reworded=True)):
+                log.warning("left the links in %r as they were: a proposed change quotes one of them", path)
+                continue
+            comments.follow_text(path, text, updated, reworded=True)
+            _vfs.save(path, updated, keep_previous=True)
+        except Exception as e:      # a document that cannot be read or written stays as it is
+            log.warning("could not update the links in %r (%s)", path, type(e).__name__)
+
+
+registry.on("on_repath", _on_repath)
 registry.route(router)
