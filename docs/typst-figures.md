@@ -38,7 +38,9 @@ embed as a picture that does not load.
 A flowchart there can be edited on its picture: click a box or an arrow for what can be done with it, double click to
 rename, drag to move (Ctrl lets go of the grid, Alt leaves a copy), pull an arrow out of one of the points round a box, Tab and the
 arrow keys for the same without a mouse. V, R, O, D, T, A and H choose, add a box, an ellipse, a diamond or text, draw an arrow and
-move the canvas; **?** lists all the keys. They are the picture's while nothing is being typed anywhere.
+move the canvas; **?** lists all the keys. They are the picture's while nothing is being typed anywhere. The bar of what is
+chosen has how it looks, what it is joined to, then **More** (a box after it, duplicate, lining up, to the front and the back,
+"Reset place and size", its layer) and Delete.
 
 **Boundaries** (areas in the source, see "Areas"): F or the Boundary tool draws one, and with boxes chosen puts it round them. A box
 or another boundary dropped with its middle in one joins it, and dragged out leaves it; with Ctrl it is only moved. It is taken hold
@@ -46,7 +48,7 @@ of by its title or its border and goes with all that is in it; a press on nothin
 boxes. Its menu has its background, or none, and Delete with or without what is in it. "Arrange again" changes places only: sizes stay.
 
 **Layers**: the Layers button opens a list of them, the front one at the top: hide, lock, drag to another place, double click to
-rename. New things go into the marked one, or the nearest that is seen and not locked. "Move to layer" in the bar of what is chosen
+rename. New things go into the marked one, or the nearest that is seen and not locked. "Move to layer" under More in the bar of what is chosen
 takes a boundary with what is in it, and an arrow stays in the front layer of its two ends. ] and [ bring to the front and send to
 the back within a layer. What was in a deleted layer is in the one below.
 
