@@ -3,7 +3,7 @@
 //
 // A chart is { dir, nodes: [{ x, y, size: [w, h], least: [w, h], shape, sized, placed }], edges: [{ a, b, leave, arrive, tell }] },
 // a and b being indexes and `tell` the size of the arrow's words or null; x to the right and y down, in points.
-import { FACES, edgeOf, meets, touch } from "./flow-shape.js?v=1E";
+import { FACES, edgeOf, meets, touch } from "./flow-shape.js?v=2S";
 
 const LANE = 11, SEP = 3, CORNER = 5, TWIN = 12;
 const hypot = ([x, y], [u, v]) => Math.hypot(u - x, v - y);

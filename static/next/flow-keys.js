@@ -1,7 +1,7 @@
 // The keys of the flowchart editor: which command a key press is, and the list of them ("?"). What a command does is
 // flow-editor.js's, which also says whether it did: only then is the browser kept from doing its own.
 // Letters are those most drawing tools use (design/figures-next.md in the writer has whose).
-import { make } from "./flow-bar.js?v=4R";
+import { make } from "./flow-bar.js?v=5S";
 
 const LETTERS = { v: "select", h: "pan", r: "add", o: "ellipse", d: "diamond", t: "text", a: "arrow" };
 const ALIGN = { KeyA: "left", KeyH: "centre", KeyW: "top", KeyV: "middle" };

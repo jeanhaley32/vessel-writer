@@ -1,10 +1,10 @@
 """What the page asks about component kits (typst_kits.py).
 
 GET  /api/typst/kits         {kits: [name]}
-GET  /api/typst/kit?name=    {name, path, builtin, text, title, pieces, arrows}; builtin: there is no document yet
-POST /api/typst/kit {text}   {title, pieces, arrows} of a kit's text before it is saved
+GET  /api/typst/kit?name=    {name, path, builtin, text, title, pieces, arrows, areas}; builtin: there is no document yet
+POST /api/typst/kit {text}   {title, pieces, arrows, areas} of a kit's text before it is saved
 
-The pieces and arrows are what the kit's own call of kit() says, read by compiling it in the figures' sandbox, so
+The pieces, arrows and areas are what the kit's own call of kit() says, read by compiling it in the figures' sandbox, so
 nothing else has to understand Typst. A text that is no kit is a 422 with Typst's message.
 """
 from __future__ import annotations
@@ -33,9 +33,9 @@ def _described(name: str, text: str) -> dict:
     # the label is the kit's to write too, so what it holds is not taken on trust
     if not (isinstance(data, dict) and isinstance(data.get("name"), str)
             and all(isinstance(data.get(key), list) and all(isinstance(e, dict) and isinstance(e.get("id"), str) for e in data[key])
-                    for key in ("pieces", "arrows"))):
+                    for key in ("pieces", "arrows", "areas"))):
         raise FigureError(422, f'the kit "{name}" has no #kit(...) call')
-    return {"title": data["name"], "pieces": data["pieces"], "arrows": data["arrows"]}
+    return {"title": data["name"], "pieces": data["pieces"], "arrows": data["arrows"], "areas": data["areas"]}
 
 
 async def _describe(name: str, text: str) -> dict:

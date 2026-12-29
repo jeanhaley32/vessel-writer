@@ -52,18 +52,20 @@
 // the picture is which box or arrow, and the drawing's text is outlines, so with the input `parts` set each
 // one also carries a number in a stroke attribute that no reader sees: an invisible rectangle whose miter
 // limit is the number for a box, its smallest size, a label and the origin, the same eight-sided through the
-// points an arrow can take hold of, one inside the words of a box or an arrow, and a stroke width a few millionths wider for an arrow. A mark takes no room, so the drawing is the same with and without them.
+// points an arrow can take hold of, one inside the words of a box or an arrow, and a stroke width a few millionths wider for an arrow. An area has the
+// same for its frame, the least it can be, its title and its points. A mark takes no room, so the drawing is the same with and without them.
 #let _parts = "parts" in sys.inputs
 #let _mark(code, w, h, dx: 0pt, dy: 0pt, through: none) = {
   let stroke = (paint: rgb(0, 0, 0, 0), thickness: 1pt, miter-limit: code)
   box(width: 0pt, height: 0pt, place(top + left, dx: dx, dy: dy,
     if through == none { rect(width: calc.max(w, 0.01pt), height: calc.max(h, 0.01pt), fill: none, stroke: stroke) } else { polygon(fill: none, stroke: stroke, ..through) }))
 }
-#let _mark-of = (node: 100000, least: 200000, label: 300000, origin: 400000, points: 500000, words: 600000, word: 700000)
+#let _mark-of = (node: 100000, least: 200000, label: 300000, origin: 400000, points: 500000, words: 600000, word: 700000,
+  area: 800000, area-least: 900000, area-title: 1000000, area-points: 1100000, area-words: 1200000, area-frame: 1300000)
 
-// `at` and `size` as two lengths in points, or an error that names the node
-#let _pair(id, key, value, low, high) = {
-  let start = "flow: node \"" + str(id) + "\": " + key
+// `at` and `size` as two lengths in points, or an error that names whose they are
+#let _pair(whose, key, value, low, high) = {
+  let start = "flow: " + whose + ": " + key
   if type(value) != array or value.len() != 2 or value.any(v => type(v) != length) {
     panic(start + " is two lengths, like (120pt, 40pt), got " + repr(value))
   }
@@ -78,19 +80,19 @@
   if type(n) != array or n.len() < 2 {
     panic("flow: a node is (\"id\", \"Label\", ...options), got " + repr(n))
   }
-  let spec = (id: n.at(0), label: n.at(1), shape: "rect", kind: none, at: none, size: none, outline: (:), wrap: none)
+  let spec = (id: n.at(0), label: n.at(1), shape: "rect", kind: none, at: none, size: none, layer: none, outline: (:), wrap: none)
   for o in n.slice(2) {
     if type(o) == int { spec.kind = o }
     else if type(o) == str and o in _shapes { spec.shape = o }
     else if type(o) == dictionary {
       // a key that is not known here is let through: a chart may carry more about a node than this draws
-      for (k, v) in o { if k in ("id", "label", "shape", "at", "size") or k == "kind" and type(v) == int { spec.insert(k, v) } }
+      for (k, v) in o { if k in ("id", "label", "shape", "at", "size", "layer") or k == "kind" and type(v) == int { spec.insert(k, v) } }
     }
     else { panic("flow: node \"" + str(spec.id) + "\" has an option I do not know: " + repr(o) + ". Shapes: " + _shapes.keys().join(", ") + "; a colour is an integer 1 to 6") }
   }
   if spec.kind == none and spec.shape != "text" { spec.kind = _shape-kind.at(spec.shape, default: 1) }
-  if spec.at != none { spec.at = _pair(spec.id, "at", spec.at, -5000pt, 5000pt) }
-  if spec.size != none { spec.size = _pair(spec.id, "size", spec.size, 0pt, 2000pt) }
+  if spec.at != none { spec.at = _pair("node \"" + str(spec.id) + "\"", "at", spec.at, -5000pt, 5000pt) }
+  if spec.size != none { spec.size = _pair("node \"" + str(spec.id) + "\"", "size", spec.size, 0pt, 2000pt) }
   spec
 }
 
@@ -125,6 +127,7 @@
   "bottom": (0, 1), "bottom-left": (-1, 1), "left": (-1, 0), "top-left": (-1, -1),
 )
 
+#let _area-radius = 7pt
 // Where such a point is on the drawn outline, from the middle of the box: where a line from the middle to that
 // side or corner of the box around the shape meets it.
 #let _touch(shape, least, size, point) = {
@@ -139,8 +142,8 @@
   }
   if shape in ("circle", "ellipse") { if diagonal { part = calc.sqrt(0.5) } }
   else if shape == "diamond" { if diagonal { part = 0.5 } }
-  else if shape in ("rect", "pill") and diagonal {
-    let r = if shape == "pill" { calc.min(a, b) } else { calc.min(4pt, a, b) }
+  else if shape in ("rect", "pill", "area") and diagonal {
+    let r = if shape == "pill" { calc.min(a, b) } else { calc.min(if shape == "area" { _area-radius } else { 4pt }, a, b) }
     // on the arc round the corner: |t (a, b) - (a - r, b - r)| = r
     let (a, b, r) = (a / 1pt, b / 1pt, r / 1pt)
     let (p, q, c) = (a * a + b * b, a * (a - r) + b * (b - r), calc.pow(a - r, 2) + calc.pow(b - r, 2) - r * r)
@@ -188,7 +191,7 @@
   if type(e) != array or e.len() < 2 {
     panic("flow: an edge is (\"from\", \"to\", \"label\"), got " + repr(e))
   }
-  let spec = (from: e.at(0), to: e.at(1), label: none, leave: "auto", arrive: "auto", heads: "end", line: "solid", colour: none, width: 0.9pt)
+  let spec = (from: e.at(0), to: e.at(1), label: none, leave: "auto", arrive: "auto", heads: "end", line: "solid", colour: none, width: 0.9pt, layer: none)
   let start = "flow: the arrow from \"" + str(spec.from) + "\" to \"" + str(spec.to) + "\": "
   let one-of(key, value, names) = if value in names { value } else {
     panic(start + key + " is one of " + names.map(repr).join(", ") + ", got " + repr(value))
@@ -206,6 +209,7 @@
     for (k, v) in o {      // a key that is not known here is let through, as a node's is
       if k == "from" { spec.leave = one-of(k, v, _points.keys() + ("auto",)) }
       else if k == "to" { spec.arrive = one-of(k, v, _points.keys() + ("auto",)) }
+      else if k == "layer" { spec.layer = v }
       else if k == "heads" { spec.heads = one-of(k, v, ("end", "start", "both", "none")) }
       else if k == "line" { spec.line = one-of(k, v, ("solid", "dashed", "dotted")) }
       else if k == "colour" { spec.colour = if type(v) == int { v } else { panic(start + "colour is a number 1 to 6, got " + repr(v)) } }
@@ -272,6 +276,134 @@
   t0 < t1
 }
 
+// --- areas and layers --------------------------------------------------------
+#let _area-side = 14pt      // between a frame and what is in it; over the top, the title has the room
+
+#let _layers(value) = {
+  if type(value) != array { panic("flow: layers is a list of names, and one name needs a comma after it") }
+  let layers = value.map(entry => {
+    let (name, options) = if type(entry) == str { (entry, (:)) }
+      else if type(entry) == array and entry.len() == 2 and type(entry.first()) == str and type(entry.last()) == dictionary { entry }
+      else { panic("flow: a layer is \"Name\" or (\"Name\", (hidden: true, locked: true)), got " + repr(entry)) }
+    let flag(key) = {
+      let value = options.at(key, default: false)
+      if type(value) != bool { panic("flow: layer \"" + name + "\": " + key + " is true or false, got " + repr(value)) }
+      value
+    }
+    (name: name, hidden: flag("hidden"), locked: flag("locked"))
+  })
+  let names = layers.map(l => l.name)
+  for (i, name) in names.enumerate() { if names.position(other => other == name) != i { panic("flow: two layers are called \"" + name + "\"") } }
+  layers
+}
+
+// Which layer a thing is in, counted from the back. A chart without layers has one, whatever its things say.
+#let _layer-of(layers, name, whose) = {
+  if layers.len() == 0 or name == none { return 0 }
+  let found = layers.position(l => l.name == name)
+  if found == none { panic("flow: " + whose + ": there is no layer " + repr(name) + ". Layers: " + layers.map(l => l.name).join(", ")) }
+  found
+}
+
+#let _area(entry) = {
+  if type(entry) != array or entry.len() < 3 or type(entry.first()) != str {
+    panic("flow: an area is (\"id\", \"Title\", (\"what\", \"it holds\"), ..options), got " + repr(entry))
+  }
+  let (id, title, holds) = entry.slice(0, 3)
+  let whose = "area \"" + id + "\""
+  if type(holds) != array or holds.any(h => type(h) != str) {
+    panic("flow: " + whose + ": what it holds is a list of ids, and one id needs a comma after it, got " + repr(holds))
+  }
+  let spec = (id: id, title: title, holds: holds, colour: none, line: "solid", at: none, size: none, layer: none, kind: none)
+  for o in entry.slice(3) {
+    if type(o) != dictionary { panic("flow: " + whose + ": its options are a dictionary, like (colour: 2), got " + repr(o)) }
+    for (k, v) in o {      // a key that is not known here is let through, as a node's is
+      if k == "colour" { spec.colour = if type(v) == int { v } else { panic("flow: " + whose + ": colour is a number 1 to 6, got " + repr(v)) } }
+      else if k in ("at", "size", "layer") or k == "kind" and type(v) == str { spec.insert(k, v) }
+    }
+  }
+  if spec.at != none { spec.at = _pair(whose, "at", spec.at, -5000pt, 5000pt) }
+  if spec.size != none { spec.size = _pair(whose, "size", spec.size, 0pt, 2000pt) }
+  spec
+}
+
+// The area each node and area is in, by its id. Nothing is guessed: only what an area names is in it.
+#let _holders(areas, nodes) = {
+  let ids = areas.map(a => a.id)
+  for (j, id) in ids.enumerate() {
+    if ids.position(other => other == id) != j { panic("flow: two areas are called \"" + id + "\"") }
+    if id in nodes { panic("flow: \"" + id + "\" is both a node and an area") }
+  }
+  let holder = (:)
+  for (j, area) in areas.enumerate() {
+    for id in area.holds {
+      if id not in nodes and id not in ids { panic("flow: area \"" + area.id + "\" holds \"" + id + "\", which is neither a node nor an area") }
+      if id in holder {
+        if holder.at(id) == j { panic("flow: area \"" + area.id + "\" names \"" + id + "\" twice") }
+        panic("flow: \"" + id + "\" is in two areas, \"" + ids.at(holder.at(id)) + "\" and \"" + area.id + "\"")
+      }
+      holder.insert(id, j)
+    }
+  }
+  for id in ids {
+    let path = (id,)
+    while path.last() in holder {
+      let up = ids.at(holder.at(path.last()))
+      if up in path { panic("flow: areas hold each other in a circle: " + (path.slice(path.position(p => p == up)) + (up,)).map(p => "\"" + p + "\"").join(" is in ")) }
+      path.push(up)
+    }
+  }
+  holder
+}
+
+// The areas inside `up` (none: all of them), each before what it holds, those side by side as the source has them.
+#let _outer-first(areas, holder, up) = {
+  let out = ()
+  for (j, area) in areas.enumerate() {
+    if holder.at(area.id, default: none) == up { out += (j,) + _outer-first(areas, holder, j) }
+  }
+  out
+}
+
+// Room for things side by side, across the flow. Each wants its middle at `want`, reaches `below` and `above` from
+// there, and has to stay clear of those whose `ranks` it shares; their order is kept. With `holes`, a function that
+// says whether something that is not one of them lies between two, they close up over it and stay where they were
+// on the whole. Without, each moves as little as it can, to either side.
+#let _apart(items, gap, holes: none) = {
+  let order = range(items.len()).sorted(key: i => (items.at(i).want, i))
+  let shares(i, j) = items.at(i).ranks.first() <= items.at(j).ranks.last() and items.at(j).ranks.first() <= items.at(i).ranks.last()
+  let clear(i, j) = items.at(i).above + gap + items.at(j).below
+  let want = items.map(t => t.want)
+  let up = want
+  for (at, j) in order.enumerate() {
+    let before = order.slice(0, at).filter(i => shares(i, j))
+    if before.len() == 0 { continue }
+    let least = calc.max(..before.map(i => up.at(i) + clear(i, j)))
+    let close = holes != none and holes(items.at(before.last()), items.at(j))
+    up.at(j) = if close { least } else { calc.max(want.at(j), least) }
+  }
+  if holes != none {
+    let back = (want.sum(default: 0pt) - up.sum(default: 0pt)) / calc.max(items.len(), 1)
+    return up.map(x => x + back)
+  }
+  let down = want
+  let turned = order.rev()
+  for (at, i) in turned.enumerate() {
+    let after = turned.slice(0, at).filter(j => shares(i, j))
+    if after.len() > 0 { down.at(i) = calc.min(want.at(i), ..after.map(j => down.at(j) - clear(i, j))) }
+  }
+  range(items.len()).map(i => (up.at(i) + down.at(i)) / 2)
+}
+
+#let _area-paint(spec) = if spec.colour == none { theme.ink-soft } else { dia(spec.colour) }
+// see-through, so that areas inside one another show how deep they are and nothing under a later layer's is lost
+#let _area-box(spec, width, height, body, radius: _area-radius) = {
+  let paint = _area-paint(spec)
+  box(width: width, height: height, radius: radius, fill: paint.transparentize(93%),
+    stroke: (paint: paint.transparentize(35%), thickness: 0.7pt, dash: spec.line), body)
+}
+#let _area-title(spec, title) = text(size: 8pt, weight: "semibold", fill: _area-paint(spec), [#title])
+
 // --- kits --------------------------------------------------------------------
 // A kit is a set of ready-made boxes and arrows that a chart names: flow(kit: "Architecture", ...). Its file is one
 // call of kit() with plain data, which draws the kit as a sheet of its own and carries the data for flow() to read.
@@ -333,6 +465,14 @@
     heads: one-of("heads", _head-styles), colour: _colour(start, entry), width: width)
 }
 
+#let _area-kind(kit, entry) = {
+  let start = "kit \"" + kit + "\": area \"" + entry.id + "\": "
+  let line = entry.at("line", default: "solid")
+  if line not in _line-styles { panic(start + "line is one of " + _line-styles.map(repr).join(", ") + ", got " + repr(line)) }
+  let name = _words(start, entry, "name", entry.id)
+  (id: entry.id, name: name, meaning: _words(start, entry, "meaning", name), line: line, colour: _colour(start, entry))
+}
+
 // a piece drawn small, for the kit's sheet and the key of a chart
 #let _swatch(piece) = {
   let colour = if piece.colour == none { _shape-kind.at(piece.shape, default: 1) } else { piece.colour }
@@ -362,6 +502,8 @@
   })
 }
 
+#let _area-kind-swatch(kind) = _area-box(kind, 22pt, 15pt, none, radius: 3pt)
+
 // the kit on its own: what there is to choose from
 #let _sheet(kit) = {
   let row(mark, name, meaning) = (align(center + horizon, mark), align(horizon, strong(name)),
@@ -370,6 +512,7 @@
   v(2pt)
   grid(columns: (28pt, auto, auto), column-gutter: 9pt, row-gutter: 8pt,
     ..kit.pieces.map(p => row(_swatch(p), p.name, p.meaning)).flatten(),
+    ..kit.areas.map(a => row(_area-kind-swatch(a), a.name, a.meaning)).flatten(),
     ..kit.arrows.map(a => row(_arrow-swatch(a), a.name, a.meaning)).flatten(),
   )
 }
@@ -380,27 +523,29 @@
   else if value != none and value.em == 0 { value.abs / 1pt }
 }
 
-/// A kit of flowchart pieces and arrow kinds. pieces: (id:, name:, shape:, colour:, size:, group:, meaning:, draw:),
-/// all but the id optional. arrows: (id:, name:, meaning:, line:, heads:, colour:, width:), likewise.
-#let kit(name: none, pieces: (), arrows: ()) = {
+/// A kit of flowchart pieces, arrow kinds and area kinds. pieces: (id:, name:, shape:, colour:, size:, group:, meaning:, draw:),
+/// all but the id optional. arrows: (id:, name:, meaning:, line:, heads:, colour:, width:), likewise, and so
+/// areas: (id:, name:, meaning:, line:, colour:).
+#let kit(name: none, pieces: (), arrows: (), areas: ()) = {
   if type(name) != str or name == "" { panic("kit: name is the kit's name in quotes") }
   let data = (name: name, pieces: _entries(name, "pieces", pieces).map(p => _piece(name, p)),
-    arrows: _entries(name, "arrows", arrows).map(a => _arrow(name, a)))
+    arrows: _entries(name, "arrows", arrows).map(a => _arrow(name, a)), areas: _entries(name, "areas", areas).map(a => _area-kind(name, a)))
   // the first is what flow() reads; the second is the same without its drawings, for the page to list
   [#metadata((vessel-kit: data))]
   [#metadata((name: name, pieces: data.pieces.map(p => (id: p.id, name: p.name, meaning: p.meaning, group: p.group, shape: p.shape,
     colour: p.colour, size: _points-of(p.size), drawn: p.draw != none)), arrows: data.arrows.map(a => (id: a.id, name: a.name, meaning: a.meaning, line: a.line,
-    heads: a.heads, colour: a.colour, width: _points-of(a.width))))) <vessel-kit>]
+    heads: a.heads, colour: a.colour, width: _points-of(a.width))), areas: data.areas)) <vessel-kit>]
   _sheet(data)
 }
 
 // The key under a chart: the pieces and arrow kinds it uses and no others, in the kit's order, as wide as the chart
 // but never too narrow to read.
-#let _key(kit, pieces, arrows, width) = {
+#let _key(kit, pieces, areas, arrows, width) = {
   // every mark in a slot of one height, so the words of a line stand level whatever their mark is
   let entry(mark, meaning) = box(inset: (right: 12pt), grid(columns: (auto, auto), column-gutter: 4pt, rows: 18pt, align: horizon,
     mark, text(size: 8pt, fill: theme.ink, meaning)))
-  let shown = kit.pieces.filter(p => p.id in pieces).map(p => entry(_swatch(p), p.meaning)) + kit.arrows.filter(a => a.id in arrows).map(a => entry(_arrow-swatch(a), a.meaning))
+  let of(list, used, swatch) = list.filter(e => e.id in used).map(e => entry(swatch(e), e.meaning))
+  let shown = of(kit.pieces, pieces, _swatch) + of(kit.areas, areas, _area-kind-swatch) + of(kit.arrows, arrows, _arrow-swatch)
   if shown.len() == 0 { return none }
   block(width: calc.max(width, 240pt), inset: (top: 7pt), stroke: (top: 0.5pt + theme.line), {
     set par(leading: 0.35em)
@@ -469,6 +614,13 @@
   _edge(e.slice(0, 2) + (look,) + e.slice(2)) + (arrow: id)
 }
 
+// An area of a chart with a kit: what it says itself wins over its kind.
+#let _kit-area(area, kit) = {
+  if kit == none or area.kind == none { return area + (kind: none) }
+  let kind = _known(kit, "areas", area.kind, "flow: area \"" + area.id + "\": ")
+  area + (line: kind.line, colour: if area.colour == none { kind.colour } else { area.colour })
+}
+
 /// A flowchart. nodes: ("id", "Label", ..options) with options a shape name ("pill", "diamond",
 /// "circle", "db", "io", "hex", ...) and/or a colour 1 to 6. edges: ("from", "to", "label", ..flags)
 /// with flags "dashed", "plain" (no arrowhead) or "both". Without edges the nodes are chained in order;
@@ -481,8 +633,12 @@
 /// node is routed around it. check: true makes a node or label that overlaps another an error.
 /// kit: a kit's name; a node or edge with (kind: "id") in its dictionary then looks as that piece or arrow of it.
 /// key: true draws under the chart what its pieces and arrow kinds mean, those it uses only.
+/// areas: titled frames behind the boxes, ("id", "Title", ("node or area id", ..), ..options), with options a dictionary
+/// (colour:, at:, size:, layer:, kind:). One holds what it names and nothing else, and is drawn round it unless it has a
+/// frame of its own. An edge may name an area as it names a node. layers: back to front, "Name" or ("Name",
+/// (hidden: true, locked: true)); a node, edge or area says its own with (layer: "Name"), else it is in the first.
 /// kits and known are filled in by whoever compiles the chart: each kit's file, and the names there are.
-#let flow(nodes, edges: (), dir: "right", gap: auto, check: false, kit: none, key: false, kits: (:), known: ()) = context {
+#let flow(nodes, edges: (), dir: "right", gap: auto, check: false, kit: none, key: false, areas: (), layers: (), kits: (:), known: ()) = context {
   if dir not in ("right", "down", "left", "up") {
     panic("flow: dir is \"right\", \"down\", \"left\" or \"up\", got " + repr(dir))
   }
@@ -495,13 +651,30 @@
     let boxed = nodes.filter(s => s.shape != "text")      // words beside a chart are not a step of it
     range(1, boxed.len()).map(i => (boxed.at(i - 1).id, boxed.at(i).id))
   } else { edges }.map(e => _kit-edge(e, chosen))
+  let layers = _layers(layers)
+  if type(areas) != array or areas.len() > 0 and type(areas.first()) == str { panic("flow: areas is a list, and one area needs a comma after it") }
+  let areas = areas.map(a => _kit-area(_area(a), chosen))
+  let holder = _holders(areas, nodes.map(s => str(s.id)))
+  let na = areas.len()
+  // an area that holds nothing stands in the layout as a box does, after all the boxes
+  let hollow = range(na).filter(j => areas.at(j).holds.len() == 0)
+  let nodes = nodes + hollow.map(j => (id: areas.at(j).id, label: "", shape: "rect", kind: 1, at: areas.at(j).at, size: none,
+    layer: none, outline: (:), wrap: none, hollow: j))
   let n = nodes.len()
-  if n == 0 {
-    return box(inset: (x: 30pt, y: 22pt), radius: 4pt, stroke: (paint: theme.ink-soft, thickness: 0.6pt, dash: "dashed"), {
-      if _parts { place(center + horizon, _mark(_mark-of.origin, 1pt, 1pt)) }
-      text(size: 9pt, fill: theme.ink-soft)[An empty chart]
-    })
-  }
+  let real = range(n - hollow.len())      // the boxes proper
+  let placeholder(words) = box(inset: (x: 30pt, y: 22pt), radius: 4pt, stroke: (paint: theme.ink-soft, thickness: 0.6pt, dash: "dashed"), {
+    if _parts { place(center + horizon, _mark(_mark-of.origin, 1pt, 1pt)) }
+    text(size: 9pt, fill: theme.ink-soft, words)
+  })
+  if n == 0 and na == 0 { return placeholder[An empty chart] }
+  // hidden things are laid out like the rest, so that hiding a layer moves no box, and are only not drawn
+  let node-layer = real.map(i => _layer-of(layers, nodes.at(i).layer, "node \"" + str(nodes.at(i).id) + "\""))
+  let area-layer = areas.map(a => _layer-of(layers, a.layer, "area \"" + a.id + "\""))
+  let edge-layer = edges.map(e => _layer-of(layers, e.layer, "the arrow from \"" + str(e.from) + "\" to \"" + str(e.to) + "\""))
+  let hidden(layer) = layers.len() > 0 and layers.at(layer).hidden
+  let seen = real.filter(i => not hidden(node-layer.at(i)))
+  let seen-areas = range(na).filter(j => not hidden(area-layer.at(j)))
+  if seen.len() == 0 and seen-areas.len() == 0 { return placeholder[Everything is on a hidden layer] }
   let across = dir in ("right", "left")
   let (gx, gy) = if gap == auto { if across { (34pt, 18pt) } else { (18pt, 28pt) } } else if type(gap) == array { gap } else { (gap, gap) }
   let (gap-m, gap-u) = if across { (gx, gy) } else { (gy, gx) }   // along the flow, and across it
@@ -509,17 +682,36 @@
   let sep = 3pt         // a label's distance from its edge
   let lane = 11pt       // how far into a gap a routed edge runs along it
 
+  // An arrow's end is a box's number, or n + j for area j
   let index = (:)
-  for (i, s) in nodes.enumerate() { index.insert(str(s.id), i) }
+  for i in real { index.insert(str(nodes.at(i).id), i) }
+  for (j, a) in areas.enumerate() { index.insert(a.id, n + j) }
   let at(id) = {
     let i = index.at(str(id), default: none)
-    if i == none { panic("flow: an edge names \"" + str(id) + "\", which is not a node. Nodes: " + nodes.map(s => str(s.id)).join(", ")) }
+    if i == none {
+      panic("flow: an edge names \"" + str(id) + "\", which is not a node. Nodes: " + real.map(i => str(nodes.at(i).id)).join(", ")
+        + if na > 0 { ". Areas: " + areas.map(a => a.id).join(", ") })
+    }
     i
   }
   let pairs = edges.map(e => (at(e.from), at(e.to)))
-  let fwd = pairs.filter(p => p.at(0) < p.at(1))
-  // words placed by hand with no arrow to them are no part of the layout
-  let aside = range(n).filter(i => nodes.at(i).shape == "text" and nodes.at(i).at != none and pairs.all(p => i not in p))
+  // what an area holds, in boxes of the layout; an end of an arrow is its box, or those of its area
+  let order = _outer-first(areas, holder, none)
+  let within = ((),) * na
+  for j in order.rev() {
+    within.at(j) = if j in hollow { (real.len() + hollow.position(h => h == j),) } else {
+      areas.at(j).holds.map(id => if index.at(id) < n { (index.at(id),) } else { within.at(index.at(id) - n) }).flatten()
+    }
+  }
+  let leaves(v) = if v < n { (v,) } else { within.at(v - n) }
+  // ranks follow the list: an arrow is forward when its start is listed first, an area where its first box is
+  let fwd = if na == 0 { pairs.filter(p => p.at(0) < p.at(1)) } else {
+    pairs.filter(((a, b)) => calc.min(..leaves(a)) < calc.min(..leaves(b)))
+      .map(((a, b)) => leaves(a).map(x => leaves(b).filter(y => x < y).map(y => (x, y)))).flatten().chunks(2)
+  }
+  // words or an empty area placed by hand with no arrow to them are no part of the layout
+  let aside = range(n).filter(i => (nodes.at(i).shape == "text" and pairs.all(p => i not in p)
+    or "hollow" in nodes.at(i) and pairs.all(p => n + nodes.at(i).hollow not in p)) and nodes.at(i).at != none)
   let rank = _ranks(n, fwd).enumerate().map(((i, r)) => if i in aside { -1 } else { r })
   let nr = calc.max(0, ..rank) + 1
 
@@ -532,7 +724,15 @@
   }
   let sizes = ()
   let known = (:)      // nodes alike in shape and text are measured once
+  let titles = areas.map(a => measure(_area-title(a, a.title)))
+  let titled = titles.map(t => t.height + 14pt)      // the room over what is in an area
   for s in nodes {
+    if "hollow" in s {
+      let (j, title) = (s.hollow, titles.at(s.hollow))
+      let size = if areas.at(j).size == none { (0pt, 0pt) } else { areas.at(j).size }
+      sizes.push((width: calc.max(96pt, title.width + 2 * _area-side, size.at(0)), height: calc.max(56pt, titled.at(j) + _area-side + 14pt, size.at(1))))
+      continue
+    }
     let key = s.shape + "|" + repr(s.label) + if s.wrap != none { repr(s.wrap) } + if s.at("draw", default: none) != none { "|" + s.piece + str(s.kind) }
     if key not in known { known.insert(key, measure(_diagram(_fl-node((0, 0), s)))) }
     sizes.push(known.at(key))
@@ -561,6 +761,7 @@
   // how each edge runs: "loop" (same rank), "next" (one rank on), "back" (one rank back), "far" (skips
   // ranks forward) or "wrap" (skips ranks backward)
   let kind = pairs.map(p => {
+    if p.at(0) >= n or p.at(1) >= n { return "area" }      // it goes by where the frames are
     let d = rank.at(p.at(1)) - rank.at(p.at(0))
     if d == 0 { "loop" } else if d == 1 { "next" } else if d == -1 { "back" } else if d > 1 { "far" } else { "wrap" }
   })
@@ -591,10 +792,99 @@
     for (j, v) in members.enumerate() { u.at(v) = got.at(j) }
   }
 
+  // the room round what an area holds: below and above it across the flow, before and after it along the flow
+  let room(j) = {
+    let (top, side) = (titled.at(j), _area-side)
+    if across { (top, side, side, side) } else if dir == "down" { (side, side, top, side) } else { (side, side, side, top) }
+  }
+  // text placed by hand is out of the layout, and so is an area that holds nothing else
+  let laid = within.map(boxes => boxes.filter(i => i not in aside))
+  let ranks-of = laid.map(boxes => if boxes.len() == 0 { (-1, -1) } else { (calc.min(..boxes.map(i => rank.at(i))), calc.max(..boxes.map(i => rank.at(i)))) })
+  // An area across the flow, from where its boxes are at `u`: (from, to)
+  let band(j, u, bands) = {
+    if j in hollow { let i = within.at(j).first(); return (u.at(i) - eu.at(i) / 2, u.at(i) + eu.at(i) / 2) }
+    let held = areas.at(j).holds.map(id => index.at(id)).filter(v => if v < n { v not in aside } else { laid.at(v - n).len() > 0 })
+      .map(v => if v < n { (u.at(v) - wide.at(v) / 2, u.at(v) + wide.at(v) / 2) } else { bands.at(v - n) })
+    let (below, above, ..) = room(j)
+    let (from, to) = (calc.min(..held.map(h => h.first())) - below, calc.max(..held.map(h => h.last())) + above)
+    (from, if across { to } else { calc.max(to, from + titles.at(j).width + 2 * _area-side) })
+  }
+  // What one area (none: the chart) holds, as things to set side by side
+  let members(up, u, bands) = {
+    let out = ()
+    for i in real {
+      if i not in aside and holder.at(str(nodes.at(i).id), default: none) == up {
+        out.push((want: u.at(i), below: wide.at(i) / 2, above: wide.at(i) / 2, ranks: (rank.at(i),), boxes: (i,)))
+      }
+    }
+    for j in range(na) {
+      if holder.at(areas.at(j).id, default: none) == up and laid.at(j).len() > 0 {
+        let (from, to) = bands.at(j)
+        out.push((want: (from + to) / 2, below: (to - from) / 2, above: (to - from) / 2, ranks: ranks-of.at(j), boxes: laid.at(j)))
+      }
+    }
+    out
+  }
+  // An area's boxes are brought together, the innermost first, and then whole areas and the boxes in none are set
+  // clear of one another. Those outside follow what they hang from, which is why this goes twice.
+  let bands = ((0pt, 0pt),) * na
+  if na > 0 {
+    let natural = u
+    for j in order.rev() {
+      if laid.at(j).len() == 0 { continue }
+      if j not in hollow {
+        let held = members(j, u, bands)
+        let others = real.filter(i => i not in aside and i not in within.at(j))
+        let holes(p, q) = others.any(i => natural.at(i) > p.want and natural.at(i) < q.want
+          and rank.at(i) >= q.ranks.first() and rank.at(i) <= q.ranks.last())
+        let got = _apart(held, gap-u, holes: holes)
+        for (at, thing) in held.enumerate() {
+          for i in thing.boxes { u.at(i) += got.at(at) - thing.want }
+        }
+        // the areas inside have gone with their boxes
+        for k in order.rev() { if k != j and laid.at(k).len() > 0 and laid.at(k).all(i => i in laid.at(j)) { bands.at(k) = band(k, u, bands) } }
+      }
+      bands.at(j) = band(j, u, bands)
+    }
+    let gathered = u
+    let top = members(none, gathered, bands)
+    for _ in range(2) {
+      let want = top.map(thing => {
+        let pulls = fwd.filter(((a, b)) => b in thing.boxes and a not in thing.boxes).map(((a, b)) => u.at(a) - natural.at(a))
+        thing.want + if pulls.len() > 0 { pulls.sum() / pulls.len() } else { 0pt }
+      })
+      let got = _apart(top.zip(want).map(((thing, want)) => thing + (want: want)), gap-u)
+      for (at, thing) in top.enumerate() { for i in thing.boxes { u.at(i) = gathered.at(i) + got.at(at) - thing.want } }
+    }
+    for j in order.rev() { if laid.at(j).len() > 0 { bands.at(j) = band(j, u, bands) } }
+  }
+  // the frames that stand in each gap, over the boxes of the rank before it and of the one after
+  let lead = (0pt,) * na
+  let trail = (0pt,) * na
+  for j in order.rev() {
+    if j in hollow or laid.at(j).len() == 0 { continue }
+    let inner(list, end) = areas.at(j).holds.map(id => index.at(id) - n).filter(k => k >= 0 and ranks-of.at(k).at(end) == ranks-of.at(j).at(end)).map(k => list.at(k))
+    let (.., before, after) = room(j)
+    lead.at(j) = before + calc.max(0pt, ..inner(lead, 0))
+    trail.at(j) = after + calc.max(0pt, ..inner(trail, 1))
+    // a title wider than what is under it runs on to the right
+    let (first, last) = ranks-of.at(j)
+    if across and first == last {
+      let over = calc.max(0pt, titles.at(j).width - calc.max(..laid.at(j).map(i => em.at(i))))
+      if dir == "right" { trail.at(j) += over } else { lead.at(j) += over }
+    }
+  }
+  let framed-before = range(nr).map(r => calc.max(0pt, ..range(na).filter(j => ranks-of.at(j).first() == r).map(j => lead.at(j))))
+  let framed-after = range(nr).map(r => calc.max(0pt, ..range(na).filter(j => ranks-of.at(j).last() == r).map(j => trail.at(j))))
+
   // positions along the flow: a gap between ranks holds the widest label on the edges across it
   let rext = range(nr).map(r => calc.max(0pt, ..range(n).filter(v => rank.at(v) == r).map(v => em.at(v))))
   let band-of(k) = {   // the gap a labelled edge's label sits in, or none
     if lsize.at(k) == none { return none }
+    if kind.at(k) == "area" {
+      let (from, to) = pairs.at(k).map(v => leaves(v).map(i => rank.at(i)))
+      return if calc.max(..from) < calc.min(..to) { calc.max(..from) } else if calc.max(..to) < calc.min(..from) { calc.max(..to) }
+    }
     let (ra, rb) = (rank.at(pairs.at(k).at(0)), rank.at(pairs.at(k).at(1)))
     if kind.at(k) == "next" or kind.at(k) == "far" { ra } else if kind.at(k) == "back" { rb } else { none }
   }
@@ -606,15 +896,18 @@
       turns += (calc.min(ra, rb), calc.max(ra, rb) - 1)
     }
   }
-  let along(bands) = {
+  let along(labelled) = {
     let gaps = (gap-m,) * calc.max(nr - 1, 0)
     for (k, e) in edges.enumerate() {
       let b = band-of(k)
-      if b != none and k in bands { gaps.at(b) = calc.max(gaps.at(b), lsize.at(k).m + 2 * pad + if b in turns { 2 * lane } else { 0pt }) }
+      if b != none and k in labelled { gaps.at(b) = calc.max(gaps.at(b), lsize.at(k).m + 2 * pad + if b in turns { 2 * lane } else { 0pt }) }
     }
+    // frames take their room besides, and a label stays clear between them
+    let free = gaps
+    for r in range(gaps.len()) { gaps.at(r) += framed-after.at(r) + framed-before.at(r + 1) }
     let mpos = (0pt,)
     for r in range(1, nr) { mpos.push(mpos.at(r - 1) + rext.at(r - 1) / 2 + gaps.at(r - 1) + rext.at(r) / 2) }
-    (mpos: mpos, mid: range(nr - 1).map(r => mpos.at(r) + rext.at(r) / 2 + gaps.at(r) / 2))
+    (mpos: mpos, mid: range(nr - 1).map(r => mpos.at(r) + rext.at(r) / 2 + framed-after.at(r) + free.at(r) / 2))
   }
   // does the straight line between two nodes pass through any other node?
   let blocked(a, b, mpos) = {
@@ -644,7 +937,7 @@
   let spot = range(n).map(i => (u.at(i), if i in aside { 0pt } else { mpos.at(rank.at(i)) }))
   let ext = range(n).map(i => (eu.at(i), em.at(i)))
   let unpage(x, y) = if dir == "right" { (y, x) } else if dir == "left" { (y, -x) } else if dir == "down" { (x, y) } else { (x, -y) }
-  let placed = range(n).filter(i => nodes.at(i).at != none)
+  let placed = real.filter(i => nodes.at(i).at != none)
   let moved = placed      // and the automatic ones that had to make way
   for i in placed {
     let (w, h) = drawn.at(i).map(z => z + 1pt)
@@ -655,7 +948,7 @@
   let meets(i, p, others) = others.any(j => {
     range(2).all(z => calc.abs(p.at(z) - spot.at(j).at(z)) < reach(i, j, z) + 4pt)
   })
-  for i in range(n) {
+  for i in real {
     if i in placed or not meets(i, spot.at(i), placed) { continue }
     // aside to the nearest free place on its own step
     let (here, m) = spot.at(i)
@@ -665,6 +958,45 @@
     spot.at(i) = (free.sorted(key: z => calc.abs(z - here)).first(), m)
     moved.push(i)
   }
+  // The frames, from where the boxes ended up: (left, right, top, bottom) as `at` counts, y down. `needs` is what
+  // one has to be for what it holds.
+  let middle(v) = { let (x, y) = page(..spot.at(v)); (x, -y) }
+  let rect-of(x, y, w, h) = (x - w / 2, x + w / 2, y - h / 2, y + h / 2)
+  let join(rects) = (calc.min(..rects.map(r => r.at(0))), calc.max(..rects.map(r => r.at(1))), calc.min(..rects.map(r => r.at(2))), calc.max(..rects.map(r => r.at(3))))
+  let frames = (none,) * na
+  let needs = (none,) * na
+  for j in order.rev() {
+    let area = areas.at(j)
+    if j in hollow {
+      let i = within.at(j).first()
+      let centre = if area.at != none { area.at } else { middle(i) }
+      needs.at(j) = rect-of(..centre, calc.max(96pt, titles.at(j).width + 2 * _area-side), calc.max(56pt, titled.at(j) + _area-side + 14pt))
+      frames.at(j) = rect-of(..centre, sizes.at(i).width, sizes.at(i).height)
+      continue
+    }
+    let held = join(area.holds.map(id => index.at(id)).map(v => if v < n { rect-of(..middle(v), ..drawn.at(v)) } else { frames.at(v - n) }))
+    let left = held.at(0) - _area-side
+    let need = (left, calc.max(held.at(1) + _area-side, left + titles.at(j).width + 2 * _area-side), held.at(2) - titled.at(j), held.at(3) + _area-side)
+    needs.at(j) = need
+    frames.at(j) = if area.at == none and area.size == none { need } else {
+      let centre = if area.at != none { area.at } else { ((need.at(0) + need.at(1)) / 2, (need.at(2) + need.at(3)) / 2) }
+      let size = if area.size != none { area.size } else { (need.at(1) - need.at(0), need.at(3) - need.at(2)) }
+      join((need, rect-of(..centre, ..size)))
+    }
+  }
+  // an area then stands among the boxes as number n + j, for the arrows that join it
+  for (l, r, t, b) in frames {
+    let (w, h) = (r - l, b - t)
+    spot.push(unpage((l + r) / 2, (t + b) / 2))
+    ext.push(if across { (h, w) } else { (w, h) })
+    drawn.push((w, h))
+    least.push((w, h))
+    rank.push(-1)
+  }
+  let middle(v) = { let (x, y) = page(..spot.at(v)); (x, -y) }      // again: a function keeps the lists as they were
+  let shape-of(v) = if v < n { nodes.at(v).shape } else { "area" }
+  // the boxes an arrow from a to b has to keep clear of
+  let obstacles(a, b) = seen.filter(v => v != a and v != b and v not in leaves(a) and v not in leaves(b))
   let around(v, room) = {
     let ((a, m), (w, h)) = (spot.at(v), ext.at(v))
     (a - w / 2 - room, a + w / 2 + room, m - h / 2 - room, m + h / 2 + room)
@@ -675,7 +1007,7 @@
   // a free lane beside everything in between, and into the other. The turns and the label's place, or none when
   // no such way is clear. `taken` arrows already go round between these two.
   let way-round(a, b, taken, tell) = {
-    let others = range(n).filter(v => v != a and v != b)
+    let others = obstacles(a, b)
     for z in (1, 0) {      // along the flow if there is room that way, else across it
       let y = 1 - z
       let (lo, hi) = if spot.at(a).at(z) <= spot.at(b).at(z) { (a, b) } else { (b, a) }
@@ -711,6 +1043,15 @@
       (c, m + (if across { 1 } else { -1 }) * (tell.m / 2 + sep + calc.abs(dm / dc) * tell.u / 2))
     }
   }
+  // where the line from a point in area v to p leaves its frame
+  let leaving(v, from, p) = {
+    let d = range(2).map(z => p.at(z) - from.at(z))
+    let t = calc.min(1, ..range(2).filter(z => d.at(z) != 0pt).map(z => {
+      let side = spot.at(v).at(z) + (if d.at(z) > 0pt { 1 } else { -1 }) * ext.at(v).at(z) / 2
+      (side - from.at(z)) / d.at(z)
+    }))
+    range(2).map(z => from.at(z) + d.at(z) * t)
+  }
   // where the line from the middle of box v to p leaves the box
   let rim(v, p) = {
     let c = spot.at(v)
@@ -723,30 +1064,41 @@
   // way, else by square turns, the shortest of the ways that miss the boxes. (its corners from end to end, (x, y)
   // with y down, whether it is one straight line), or none when both ends are in one place.
   let pointed(k) = edges.at(k).leave != "auto" or edges.at(k).arrive != "auto"
+  let wired(k) = pointed(k) or kind.at(k) == "area"      // routed here, by where its ends are
   let wire(k) = {
     let (a, b) = pairs.at(k)
-    let twins = range(k).filter(j => pointed(j) and (pairs.at(j) == (a, b) or pairs.at(j) == (b, a))).len()
+    let twins = range(k).filter(j => wired(j) and (pairs.at(j) == (a, b) or pairs.at(j) == (b, a))).len()
     let stub = lane + calc.min(twins, 3) * 12pt      // each at its own distance, so that two do not run along one line
-    let middle(v) = { let (x, y) = page(..spot.at(v)); (x, -y) }
+    // an arrow of an area that says no point starts level with the other end where it can, else from the middle
+    let facing(v, other) = {      // (a box is met in its own middle)
+      let (mine, its) = (rect-of(..middle(v), ..drawn.at(v)), rect-of(..middle(other), ..drawn.at(other)))
+      range(2).map(z => {
+        let (from, to) = (calc.max(mine.at(2 * z) + _area-radius, its.at(2 * z)), calc.min(mine.at(2 * z + 1) - _area-radius, its.at(2 * z + 1)))
+        if from >= to { middle(v).at(z) } else if other < n { calc.max(from, calc.min(middle(other).at(z), to)) } else { (from + to) / 2 }
+      })
+    }
     let square(v, room) = {
       let ((x, y), (w, h)) = (middle(v), drawn.at(v))
       (x - w / 2 - room, x + w / 2 + room, y - h / 2 - room, y + h / 2 + room)
     }
-    let end(v, point) = {
+    let end(v, other, point) = {
       let (x, y) = middle(v)
-      if point == "auto" { return ((x, y), (x, y), none) }
-      let ((tx, ty), (fx, fy)) = (_touch(nodes.at(v).shape, least.at(v), drawn.at(v), point), _points.at(point))
+      if point == "auto" {
+        if v >= n { (x, y) = facing(v, other) }
+        return ((x, y), (x, y), none)
+      }
+      let ((tx, ty), (fx, fy)) = (_touch(shape-of(v), least.at(v), drawn.at(v), point), _points.at(point))
       let far = stub / calc.sqrt(fx * fx + fy * fy)
       ((x + tx, y + ty), (x + tx + fx * far, y + ty + fy * far), (fx, fy))
     }
-    let ((p, p1, face-p), (q, q1, face-q)) = (end(a, edges.at(k).leave), end(b, edges.at(k).arrive))
+    let ((p, p1, face-p), (q, q1, face-q)) = (end(a, b, edges.at(k).leave), end(b, a, edges.at(k).arrive))
     let far(p, q) = calc.sqrt(calc.pow((q.at(0) - p.at(0)) / 1pt, 2) + calc.pow((q.at(1) - p.at(1)) / 1pt, 2))
     if far(p, q) < 2 { return none }
     let faces(face, p, q) = face == none or {
       let dot = (face.at(0) * (q.at(0) - p.at(0)) + face.at(1) * (q.at(1) - p.at(1))) / 1pt
       dot >= 0.7 * far(p, q) * calc.sqrt(face.at(0) * face.at(0) + face.at(1) * face.at(1))
     }
-    let others = range(n).filter(v => v != a and v != b).map(v => square(v, 4pt))
+    let others = obstacles(a, b).map(v => square(v, 4pt))
     let hits(pts, boxes) = range(pts.len() - 1).map(j => boxes.filter(r => _passes(pts.at(j), pts.at(j + 1), r)).len()).sum(default: 0)
     if faces(face-p, p, q) and faces(face-q, q, p) and hits((p, q), others) == 0 { return ((p, q), true) }
 
@@ -799,20 +1151,31 @@
 
   let name(i) = label("n" + str(i))
   let body = ()
-  for (i, s) in nodes.enumerate() {
+  // Back to front: layer by layer, and in each the areas, the arrows and the boxes (fletcher has arrows at -1 and boxes at 0)
+  let on(depth, objects) = if depth == 0 { objects } else { _cetz.draw.on-layer(depth, objects) }
+  for i in seen {
+    let s = nodes.at(i)
     if _parts {
       let speck = _mark(_mark-of.words + i, 0pt, 0pt)
       if s.at("draw", default: none) == none { s.label = speck + [#s.label] } else { s.insert("speck", place(top + left, speck)) }
     }
+    if node-layer.at(i) > 0 { s.outline.insert("layer", 10 * node-layer.at(i)) }
     body.push(_fl-node(page(..spot.at(i)), s, name: name(i)))
   }
 
-  let boxes = ()     // (what, u, m, across, along): every node and label as laid out, for check
-  for i in range(n) { boxes.push((str(nodes.at(i).id), ..spot.at(i), ..ext.at(i), true)) }
+  let boxes = ()     // (what, u, m, across, along, a box, drawn): every node and label as laid out, for check
+  for i in real { boxes.push((str(nodes.at(i).id), ..spot.at(i), ..ext.at(i), true, i in seen)) }
   let paths = ()     // (from, to, points (u, m)): the routes of straight and routed edges, for check
   let used = (0, 0)   // channels taken on the left and on the right
+  // where arrows and their labels are seen, as `at` counts, for the areas' titles to keep out of
+  let strokes = ()     // ((x, y), (x, y))
+  let words-at = ()    // (left, right, top, bottom)
+  let at-page(p) = { let (x, y) = page(..p); (x, -y) }
   for (k, e) in edges.enumerate() {
     let (a, b) = pairs.at(k)
+    // nor an arrow between an area and what is in it: there is no room for one
+    if kind.at(k) == "area" and leaves(a).any(i => i in leaves(b)) { continue }
+    let off = hidden(edge-layer.at(k)) or pairs.at(k).any(v => hidden(if v < n { node-layer.at(v) } else { area-layer.at(v - n) }))
     let marks = (end: "->", start: "<-", both: "<->", "none": "-").at(e.heads)
     let paint = if e.colour == none { theme.ink-soft } else { dia(e.colour) }
     let width = e.width + if _parts { (k + 1) * 0.000001pt } else { 0pt }
@@ -825,6 +1188,7 @@
     let or-at = none              // and on the other side of the arrow, should another label be there
     let bend = 0deg
     let verts = ()
+    let ran = (spot.at(a), spot.at(b))      // from where to where a bent arrow goes
     let before = paths.len()
     if kind.at(k) == "loop" {
       bend = if across { -35deg } else { 35deg }
@@ -833,7 +1197,7 @@
       // the line the label sits beside: centre to centre, or between the two ends of an elbow
       let (p, q) = ((u.at(lo), mpos.at(rl)), (u.at(hi), mpos.at(rh)))
       if k in elbows {
-        let (m1, m2) = (mpos.at(rl) + rext.at(rl) / 2 + lane, mpos.at(rh) - rext.at(rh) / 2 - lane)
+        let (m1, m2) = (mpos.at(rl) + rext.at(rl) / 2 + framed-after.at(rl) + lane, mpos.at(rh) - rext.at(rh) / 2 - framed-before.at(rh) - lane)
         (p, q) = ((u.at(lo), m1), (u.at(hi), m2))
         verts = (p, q).map(z => page(..z))
         paths.push((a, b, ((u.at(a), mpos.at(rank.at(a))), p, q, (u.at(b), mpos.at(rank.at(b))))))
@@ -856,11 +1220,12 @@
           or-at = (line - (if across { -1 } else { 1 }) * reach, m)
         }
       }
-    } else {
+    } else if kind.at(k) != "area" {
       // a skip that would cross a node, or a loop-back over several ranks: out through a free column
       let between = range(n).filter(v => rank.at(v) > rl and rank.at(v) < rh)
-      let lows = between.map(v => u.at(v) - eu.at(v) / 2)
-      let highs = between.map(v => u.at(v) + eu.at(v) / 2)
+      let passed = range(na).filter(j => ranks-of.at(j).first() < rh and ranks-of.at(j).last() > rl and a not in within.at(j) and b not in within.at(j))
+      let lows = between.map(v => u.at(v) - eu.at(v) / 2) + passed.map(j => bands.at(j).first())
+      let highs = between.map(v => u.at(v) + eu.at(v) / 2) + passed.map(j => bands.at(j).last())
       let (left, right) = (calc.min(..lows) - 10pt, calc.max(..highs) + 10pt)
       let centre = (u.at(lo) + u.at(hi)) / 2
       let side = if calc.abs(left - centre) <= calc.abs(right - centre) { -1 } else { 1 }
@@ -868,7 +1233,7 @@
       let taken = used.at(slot)
       let c = if side < 0 { left - taken * 9pt } else { right + taken * 9pt }
       used.at(slot) += 1
-      let (m1, m2) = (mpos.at(rl) + rext.at(rl) / 2 + lane, mpos.at(rh) - rext.at(rh) / 2 - lane)
+      let (m1, m2) = (mpos.at(rl) + rext.at(rl) / 2 + framed-after.at(rl) + lane, mpos.at(rh) - rext.at(rh) / 2 - framed-before.at(rh) - lane)
       // leave and arrive off the node's centre line, toward the channel, so the edge does not run
       // into the head of the plain edge that arrives there
       let shift(v) = side * calc.min(eu.at(v) / 4 + taken * 10pt, eu.at(v) / 2 - 4pt)
@@ -881,21 +1246,22 @@
     // With boxes placed by hand, an arrow of one that moved, one whose way a moved box is in, and one that went
     // round a box that has left, go by where the boxes are: straight, or round what is in between.
     let ends = (spot.at(a), spot.at(b))
-    if pointed(k) and a != b {
+    if wired(k) and a != b {
       paths = paths.slice(0, before)
       (verts, bend, label-at, or-at) = ((), 0deg, none, none)
       let way = wire(k)
       if way == none { continue }
       let (pts, one-line) = way
+      ran = (unpage(..pts.first()), unpage(..pts.last()))
       let flat(z) = (z.at(0), -z.at(1))
       let points(j) = if pairs.at(j) == (a, b) { (edges.at(j).leave, edges.at(j).arrive) } else { (edges.at(j).arrive, edges.at(j).leave) }
-      if one-line and range(edges.len()).any(j => j != k and pairs.at(j) in ((a, b), (b, a)) and (not pointed(j) or j < k and points(j) == points(k))) {
+      if one-line and range(edges.len()).any(j => j != k and pairs.at(j) in ((a, b), (b, a)) and (not wired(j) or j < k and points(j) == points(k))) {
         bend = 25deg      // beside the arrow that already runs along this line
       } else {
         let corners = pts.map(z => unpage(..z))
         paths.push((a, b, corners))
-        if e.leave == "auto" { corners.first() = rim(a, corners.at(1)) }
-        if e.arrive == "auto" { corners.last() = rim(b, corners.at(-2)) }
+        if e.leave == "auto" { corners.first() = if a < n { rim(a, corners.at(1)) } else { leaving(a, corners.first(), corners.at(1)) } }
+        if e.arrive == "auto" { corners.last() = if b < n { rim(b, corners.at(-2)) } else { leaving(b, corners.last(), corners.at(-2)) } }
         if tell != none {
           let long = range(corners.len() - 1).sorted(key: j => -range(2).map(z => calc.abs(corners.at(j).at(z) - corners.at(j + 1).at(z))).sum()).first()
           label-at = beside(corners.at(long), corners.at(long + 1), tell)
@@ -904,15 +1270,22 @@
       verts = pts.slice(1, -1).map(flat)
       if e.leave != "auto" { (tail, snap.at(0)) = (flat(pts.first()), none) }
       if e.arrive != "auto" { (head, snap.at(1)) = (flat(pts.last()), none) }
+      // a frame is nothing fletcher knows: the arrow is told where it ends
+      for (end, v, point) in ((0, a, e.leave), (1, b, e.arrive)) {
+        if v < n or point != "auto" { continue }
+        let (mine, next) = if end == 0 { (pts.first(), pts.at(1)) } else { (pts.last(), pts.at(-2)) }
+        let cut = page(..leaving(v, unpage(..mine), unpage(..next)))
+        if end == 0 { (tail, snap.at(0)) = (cut, none) } else { (head, snap.at(1)) = (cut, none) }
+      }
     } else if placed.len() > 0 and a != b {
-      let others = range(n).filter(v => v != a and v != b)
+      let others = obstacles(a, b)
       let route = if paths.len() > before { paths.last().at(2) } else { ends }
       let long = kind.at(k) == "wrap" or kind.at(k) == "far" and k not in straight
-      if a in moved or b in moved or crosses(route, moved.filter(v => v != a and v != b)) or long and not crosses(ends, others) {
+      if a in moved or b in moved or crosses(route, moved.filter(v => v in others)) or long and not crosses(ends, others) {
         if range(2).all(z => calc.abs(ends.at(0).at(z) - ends.at(1).at(z)) < reach(a, b, z)) { continue }      // one box on the other: no room for an arrow
         paths = paths.slice(0, before)
         (verts, bend, label-at, or-at) = ((), 0deg, none, none)
-        let twins = range(k).filter(j => not pointed(j) and pairs.at(j) in ((a, b), (b, a))).len()
+        let twins = range(k).filter(j => not wired(j) and pairs.at(j) in ((a, b), (b, a))).len()
         let round = if crosses(ends, others) { way-round(a, b, twins, tell) }
         if round != none {
           let (turns, word) = round
@@ -936,11 +1309,32 @@
         if free != none { label-at = free }
       }
     }
-    if _parts and tell != none { words.at(k) = _mark(_mark-of.word + k, 0pt, 0pt) + words.at(k) }
-    if label-at != none {
-      boxes.push((str(e.label), label-at.at(0), label-at.at(1), tell.u, tell.m, false))
-      body.push(_cetz.draw.content(page(..label-at), words.at(k)))
+    if label-at != none { boxes.push((str(e.label), label-at.at(0), label-at.at(1), tell.u, tell.m, false, not off)) }
+    // a hidden arrow has had its way and its label's room all the same, so that the others run as they did
+    if off {
+      paths = paths.slice(0, before)
+      continue
     }
+    let depth = 10 * edge-layer.at(k)
+    if seen-areas.len() > 0 {
+      let courses = if bend != 0deg {      // the arc, taken to either side of its chord
+        let (p, q) = ran
+        let chord = range(2).map(z => q.at(z) - p.at(z))
+        let out = (-chord.at(1), chord.at(0)).map(d => d / 2 * calc.tan(calc.abs(bend) / 2))
+        (-1, 1).map(side => ((0, 0), (0.25, 0.75), (0.5, 1), (0.75, 0.75), (1, 0)).map(((along, far)) =>
+          range(2).map(z => p.at(z) + chord.at(z) * along + out.at(z) * far * side)))
+      } else { (if paths.len() > before { paths.last().at(2) } else { ran },) }
+      for course in courses {
+        let pts = course.map(at-page)
+        for j in range(pts.len() - 1) { strokes.push((pts.at(j), pts.at(j + 1))) }
+      }
+      if label-at != none {
+        let ((x, y), w, h) = (at-page(label-at), ..if across { (tell.m, tell.u) } else { (tell.u, tell.m) })
+        words-at.push((x - w / 2, x + w / 2, y - h / 2, y + h / 2))
+      }
+    }
+    if _parts and tell != none { words.at(k) = _mark(_mark-of.word + k, 0pt, 0pt) + words.at(k) }
+    if label-at != none { body.push(on(depth, _cetz.draw.content(page(..label-at), words.at(k)))) }
     let loose = if tell != none and label-at == none { words.at(k) } else { none }
     if _parts and tell != none {
       let (w, h) = if across { (tell.m, tell.u) } else { (tell.u, tell.m) }
@@ -948,10 +1342,38 @@
       else { body.push(_cetz.draw.content(page(..label-at), _mark(_mark-of.label + k, w, h, dx: -w / 2, dy: -h / 2))) }
     }
     body.push(fl.edge(tail, ..verts, head, marks, snap-to: snap, stroke: stroke, label: loose, label-side: auto,
-      corner-radius: 5pt, ..if bend != 0deg { (bend: bend) }))
+      corner-radius: 5pt, ..if bend != 0deg { (bend: bend) }, ..if depth != 0 { (layer: depth - 1) }))
+  }
+
+  // Each frame, and its title in the first corner no arrow or box is in: top left, top right, bottom left, bottom right.
+  // Where every one is taken it stays top left, over the arrows, on a patch of the area's own tint.
+  let taken = words-at + seen.map(i => rect-of(..middle(i), ..drawn.at(i)))
+  let titles-at = (none,) * na      // the middle of each
+  for j in order {
+    if j not in seen-areas { continue }
+    let (area, title, (l, r, t, b)) = (areas.at(j), titles.at(j), frames.at(j))
+    let (w, h) = (title.width, title.height)
+    let corners = ((l + 8pt, t + 6pt), (r - 8pt - w, t + 6pt), (l + 8pt, b - 6pt - h), (r - 8pt - w, b - 6pt - h))
+    let room(x, y) = (x - 3pt, x + w + 3pt, y - 2pt, y + h + 3pt)      // letters hang below their line
+    let free = corners.find(((x, y)) => {
+      let (x0, x1, y0, y1) = room(x, y)
+      w == 0pt or (strokes.all(((p, q)) => not _passes(p, q, (x0, x1, y0, y1)))
+        and taken.all(((u0, u1, v0, v1)) => x1 <= u0 or x0 >= u1 or y1 <= v0 or y0 >= v1))
+    })
+    let (x, y) = if free == none { corners.first() } else { free }
+    titles-at.at(j) = (x + w / 2, y + h / 2)
+    taken.push(room(x, y))
+    let depth = 10 * area-layer.at(j)
+    let frame = _area-box(area, r - l, b - t, if _parts { _mark(_mark-of.area-frame + j, 0pt, 0pt) })
+    body.push(_cetz.draw.on-layer(depth - 2, _cetz.draw.content(page(..spot.at(n + j)), frame)))
+    let words = _area-title(area, if _parts { _mark(_mark-of.area-words + j, 0pt, 0pt) + [#area.title] } else { area.title })
+    if free == none { words = box(fill: color.mix((_area-paint(area), 7%), (theme.paper, 93%), space: rgb), outset: 2pt, radius: 2pt, words) }
+    let (tx, ty) = titles-at.at(j)
+    body.push(_cetz.draw.on-layer(depth - if free == none { 0.5 } else { 2 }, _cetz.draw.content((tx, -ty), words)))
   }
 
   if check {
+    let boxes = boxes.filter(b => b.at(6))
     for (i, p) in boxes.enumerate() {
       for q in boxes.slice(i + 1) {
         let overlap = calc.abs(p.at(2) - q.at(2)) < (p.at(4) + q.at(4)) / 2 and calc.abs(p.at(1) - q.at(1)) < (p.at(3) + q.at(3)) / 2
@@ -961,31 +1383,57 @@
   }
   if check {
     for (a, b, pts) in paths {
-      for v in range(n).filter(v => v != a and v != b) {
+      for v in obstacles(a, b) {
         let box = around(v, 0pt)
         for j in range(pts.len() - 1) {
           if _passes(pts.at(j), pts.at(j + 1), box) {
-            panic("flow: the edge from \"" + str(nodes.at(a).id) + "\" to \"" + str(nodes.at(b).id) + "\" runs through \"" + str(nodes.at(v).id) + "\"")
+            let end(v) = if v < n { str(nodes.at(v).id) } else { areas.at(v - n).id }
+            panic("flow: the edge from \"" + end(a) + "\" to \"" + end(b) + "\" runs through \"" + str(nodes.at(v).id) + "\"")
           }
         }
       }
     }
   }
+  if check {
+    for j in seen-areas {
+      let (l, r, t, b) = frames.at(j)
+      for i in seen.filter(i => i not in within.at(j)) {
+        let (x0, x1, y0, y1) = rect-of(..middle(i), ..drawn.at(i))
+        if x0 < r and x1 > l and y0 < b and y1 > t {
+          panic("flow: \"" + str(nodes.at(i).id) + "\" lies in the area \"" + areas.at(j).id + "\", which does not hold it")
+        }
+      }
+    }
+  }
   if _parts {
-    for i in range(n) {
+    // an invisible shape at a place as `at` counts it
+    let mark-at(x, y, code, w, h, ..rest) = _cetz.draw.content((x, -y), _mark(code, w, h, dx: -w / 2, dy: -h / 2, ..rest))
+    for j in seen-areas {
+      let title = titles.at(j)
+      for (code, (x0, x1, y0, y1)) in ((_mark-of.area, frames.at(j)), (_mark-of.area-least, needs.at(j))) {
+        body.push(mark-at((x0 + x1) / 2, (y0 + y1) / 2, code + j, x1 - x0, y1 - y0))
+      }
+      body.push(mark-at(..titles-at.at(j), _mark-of.area-title + j, title.width, title.height))
+      let holds = _points.keys().map(p => _touch("area", drawn.at(n + j), drawn.at(n + j), p))
+      body.push(_cetz.draw.content(page(..spot.at(n + j)), _mark(_mark-of.area-points + j, 0pt, 0pt, through: holds)))
+    }
+    for i in seen {
       for (code, (w, h)) in ((_mark-of.node, drawn.at(i)), (_mark-of.least, least.at(i))) {
         body.push(_cetz.draw.content(page(..spot.at(i)), _mark(code + i, w, h, dx: -w / 2, dy: -h / 2)))
       }
       let holds = _points.keys().map(p => _touch(nodes.at(i).shape, least.at(i), drawn.at(i), p))
       body.push(_cetz.draw.content(page(..spot.at(i)), _mark(_mark-of.points + i, 0pt, 0pt, through: holds)))
     }
-    let (x, y) = page(..spot.at(0))
+    // hung on something that is seen, so that it takes no room of its own
+    let (x, y) = page(..spot.at(if seen.len() > 0 { seen.first() } else { n + seen-areas.first() }))
     body.push(_cetz.draw.content((x, y), _mark(_mark-of.origin, 1pt, 1pt, dx: -x, dy: y)))
   }
   let chart = _diagram(..body)
   if not legend { return chart }
-  let used(list, what) = list.map(s => s.at(what, default: none))
-  let under = _key(chosen, used(nodes, "piece"), used(edges, "arrow"), measure(chart).width)
+  let drawn-edges = range(edges.len()).filter(k => not hidden(edge-layer.at(k))
+    and pairs.at(k).all(v => not hidden(if v < n { node-layer.at(v) } else { area-layer.at(v - n) })))
+  let under = _key(chosen, seen.map(i => nodes.at(i).at("piece", default: none)), seen-areas.map(j => areas.at(j).kind),
+    drawn-edges.map(k => edges.at(k).at("arrow", default: none)), measure(chart).width)
   if under == none { chart } else { stack(dir: ttb, spacing: 9pt, chart, under) }
 }
 

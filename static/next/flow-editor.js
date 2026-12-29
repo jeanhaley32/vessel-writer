@@ -24,12 +24,12 @@
 //                               with a `kind` look like, and the kinds there are
 //   editor.refresh()            the picture has another size or place and no resize of it said so (a zoom by transform)
 //   editor.destroy()
-import * as M from "./flow-model.js?v=3Q";
-import { readPicture } from "./flow-picture.js?v=3J";
-import { FlowBar, FlowDrop, WIDTHS, make } from "./flow-bar.js?v=4R";
-import { KeyList, commandOf } from "./flow-keys.js?v=3R";
-import { Scene } from "./flow-scene.js?v=3Q";
-import { FACES, touch } from "./flow-shape.js?v=1E";
+import * as M from "./flow-model.js?v=4S";
+import { readPicture } from "./flow-picture.js?v=4S";
+import { FlowBar, FlowDrop, WIDTHS, make } from "./flow-bar.js?v=5S";
+import { KeyList, commandOf } from "./flow-keys.js?v=4S";
+import { Scene } from "./flow-scene.js?v=4S";
+import { FACES, touch } from "./flow-shape.js?v=2S";
 
 const SVG = "http://www.w3.org/2000/svg";
 const PT = 4 / 3;      // pixels to a point, at the size a picture is drawn
