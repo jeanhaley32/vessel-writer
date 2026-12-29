@@ -49,6 +49,14 @@ Write a [Mermaid](https://mermaid.js.org) or [Typst](https://typst.app) block an
 
 ![A Typst timeline and a Mermaid flowchart in a document](docs/images/diagrams.png)
 
+## Draw a diagram by hand
+
+A diagram can also be a document of its own. It opens as the picture, and you work on the picture: drag boxes, pull arrows between them, put a boundary around what belongs together, and hide or lock parts in layers. A set of ready-made pieces for system diagrams comes with it, and the key under the picture explains the ones you used.
+
+![Dragging a box into a boundary while its arrow follows](docs/images/figure.gif)
+
+Underneath it is plain [Typst](https://typst.app) text, so the model can draw one for you to finish by hand, and the history shows what changed. Put it in any document as a picture, or download it as one file that draws without the writer.
+
 ## The writer itself
 
 Documents open rendered, and you can add to them right there or switch to plain markdown.
