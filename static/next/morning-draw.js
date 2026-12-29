@@ -134,10 +134,11 @@ function calendar(page, how) {
   day.style.height = (last - first) * DAY_PX + "px";
   for (let h = first; h < last; h++) place(el("div", "mo-hour", `${h % 12 || 12}${h < 12 ? "am" : "pm"}`), y_(at(h)));
   lanes(events);
+  const whole = sourceOf(page, "calendar").ok;      // or a gap is only where nothing was read
   let free = at(first), most = 0;
   for (const e of [...events, { from: at(last), edge: true }]) {
     const gap = e.from - free;
-    if (gap >= HOUR) { place(el("p", "mo-free", `${long(gap)} free`), y_(free) + ((gap / HOUR) * DAY_PX) / 2 - 9); most = Math.max(most, gap); }
+    if (whole && gap >= HOUR) { place(el("p", "mo-free", `${long(gap)} free`), y_(free) + ((gap / HOUR) * DAY_PX) / 2 - 9); most = Math.max(most, gap); }
     if (e.edge) break;
     const box = el("div", "mo-meet" + (page.hide_private && e.private ? " mo-private" : "") + (e.optional ? " mo-maybe" : "") + (e.to - e.from < SHORT ? " mo-short" : ""),
       el("b", "", link(e.title, e.link, how.openDoc)), " ", el("span", "mo-num mo-quiet", time(e.start)), e.prep && el("p", "", e.prep));
@@ -151,7 +152,7 @@ function calendar(page, how) {
   const now = Date.now();
   if (isoDay(new Date(now)) === date && now >= at(first) && now <= at(last)) place(el("div", "mo-nowline"), y_(now));
   const count = many(listed.length, "meeting");
-  return panel(page, "today", "Today", most ? `${count}, longest gap ${long(most)}` : count, "calendar", day);
+  return panel(page, "today", "Today", most ? `${count}, longest gap ${long(most)}` : count, "calendar", (whole || listed.length > 0) && day);
 }
 
 function alerts(page, how) {

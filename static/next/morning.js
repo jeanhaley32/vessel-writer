@@ -2,7 +2,7 @@
 // (?morning, ?morning=2026-12-29) and the way back. The document underneath stays open, its session saving what was
 // typed; it is only covered, and made inert so that nothing is typed into it unseen. Loaded only where the part is on.
 import { api } from "./api.js?v=n2";
-import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n4";
+import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n6";
 import { MorningStore, things } from "./morning-store.js?v=n2";
 
 const STYLE = "static/next/morning.css?v=n4";

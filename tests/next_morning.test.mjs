@@ -489,6 +489,19 @@ try {
   await page.close();
   await put(morning(TODAY));
 
+  // ---- a calendar that was not read ----
+  const unread = morning(TODAY);
+  unread.sources[0] = { id: "calendar", name: "Calendar", ok: false, note: "not connected yet" };
+  await put({ ...unread, calendar: [] });
+  page = await open(wide, "next?morning");
+  await page.waitForSelector(".mo-today .mo-missing");
+  same("no free time is claimed of a day that was not read", [await text(page, ".mo-today h2 small"), await page.locator(".mo-day, .mo-free").count(), await page.evaluate(() => document.querySelector(".mo-today").lastChild.className)], [["not checked"], 0, "mo-missing"]);
+  await put(unread);
+  await page.waitForSelector(".mo-meet");
+  same("nor between the meetings that are known", await page.locator(".mo-free").count(), 0);
+  await page.close();
+  await put(morning(TODAY));
+
   // ---- a narrow pane, and a phone ----
   const narrow = await context({ viewport: { width: 1100, height: 800 } });
   page = await open(narrow, "next?morning");
