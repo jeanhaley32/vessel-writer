@@ -22,7 +22,7 @@ import { CommentStore } from "./comment-store.js?v=n4";
 import { CommentsPane, proposes } from "./comments.js?v=n15P";
 import { CommentPeek } from "./comment-peek.js?v=n11P";
 import { Conversation } from "./conversation.js?v=n3";
-import { Documents } from "./documents.js?v=n7";
+import { Documents } from "./documents.js?v=n8";
 import { download } from "./download.js?v=n1";
 import { FigureActions } from "./figure-actions.js?v=n1K";
 import { FigureEmbeds } from "./figure-embeds.js?v=n4J";
@@ -40,12 +40,12 @@ import { Listening } from "./listening.js?v=n2";
 import { noteExtensions } from "./notes.js?v=n2";
 import { Parts } from "./parts.js?v=n3";
 import { sizeRail } from "./rail-width.js?v=n1";
-import { Reading, versionRows } from "./reading.js?v=n17";
+import { Reading, versionRows } from "./reading.js?v=n18";
 import { Ruler } from "./ruler.js?v=n3";
 import { SlidingPane } from "./slide.js?v=n6";
-import { Show, showExtension } from "./show.js?v=n1";
+import { answerAsPart, Show, showExtension } from "./show.js?v=n2";
 import { SidePane } from "./side.js?v=n7";
-import { SmallScreen } from "./small.js?v=s2F";
+import { SmallScreen } from "./small.js?v=s3";
 import { DocumentState } from "./state.js?v=n1";
 import { TerminalPane } from "./terminal.js?v=n1";
 import { setUpTools } from "./tools.js?v=n3";
@@ -556,7 +556,8 @@ if (figureActions && (!solo || solo === "figures")) {
   parts.addEventListener("insert", (e) => figureActions.insert(e.detail.path));
 }
 side.finish();
-if (!solo) show = new Show({ stream: commentStore, documents, reading, preview: $("#preview"), morning: () => morning });
+if (solo) answerAsPart(commentStore);
+else show = new Show({ stream: commentStore, documents, reading, preview: $("#preview"), morning: () => morning, small: () => small });
 if (!solo) {
   const beside = $("#side-pane") ? slideRight : null;
   if (beside) side.foldWith(beside); else for (const el of document.querySelectorAll(".needs-side")) el.remove();

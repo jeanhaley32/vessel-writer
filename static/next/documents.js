@@ -33,7 +33,8 @@ export class Documents {
   get path() { return this.opening ? null : this.active?.path ?? null; }
 
   // `quietly`: the keyboard stays where it is. `unless()` is asked at the last moment before the document on show is let
-  // go, and true keeps it; it takes typing meanwhile.
+  // go, and true keeps it; it takes typing meanwhile. Where the document is not opened it resolves to why: "left" (unless),
+  // "opening" (another was asked for), "save_failed" or "open_failed".
   open(path, how = {}) {
     const { active } = this;
     if (active?.path !== path) return this.#switch(path, how);
@@ -52,20 +53,21 @@ export class Documents {
     this.#options.onOpening(path);
     try {
       const [loaded, settled] = await Promise.all([this.#load(path, ticket.signal), leaving ? leaving.settle() : true]);
-      if (!ticket.isLatest()) return;
-      if (!settled || (leaving?.unsaved && !await leaving.settle())) throw new Error(`“${leaving.path}” could not be saved, so it stays open.`);
-      if (!ticket.isLatest()) return;
-      if (unless?.()) { this.#stay(); return; }
+      if (!ticket.isLatest()) return "opening";
+      if (!settled || (leaving?.unsaved && !await leaving.settle())) throw Object.assign(new Error(`“${leaving.path}” could not be saved, so it stays open.`), { unsaved: true });
+      if (!ticket.isLatest()) return "opening";
+      if (unless?.()) { this.#stay(); return "left"; }
       const shown = this.#show(loaded);
       if (!quietly) shown.focus();
       this.#options.onOpened(path);
     } catch (e) {
-      if (wasAborted(e) || !ticket.isLatest()) return;
+      if (wasAborted(e) || !ticket.isLatest()) return "opening";
       clientLog("warn", `next: open of ${path} failed: ${e.message}`);
       this.#stay();
       if (focused) leaving.focus();
       this.#options.onFailed(path, e.status === 404 ? "That document is not there any more." : e.status ? "The server could not open it."
         : e.name === "TypeError" ? "The server could not be reached." : e.message);
+      return e.unsaved ? "save_failed" : "open_failed";
     }
   }
 

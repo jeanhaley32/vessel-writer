@@ -101,6 +101,11 @@ def bind_editor(apply):
     _apply_proposal = apply
 
 
+def listeners() -> int:
+    """How many streams are there to hear what is published."""
+    return len(_subscribers)
+
+
 def _persist():
     statefile.save(_STATE, {"by_path": _by_path, "meta": _meta})
 

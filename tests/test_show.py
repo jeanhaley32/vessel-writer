@@ -113,7 +113,7 @@ class FindingTest(Case):
         self.assertEqual(event["passages"], [{"n": 1, "line": 7, "col": 10, "quote": "brown fox\njumps", "note": "a few words"},
                                              {"n": 3, "line": 12, "col": 0, "quote": "make all"}])
         self.assertEqual(event["section"], "The **second** part")
-        self.assertTrue(out["page"].startswith("unknown"))
+        self.assertEqual((out["shown"], out["pages"]), (None, 1))
 
     def test_a_quote_found_more_than_once_is_said_and_can_be_chosen(self):
         out, event = self.event(passages=[{"quote": "repeated phrase"}, {"quote": "repeated phrase", "occurrence": 2},
@@ -153,6 +153,108 @@ class FindingTest(Case):
         self.assertEqual(self.call("GET", "/api/doc?path=plan.md")[1]["content"], DOC)
         self.assertEqual(self.call("GET", "/api/history?path=plan.md")[1], before)
         self.assertEqual(self.call("GET", "/api/comments?path=plan.md")[1]["comments"], [])
+
+
+class ReportTest(Case):
+    """What the pages answer, as the caller is told it. The pages are stood in for by streams and posted answers."""
+
+    def setUp(self):
+        super().setUp()
+        self.put()
+
+    def pages(self, n):
+        return [self.listen() for _ in range(n)]
+
+    def reported(self, stream, *answers, **body):
+        """A show, answered by pages: each a dict, or a number of seconds to wait first."""
+        box, after = {}, len(stream.events)
+        thread = threading.Thread(target=lambda: box.update(self.show(**{"path": "plan.md", **body})))
+        started = time.monotonic()
+        thread.start()
+        ident = stream.next(after=after)["id"]
+        for said in answers:
+            if isinstance(said, (int, float)):
+                time.sleep(said)
+                continue
+            self.assertEqual(self.call("POST", "/api/show/answer", {"id": ident, **said})[0], 200, said)
+        thread.join(20)
+        box["took"] = time.monotonic() - started
+        return box
+
+    def test_no_page_open_is_said_at_once(self):
+        started = time.monotonic()
+        out = self.show(path="plan.md")
+        self.assertEqual((out["shown"], out["reason"], out["pages"]), (False, "no page of the writer was open", 0))
+        self.assertLess(time.monotonic() - started, 2)
+
+    def test_a_page_that_says_nothing_is_no_answer_and_not_a_failure(self):
+        stream, = self.pages(1)
+        out = self.reported(stream)
+        self.assertEqual((out["shown"], out["pages"], out["answered"]), (None, 1, 0))
+        self.assertIn("no answer: 1 page connected and none answered", out["reason"])
+        self.assertIn("older version", out["reason"])
+
+    def test_one_page_that_showed_it_is_success_whatever_the_others_say(self):
+        stream, _ = self.pages(2)
+        out = self.reported(stream, {"page": "a", "shown": False, "reason": "away"},
+                            {"page": "b", "shown": True, "view": "preview", "lit": [1], "missed": [{"n": 2, "why": "unmarked"}]},
+                            passages=[{"quote": "quick"}, {"quote": "lazy"}, {"quote": "not there"}])
+        self.assertEqual((out["shown"], out["reason"], out["view"], out["lit"]), (True, "shown in the rendered view", "preview", [1]))
+        self.assertEqual([m["number"] for m in out["missed"]], [2, 3])
+        self.assertEqual(out["missed"][1]["why"], "not found in the document")
+        self.assertLess(out["took"], 2.5)
+
+    def test_the_page_in_use_gives_the_reason(self):
+        stream, _ = self.pages(2)
+        out = self.reported(stream, {"page": "a", "shown": False, "reason": "away"}, {"page": "b", "shown": False, "reason": "document"})
+        self.assertEqual((out["shown"], out["reason"]), (False, "the cursor was in the document, not the chat"))
+        out = self.reported(stream, {"page": "a", "shown": False, "reason": "morning"})
+        self.assertEqual(out["reason"], "the Morning page was up (1 page more did not answer)")
+
+    def test_a_page_opening_the_document_is_waited_for_longer(self):
+        stream, = self.pages(1)
+        out = self.reported(stream, {"page": "a", "opening": True}, 4, {"page": "a", "shown": True, "view": "editor"})
+        self.assertEqual((out["shown"], out["reason"]), (True, "shown in the editor"))
+
+    def test_the_wait_holds_nothing_else_up(self):
+        stream, = self.pages(1)
+        box = {}
+        thread = threading.Thread(target=lambda: box.update(self.show(path="plan.md")))
+        thread.start()
+        stream.next()
+        started = time.monotonic()
+        self.assertEqual(self.call("GET", "/api/structure")[0], 200)
+        self.assertLess(time.monotonic() - started, 1)
+        thread.join(10)
+
+    def test_opened_with_nothing_asked_for_in_it_is_not_success(self):
+        stream, = self.pages(1)
+        out = self.reported(stream, {"page": "a", "shown": True, "view": "editor"}, passages=[{"quote": "not there"}])
+        self.assertEqual((out["shown"], out["reason"]), (False, "the document was opened, but nothing that was asked for was found in it"))
+
+    def test_clear_is_answered_the_same_way(self):
+        stream, = self.pages(1)
+        box = {}
+        thread = threading.Thread(target=lambda: box.update(self.show(clear=True)))
+        thread.start()
+        ident = stream.next()["id"]
+        self.call("POST", "/api/show/answer", {"id": ident, "page": "a", "shown": True})
+        thread.join(10)
+        self.assertEqual((box["shown"], box["reason"], box["pages"]), (True, "the marks are off", 1))
+
+    def test_an_answer_is_a_code_and_numbers_and_nothing_else(self):
+        stream, = self.pages(1)
+        box = {}
+        thread = threading.Thread(target=lambda: box.update(self.show(path="plan.md")))
+        thread.start()
+        ident = stream.next()["id"]
+        for said in ({"shown": False, "reason": "they were reading mail"}, {"shown": False}, {"shown": True, "lit": ["a"]},
+                     {"shown": True, "missed": [{"n": 1, "why": "text"}]}, {"shown": "yes"}):
+            self.assertEqual(self.call("POST", "/api/show/answer", {"id": ident, "page": "a", **said})[0], 400, said)
+        self.call("POST", "/api/show/answer", {"id": ident, "page": "a", "shown": True, "extra": "text"})
+        thread.join(10)
+        self.assertNotIn("extra", box)
+        self.assertEqual(self.call("POST", "/api/show/answer", {"id": ident, "page": "a", "shown": True})[1], {"ok": False})
 
 
 class TokenTest(Case):

@@ -1,12 +1,17 @@
 """Show: the assistant points the owner at a document, and at places in it (writer-mcp's doc_show).
 
 POST /api/show finds the passages in the document's text as it is now and says so on the comments' stream, which every
-page already holds. A page acts on it only while the focus is in its chat; the server is not told whether one did, and
-keeps nothing. The highlights are the pages' own and never part of a document. A guest or a school instance has none of
-it: there the one at the page is not the one the assistant works for.
+page already holds. A page acts on it only while the focus is in its chat. Each page that hears it answers
+(/api/show/answer) with what it did: shown, or not and why, in a code, never in text of its own. The request waits a few
+seconds for that, longer while a page says it is opening the document, and says in words what came of it. A page that
+did not answer is not said to have failed.
+
+Nothing is kept once the request is answered, and the highlights are the pages' own, never part of a document. A guest or
+a school instance has none of it: there the one at the page is not the one the assistant works for.
 """
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
 
@@ -21,8 +26,41 @@ router = APIRouter()
 PASSAGES_MAX = 8
 PATH_CAP, HEADING_CAP, QUOTE_CAP, BEFORE_CAP, NOTE_CAP = 512, 300, 1000, 200, 80
 MATCHES_MAX = 100
+ANSWER_S = 3         # how long the pages have to answer
+OPENING_S = 10       # and one that says it is opening the document
+
+# Why a page did not show it, as the assistant is told. The pages send the name alone.
+REASONS = {
+    "away": "the window or tab was not the one in use",
+    "document": "the cursor was in the document, not the chat",
+    "list": "the focus was in the document list, not the chat",
+    "comments": "the focus was in the comments, not the chat",
+    "tickets": "the focus was in the tickets, not the chat",
+    "figures": "the focus was in the figures, not the chat",
+    "terminal": "the focus was in the terminal, not the chat",
+    "toolbar": "the focus was on a button or bar of the page, not the chat",
+    "dialog": "the focus was in a dialog or menu",
+    "figure": "the focus was on a figure being edited",
+    "nowhere": "nothing had the focus: the cursor was not in the chat",
+    "elsewhere": "the focus was in another part of the page, not the chat",
+    "part": "that window is one part of the writer on its own, with no document beside it",
+    "morning": "the Morning page was up",
+    "writing": "something half written would have been covered",
+    "version": "an earlier version of the document was on show",
+    "opening": "another document was already being opened",
+    "left": "the focus left the chat while the document was opening",
+    "replaced": "a newer show took its place",
+    "open_failed": "the document would not open",
+    "save_failed": "the document on show could not be saved, so it stayed",
+    "covered": "on that small screen something was over the document",
+    "missing": "nothing that was asked for could be lit in the document",
+    "sight": "it could not be brought into sight",
+}
+NOT_IN_USE = ("away", "part")      # said only where no page has more to say
+MISSED = {"missing": "not in the document as the page has it", "unmarked": "its block is bright, but the words could not be marked in the rendered view"}
 
 _document = None      # set by the app: path -> (the document's own path, its text now), or None when it is not live
+_waiting: dict[str, "_Heard"] = {}      # the requests that wait for the pages, by the id of their event
 
 
 def bind(document) -> None:
@@ -116,6 +154,103 @@ def _place(text: str, start: int, end: int) -> dict:
     return {"line": text.count("\n", 0, start) + 1, "col": _units(text[head:start]), "quote": text[start:end]}
 
 
+# ---- what the pages answer ----
+
+class _Heard:
+    def __init__(self, pages: int):
+        self.pages = pages                     # how many streams it was published to
+        self.answers: dict[str, dict] = {}     # page -> what it did
+        self.opening: set[str] = set()         # pages that are opening the document
+        self.changed = asyncio.Event()
+
+    @property
+    def busy(self) -> bool:
+        return bool(self.opening - self.answers.keys())
+
+    @property
+    def settled(self) -> bool:
+        if any(a["shown"] for a in self.answers.values()):
+            return True
+        return len(self.answers) >= self.pages and not self.busy
+
+
+async def _publish_and_hear(event: dict) -> _Heard:
+    heard = _Heard(comments.listeners())
+    _waiting[event["id"]] = heard
+    try:
+        comments._publish(event)
+        clock = asyncio.get_running_loop().time
+        start = clock()
+        while not heard.settled:
+            left = start + (OPENING_S if heard.busy else ANSWER_S) - clock()
+            if left <= 0:
+                break
+            heard.changed.clear()
+            try:
+                await asyncio.wait_for(heard.changed.wait(), left)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        del _waiting[event["id"]]
+    return heard
+
+
+def _pages(n: int) -> str:
+    return f"{n} page" if n == 1 else f"{n} pages"
+
+
+def _outcome(heard: _Heard) -> dict:
+    """What came of it: `shown` true, false, or null where no page's answer says."""
+    out = {"pages": heard.pages, "answered": len(heard.answers)}
+    if not heard.pages:
+        return {**out, "shown": False, "reason": "no page of the writer was open"}
+    shown = next((a for a in heard.answers.values() if a["shown"]), None)
+    if shown:
+        rest = {k: shown[k] for k in ("view", "lit", "missed") if k in shown}
+        return {**out, "shown": True, "reason": f"shown in the {'rendered view' if shown.get('view') == 'preview' else 'editor'}", **rest}
+    if heard.busy:
+        return {**out, "shown": None, "reason": "no answer: a page said it was opening the document and had not finished when the wait ended"}
+    if not heard.answers:
+        return {**out, "shown": None, "reason": f"no answer: {_pages(heard.pages)} connected and none answered, so whether anything was shown is not "
+                "known. It may be an older version of the page (a reload brings it up to date), the earlier writer or an editor plugin"}
+    said = sorted((a["reason"] for a in heard.answers.values()), key=lambda r: r in NOT_IN_USE)
+    silent = heard.pages - len(heard.answers)
+    more = f" ({_pages(silent)} more did not answer)" if silent > 0 else ""
+    return {**out, "shown": False, "reason": REASONS[said[0]] + more}
+
+
+@router.post("/api/show/answer")
+async def answer(body: dict):
+    """A page's: {id, page, opening: true}, then {id, page, shown, reason?, view?, lit?, missed?: [{n, why}]}."""
+    ident, page = body.get("id"), body.get("page")
+    if not isinstance(ident, str) or not isinstance(page, str) or not 0 < len(page) <= 64:
+        raise HTTPException(400, "id and page are required")
+    heard = _waiting.get(ident)
+    if heard is None or (page not in heard.answers and len(heard.answers) >= heard.pages):
+        return {"ok": False}      # the wait is over
+    if _flag(body, "opening"):
+        heard.opening.add(page)
+    else:
+        said = {"shown": _flag(body, "shown")}
+        if not said["shown"]:
+            reason = body.get("reason")
+            if not isinstance(reason, str) or reason not in REASONS:
+                raise HTTPException(400, "reason must be one of the reasons")
+            said["reason"] = reason
+        if body.get("view") in ("editor", "preview"):
+            said["view"] = body["view"]
+        number = lambda n: type(n) is int and 0 < n <= PASSAGES_MAX
+        lit, missed = body.get("lit", []), body.get("missed", [])
+        if not isinstance(lit, list) or not all(map(number, lit)) or not isinstance(missed, list) or not all(
+                isinstance(m, dict) and number(m.get("n")) and m.get("why") in MISSED for m in missed):
+            raise HTTPException(400, "lit and missed are by the passages' numbers")
+        said["lit"] = lit[:PASSAGES_MAX]
+        said["missed"] = [{"number": m["n"], "why": MISSED[m["why"]]} for m in missed[:PASSAGES_MAX]]
+        heard.answers[page] = said
+    heard.changed.set()
+    return {"ok": True}
+
+
 # ---- the request ----
 
 def _words(holder: dict, key: str, cap: int, where: str = "") -> str:
@@ -195,10 +330,13 @@ def _asked_for(body: dict, path: str, text: str) -> tuple[dict, dict]:
 
 @router.post("/api/show")
 async def show(body: dict):
-    """{path, heading?, quote?, before?, occurrence?, passages?: [{quote, before?, occurrence?, note?}]}, or {clear: true}."""
+    """{path, heading?, quote?, before?, occurrence?, passages?: [{quote, before?, occurrence?, note?}]}, or {clear: true}.
+    The answer has `shown` (true, false, or null where no page's answer says), `reason` in words, `pages` and `answered`."""
     if _flag(body, "clear"):
-        comments._publish({"type": "show", "id": uuid.uuid4().hex[:12], "clear": True})
-        return {"ok": True, "cleared": True}
+        out = _outcome(await _publish_and_hear({"type": "show", "id": uuid.uuid4().hex[:12], "clear": True}))
+        if out["shown"]:
+            out = {"pages": out["pages"], "answered": out["answered"], "shown": True, "reason": "the marks are off"}
+        return {"ok": True, **out}
     name = _words(body, "path", PATH_CAP)
     if not name:
         raise HTTPException(400, "path is required")
@@ -206,8 +344,15 @@ async def show(body: dict):
     if found is None:
         raise HTTPException(404, "there is no such document")
     event, told = _asked_for(body, found[0], _plain(found[1]))
-    comments._publish(event)
-    return {"ok": True, **told, "page": "unknown: a page shows it only while the focus is in its chat, and does not report back"}
+    wanted = any(body.get(key) for key in ("passages", "heading", "quote"))
+    out = _outcome(await _publish_and_hear(event))
+    if out["shown"] and wanted and not (event["passages"] or event.get("heading") or event.get("target")):
+        out = {"pages": out["pages"], "answered": out["answered"], "shown": False,
+               "reason": "the document was opened, but nothing that was asked for was found in it"}
+    unfound = [{"number": p["number"], "why": "not found in the document"} for p in told.get("passages", []) if not p["found"]]
+    if unfound:
+        out["missed"] = sorted(out.get("missed", []) + unfound, key=lambda m: m["number"])
+    return {"ok": True, **told, **out}
 
 
 if not (siteconfig.GUEST or school.enabled()):

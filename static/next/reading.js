@@ -69,6 +69,11 @@ export class Reading {
     this.#timer = setTimeout(() => this.#draw(), RENDER_AFTER_MS);
   }
 
+  // Draws now what a change would have drawn in a moment.
+  freshen() {
+    if (this.preview && !this.version && this.#drawn !== this.#documents.active?.content) this.#draw();
+  }
+
   // Another document is open, or none: an earlier version of the last one is not shown over it.
   // `anew`: another document was asked for, not the same one opened again under the writer's hands. It starts in the rendered
   // view, except code, which has none, and an empty one, which is there to be written.

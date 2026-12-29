@@ -49,6 +49,9 @@ export class SmallScreen {
     this.#apply();
   }
 
+  // Whether the list or a sheet is over the page: the phone's layout.
+  get covered() { return this.#mode === "phone" && (this.#list.out || !!this.#beside?.out); }
+
   // Back to the page: a document was chosen.
   away() {
     if (!this.#mode) return;

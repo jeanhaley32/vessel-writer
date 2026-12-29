@@ -1,7 +1,28 @@
 // The assistant pointing (backend/extensions/show.py): a document opened, its section or passages left bright while the
 // rest of the text is dimmed, the passages numbered. Only while the focus is in the chat, which keeps it. Drawn only,
-// never written into the text.
+// never written into the text. Every page that hears a show tells the server what it did: shown, or not and why, by a
+// name the server has words for.
 import { Decoration, EditorView, StateEffect, StateField } from "../vendor/editor/vessel-editor.bundle.mjs?v=ed2";
+import { api } from "./api.js?v=n2";
+
+const PAGE = Math.random().toString(36).slice(2);      // this page, among those that answer
+const frame = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+const answer = (id, said) => { api("POST", "api/show/answer", { id, page: PAGE, ...said }).catch(() => {}); };      // one that is lost is "no answer"
+
+// What has the focus, where that is not the chat: null in the chat.
+function focusedIn() {
+  const at = document.activeElement;
+  if (!at || at === document.body) return "nowhere";
+  if (at.closest(".chat")) return null;
+  const parts = { '[data-slot$="-content"], dialog': "dialog", "#figure-view": "figure", "#editor, #preview": "document", ".comments": "comments",
+    ".tickets": "tickets", ".figures": "figures", ".terminal": "terminal", ".docs": "list", ".top, .status, .page-bar, .tabbar": "toolbar", main: "document" };
+  return Object.entries(parts).find(([selector]) => at.closest(selector))?.[1] ?? "elsewhere";
+}
+
+// A window that is one part alone has no document: it answers, so that what is in use can be told.
+export function answerAsPart(stream) {
+  stream.addEventListener("stream", ({ detail }) => { if (detail.type === "show") answer(detail.id, detail.clear ? { shown: true } : { shown: false, reason: "part" }); });
+}
 
 const setShown = StateEffect.define();
 const NONE = { passages: [], sections: [] };      // { from, to, n, note } and { from, to }, as places in the text
@@ -77,10 +98,10 @@ function markIn(blocks, quote, n) {
 }
 
 export class Show {
-  #documents; #reading; #preview; #morning; #asked = 0; #here = null;      // the path what is lit belongs to
+  #documents; #reading; #preview; #morning; #small; #asked = 0; #here = null;      // the path what is lit belongs to
 
-  constructor({ stream, documents, reading, preview, morning }) {
-    this.#documents = documents; this.#reading = reading; this.#preview = preview; this.#morning = morning;
+  constructor({ stream, documents, reading, preview, morning, small }) {
+    this.#documents = documents; this.#reading = reading; this.#preview = preview; this.#morning = morning; this.#small = small;
     stream.addEventListener("stream", ({ detail }) => { if (detail.type === "show") this.#receive(detail); });
     // Escape brings the rest back, when nothing nearer took the key
     document.addEventListener("keydown", (e) => {
@@ -94,7 +115,20 @@ export class Show {
     return !!value && !!(value.passages.length || value.sections.length);
   }
 
-  get #inChat() { return document.hasFocus() && !!document.activeElement?.closest(".chat"); }
+  get #inChat() { return document.hasFocus() && !focusedIn(); }
+
+  // Why this page is not to act on a show, or null.
+  #why(show) {
+    const documents = this.#documents;
+    if (!document.hasFocus()) return "away";
+    if (this.#morning()?.shown) return "morning";
+    const at = focusedIn();
+    if (at) return at;
+    if (this.#small()?.covered) return "covered";
+    if (documents.opening) return "opening";
+    if (documents.path !== show.path) return this.#reading.writing ? "writing" : null;
+    return this.#reading.version ? "version" : null;
+  }
 
   clear() {
     this.#documents.active?.view.dispatch({ effects: setShown.of(NONE) });
@@ -103,26 +137,48 @@ export class Show {
 
   async #receive(show) {
     const asked = ++this.#asked, documents = this.#documents, reading = this.#reading;
-    if (show.clear) { this.clear(); return; }
-    if (!this.#inChat) return;
-    if (this.#morning()?.shown || documents.opening) return;
+    const not = (reason) => answer(show.id, { shown: false, reason });
+    if (show.clear) { this.clear(); answer(show.id, { shown: true }); return; }
+    const why = this.#why(show);
+    if (why) { not(why); return; }
     const before = documents.path, preview = reading.preview;
     if (before !== show.path) {
-      if (reading.writing) return;
       const url = location.search;
-      await documents.open(show.path, { quietly: true, unless: () => asked !== this.#asked || !this.#inChat });
-      if (documents.path !== show.path) return;
+      answer(show.id, { opening: true });
+      const failed = await documents.open(show.path, { quietly: true, unless: () => asked !== this.#asked || !this.#inChat });
+      if (documents.path !== show.path) { not(asked !== this.#asked ? "replaced" : failed || "left"); return; }
       if (before) {
         reading.setPreview(preview, false);      // the view they were in
         history.replaceState({ vwnShow: before }, "", url);      // Back goes where they were
         history.pushState(null, "", "?doc=" + encodeURIComponent(show.path));
       }
-    } else if (reading.version) return;
+    }
     // what was just written may not have arrived yet
     const wanted = [...show.passages, ...(show.target ? [show.target] : [])];
     for (let i = 0; i < 20 && wanted.some((p) => !locate(documents.active.view.state.doc, p)); i++) await new Promise((ok) => setTimeout(ok, 100));
-    if (asked !== this.#asked || documents.path !== show.path) return;
+    if (asked !== this.#asked || documents.path !== show.path) { not(asked !== this.#asked ? "replaced" : "opening"); return; }
     this.#light(show);
+    await frame();      // "shown" is said of what is on the screen
+    if (asked !== this.#asked || documents.path !== show.path) { not(asked !== this.#asked ? "replaced" : "opening"); return; }
+    answer(show.id, this.#report(show));
+  }
+
+  // What came of lighting it: { shown, reason?, view, lit, missed }.
+  #report(show) {
+    const { view } = this.#documents.active, preview = this.#reading.preview, box = preview ? this.#preview : view.scrollDOM;
+    const located = view.state.field(field).passages.map((p) => p.n);
+    const lit = preview ? [...box.querySelectorAll("mark[data-shown]")].map((el) => Number(el.dataset.shown)) : located;
+    const missed = show.passages.filter((p) => !lit.includes(p.n)).map(({ n }) => ({ n, why: located.includes(n) ? "unmarked" : "missing" }));
+    const said = { view: preview ? "preview" : "editor", lit, missed };
+    const inSight = (el) => {
+      const at = el.getBoundingClientRect(), within = box.getBoundingClientRect();
+      return at.height > 0 && at.bottom > Math.max(0, within.top) && at.top < Math.min(innerHeight, within.bottom);
+    };
+    if (!box.clientHeight) return { ...said, shown: false, reason: "sight" };      // a figure whose source is not on show
+    if (!(show.passages.length || show.heading || show.target)) return { ...said, shown: true };
+    const found = box.querySelector(preview ? "mark.next-shown" : ".cm-shown") ?? box.querySelector(preview ? ".next-shown-block" : ".cm-shown-line");
+    if (!found) return { ...said, shown: false, reason: this.#lit ? "sight" : "missing" };
+    return inSight(found) ? { ...said, shown: true } : { ...said, shown: false, reason: "sight" };
   }
 
   #light(show) {
@@ -135,10 +191,11 @@ export class Show {
     const at = show.heading ? doc.line(Math.min(show.heading.line, doc.lines)).from : (target ?? passages[0])?.from;
     view.dispatch({ effects: [setShown.of({ passages, sections }), ...(at === undefined ? [] : [EditorView.scrollIntoView(at, { y: "start", yMargin: view.scrollDOM.clientHeight / 5 })])] });
     this.#here = show.path;
+    this.#reading.freshen();      // the rendered view may not have been drawn from what was just written
     this.rendered();
     if (at === undefined || !this.#reading.preview) return;
     const line = doc.lineAt(at).number, article = this.#preview;
-    const block = [...article.children].find((el) => Number(el.dataset.to) >= line);
+    const block = (!show.heading && article.querySelector("mark.next-shown")) || [...article.children].find((el) => Number(el.dataset.to) >= line);
     if (block) article.scrollTop += block.getBoundingClientRect().top - article.getBoundingClientRect().top - article.clientHeight / 5;
   }
 
