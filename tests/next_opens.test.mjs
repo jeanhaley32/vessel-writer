@@ -41,7 +41,14 @@ try {
   same("an empty one opens in the editor", await go("Empty.md"), false);
 
   await go("One.md");
-  const block = await page.locator("#preview > p[data-from]").first().boundingBox(), y = block.y + block.height / 2;
+  let block = null;      // drawn once the document is in, and again when its marks arrive: measured when it stands still
+  for (let last = "", i = 0; i < 40; i++) {
+    block = await page.locator("#preview > p[data-from]", { hasText: "First paragraph" }).first().boundingBox({ timeout: 8000 }).catch(() => null);
+    const now = JSON.stringify(block);
+    if (block && now === last) break;
+    last = now; await pause(150);
+  }
+  const y = block.y + block.height / 2;
   const offered = () => page.locator("#preview > .note-gap").evaluateAll((all) => all.filter((g) => getComputedStyle(g).visibility === "visible").length);
   await page.mouse.move(block.x + block.width * 0.6, y); await pause(900);
   same("reading, with the pointer over the text, offers nothing", await offered(), 0);
