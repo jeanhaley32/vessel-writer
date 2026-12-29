@@ -16,6 +16,7 @@
   .kit-pieces { --thumb-h: max(30px, 19cqw); }
 }
 .figure-view.narrow .kit-pieces { flex-direction: row; align-items: flex-start; }
+.figure-view.narrow .kit-piece { width: 64px; }      /* the next one shows at the edge of a phone, so that there is something to scroll to */
 .figure-view.narrow .kit-head { display: flex; align-items: center; white-space: nowrap; }
 .figure-view.narrow .kit-problem { width: 200px; }
 .next .kit-pieces:empty { display: none; }
