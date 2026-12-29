@@ -26,9 +26,9 @@ is made inert. It is loaded only where the part is switched on),
 making one and putting one in a document, `figure-gallery.js` the Figures pane, `flow-model.js` a flowchart's boxes and arrows as its source
 has them and the small edits that change it, `flow-picture.js` which part of its picture is which of them, `flow-shape.js` and `flow-route.js` its boxes and arrows drawn by the same rules as
 Typst's, `flow-scene.js` what the source says by now shown in the picture before Typst has drawn it, `flow-editor.js` with `flow-bar.js`,
-`flow-keys.js` and `flow-layers.js` editing it by clicking and dragging on the picture (it takes any host: `tests/pages/flow_host.html` is the smallest), `show.js` the assistant pointing at a section or numbered passages while the focus is in the chat (`POST /api/show`,
-`backend/extensions/show.py`;
-each page that hears it says what it did, and the request answers with that), `view.js` the View menu, `ruler.js` the width ruler and `focus.js` the paragraph in hand,
+`flow-keys.js` and `flow-layers.js` editing it by clicking and dragging on the picture (it takes any host: `tests/pages/flow_host.html` is the smallest), `show.js` the assistant pointing at a section or numbered passages (`POST /api/show`,
+`backend/extensions/show.py`; writer-mcp's `doc_show`) with `show-marks.js` what is drawn for it and how it follows the
+text (a page acts only while the focus is in its chat, each says what it did, and after a move there is a way back), `view.js` the View menu, `ruler.js` the width ruler and `focus.js` the paragraph in hand,
 `small.js` with `small.css` the phone's and the upright tablet's layout (the list as a drawer, the side pane as a sheet under a bar of tabs on a phone). In
 the bottom bar, `assistant.js` and `assistant-status.js` are what the assistant runs on, `listening.js` and
 `listening-switch.js` whether it sees your edits, `activity.js` and `activity-line.js` what it is doing. `next.js` is the wiring.

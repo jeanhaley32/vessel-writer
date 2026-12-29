@@ -7,10 +7,10 @@ to the writer. Build it with `go build -o bin/writer-mcp ./cmd/writer-mcp` and
 register it with your MCP client. Pass `-base` for the writer's URL and
 `-token-file` (or `WRITER_TOKEN`) when auth is on.
 
-It has forty-three tools: `doc_read`, `doc_list`, `doc_edit`, `doc_create`,
+It has forty-four tools: `doc_read`, `doc_list`, `doc_edit`, `doc_create`,
 `doc_delete`, `doc_move`,
 `doc_replace`, `doc_restore`, `deleted_list`, `doc_search`, `doc_history`, `doc_version`,
-`folder_create`, `folder_move`, `folder_delete`,
+`folder_create`, `folder_move`, `folder_delete`, `doc_show`,
 `comment_post`, `comment_list`, `comment_decide`, `comment_resolve`, `comment_orphans`,
 `listening_get`, `listening_set`, the board tools `board_append`, `board_undo`,
 `board_read`, `board_snapshot`, `board_list`, and the lesson tools
@@ -24,6 +24,13 @@ the second reads it with every row's id, the owner's ticks and the conversations
 on the rows, private things included, and under `unanswered` those the owner
 spoke last in. The third writes on any row, by `part` and `id` (`part` left out
 means `needs`), and with `handled` says the row is dealt with.
+`doc_show` points the owner at a document, a section or up to eight passages in it (`path`, `heading`, `quote`,
+`passages` of `quote`, `note`, `before`, `occurrence`; or `clear`). Their page acts on it only while they are in its chat.
+The call waits a few seconds for the pages to say what they did and answers `shown` (true, false, or null when none
+answered, which is not a failure), `reason` in words, `pages` and `answered` (how many were open and answered), and, by
+passage number, `passages` (found, and how many times), `lit` and `missed`. The reasons for false are that the owner was
+not in the chat (and where the focus was), was in another window, on the Morning page, had something half written that
+would be covered or an earlier version on show, that the document would not open or save, or that Follow is off.
 The first four board tools take an optional `board`, `main`
 when omitted. `board_snapshot` runs `tools/board_snapshot.py` (`-python`,
 `-snapshot` flags; `--board` on the script), which needs node,
