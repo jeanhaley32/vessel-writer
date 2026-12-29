@@ -182,7 +182,7 @@ export class Scene {
   }
   #paintArea(area, { x, y, w, h }, title, base, used) {
     const paint = area.colour === null ? "var(--ink-soft)" : `var(--dia-${((area.colour - 1) % 6 + 6) % 6 + 1})`;
-    const inked = base && base.area.colour === area.colour && base.area.line === area.line && base.area.filled === area.filled, tint = area.colour === null ? 9 : 16;      // per cent, house.typ's
+    const inked = base && base.area.colour === area.colour && base.area.line === area.line && base.area.filled === area.filled, tint = area.colour === null ? 15 : 22;      // per cent, house.typ's
     if (inked && close(base.w, w) && close(base.h, h)) this.#move(base.els.frame, x - base.x, y - base.y);
     else {
       if (base) this.#hide([base.els.frame]);

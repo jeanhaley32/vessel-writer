@@ -397,8 +397,9 @@
 }
 
 #let _area-paint(spec) = if spec.colour == none { theme.ink-soft } else { dia(spec.colour) }
-// How much of its colour the background has: enough to tell two that stand side by side apart, and one with none said is quieter
-#let _area-tint(spec) = if spec.colour == none { 9% } else { 16% }
+// How much of its colour the background has: enough to tell it from the page on a dark theme as on a light one, and two that
+// stand side by side apart. One with no colour said is quieter
+#let _area-tint(spec) = if spec.colour == none { 15% } else { 22% }
 // see-through, so that areas inside one another show how deep they are and nothing under a later layer's is lost
 #let _area-box(spec, width, height, body, radius: _area-radius) = {
   let paint = _area-paint(spec)
@@ -546,7 +547,7 @@
 #let _key(kit, pieces, areas, arrows, width) = {
   // every mark in a slot of one height, so the words of a line stand level whatever their mark is
   let entry(mark, meaning) = box(inset: (right: 12pt), grid(columns: (auto, auto), column-gutter: 4pt, rows: 18pt, align: horizon,
-    mark, text(size: 8pt, fill: theme.ink, meaning)))
+    mark, text(size: 9pt, fill: theme.ink, meaning)))
   let of(list, used, swatch) = list.filter(e => e.id in used).map(e => entry(swatch(e), e.meaning))
   let shown = of(kit.pieces, pieces, _swatch) + of(kit.areas, areas, _area-kind-swatch) + of(kit.arrows, arrows, _arrow-swatch)
   if shown.len() == 0 { return none }

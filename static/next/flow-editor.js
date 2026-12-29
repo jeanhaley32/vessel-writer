@@ -30,7 +30,7 @@ import { readPicture } from "./flow-picture.js?v=4S";
 import { FlowBar, FlowDrop, WIDTHS, make } from "./flow-bar.js?v=9VG";
 import { KeyList, commandOf } from "./flow-keys.js?v=8VG";
 import { LayerList } from "./flow-layers.js?v=7VG";
-import { Scene } from "./flow-scene.js?v=8V";
+import { Scene } from "./flow-scene.js?v=8VG";
 import { FACES, touch } from "./flow-shape.js?v=3S";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -482,7 +482,7 @@ export class FlowEditor {
     return M.POINTS.filter((point) => !this.#coarse || !point.includes("-")).map((point) => {
       const [fx, fy] = FACES[point], side = !point.includes("-"), r = (this.#coarse ? 11 : 7.5) * px, gap = side ? room(fx, fy, r) : Infinity;
       const off = gap < far + r ? Math.max(gap / 2, r + 2 * px) : far, x = box.x + fx * (box.w / 2 + off), y = box.y + fy * (box.h / 2 + off);
-      const el = this.#dot("flow-hold" + (side ? " flow-side" : ""), [x, y], side ? r : 4 * px, Math.min(this.#coarse ? 20 * px : 9 * px, Math.max(off, r)), { "data-part": "hold", "data-id": id, "data-point": point });
+      const el = this.#dot("flow-hold" + (side ? " flow-side" : ""), [x, y], side ? r : 3 * px, Math.min(this.#coarse ? 20 * px : 9 * px, Math.max(off, r)), { "data-part": "hold", "data-id": id, "data-point": point });
       if (side) el.append(draw("path", { d: "M" + [[-0.25, -0.45], [0.3, 0], [-0.25, 0.45]].map(([a, b]) => [x + (fx * a - fy * b) * r, y + (fy * a + fx * b) * r].join(" ")).join("L") }),
         Object.assign(draw("title"), { textContent: "Click: a joined box on this side. Drag: an arrow from here" }));
       return el;
