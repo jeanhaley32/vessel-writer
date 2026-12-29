@@ -1,11 +1,12 @@
 """Morning: one page a day of what needs the owner, which the assistant fills in.
 
-Each day is <state dir>/mornings/<date>.json: the morning as the assistant put it, and beside it what the owner did
-on it (ticks and notes) and the things carried over. A put only ever replaces the morning, so a second one the same
-day keeps what the owner did.
+Each day is <state dir>/mornings/<date>.json: the morning as the assistant put it, and beside it the owner's ticks,
+the conversations on its rows (morningtalk.py) and the rows carried over or kept. A put only ever replaces the
+morning, so a second one the same day keeps what was done and said.
 
 A thing put off (marked tomorrow) is carried into the next morning when that is put, whether or not the assistant
-lists it again. Marks and notes go on the latest morning only, so a day that is carried from no longer changes.
+lists it again. Ticks go on the latest morning only, so what is carried from a day no longer changes. A row that has
+a conversation is never taken off its day by a later put of that day: it is kept there.
 
 A morning is private. It stays in this writer's state folder, and what goes out on a stream is only its date.
 Everything in it came through the assistant from mail, chat and tickets, so it is checked here and drawn as text.
@@ -35,7 +36,7 @@ from fastapi.responses import JSONResponse
 
 import siteconfig
 
-from . import comments, features, registry
+from . import comments, features, morningtalk as talk, registry
 
 log = logging.getLogger("vessel-writer.morning")
 
@@ -45,9 +46,9 @@ KEPT = 60
 MAX_BYTES = 256 * 1024       # one morning as sent
 NEEDS_MAX = 5
 AHEAD_DAYS = 2               # a date further ahead than this is a mistake, and would stay the latest for ever
-NOTES_MAX = 20               # notes on one thing, and answers under one note
-NOTE_CAP = 2000
-UNANSWERED_IN = 7            # mornings looked through for notes nobody has answered
+TEXT_CAP = 2000              # one message
+MESSAGES_MAX = 100           # messages on one row in one day
+DAY_MESSAGES_MAX = 600       # and on all the rows of a day
 PROBLEMS_SHOWN = 30
 REQUIRED_SOURCES = ("calendar", "email", "tickets", "alerts")
 MARKS = ("done", "tomorrow")
@@ -59,7 +60,7 @@ ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:#/-]{0,63}")
 LINK = re.compile(r"(?:https?:|slack:|mailto:)[^\s\x00-\x1f\x7f]+|doc:[^\x00-\x1f\x7f]+", re.IGNORECASE)
 
 router = APIRouter()
-_sending: set[str] = set()      # ids of the notes that are on their way to the assistant
+_sending: set[str] = set()      # ids of the messages that are on their way to the assistant
 
 
 def _day(value) -> Date | None:
@@ -118,6 +119,9 @@ def _link(value):
         return wrong
     if not LINK.fullmatch(value):
         return "must start with http:, https:, slack:, mailto: or doc: (a document of this writer)"
+
+
+_row_id = _text(200)      # a calendar's or a mailbox's own id, for the rows that need not have one
 
 
 def _flag(value):
@@ -188,6 +192,14 @@ def _named(kind: str, at: int, thing, *keys) -> str:
     return f"{kind} {at}"
 
 
+def _once(c: _Check, where: str, thing: dict, taken: set, say: str):
+    """No two rows of a part share an id, or they would share a conversation."""
+    if "id" in thing:
+        if thing["id"] in taken:
+            c.no(f"{where}: {say}")
+        taken.add(thing["id"])
+
+
 def check(sent, date: str) -> tuple[dict, list[str]]:
     """(the morning as it is stored, what is wrong with it). Nothing is stored when anything is."""
     c = _Check()
@@ -231,11 +243,12 @@ def check(sent, date: str) -> tuple[dict, list[str]]:
             ids.add(need["id"])
         morning["needs"].append(need)
 
-    morning["calendar"] = []
+    morning["calendar"], meetings = [], set()
     for n, value in enumerate(c.items("", sent, "calendar", 60), 1):
         where = _named("calendar", n, value, "title")
         meeting = c.record(where, value, {"title": _text(300), "start": _time, "end": _time},
-                           {"prep": _text(1000), "optional": _flag, "link": _link, "private": _flag})
+                           {"id": _row_id, "prep": _text(1000), "optional": _flag, "link": _link, "private": _flag})
+        _once(c, where, meeting, meetings, "two meetings share this id; give each its own")
         start, end = _instant(meeting.get("start")), _instant(meeting.get("end"))
         if start and end and end < start:
             c.no(f"{where}: ends before it starts")
@@ -248,11 +261,12 @@ def check(sent, date: str) -> tuple[dict, list[str]]:
     start, end = _instant(morning["alerts"].get("from")), _instant(morning["alerts"].get("to"))
     if start and end and end <= start:
         c.no("alerts: to must be after from")
-    morning["alerts"]["items"] = []
+    morning["alerts"]["items"], alert_ids = [], set()
     for n, value in enumerate(c.items("alerts: ", alerts, "items", 60) if isinstance(alerts, dict) else [], 1):
         where = _named("alert", n, value, "name", "id")
         alert = c.record(where, value, {"id": _text(64), "name": _text(300), "note": _text(1000), "severity": _severity},
                          {"week": _count, "link": _link, "private": _flag}, parts=("fired",))
+        _once(c, where, alert, alert_ids, "two alerts share this id; give each its own")
         alert["fired"] = []
         times = c.items(f"{where}: ", value, "fired", 200) if isinstance(value, dict) else []
         if isinstance(value, dict) and value.get("fired") == []:
@@ -270,20 +284,23 @@ def check(sent, date: str) -> tuple[dict, list[str]]:
                 alert["fired"].append(pair)
         morning["alerts"]["items"].append(alert)
 
-    morning["waiting"] = []
+    morning["waiting"], waiting_ids = [], set()
     for n, value in enumerate(c.items("", sent, "waiting", 60), 1):
-        morning["waiting"].append(c.record(_named("waiting", n, value, "from"), value,
-                                           {"from": _text(200), "where": _text(200), "asks": _text(1000), "since": _time},
-                                           {"link": _link, "private": _flag}))
+        where = _named("waiting", n, value, "from")
+        person = c.record(where, value, {"from": _text(200), "where": _text(200), "asks": _text(1000), "since": _time},
+                          {"id": _row_id, "link": _link, "private": _flag})
+        _once(c, where, person, waiting_ids, "two people waiting share this id; give each its own")
+        morning["waiting"].append(person)
 
     tickets = sent.get("tickets")
     c.record("tickets", tickets, {}, parts=("changed", "stuck"))
-    morning["tickets"] = {"changed": [], "stuck": []}
+    morning["tickets"], ticket_ids = {"changed": [], "stuck": []}, set()
     for key, more in (("changed", {"change": _text(1000)}), ("stuck", {"why": _text(1000), "days": _count})):
         for n, value in enumerate(c.items("tickets: ", tickets, key, 60) if isinstance(tickets, dict) else [], 1):
-            morning["tickets"][key].append(c.record(_named("ticket", n, value, "id", "title"), value,
-                                                    {"id": _text(64), "title": _text(300), **more},
-                                                    {"link": _link, "private": _flag}))
+            where = _named("ticket", n, value, "id", "title")
+            ticket = c.record(where, value, {"id": _text(64), "title": _text(300), **more}, {"link": _link, "private": _flag})
+            _once(c, where, ticket, ticket_ids, "this ticket is listed twice; list it once, under changed or under stuck")
+            morning["tickets"][key].append(ticket)
     return morning, c.problems
 
 
@@ -309,12 +326,13 @@ def _load(date: str) -> dict | None:
     put that took it for absent would lose what the owner did."""
     try:
         record = json.loads(_file(date).read_text(encoding="utf-8"))
+        if isinstance(record, dict) and isinstance(record.get("morning"), dict):
+            return talk.upgrade(record)
     except FileNotFoundError:
-        return None
-    except ValueError as e:
+        pass
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
         log.warning("the morning of %s is damaged: %s", date, e)
-        return None
-    return record if isinstance(record, dict) and isinstance(record.get("morning"), dict) else None
+    return None
 
 
 def _write(path: Path, value: dict) -> None:
@@ -360,78 +378,163 @@ def _read(date: str) -> dict:
     return record
 
 
-def _things(record: dict) -> list[dict]:
-    return [*record["morning"]["needs"], *record["carried"]]
+def _book() -> talk.Book:
+    return talk.Book(_dates(), _load)
 
 
-def _carried(morning: dict, same_day: dict | None, day_before: dict | None) -> list[dict]:
-    """What is on the page besides what was listed: what the day before put off, and, on a second put the same
-    day, what the owner had ticked or written on, which a refresh must not take away."""
+def _talked(book: talk.Book, date: str, part: str, key: str) -> bool:
+    return bool(book.said(book.run(date, part, key), part, key))
+
+
+def _neighbours(book: talk.Book, date: str) -> tuple[str | None, str | None]:
+    """The mornings before and after `date`."""
+    return next((d for d in book.dates if d < date), None), next((d for d in reversed(book.dates) if d > date), None)
+
+
+def _carried(date: str, morning: dict, book: talk.Book, same_day: dict | None) -> list[dict]:
+    """The needs on the page besides those listed: what the day before put off, and what a refresh must not take
+    away, which is what was ticked or talked about."""
     carried, have = [], {need["id"] for need in morning["needs"]}
 
     def keep(record, wanted):
         names = {s["id"]: s["name"] for s in record["morning"]["sources"]}
-        for item in _things(record):
+        for item in [*record["morning"]["needs"], *record["carried"]]:
             if item["id"] not in have and wanted(item["id"]):
                 have.add(item["id"])
                 carried.append({"source_name": names.get(item["source"], item["source"]), **item})
 
+    older, newer = _neighbours(book, date)
+    day_before = next((r for d in book.dates if d < date and (r := book.day(d))), None)
     if day_before:
         keep(day_before, lambda i: day_before["marks"].get(i) == "tomorrow")
     if same_day:
-        keep(same_day, lambda i: i in same_day["marks"] or i in same_day["notes"])
+        keep(same_day, lambda i: i in same_day["marks"] or _talked(book, date, "needs", i))
+    elif newer and older and book.day(older):      # put between two days: it must not part what they share
+        keep(book.day(older), lambda i: i in book.rows(newer)["needs"] and _talked(book, older, "needs", i))
     return carried
 
 
-def _delivery(note: dict):
+def _kept(date: str, morning: dict, book: talk.Book, same_day: dict | None) -> dict[str, list[dict]]:
+    """As _carried, for the other parts: rows this put does not list and that have a conversation to stay with."""
+    now = talk.listed({"morning": morning, "carried": [], "kept": {}})
+    older, newer = _neighbours(book, date)
+    kept: dict[str, list[dict]] = {}
+    for part in talk.PARTS[1:]:
+        if same_day:
+            rows = [(key, row) for key, row in book.rows(date)[part].items() if _talked(book, date, part, key)]
+        elif older and newer:
+            rows = [(key, row) for key, row in book.rows(older)[part].items()
+                    if key in book.rows(newer)[part] and _talked(book, older, part, key)]
+        else:
+            rows = []
+        kept[part] = [{**row, "id": key} for key, row in rows if key not in now[part]]
+    return {part: rows for part, rows in kept.items() if rows}
+
+
+def _prune() -> None:
+    """Keep the last KEPT days. A conversation that goes on takes what was said on a day that goes into the next."""
+    dates = _dates()
+    for n in range(len(dates) - 1, KEPT - 1, -1):      # the oldest first, so that it is handed on and on
+        old, after = _load(dates[n]), _load(dates[n - 1])
+        if old and after:
+            rows, moved = talk.listed(after), False
+            for part, on in old["talk"].items():
+                for key, messages in on.items():
+                    if key in rows[part]:      # said on a day that is gone, it handles nothing now
+                        talk.add(after, part, key, [{**m, "handled": False} if "handled" in m else m for m in messages])
+                        moved = True
+            if moved:
+                _save(dates[n - 1], after)
+        _file(dates[n]).unlink(missing_ok=True)
+
+
+def _delivery(message: dict):
     """True or False, or None while it is on its way. One that was never heard back from was not delivered."""
-    if note["id"] in _sending:
+    if message["id"] in _sending:
         return None
-    return note["delivered"] is True
+    return message.get("delivered") is True
 
 
-def _unanswered(dates: list[str]) -> list[dict]:
+def _as_shown(message: dict) -> dict:
+    if message["by"] == "owner":
+        return {**message, "delivered": _delivery(message)}
+    return {**message, "seen": bool(message.get("seen")), "handled": talk.handles(message)}
+
+
+def _unanswered(book: talk.Book) -> list[dict]:
+    """The conversations in which the owner spoke last. "note" and "text" are that message, as they were named when
+    each message was a note of its own."""
     found = []
-    for date in dates[:UNANSWERED_IN]:
-        record = _load(date)
-        if record is None:
-            continue
-        what = {item["id"]: item["what"] for item in _things(record)}
-        found += [{"date": date, "id": item, "what": what.get(item, ""), "note": n["id"], "text": n["text"],
-                   "at": n["at"], "delivered": _delivery(n)}
-                  for item, notes in record["notes"].items() for n in notes if not n["replies"]]
-    return found
+    for run, part, key, said in book.conversations():
+        last = said[-1][1]
+        if last["by"] == "owner":
+            found.append({"date": run[0], "part": part, "id": key, "what": talk.title(part, book.row(run, part, key)),
+                          "messages": [_as_shown(m) for _, m in said], "note": last["id"], "text": last["text"],
+                          "at": last["at"], "delivered": _delivery(last)})
+    return sorted(found, key=lambda u: u["at"])
 
 
-def _view(date: str, dates: list[str]) -> dict:
+def _elsewhere(book: talk.Book) -> list[dict]:
+    """Conversations with something new that the latest morning does not show: their rows are not on it."""
+    return [{"date": run[0], "part": part, "id": key, "what": talk.title(part, book.row(run, part, key)),
+             "private": book.private(run, part, key)}
+            for run, part, key, said in book.conversations()
+            if book.dates[0] not in run and any(m["by"] == "assistant" and not m.get("seen") for _, m in said)]
+
+
+def _view(date: str, book: talk.Book) -> dict:
+    """One day as it is read: every row with its id, and the conversations of those that have one."""
     record = _read(date)
-    notes = {item: [{**n, "delivered": _delivery(n)} for n in said] for item, said in record["notes"].items()}
-    return {"date": date, "latest": date == dates[0], "dates": dates, "morning": record["morning"],
-            "carried": record["carried"], "marks": record["marks"], "notes": notes, "unanswered": _unanswered(dates),
-            "hide_private": _hiding()}
+    said_on: dict[str, dict] = {}
+
+    def row(part, key, value):
+        run = book.run(date, part, key)
+        said = book.said(run, part, key)
+        if said:
+            said_on.setdefault(part, {})[key] = {"messages": [_as_shown(m) for _, m in said],
+                                                 "handled": any(d == date and talk.handles(m) for d, m in said)}
+        private = value.get("private") or (bool(said) and book.private(run, part, key))
+        return {**value, "id": key, **({"private": True} if private else {})}
+
+    rows = {part: [row(part, key, value) for key, value in book.rows(date)[part].items()] for part in talk.PARTS}
+    morning, kept = record["morning"], {}
+    for part in talk.PARTS[1:]:
+        rows[part], kept[part] = rows[part][:len(talk.sent_rows(morning, part))], rows[part][len(talk.sent_rows(morning, part)):]
+    needs, changed = len(morning["needs"]), len(morning["tickets"]["changed"])
+    morning = {**morning, "needs": rows["needs"][:needs], "calendar": rows["calendar"], "waiting": rows["waiting"],
+               "alerts": {**morning["alerts"], "items": rows["alerts"]},
+               "tickets": {"changed": rows["tickets"][:changed], "stuck": rows["tickets"][changed:]}}
+    return {"date": date, "latest": date == book.dates[0], "dates": book.dates, "morning": morning,
+            "carried": rows["needs"][needs:], "kept": kept, "marks": record["marks"], "talk": said_on,
+            "elsewhere": _elsewhere(book), "unanswered": _unanswered(book), "hide_private": _hiding(),
+            "notes": {}}      # for a tab still running the page from before conversations
 
 
 def _without_private(view: dict) -> dict:
     """The page's view while private things are hidden. A private meeting keeps its time, so that the day's gaps stay
-    true. Ticks and notes go only with a thing that is still there, and private_hidden says how many are not."""
-    morning, hidden = view["morning"], 0
+    true. Ticks and conversations go only with a row that is still there, and private_hidden says how many are not."""
+    morning, hidden, there = view["morning"], 0, {part: set() for part in talk.PARTS}
 
-    def open_(items):
+    def open_(part, rows):
         nonlocal hidden
-        kept = [item for item in items if not item.get("private")]
-        hidden += len(items) - len(kept)
+        kept = [row for row in rows if not row.get("private")]
+        hidden += len(rows) - len(kept)
+        there[part].update(row["id"] for row in kept)
         return kept
 
-    needs, carried = open_(morning["needs"]), open_(view["carried"])
-    there = {item["id"] for item in [*needs, *carried]}
+    needs, carried = open_("needs", morning["needs"]), open_("needs", view["carried"])
     calendar = [{"title": "Private", "start": e["start"], "end": e["end"], "private": True} if e.get("private") else e
-                for e in morning["calendar"]]
+                for e in morning["calendar"]]      # no id: one made from a title would tell of it
     hidden += sum(bool(e.get("private")) for e in morning["calendar"])
-    morning = {**morning, "needs": needs, "calendar": calendar, "waiting": open_(morning["waiting"]),
-               "alerts": {**morning["alerts"], "items": open_(morning["alerts"]["items"])},
-               "tickets": {key: open_(items) for key, items in morning["tickets"].items()}}
-    return {**view, "morning": morning, "carried": carried, "unanswered": [], "private_hidden": hidden,
-            **{key: {i: value for i, value in view[key].items() if i in there} for key in ("marks", "notes")}}
+    there["calendar"].update(e["id"] for e in morning["calendar"] if not e.get("private"))
+    kept = {part: open_(part, rows) for part, rows in view["kept"].items()}
+    morning = {**morning, "needs": needs, "calendar": calendar, "waiting": open_("waiting", morning["waiting"]),
+               "alerts": {**morning["alerts"], "items": open_("alerts", morning["alerts"]["items"])},
+               "tickets": {key: open_("tickets", rows) for key, rows in morning["tickets"].items()}}
+    return {**view, "morning": morning, "carried": carried, "kept": kept, "unanswered": [], "private_hidden": hidden,
+            "marks": {i: mark for i, mark in view["marks"].items() if i in there["needs"]},
+            "talk": {part: shown for part, on in view["talk"].items() if (shown := {i: said for i, said in on.items() if i in there[part]})},
+            "elsewhere": [other for other in view["elsewhere"] if not other["private"]]}
 
 
 def _changed(date: str) -> None:
@@ -448,13 +551,13 @@ async def mornings():
 @router.get("/api/morning/{date}")
 async def one_morning(date: str, response: Response, all: bool = False):
     """`all` is for the assistant, which gets everything, marked. Without it, what is hidden is not sent."""
-    dates = _dates()
+    book = _book()
     if date == "latest":
-        if not dates:
+        if not book.dates:
             raise HTTPException(404, "there is no morning yet")
-        date = dates[0]
+        date = book.dates[0]
     response.headers["Cache-Control"] = "no-store"      # nothing hidden later is to come back out of a cache
-    view = _view(date, dates)
+    view = _view(date, book)
     return view if all or not view["hide_private"] else _without_private(view)
 
 
@@ -481,19 +584,21 @@ async def put_morning(date: str, request: Request):
     if problems:
         return _refused(problems)
 
-    dates = _dates()
-    if len(dates) >= KEPT and date < dates[KEPT - 1]:
+    book = _book()
+    if len(book.dates) >= KEPT and date < book.dates[KEPT - 1]:
         return _refused([f"date: {date} is older than the {KEPT} mornings that are kept"])
-    same_day = _load(date)
-    day_before = next((r for d in dates if d < date and (r := _load(d))), None)
-    record = {"morning": morning, "carried": _carried(morning, same_day, day_before),
-              "marks": same_day["marks"] if same_day else {}, "notes": same_day["notes"] if same_day else {}}
+    same_day = book.day(date)
+    if same_day is None and _file(date).exists():      # damaged: put aside, not written over
+        os.replace(_file(date), DIR / f"{date}.damaged-{int(time.time())}")
+        book = _book()
+    record = {"morning": morning, "carried": _carried(date, morning, book, same_day),
+              "kept": _kept(date, morning, book, same_day), "marks": same_day["marks"] if same_day else {},
+              "talk": same_day["talk"] if same_day else {}, "notes": {}}
     _save(date, record)
-    for old in _dates()[KEPT:]:
-        _file(old).unlink(missing_ok=True)
+    _prune()
     _changed(date)
     return {"ok": True, "date": date, "carried": [item["id"] for item in record["carried"]],
-            "unanswered": _unanswered(_dates())}
+            "unanswered": _unanswered(_book())}
 
 
 @router.post("/api/morning/private")
@@ -507,27 +612,41 @@ async def hide_private(body: dict):
     return {"ok": True, "hide_private": hide}
 
 
-def _thing(body: dict, latest_only: bool) -> tuple[str, dict, dict]:
-    """(date, stored day, the thing) that a mark, a note or an answer is about."""
-    date = body.get("date")
+def _part(body: dict) -> str:
+    part = body.get("part") or "needs"      # as it was when only needs could be written on
+    if part not in talk.PARTS:
+        raise HTTPException(400, f"part must be one of {', '.join(talk.PARTS)}")
+    return part
+
+
+def _row(body: dict, book: talk.Book) -> tuple[str, str, str]:
+    """(date, part, id) of the row the page means, which is on that day."""
+    date, part, key = body.get("date"), _part(body), body.get("id")
     if _day(date) is None:
         raise HTTPException(400, "date must look like 2026-12-29")
-    record = _read(date)
-    if latest_only and date != _dates()[0]:
-        raise HTTPException(409, "there is a later morning: this can only be done on the latest one")
-    item = next((i for i in _things(record) if i["id"] == body.get("id")), None)
-    if item is None:
-        raise HTTPException(404, f"the morning of {date} has no thing with that id")
-    return date, record, item
+    _read(date)
+    if not isinstance(key, str) or key not in book.rows(date)[part]:
+        raise HTTPException(404, f"the morning of {date} has no thing with that id in {part}")
+    return date, part, key
 
 
 def _said(body: dict) -> str:
     text = body.get("text")
     text = text.strip() if isinstance(text, str) else ""
-    wrong = _text(NOTE_CAP)(text)
+    wrong = _text(TEXT_CAP)(text)
     if wrong:
-        raise HTTPException(413 if len(text) > NOTE_CAP else 400, f"text {wrong}")
+        raise HTTPException(413 if len(text) > TEXT_CAP else 400, f"text {wrong}")
     return text
+
+
+def _say(book: talk.Book, run: list[str], part: str, key: str, message: dict) -> None:
+    """Stored in the latest day of the run, which is where the conversation now is."""
+    record = book.day(run[0])
+    if (len(talk.stored(record, part, key)) >= MESSAGES_MAX
+            or sum(len(m) for on in record["talk"].values() for m in on.values()) >= DAY_MESSAGES_MAX):
+        raise HTTPException(429, "there are too many messages on this")
+    talk.add(record, part, key, [message])
+    _save(run[0], record)
 
 
 @router.post("/api/morning/mark")
@@ -535,75 +654,121 @@ async def mark(body: dict):
     wanted = body.get("mark")
     if wanted not in (*MARKS, "none"):
         raise HTTPException(400, "mark must be done, tomorrow or none")
-    date, record, item = _thing(body, latest_only=True)
+    book = _book()
+    date, part, key = _row(body, book)
+    if part != "needs":
+        raise HTTPException(400, "only needs can be ticked")
+    if date != book.dates[0]:
+        raise HTTPException(409, "there is a later morning: this can only be done on the latest one")
+    record = book.day(date)
     if wanted == "none":
-        record["marks"].pop(item["id"], None)
+        record["marks"].pop(key, None)
     else:
-        record["marks"][item["id"]] = wanted
+        record["marks"][key] = wanted
     _save(date, record)
     _changed(date)
     return {"ok": True}
 
 
-def _note_message(date: str, item: dict, note: dict) -> str:
-    owner = comments.OWNER
-    return "\n".join([
-        f"{owner} wrote a note on one thing in the Morning page of {date}.", comments.QUOTE_NOTE,
-        "", "The thing:", comments._words(item["what"], 1200),
-        "", f"{owner} wrote:", comments._words(note["text"], 4000),
-        "", f'Answer on the page, not in chat: use the morning_reply tool (date {date}, id {item["id"]}, '
-            f'note {note["id"]}), or post your reply with:',
-        comments.curl_command(REPLY_URL, {"date": date, "id": item["id"], "note": note["id"], "text": "<your reply>"})])
+@router.post("/api/morning/handled")
+async def unhandle(body: dict):
+    """The owner taking the assistant's "handled" off a row."""
+    if body.get("handled") is not False:
+        raise HTTPException(400, "handled can only be false here: the assistant sets it, with a message")
+    book = _book()
+    date, part, key = _row(body, book)
+    record = book.day(date)
+    for message in talk.stored(record, part, key):
+        if talk.handles(message):
+            message["undone"] = time.time()
+    _save(date, record)
+    _changed(date)
+    return {"ok": True}
 
 
-def _tell(date: str, item: dict, note: dict) -> None:
-    """Hand the note to the assistant off the request path, as a comment is, and record whether it got there."""
-    message = comments._clip(_note_message(date, item, note), comments.MESSAGE_CAP)
-    _sending.add(note["id"])
-    sent = asyncio.get_running_loop().run_in_executor(None, comments._deliver, message)
-    sent.add_done_callback(lambda done: _told(date, item["id"], note["id"], not done.cancelled() and done.result()))
+@router.post("/api/morning/seen")
+async def seen(body: dict):
+    """The page saying which of the assistant's messages have been on the owner's screen."""
+    ids = body.get("messages")
+    if not isinstance(ids, list) or len(ids) > DAY_MESSAGES_MAX or not all(isinstance(i, str) for i in ids):
+        raise HTTPException(400, "messages must be a list of message ids")
+    book = _book()
+    date, part, key = _row(body, book)
+    changed = False
+    for day in book.run(date, part, key):
+        record = book.day(day)
+        fresh = [m for m in (talk.stored(record, part, key) if record else [])
+                 if m["id"] in ids and m["by"] == "assistant" and not m.get("seen")]
+        for message in fresh:
+            message["seen"] = True
+        if fresh:
+            _save(day, record)
+            changed = True
+    if changed:
+        _changed(date)
+    return {"ok": True}
 
 
-def _told(date: str, item: str, note_id: str, delivered: bool) -> None:
+def _tell(date: str, part: str, key: str, ident: str, text: str) -> None:
+    """Hand a message to the assistant off the request path, as a comment is, and record whether it got there."""
+    _sending.add(ident)
+    sent = asyncio.get_running_loop().run_in_executor(None, comments._deliver, text)
+    sent.add_done_callback(lambda done: _told(date, part, key, ident, not done.cancelled() and done.result()))
+
+
+def _told(date: str, part: str, key: str, ident: str, delivered: bool) -> None:
     """On the loop, so that nothing else is between the read and the write."""
-    _sending.discard(note_id)
+    _sending.discard(ident)
     record = _load(date)
-    for note in (record or {}).get("notes", {}).get(item, []):
-        if note["id"] == note_id:
-            note["delivered"] = delivered
+    for message in talk.stored(record, part, key) if record else []:
+        if message["id"] == ident:
+            message["delivered"] = delivered
             _save(date, record)
     _changed(date)
 
 
 @router.post("/api/morning/note")
 async def note(body: dict):
+    """The owner's message on a row, of any day it is on."""
     text = _said(body)
-    date, record, item = _thing(body, latest_only=True)
-    said = record["notes"].setdefault(item["id"], [])
-    if len(said) >= NOTES_MAX:
-        raise HTTPException(429, "there are too many notes on this")
-    entry = {"id": uuid.uuid4().hex[:12], "text": text, "at": time.time(), "delivered": False, "replies": []}
-    said.append(entry)
-    _save(date, record)
-    _tell(date, item, entry)
-    _changed(date)
+    book = _book()
+    date, part, key = _row(body, book)
+    run = book.run(date, part, key)
+    before = [m for _, m in book.said(run, part, key)]
+    entry = {"id": uuid.uuid4().hex[:12], "by": "owner", "text": text, "at": time.time(), "delivered": False}
+    _say(book, run, part, key, entry)
+    told = talk.message(run[0], part, key, book.row(run, part, key), before, entry, REPLY_URL)
+    _tell(run[0], part, key, entry["id"], told)
+    _changed(run[0])
     return {"ok": True, "id": entry["id"]}
 
 
 @router.post("/api/morning/reply")
 async def reply(body: dict):
+    """The assistant's message on a row, whether or not the owner wrote first. A date is where to look for the row;
+    the message goes where the conversation now is."""
     text = _said(body)
-    date, record, item = _thing(body, latest_only=False)      # an answer may come after the next morning
-    said = next((n for n in record["notes"].get(item["id"], []) if n["id"] == body.get("note")), None)
-    if said is None:
+    part, key, date = _part(body), body.get("id"), body.get("date")
+    handled, about = body.get("handled", False), body.get("note")
+    if not isinstance(handled, bool):
+        raise HTTPException(400, "handled must be true or false")
+    if date not in (None, "") and _day(date) is None:
+        raise HTTPException(400, "date must look like 2026-12-29")
+    book = _book()
+    if not isinstance(key, str):
+        raise HTTPException(404, "there is no thing with that id")
+    if date not in book.dates or key not in book.rows(date)[part]:
+        date = next((d for d in book.dates if key in book.rows(d)[part]), None)
+        if date is None:
+            raise HTTPException(404, f"no morning has a thing with that id in {part}")
+    run = book.run(date, part, key)
+    if about is not None and not any(m["id"] == about and m["by"] == "owner" for _, m in book.said(run, part, key)):
         raise HTTPException(404, "there is no note with that id on this thing")
-    if len(said["replies"]) >= NOTES_MAX:
-        raise HTTPException(429, "there are too many answers under this note")
-    entry = {"id": uuid.uuid4().hex[:12], "text": text, "at": time.time()}
-    said["replies"].append(entry)
-    _save(date, record)
-    _changed(date)
-    return {"ok": True, "id": entry["id"]}
+    entry = {"id": uuid.uuid4().hex[:12], "by": "assistant", "text": text, "at": time.time(), "seen": False,
+             **({"handled": True} if handled else {})}
+    _say(book, run, part, key, entry)
+    _changed(run[0])
+    return {"ok": True, "id": entry["id"], "date": run[0]}
 
 
 if features.FEATURES["morning"].offered:      # a guest or a school instance has no such routes at all

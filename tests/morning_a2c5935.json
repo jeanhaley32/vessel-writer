@@ -1,0 +1,300 @@
+{
+ "2026-01-14": {
+  "morning": {
+   "date": "2026-01-14",
+   "summary": "One alert is still going.",
+   "generated": "2026-01-14T08:00:00+00:00",
+   "sources": [
+    {
+     "id": "calendar",
+     "name": "Calendar",
+     "ok": true,
+     "checked": "2026-01-14T08:00:00+00:00"
+    },
+    {
+     "id": "email",
+     "name": "Email",
+     "ok": true,
+     "checked": "2026-01-14T08:00:00+00:00"
+    },
+    {
+     "id": "tickets",
+     "name": "Tickets",
+     "ok": true,
+     "checked": "2026-01-14T08:00:00+00:00"
+    },
+    {
+     "id": "alerts",
+     "name": "Alerts",
+     "ok": true,
+     "checked": "2026-01-14T08:00:00+00:00"
+    },
+    {
+     "id": "slack",
+     "name": "Slack",
+     "ok": false,
+     "note": "the sign-in expired"
+    }
+   ],
+   "needs": [
+    {
+     "id": "disk",
+     "what": "Deal with disk",
+     "why": "Somebody is waiting on it today.",
+     "source": "tickets"
+    },
+    {
+     "id": "review",
+     "what": "Deal with review",
+     "why": "Somebody is waiting on it today.",
+     "source": "tickets"
+    },
+    {
+     "id": "quote",
+     "what": "Deal with quote",
+     "why": "Somebody is waiting on it today.",
+     "source": "tickets",
+     "private": true
+    }
+   ],
+   "calendar": [
+    {
+     "title": "Stand-up",
+     "start": "2026-01-14T09:30:00+00:00",
+     "end": "2026-01-14T09:45:00+00:00",
+     "prep": "Say the disk is yours.",
+     "optional": false,
+     "link": "https://example.com/cal/1"
+    }
+   ],
+   "alerts": {
+    "from": "2026-01-14T00:00:00+00:00",
+    "to": "2026-01-14T08:00:00+00:00",
+    "items": [
+     {
+      "id": "a1",
+      "name": "Disk above 85%",
+      "note": "Rising.",
+      "severity": "critical",
+      "week": 2,
+      "fired": [
+       [
+        "2026-01-14T03:00:00+00:00",
+        null
+       ],
+       [
+        "2026-01-14T01:00:00+00:00",
+        "2026-01-14T02:00:00+00:00"
+       ]
+      ]
+     },
+     {
+      "id": "a1",
+      "name": "Queue slow",
+      "note": "Cleared.",
+      "severity": "warning",
+      "fired": [
+       [
+        "2026-01-14T02:00:00+00:00",
+        "2026-01-14T03:00:00+00:00"
+       ]
+      ]
+     }
+    ]
+   },
+   "waiting": [
+    {
+     "from": "Ada Example",
+     "where": "email",
+     "asks": "Is the 14th still right?",
+     "since": "2026-01-14T01:00:00+00:00",
+     "link": "mailto:ada@example.com"
+    }
+   ],
+   "tickets": {
+    "changed": [
+     {
+      "id": "T-1",
+      "title": "Move staging",
+      "change": "Now in review.",
+      "link": "doc:plans/the move.md"
+     }
+    ],
+    "stuck": [
+     {
+      "id": "T-2",
+      "title": "Move secrets",
+      "why": "Waiting for access.",
+      "days": 9
+     }
+    ]
+   }
+  },
+  "carried": [],
+  "marks": {
+   "disk": "done",
+   "review": "tomorrow"
+  },
+  "notes": {
+   "review": [
+    {
+     "id": "3f52f6037129",
+     "text": "ask them for the plan",
+     "at": 1798566623.2483249,
+     "delivered": true,
+     "replies": [
+      {
+       "id": "d3d4165785c7",
+       "text": "Asked.",
+       "at": 1798566623.3281384
+      },
+      {
+       "id": "4ab534bdcf32",
+       "text": "Here it is.",
+       "at": 1798566623.3377376
+      }
+     ]
+    }
+   ],
+   "quote": [
+    {
+     "id": "3883c693d953",
+     "text": "twenty will do",
+     "at": 1798566623.348082,
+     "delivered": true,
+     "replies": []
+    }
+   ]
+  }
+ },
+ "2026-01-15": {
+  "morning": {
+   "date": "2026-01-15",
+   "summary": "One alert is still going.",
+   "generated": "2026-01-15T08:00:00+00:00",
+   "sources": [
+    {
+     "id": "calendar",
+     "name": "Calendar",
+     "ok": true,
+     "checked": "2026-01-15T08:00:00+00:00"
+    },
+    {
+     "id": "email",
+     "name": "Email",
+     "ok": true,
+     "checked": "2026-01-15T08:00:00+00:00"
+    },
+    {
+     "id": "tickets",
+     "name": "Tickets",
+     "ok": true,
+     "checked": "2026-01-15T08:00:00+00:00"
+    },
+    {
+     "id": "alerts",
+     "name": "Alerts",
+     "ok": true,
+     "checked": "2026-01-15T08:00:00+00:00"
+    },
+    {
+     "id": "slack",
+     "name": "Slack",
+     "ok": false,
+     "note": "the sign-in expired"
+    }
+   ],
+   "needs": [
+    {
+     "id": "retro",
+     "what": "Deal with retro",
+     "why": "Somebody is waiting on it today.",
+     "source": "tickets"
+    }
+   ],
+   "calendar": [
+    {
+     "title": "Stand-up",
+     "start": "2026-01-15T09:30:00+00:00",
+     "end": "2026-01-15T09:45:00+00:00",
+     "prep": "Say the disk is yours.",
+     "optional": false,
+     "link": "https://example.com/cal/1"
+    }
+   ],
+   "alerts": {
+    "from": "2026-01-15T00:00:00+00:00",
+    "to": "2026-01-15T08:00:00+00:00",
+    "items": [
+     {
+      "id": "a1",
+      "name": "Disk above 85%",
+      "note": "Rising.",
+      "severity": "critical",
+      "week": 2,
+      "fired": [
+       [
+        "2026-01-15T03:00:00+00:00",
+        null
+       ],
+       [
+        "2026-01-15T01:00:00+00:00",
+        "2026-01-15T02:00:00+00:00"
+       ]
+      ]
+     }
+    ]
+   },
+   "waiting": [
+    {
+     "from": "Ada Example",
+     "where": "email",
+     "asks": "Is the 14th still right?",
+     "since": "2026-01-15T01:00:00+00:00",
+     "link": "mailto:ada@example.com"
+    }
+   ],
+   "tickets": {
+    "changed": [
+     {
+      "id": "T-1",
+      "title": "Move staging",
+      "change": "Now in review.",
+      "link": "doc:plans/the move.md"
+     }
+    ],
+    "stuck": [
+     {
+      "id": "T-2",
+      "title": "Move secrets",
+      "why": "Waiting for access.",
+      "days": 9
+     }
+    ]
+   }
+  },
+  "carried": [
+   {
+    "source_name": "Tickets",
+    "id": "review",
+    "what": "Deal with review",
+    "why": "Somebody is waiting on it today.",
+    "source": "tickets"
+   }
+  ],
+  "marks": {
+   "retro": "done"
+  },
+  "notes": {
+   "review": [
+    {
+     "id": "e9901cdeac31",
+     "text": "still waiting?",
+     "at": 1798566623.3844705,
+     "delivered": true,
+     "replies": []
+    }
+   ]
+  }
+ }
+}

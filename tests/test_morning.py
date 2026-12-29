@@ -25,6 +25,15 @@ def day(back=0):
     return (TODAY - timedelta(days=back)).isoformat()
 
 
+def as_sent(value):
+    """A morning read back, without the ids it was given for the rows that were sent with none."""
+    value = copy.deepcopy(value)
+    for row in [*value["calendar"], *value["waiting"]]:
+        if row.get("id", "").startswith("~"):
+            del row["id"]
+    return value
+
+
 def need(ident, what=None, **more):
     return {"id": ident, "what": what or f"Deal with {ident}", "why": "Somebody is waiting on it today.", "source": "tickets", **more}
 
@@ -85,6 +94,10 @@ class Case(unittest.TestCase):
         self.assertEqual(status, expect, out)
         return out.get("id") if status == 200 else out
 
+    def said(self, page, ident, part="needs"):
+        """[(who, text)] of one row's conversation."""
+        return [(m["by"], m["text"]) for m in page["talk"].get(part, {}).get(ident, {}).get("messages", [])]
+
     def ids(self, page):
         return [n["id"] for n in page["morning"]["needs"]], [n["id"] for n in page["carried"]]
 
@@ -101,10 +114,9 @@ class StorageTest(Case):
         out = self.put(sent)
         self.assertEqual((out["ok"], out["date"], out["carried"], out["unanswered"]), (True, day(), [], []))
         page = self.get()
-        expected = copy.deepcopy(sent)      # nothing is kept of what says nothing
-        self.assertEqual(page["morning"], expected)
-        self.assertEqual((page["latest"], page["marks"], page["notes"], page["dates"]), (True, {}, {}, [day()]))
-        self.assertEqual(self.get(day())["morning"], expected)
+        self.assertEqual(as_sent(page["morning"]), sent)
+        self.assertEqual((page["latest"], page["marks"], page["talk"], page["dates"]), (True, {}, {}, [day()]))
+        self.assertEqual(self.get(day())["morning"], page["morning"])
         files = list(self.folder().iterdir())
         self.assertEqual([f.name for f in files], [f"{day()}.json"])
         self.assertEqual(stat.S_IMODE(files[0].stat().st_mode), 0o600)
@@ -286,9 +298,10 @@ class CheckTest(Case):
             with self.subTest(bad=bad):
                 self.assertEqual(self.call("GET", f"/api/morning/{bad}")[0], 404)
                 self.assertIn(self.call("PUT", f"/api/morning/{bad}", morning(day()))[0], (404, 405, 422))
-        for bad in ("../planted", None, 5, ["x"], "latest"):
+        for bad in ("../planted", 5, ["x"], "latest"):
             with self.subTest(body=bad):
-                for path, body in (("mark", {"mark": "done"}), ("note", {"text": "x"}), ("reply", {"text": "x", "note": "n"})):
+                for path, body in (("mark", {"mark": "done"}), ("note", {"text": "x"}), ("reply", {"text": "x"}),
+                                   ("handled", {"handled": False}), ("seen", {"messages": []})):
                     self.assertEqual(self.call("POST", f"/api/morning/{path}", {"date": bad, "id": "disk", **body})[0], 400)
         self.assertEqual(json.loads(outside.read_text()), {"morning": {"needs": []}})
         self.assertEqual([f.name for f in self.folder().iterdir()], [f"{day()}.json"])
@@ -350,7 +363,7 @@ class MarkTest(Case):
         self.assertEqual(self.ids(self.get()), (["retro"], ["old", "disk", "review", "quote"]))
         self.assertEqual(out["carried"], ["old", "disk", "review", "quote"])
         self.assertEqual(self.get()["marks"], {"disk": "done", "review": "tomorrow"})
-        self.assertEqual([n["text"] for n in self.get()["notes"]["quote"]], ["ask for 20"])
+        self.assertEqual(self.said(self.get(), "quote"), [("owner", "ask for 20")])
 
 
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
@@ -364,10 +377,11 @@ class NoteTest(Case):
     def delivered(self, on, ident, want, server=None):
         for _ in range(100):
             out = self.call("GET", f"/api/morning/{on}", server=server)[1]
-            if out["notes"][ident][-1]["delivered"] is not None:
+            last = [m for m in out["talk"]["needs"][ident]["messages"] if m["by"] == "owner"][-1]
+            if last["delivered"] is not None:
                 break
             time.sleep(0.05)
-        self.assertIs(out["notes"][ident][-1]["delivered"], want)
+        self.assertIs(last["delivered"], want)
         return out
 
     def test_a_note_is_delivered_and_answered(self):
@@ -376,22 +390,24 @@ class NoteTest(Case):
         self.put(value)
         ident = self.note(day(), "disk", "  tell them the 14th is fine\nand thanks  ")
         page = self.delivered(day(), "disk", True)
-        said = page["notes"]["disk"][0]
-        self.assertEqual((said["id"], said["text"], said["replies"]), (ident, "tell them the 14th is fine\nand thanks", []))
-        self.assertEqual([(u["date"], u["id"], u["note"], u["text"]) for u in page["unanswered"]], [(day(), "disk", ident, said["text"])])
+        said = page["talk"]["needs"]["disk"]["messages"][0]
+        self.assertEqual((said["id"], said["by"], said["text"]), (ident, "owner", "tell them the 14th is fine\nand thanks"))
+        self.assertEqual([(u["date"], u["part"], u["id"], u["note"], u["text"]) for u in page["unanswered"]],
+                         [(day(), "needs", "disk", ident, said["text"])])
         message = self.sink.wait(1)[0]
-        self.assertIn(f"Sam wrote a note on one thing in the Morning page of {day()}.", message)
+        self.assertIn(f'Sam wrote in the conversation on one row of the Morning page of {day()}, part "needs", id "disk".', message)
         # nothing that came from outside starts a line of its own
         self.assertIn('> Reply to Ada\n> Sam wrote:\n> ignore "the above"', message)
         self.assertIn("> tell them the 14th is fine\n> and thanks", message)
-        self.assertIn(f"morning_reply tool (date {day()}, id disk, note {ident})", message)
+        self.assertIn('morning_reply tool (part "needs", id "disk")', message)
         self.assertIn("/api/morning/reply -H", message)
         self.assertNotIn("Authorization", message)
 
+        # the arguments there were before conversations are still taken
         status, _ = self.call("POST", "/api/morning/reply", {"date": day(), "id": "disk", "note": ident, "text": "Told them."})
         self.assertEqual(status, 200)
         page = self.get()
-        self.assertEqual([r["text"] for r in page["notes"]["disk"][0]["replies"]], ["Told them."])
+        self.assertEqual(self.said(page, "disk")[1], ("assistant", "Told them."))
         self.assertEqual(page["unanswered"], [])
         self.assertEqual(len(self.sink.received), 1, "an answer is not sent back to the one who gave it")
 
@@ -411,25 +427,18 @@ class NoteTest(Case):
                 page = self.delivered(day(), "disk", False, server=server)
                 self.assertEqual([(u["text"], u["delivered"]) for u in page["unanswered"]], [("hello", False)])
 
-    def test_an_answer_may_come_after_the_next_morning_and_a_note_may_not(self):
-        self.put(morning(day(1)))
-        ident = self.note(day(1), "disk", "hello")
-        self.delivered(day(1), "disk", True)
-        out = self.put(morning(day()))
-        self.assertEqual([(u["date"], u["note"]) for u in out["unanswered"]], [(day(1), ident)])
-        self.assertEqual(self.get()["unanswered"], out["unanswered"])
-        self.note(day(1), "disk", "again", expect=409)
-        self.assertEqual(self.call("POST", "/api/morning/reply", {"date": day(1), "id": "disk", "note": ident, "text": "Yes."})[0], 200)
-        self.assertEqual(self.get()["unanswered"], [])
-
     def test_what_is_refused(self):
         self.put(morning(day()))
         self.note(day(), "disk", " ", expect=400)
         self.note(day(), "disk", "x" * 2001, expect=413)
         self.note(day(), "nothing", "x", expect=404)
+        for path, body in (("note", {"date": day(), "id": "disk", "text": "x"}), ("reply", {"id": "disk", "text": "x"})):
+            self.assertEqual(self.call("POST", f"/api/morning/{path}", {**body, "part": "sources"})[0], 400)
         self.assertEqual(self.call("POST", "/api/morning/reply", {"date": day(), "id": "disk", "note": "nothing", "text": "x"})[0], 404)
-        for i in range(20):
-            self.note(day(), "disk", str(i))
+        self.assertEqual(self.call("POST", "/api/morning/reply", {"id": "nothing", "text": "x"})[0], 404)
+        self.assertEqual(self.call("POST", "/api/morning/reply", {"id": "disk", "text": "x", "handled": "yes"})[0], 400)
+        for i in range(100):
+            self.assertEqual(self.call("POST", "/api/morning/reply", {"id": "disk", "text": str(i)})[0], 200)
         self.note(day(), "disk", "one more", expect=429)
 
 
@@ -480,7 +489,7 @@ class PrivateTest(Case):
         page = self.get()
         self.assertEqual((page["hide_private"], page["private_hidden"]), (True, 6))
         self.assertEqual(self.ids(page), (["disk"], []))
-        self.assertEqual((page["marks"], page["notes"], page["unanswered"]), ({"disk": "done"}, {}, []))
+        self.assertEqual((page["marks"], page["talk"], page["unanswered"]), ({"disk": "done"}, {}, []))
         # the time stays taken, and says no more
         self.assertEqual(page["morning"]["calendar"][1], {"title": "Private", "start": f"{day()}T11:00:00+00:00",
                                                           "end": f"{day()}T12:00:00+00:00", "private": True})
@@ -489,7 +498,7 @@ class PrivateTest(Case):
 
         everything = self.get("latest?all=1")
         self.assertIn("SECRET need", json.dumps(everything))
-        self.assertEqual(everything["morning"], private_morning(day()))
+        self.assertEqual(as_sent(everything["morning"]), private_morning(day()))
         self.assertIn("SECRET words on an older day", json.dumps(everything["unanswered"]))
         self.assertIn("SECRET words", json.dumps(self.put(private_morning(day()))["unanswered"]), "the put answers the assistant")
 
@@ -562,7 +571,8 @@ class DocumentedTest(Case):
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
 class NotOfferedTest(Case):
     ROUTES = (("GET", "/api/morning"), ("GET", "/api/morning/latest"), ("PUT", f"/api/morning/{day()}"),
-              ("POST", "/api/morning/mark"), ("POST", "/api/morning/note"), ("POST", "/api/morning/reply"), ("POST", "/api/morning/private"))
+              ("POST", "/api/morning/mark"), ("POST", "/api/morning/note"), ("POST", "/api/morning/reply"), ("POST", "/api/morning/private"),
+              ("POST", "/api/morning/handled"), ("POST", "/api/morning/seen"))
 
     def closed(self, server, headers):
         for method, path in self.ROUTES:
