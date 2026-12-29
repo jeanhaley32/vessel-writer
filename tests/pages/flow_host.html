@@ -25,29 +25,37 @@
 <script type="module">
 import { FlowEditor } from "/static/next/flow-editor.js";
 const box = document.querySelector("#source"), picture = document.querySelector("#picture"), undone = [];
+const PAUSE = 300;      // the writer's own page waits 1200 ms (figure-view.js)
+let asked = 0, timer = 0, busy = false;
+const later = (ms) => { clearTimeout(timer); host.waiting = true; if (!busy) timer = setTimeout(() => host.draw(), ms); };
 const editor = new FlowEditor({
   source: () => box.value,
-  apply: ({ from, to, insert }) => { undone.push(box.value); host.edits.push({ from, to, insert }); box.value = box.value.slice(0, from) + insert + box.value.slice(to); host.draw(); },
+  apply: ({ from, to, insert }, { soon }) => { undone.push(box.value); host.edits.push({ from, to, insert }); box.value = box.value.slice(0, from) + insert + box.value.slice(to); later(soon ? 0 : host.pause); },
+  busy: (on) => { busy = on; if (host.waiting) later(host.pause); else if (on) clearTimeout(timer); },
 });
-let asked = 0;
 const host = window.host = {
-  editor, edits: [], drawings: 0, error: null, hold: null,
+  editor, edits: [], drawings: 0, renders: 0, error: null, hold: null, waiting: false, pause: PAUSE,
   async draw() {
     const source = box.value, mine = ++asked;
+    host.renders++;
     const answer = await fetch("/api/typst/render", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source, theme: "light", parts: true }) });
     const body = await answer.json();
     await host.hold;
     if (mine !== asked) return;
+    if (busy || source !== box.value) { later(host.pause); return; }
+    host.waiting = false;
     host.error = answer.ok ? null : body.detail;
     if (answer.ok) window.vesselDiagrams.mount(picture, window.vesselDiagrams.cleanSvg(body.svg)); else picture.shadowRoot?.replaceChildren();
     editor.drawn(picture, source);
     host.drawings++;
     host.drew = source;
   },
-  open(source) { undone.length = host.edits.length = 0; box.value = source; return host.draw(); },
-  undo() { if (undone.length) { box.value = undone.pop(); return host.draw(); } },
+  open(source) { undone.length = host.edits.length = 0; clearTimeout(timer); box.value = source; return host.draw(); },
+  // from elsewhere: another person, or typing
+  set(source) { box.value = source; editor.changed(); later(host.pause); },
+  undo() { if (undone.length) { box.value = undone.pop(); editor.changed(); later(host.pause); } },
 };
-box.addEventListener("input", () => host.draw());
+box.addEventListener("input", () => { editor.changed(); later(host.pause); });
 document.addEventListener("keydown", (e) => { if (e.ctrlKey && e.key === "z" && e.target !== box) { e.preventDefault(); host.undo(); } });
 </script>
 </body>

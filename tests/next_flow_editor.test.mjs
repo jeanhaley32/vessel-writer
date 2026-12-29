@@ -2,137 +2,13 @@
 // page (tests/pages/flow_host.html), with the real renderer: every action's source, the picture drawn again, the choice
 // kept and undo as one step. Skips when typst is not installed.
 //   node tests/next_flow_editor.test.mjs <playwright-core dir> <chromium> [folder for screenshots]
-import { createRequire } from "node:module";
-import { spawn } from "node:child_process";
-import fs from "node:fs";
-import { createServer } from "node:net";
-import { homedir, tmpdir } from "node:os";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { CHAIN, CHART, FAR, Host, base, errors, has, near, openBrowser, parts, pause, report, run, same, session } from "./flow_browser.mjs";
 
-const [pwDir, chromiumPath, shots] = process.argv.slice(2);
-const { chromium } = createRequire(pwDir + "/")("playwright-core");
-const REPO = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const UVICORN = process.env.UVICORN || path.join(REPO, ".venv/bin/uvicorn");
-const TYPST_HOME = process.env.WRITER_TYPST_HOME || path.join(homedir(), ".local/share/vessel-writer/typst");
-const lock = JSON.parse(fs.readFileSync(path.join(REPO, "backend/extensions/typst/typst.lock"), "utf8"));
-if (!fs.existsSync(path.join(TYPST_HOME, lock.typst.version, "typst"))) { console.log("skipped: typst is not installed (python3 tools/typst_seed.py)"); process.exit(0); }
+const argv = process.argv.slice(2);      // tools/browser_tests.sh looks for this: a playwright-core folder and a Chromium
+if (argv.length < 2) throw new Error("say where playwright-core and a Chromium are");
 
-const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
-const failures = [];
-const report = (ok, what, got, want) => { console.log(ok ? "ok" : "FAIL", what); if (!ok) failures.push({ what, got, want }); };
-const same = (what, got, want) => report(JSON.stringify(got) === JSON.stringify(want), what, got, want);
-const near = (what, got, want, tol = 1.5) => report(got.length === want.length && got.every((n, i) => Math.abs(n - want[i]) <= tol), what, got, `${want} +-${tol}`);
-const has = (what, text, part) => report(text.includes(part), what, text, "has " + part);
-
-const port = await new Promise((ok) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
-const root = fs.mkdtempSync(path.join(tmpdir(), "nextflow-")), base = `http://127.0.0.1:${port}/`;
-const server = spawn(UVICORN, ["app:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", String(port), "--log-level", "warning", "--timeout-graceful-shutdown", "1"], { cwd: REPO, stdio: "ignore",
-  env: { ...process.env, WRITER_ROOT: root + "/docs", WRITER_STATE_DIR: root + "/state", WRITER_CLIENTLOG: root + "/c.log", LISTEN_INJECT_URL: "http://127.0.0.1:9/", WRITER_TYPST_HOME: TYPST_HOME,
-    WRITER_TYPST_CACHE: root + "/cache", WRITER_TYPST_TIMEOUT: "30" } });      // the machine may be busy with other tests
-
-const CHART = `#flow((
-  ("a", "Start", "pill"), // the way in
-  ("b", "Is it fine?", "diamond", (kind: "question")),
-  ("c", "Carry on"),
-  ("d", "Stop", "pill", 6),
-), edges: (
-  ("a", "b"),
-  ("b", "c", "yes"),
-  ("b", "d", "no", "dashed"),
-))`;
-const CHAIN = '#flow((("a", "One"), ("b", "Two"), ("c", "Three")))';
-const FAR = '#flow((("a", "Alpha", (at: (0pt, 0pt))), ("b", "Beta", (at: (200pt, 0pt))), ("c", "Gamma", (at: (120pt, 160pt)))), edges: (("a", "b"),))';
-
-// how far each box of the overlay is from the one drawn
-const parts = async (page, find = () => document.querySelector("#picture").shadowRoot.querySelector("svg")) => (await page.evaluateHandle(find)).evaluate((svg) => {
-  const at = (el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };
-  const marks = Object.fromEntries([...svg.querySelectorAll("path")].filter((p) => /^10000\d$/.test(p.getAttribute("stroke-miterlimit"))).map((p) => [p.getAttribute("stroke-miterlimit") - 100000, at(p)]));
-  return [...document.querySelectorAll(".flow-box")].map((el, i) => { const [x, y, w, h] = marks[i], [a, b, c, d] = at(el); return Math.max(Math.abs(a + c / 2 - x - w / 2), Math.abs(b + d / 2 - y - h / 2), Math.abs(c - w - 4), Math.abs(d - h - 4)); });
-});
-
-let browser;
-try {
-  for (let i = 0; i < 80; i++) { try { if ((await fetch(base + "api/tree")).ok) break; } catch {} await pause(250); }
-  browser = await chromium.launch({ executablePath: chromiumPath });
-  const errors = [];
-  async function session(options = {}) {
-    const context = await browser.newContext({ viewport: { width: 1200, height: 900 }, ...options });
-    await context.route(base + "flow-host", (route) => route.fulfill({ contentType: "text/html", body: fs.readFileSync(path.join(REPO, "tests/pages/flow_host.html"), "utf8") }));
-    const page = await context.newPage();
-    page.on("pageerror", (e) => errors.push(e.message));
-    page.on("dialog", (d) => { errors.push("dialog"); d.dismiss(); });
-    await page.goto(base + "flow-host");
-    await page.waitForFunction(() => window.host);
-    const host = new Host(page);
-    await host.open("#flow(())");
-    await page.waitForFunction(() => customElements.get("ui-menu") && customElements.get("ui-toolbar"));
-    return host;
-  }
-
-  class Host {
-    constructor(page) { this.page = page; }
-    async open(source) { await this.page.keyboard.press("Escape"); await this.page.evaluate((s) => { window.host.open(s); }, source); await this.settled(); }
-    source() { return this.page.inputValue("#source"); }
-    edits() { return this.page.evaluate(() => window.host.edits.length); }
-    // drawn from the source as it is now, and at rest
-    settled() {
-      return this.page.waitForFunction(() => window.host.drew === document.querySelector("#source").value && !document.querySelector(".flow-layer").getAnimations().length, null, { timeout: 60000 });
-    }
-    // the box as drawn: its middle and size on the screen
-    box(id) {
-      return this.page.evaluate((id) => { const r = document.querySelector(`.flow-box[data-id="${id}"]`).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, r.width, r.height]; }, id);
-    }
-    async point(id, fx = 0, fy = 0) { const [x, y, w, h] = await this.box(id); return [x + fx * w / 2, y + fy * h / 2]; }
-    chosen() { return this.page.evaluate(() => [...document.querySelectorAll(".flow-box.chosen")].map((el) => el.dataset.id)); }
-    arrow() { return this.page.evaluate(() => { const el = document.querySelector(".flow-arrow.chosen"); return el && JSON.parse(el.dataset.arrow).slice(0, 2).join(">"); }); }
-    scale() { return this.page.evaluate(() => { const svg = document.querySelector(".flow-layer"); return svg.getBoundingClientRect().width / svg.viewBox.baseVal.width; }); }
-    async click(id, options) { await this.page.mouse.click(...await this.point(id), options); }
-    async clickArrow(from, to) {
-      await this.page.keyboard.press("Escape");      // the bar of what was chosen may lie over it
-      const spot = await this.page.evaluate((name) => {
-        const el = [...document.querySelectorAll(".flow-arrow")].find((g) => JSON.parse(g.dataset.arrow).slice(0, 2).join(">") === name).querySelector(".line");
-        const p = el.getPointAtLength(el.getTotalLength() / 2).matrixTransform(el.getScreenCTM());
-        return [p.x, p.y];
-      }, `${from}>${to}`);
-      await this.page.mouse.click(...spot);
-    }
-    async drag([x, y], [tx, ty], { keys = [], drop = true, steps = 6 } = {}) {
-      await this.page.mouse.move(x, y); await this.page.mouse.down();
-      for (const key of keys) await this.page.keyboard.down(key);
-      await this.page.mouse.move(tx, ty, { steps });
-      if (drop) { await this.page.mouse.up(); }
-      for (const key of keys) await this.page.keyboard.up(key);
-    }
-    async hold(id, point) {
-      await this.page.mouse.move(...await this.point(id));
-      return this.page.evaluate(([id, point]) => { const r = document.querySelector(`.flow-hold[data-id="${id}"][data-point="${point}"] .dot`).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, [id, point]);
-    }
-    act(name) { return this.page.click(`.flow-bar:not([hidden]) [data-act="${name}"]`); }
-    async pick(bar, menu, value) {
-      if (bar === "chart") await this.page.keyboard.press("Escape");      // its bar is there when nothing is chosen
-      await this.page.click(`.flow-bar-${bar} [data-menu="${menu}"] button`);
-      await this.page.click(`.flow-bar-${bar} [data-menu="${menu}"] [value="${value}"]`);
-    }
-    async words(text) { await this.page.waitForSelector(".flow-words"); await this.page.keyboard.press("Control+a"); await this.page.keyboard.type(text); await this.page.keyboard.press("Enter"); }
-    async undo() { await this.page.locator(".flow-layer").focus(); await this.page.keyboard.press("Control+z"); await this.settled(); }
-    shot(name) { return shots ? this.page.screenshot({ path: path.join(shots, `flow-${name}.png`) }) : null; }
-    // `run` once: the source it makes is one edit, drawn, and one undo gives the old one back
-    async one(what, run, check) {
-      const before = await this.source(), edits = await this.edits();
-      await run();
-      await this.page.waitForFunction((n) => window.host.edits.length > n, edits, { timeout: 10000 }).catch(() => {});
-      await this.settled();
-      const offs = await parts(this.page);
-      report(offs.every((off) => off < 1.6), `${what}: the overlay is on the picture`, offs, "all < 1.6");
-      same(`${what}: one edit, and it draws`, [await this.edits() - edits, await this.page.evaluate(() => window.host.error)], [1, null]);
-      await check(await this.source());
-      await this.undo();
-      same(`${what}: one undo`, await this.source(), before);
-    }
-  }
-
-  const h = await session(), { page } = h;
+await run(async (h) => {
+  const { page } = h;
 
   // ---- what is where ----
   await h.open(CHART);
@@ -173,13 +49,13 @@ try {
   {
     await h.click("a");
     await h.act("after");
-    await page.waitForSelector(".flow-words", { timeout: 60000 });
-    has("add after: a box and its arrow", await h.source(), '("new-step", "New step"),');
+    await page.waitForSelector(".flow-words");
+    has("add after: a box and its arrow", await h.source(), '("new-step", "New step", (at: (');
     has("add after: from the one chosen", await h.source(), '("a", "new-step"),');
     same("add after: the new one is chosen, and can be named at once", [await h.chosen(), await page.evaluate(() => document.activeElement.value)], [["new-step"], "New step"]);
     await h.words("Look first");
     await h.settled();
-    has("add after: named", await h.source(), '("new-step", "Look first"),');
+    has("add after: named", await h.source(), '("new-step", "Look first", (at: (');
     await h.undo(); await h.undo();
     same("add after: two undos", await h.source(), CHART);
   }
@@ -212,27 +88,26 @@ try {
       same(`arrow ${menu} ${value}: still chosen`, await h.arrow(), value === "swap" ? "c>b" : "b>c");
     });
   }
-  await h.one("delete an arrow", async () => { await h.clickArrow("b", "d"); await h.act("delete"); }, async (source) => same("delete an arrow: the source", [source.includes('"no"'), source.includes('("d", "Stop", "pill", 6)')], [false, true]));
+  await h.one("delete an arrow", async () => { await h.clickArrow("b", "d"); await h.act("delete"); }, async (source) => same("delete an arrow: the source", [source.includes('"no"'), source.includes('("d", "Stop", "pill", 6')], [false, true]));
   await h.one("direction", async () => { await h.pick("chart", "dir", "down"); }, async (source) => has("direction: the source", source, '), dir: "down")'));
 
   // ---- moving ----
   await h.open(CHART);
   {
-    const before = { a: await h.box("a"), c: await h.box("c"), d: await h.box("d") }, k = await h.scale(), start = await h.point("c");
-    let free;
-    await page.evaluate(() => { window.host.hold = new Promise((ok) => { window.host.free = ok; }); });
+    const before = { a: await h.box("a"), c: await h.box("c"), d: await h.box("d") }, k = await h.scale(), start = await h.point("c"), renders = await page.evaluate(() => window.host.renders);
+    const drawn = () => page.evaluate(() => { const r = [...document.querySelector("#picture").shadowRoot.querySelectorAll('path[stroke="#1f5fa8"]')][0].getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
     await h.drag(start, [start[0] + 20 * k, start[1] - 63 * k], { drop: false });
-    const live = await page.evaluate(() => [document.querySelectorAll(".flow-ghost").length, document.querySelectorAll("line.flow-live").length, window.host.edits.length]);
-    same("while it is dragged there is an outline and its arrow, and no edit", live, [1, 1, 0]);
+    await page.waitForFunction((y) => document.querySelector('.flow-box[data-id="c"]').getBoundingClientRect().y < y - 40, before.c[1] - before.c[3] / 2);
+    near("while it is dragged the box itself is under the pointer", await drawn(), (await h.box("c")).slice(0, 2), 0.5);
+    same("and there is no edit, no new drawing and no bar", await page.evaluate(() => [window.host.edits.length, window.host.renders, [...document.querySelectorAll(".flow-bar-box, .flow-bar-arrow")].some((el) => el.checkVisibility())]), [0, renders, false]);
     await h.shot("dragging");
     await page.mouse.up();
     const dropped = await h.box("c");
-    same("on letting go there is one edit, and the outline waits for the drawing", [await h.edits(), await page.locator(".flow-ghost").count()], [1, 1]);
+    same("on letting go there is one edit", await h.edits(), 1);
     has("the first drag places only the box that was dragged", (await h.source()).replace(/\(at: \(\d+pt, -\d+pt\)\)/, "PLACE"), '("c", "Carry on", PLACE),');
     same("on the grid of 4pt", (await h.source()).match(/at: \((\d+)pt, -(\d+)pt\)/).slice(1).map((n) => n % 4), [0, 0]);
-    await page.evaluate(() => { window.host.free(); window.host.hold = null; });
     await h.settled();
-    same("then the outline is gone, and the box still chosen", [await page.locator(".flow-ghost").count(), await h.chosen()], [0, ["c"]]);
+    same("it is still chosen when it has been drawn", await h.chosen(), ["c"]);
     const a = await h.box("a"), c = await h.box("c"), d = await h.box("d"), apart = (p, q) => [p[0] - q[0], p[1] - q[1]];
     near("the box is where it was let go, from the others", apart(c, a), [dropped[0] - before.a[0], dropped[1] - before.a[1]]);
     near("the others have not moved", apart(d, a), apart(before.d, before.a));
@@ -243,7 +118,8 @@ try {
   await page.keyboard.press("Escape");
   await h.one("a drag that lets nothing snap", async () => { const at = await h.point("d"), k = await h.scale(); await h.drag(at, [at[0] + 33 * k, at[1] + 17 * k], { keys: ["Alt"] }); }, async (source) => has("Alt: whole points, off the grid", source, '"pill", 6, (at: ('));
   await h.drag(await h.point("c"), [600, 500], { drop: false }); await page.keyboard.press("Escape"); await page.mouse.up();
-  same("Escape gives a drag up", [await h.source(), await page.locator(".flow-ghost").count()], [CHART, 0]);
+  same("Escape gives a drag up", await h.source(), CHART);
+  report((await parts(page)).every((off) => off < 1.6), "and the box is back", await parts(page), "all < 1.6");
 
   await h.open(FAR);
   {
@@ -424,14 +300,14 @@ try {
     const send = (method, url, body) => fetch(base + url, { method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) }).then((r) => r.json());
     await send("PUT", "api/doc", { path: "Way.typ", content: CHART, external: true });
     await send("PUT", "api/doc", { path: "Time.typ", content: '#timeline(("1", "a"), ("2", "b"))', external: true });
-    const context = await browser.newContext({ viewport: { width: 1500, height: 900 } }), page = await context.newPage(), w = new Host(page);
+    const context = await openBrowser().newContext({ viewport: { width: 1500, height: 900 } }), page = await context.newPage(), w = new Host(page);
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(base + "next", { waitUntil: "load" });
     await page.waitForFunction(() => window.vesselNext?.documents && window.vesselNext.figureView);
     await page.setViewportSize({ width: 1500, height: 880 });      // before there is any picture
     await page.evaluate(() => window.vesselNext.documents.open("Way.typ"));
     const text = () => page.evaluate(() => window.vesselNext.figureView.source);
-    const drawn = () => page.waitForFunction(() => { const v = window.vesselNext?.figureView; return v?.drawn && v.drawn.source === v.source && document.querySelector(".flow-layer")?.checkVisibility() && !document.querySelector(".flow-ghost, line.flow-live"); }, null, { timeout: 60000 });
+    const drawn = () => page.waitForFunction(() => { const v = window.vesselNext?.figureView; return v?.drawn && v.drawn.source === v.source && document.querySelector(".flow-layer")?.checkVisibility(); }, null, { timeout: 60000 });
     const on = async (what) => { const offs = await parts(page, () => window.vesselNext.figureView.drawn.svg); report(offs.length > 3 && offs.every((off) => off < 1.6), what, offs, "all < 1.6"); };
     await drawn();
     await on("in the figure view the overlay is on the picture");
@@ -471,14 +347,4 @@ try {
     has("a figure that is no flowchart says so under its picture", await page.textContent(".flow-off"), "there is no flowchart in it");
     await context.close();
   }
-  same("nothing went wrong in the page", errors, []);
-} catch (e) {
-  failures.push({ what: "the test ran", got: String(e.stack), want: "no exception" });
-} finally {
-  await browser?.close();
-  server.kill();
-  fs.rmSync(root, { recursive: true, force: true });
-}
-for (const { what, got, want } of failures) console.log(`FAIL  ${what}\n      got  ${JSON.stringify(got)}\n      want ${JSON.stringify(want)}`);
-console.log(failures.length ? `${failures.length} failed` : "all passed");
-process.exit(failures.length ? 1 : 0);
+});

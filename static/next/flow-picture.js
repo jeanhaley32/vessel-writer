@@ -2,7 +2,7 @@
 // read back; a drawing asked for with `parts` instead carries the position of each node and edge in its list as a number in a
 // stroke attribute (docs/typst-figures.md, "For whoever builds an editor on it"). Everything here is in the units and from the
 // origin of a node's `at`, so it does not depend on how large the drawing is shown.
-const BOX = 1, LEAST = 2, LABEL = 3, ORIGIN = 4, POINTS = 5, KIND = 100000;
+const BOX = 1, LEAST = 2, LABEL = 3, ORIGIN = 4, POINTS = 5, WORDS = 6, WORD = 7, KIND = 100000;
 
 function matrixOf(el, svg) {      // to the drawing's own units; from the attributes, so a hidden drawing can be read too
   let matrix = new DOMMatrix();
@@ -36,14 +36,20 @@ function frameOf(points) {      // the box around them, by its middle
 // when the drawing is of another source, or draws the chart twice.
 //   nodes[i]  { x, y, w, h, least: [w, h], points: [[x, y], …] }   its middle and size, what its text needs, and where an
 //             arrow can take hold, from the middle, in the order of POINTS in flow-model.js
-//   edges[k]  { lines: [{ d, matrix }], from: [x, y], to: [x, y], label: { x, y, w, h } | null }, or null for one not drawn
+//             els: { outline: [its paths], words: the group of its label or null }
+//   edges[k]  { way: its line as points, label: { x, y, w, h } | null, els: { strokes: [its line and heads], words } }, or null
+//             for one not drawn
 //   view      { x, y, w, h } of the whole drawing by its top left corner
+//   main      the group all of that is directly in, and `origin`, where [0, 0] is in it
 export function readPicture(svg, { boxes, arrows }) {
   const view = svg.viewBox.baseVal, found = { [BOX]: [], [LEAST]: [], [LABEL]: [], [POINTS]: [] }, strokes = [];
+  const inside = { [WORDS]: [], [WORD]: [] }, marks = [];
   let origin = null;
   for (const el of svg.querySelectorAll("path[stroke]")) {
     const code = Math.round(Number(el.getAttribute("stroke-miterlimit"))), d = el.getAttribute("d") ?? "";
     if (code >= KIND) {
+      marks.push(el);
+      if (Math.floor(code / KIND) in inside) { inside[Math.floor(code / KIND)][code % KIND] = el; continue; }
       const kind = Math.floor(code / KIND), i = code % KIND, matrix = matrixOf(el, svg), points = cornersOf(d).map((p) => through(matrix, p));
       if (points.length < 2 || !points.flat().every(Number.isFinite)) return null;
       if (kind === ORIGIN) { if (origin) return null; origin = [Math.min(...points.map((p) => p[0])), Math.min(...points.map((p) => p[1]))]; continue; }
@@ -56,20 +62,27 @@ export function readPicture(svg, { boxes, arrows }) {
   }
   const all = (kind) => Array.from({ length: boxes }, (_, i) => found[kind][i]);
   if (!origin || [BOX, LEAST, POINTS].some((kind) => all(kind).includes(undefined))) return null;
-  const from = new DOMMatrix().translate(-origin[0], -origin[1]);
+  // the group everything is directly in: the nearest that holds every mark
+  let main = marks[0].parentElement;
+  while (main !== svg && !marks.every((el) => main.contains(el))) main = main.parentElement;
+  const direct = (el) => { while (el && el.parentElement !== main) el = el.parentElement; return el ?? null; };
+  const away = strokes.flat(), from = new DOMMatrix().translate(-origin[0], -origin[1]);
   const frame = (points) => frameOf(points.map((p) => through(from, p)));
   const nodes = all(BOX).map((points, i) => {
-    const box = frame(points), least = frame(found[LEAST][i]);
-    return { ...box, least: [least.w, least.h], points: found[POINTS][i].slice(0, 8).map((p) => { const [x, y] = through(from, p); return [x - box.x, y - box.y]; }) };
+    const box = frame(points), least = frame(found[LEAST][i]), words = direct(inside[WORDS][i]), outline = [];
+    // right before a box's words is the room for them, which is not seen, and before that its outline
+    for (let el = words?.previousElementSibling; el?.localName === "path" && !away.includes(el); el = el.previousElementSibling) if (el.hasAttribute("stroke")) outline.unshift(el);
+    return { ...box, least: [least.w, least.h], els: { outline, words },
+      points: found[POINTS][i].slice(0, 8).map((p) => { const [x, y] = through(from, p); return [x - box.x, y - box.y]; }) };
   });
-  if (nodes.some((node) => node.points.length < 8)) return null;
+  if (nodes.some((node) => node.points.length < 8 || !node.els.words)) return null;
   const edges = Array.from({ length: arrows }, (_, k) => {
     if (!strokes[k]) return null;
-    const lines = strokes[k].map((el) => ({ el, d: el.getAttribute("d"), matrix: from.multiply(matrixOf(el, svg)) }));
-    const line = lines.reduce((a, b) => (b.el.getTotalLength() > a.el.getTotalLength() ? b : a)), length = line.el.getTotalLength();      // the others are its heads
-    // not at 0: Typst's paths begin with a move to nowhere
-    const [start, middle, end] = [Math.min(0.01, length), length / 2, length].map((at) => { const p = line.el.getPointAtLength(at); return through(line.matrix, [p.x, p.y]); });
-    return { lines: lines.map(({ d, matrix }) => ({ d, matrix })), from: start, middle, to: end, label: found[LABEL][k] ? frame(found[LABEL][k]) : null };
+    const line = strokes[k].reduce((a, b) => (b.getTotalLength() > a.getTotalLength() ? b : a)), length = line.getTotalLength(), matrix = from.multiply(matrixOf(line, svg));      // the others are its heads
+    // from a little on: Typst's paths begin with a move to nowhere
+    const way = Array.from({ length: 65 }, (_, i) => { const p = line.getPointAtLength(Math.max(0.01, length * i / 64)); return through(matrix, [p.x, p.y]); });
+    return { way, label: found[LABEL][k] ? frame(found[LABEL][k]) : null, els: { strokes: [line, ...strokes[k].filter((el) => el !== line)], words: direct(inside[WORD][k]) } };
   });
-  return { nodes, edges, view: { x: view.x - origin[0], y: view.y - origin[1], w: view.width, h: view.height } };
+  const inMain = matrixOf(main, svg).inverse().transformPoint({ x: origin[0], y: origin[1] });
+  return { nodes, edges, view: { x: view.x - origin[0], y: view.y - origin[1], w: view.width, h: view.height }, main, origin: [inMain.x, inMain.y] };
 }

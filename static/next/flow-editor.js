@@ -1,28 +1,35 @@
 // Editing a flowchart on its picture. An overlay over the drawing knows where each box and arrow is (flow-picture.js) and
 // where each is in the source (flow-model.js); a click, a drag or a key becomes one small edit of the source, which the host
-// applies and draws again. The source is the only state: until the new drawing is there, what the source says already and the
-// drawing does not is shown as a dashed outline, so nothing jumps when it comes.
+// applies. The source is the only state. What it says and the drawing does not yet is shown in the drawing at once
+// (flow-scene.js), so nothing here waits for Typst, and its next drawing takes the place of what is there already.
 //
 //   const editor = new FlowEditor({
 //     source: () => text,       the figure's source as it is now
-//     apply: ({ from, to, insert }) => …,      changes it, as one step of undo; source() has the change when this returns.
-//                               False when it cannot be changed
+//     apply: ({ from, to, insert }, { soon }) => …,      changes it, as one step of undo; source() has the change when this
+//                               returns. False when it cannot be changed. The drawing can wait until nothing has been done for
+//                               a second or so, unless `soon`: then only Typst knows how the chart looks
+//     busy: (on) => …,          something is being dragged, or no longer: until then, no new drawing
 //     tools,                    where the chart's own buttons go; left out, they are above the picture
 //   });
 //   editor.drawn(picture, text) there is a new drawing, of this source (the first one as well). `picture` is the element whose
 //                               child, or whose shadow root's child, is the <svg>, made with `parts`; it can be another each time
+//   editor.changed()            the source has changed, whoever did it
 //   editor.addAt(x, y, node)    puts a box at a point of the window; what a node can have is at addNode in flow-model.js
 //   editor.refresh()            the picture has another size or place and no resize of it said so (a zoom by transform)
 //   editor.destroy()
 import * as M from "./flow-model.js?v=1E";
-import { readPicture } from "./flow-picture.js?v=1E";
+import { readPicture } from "./flow-picture.js?v=2E";
 import { FlowBar, FlowDrop, WIDTHS, make } from "./flow-bar.js?v=1E";
+import { Scene } from "./flow-scene.js?v=1E";
+import { FACES, touch } from "./flow-shape.js?v=1E";
 
 const SVG = "http://www.w3.org/2000/svg";
 const GRID = 4, STEP = 4;      // points
 const START = { mouse: 3, touch: 8 };      // pixels before a press is a drag
 const TWICE_MS = 400;
-const FACES = { top: [0, -1], "top-right": [1, -1], right: [1, 0], "bottom-right": [1, 1], bottom: [0, 1], "bottom-left": [-1, 1], left: [-1, 0], "top-left": [-1, -1] };
+const CLEAR = 5;      // points: a box the layout places gives way to one placed by hand that comes this near (house.typ)
+const FITTED = { width: "", maxWidth: "", margin: "" };
+const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const GRIPS = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
 const NEW = { box: "New step", text: "Some words" };
 
@@ -44,7 +51,7 @@ const inside = (box, [x, y], room = 0) => Math.abs(x - box.x) <= box.w / 2 + roo
 const nameOf = (edges, i) => JSON.stringify([edges[i].from, edges[i].to, edges.slice(0, i).filter((e) => e.from === edges[i].from && e.to === edges[i].to).length]);
 
 export class FlowEditor {
-  #picture = null; #source; #apply; #tools; #stop = new AbortController(); #resized;
+  #picture = null; #source; #apply; #busy; #tools; #stop = new AbortController(); #resized;
   #root = make("div", { className: "flow-editor", hidden: true });
   #layer = draw("svg", { class: "flow-layer", tabindex: "0", role: "application", preserveAspectRatio: "none", "aria-label": "Flowchart. Tab goes from box to box, Enter renames, the arrow keys move." });
   #groups = Object.fromEntries(["field", "arrows", "boxes", "marks"].map((name) => [name, draw("g", { class: "flow-" + name + "-group" })]));
@@ -54,25 +61,28 @@ export class FlowEditor {
   #bars; #drop = new FlowDrop();
 
   #flow = null;       // the source as last read
-  #drawn = null;      // { flow, view, boxes: id -> its part of the picture, arrows: name -> its part }
+  #drawn = null;      // { flow, view } of the drawing on show
+  #scene = null;      // what is shown in it
   #scale = 1;         // pixels to a point
+  #where = null;      // the picture's place in the window, kept so that a drag has none of the page to measure
+  #touched = false;   // whether it has been edited here, and keeps the size it is shown at
   #coarse = matchMedia("(pointer: coarse)").matches;
   #chosen = new Set(); #arrow = null;      // ids of boxes, or the name of an arrow
   #mode = null;       // { kind: "place", what } or { kind: "connect", from, target, to }
   #gesture = null;
   #live = new Map();      // boxes where a drag has them: id -> { x, y, w, h }
   #glide = null;      // the animation that takes up a shift of the picture
-  #held = null;       // where on the screen the box in hand was let go
+  #frame = 0; #latest = null;      // the next frame of a drag, and where the pointer has got to
+  #told = false;      // what the host was last told of `busy`
   #guides = [];
   #line = null;       // the arrow being drawn: { from: [x, y], to: [x, y], target: { id, point } | null }
   #hover = null;
   #inHand = false;    // the picture had the focus last
   #last = null;       // the last press that was no drag, to know a double one
   #nudge = 0;
-  #renameNext = null;      // a new box, renamed as soon as it is drawn
 
-  constructor({ source, apply, tools = null }) {
-    this.#source = source; this.#apply = apply; this.#tools = tools;
+  constructor({ source, apply, busy = () => {}, tools = null }) {
+    this.#source = source; this.#apply = apply; this.#busy = busy; this.#tools = tools;
     this.#bars = { box: new FlowBar("box", "The chosen box", (name, value) => this.#act(name, value)), arrow: new FlowBar("arrow", "The chosen arrow", (name, value) => this.#act(name, value)),
       chart: new FlowBar("chart", "The whole chart", (name, value) => this.#act(name, value)) };
     this.#layer.append(...Object.values(this.#groups));
@@ -97,7 +107,7 @@ export class FlowEditor {
     on(this.#layer, "keyup", (e) => { if (e.key.startsWith("Arrow")) this.#nudged(); });
     on(this.#layer, "blur", () => this.#nudged());
     on(window, "resize", () => this.refresh());
-    on(document, "scroll", () => { this.#held = null; if (this.#chosen.size || this.#arrow !== null) this.#mark(); }, { capture: true, passive: true });
+    on(document, "scroll", () => { if (this.#drawn) { this.#measure(); this.#mark(); } }, { capture: true, passive: true });
     this.#resized = new ResizeObserver(() => this.refresh());
   }
 
@@ -108,6 +118,7 @@ export class FlowEditor {
     this.#detach();
     this.#picture = picture;
     picture.after(this.#root);
+    picture.classList.add("flow-picture");
     if (!this.#tools) this.#root.after(this.#off);
     const parent = picture.parentElement;
     if (getComputedStyle(parent).position === "static") parent.classList.add("flow-host");
@@ -117,6 +128,7 @@ export class FlowEditor {
   }
   #detach() {
     this.#resized.disconnect();
+    this.#picture?.classList.remove("flow-picture");
     this.#picture?.parentElement?.classList.remove("flow-host");
   }
 
@@ -135,50 +147,74 @@ export class FlowEditor {
     const svg = this.#svg, now = M.readFlow(this.#source());
     const flow = source === now.source ? now : M.readFlow(source);
     const reason = now.reason ?? flow.reason;
+    this.#scene?.forget(svg);
     const seen = svg && !reason ? readPicture(svg, { boxes: flow.nodes.length, arrows: flow.edges.length }) : null;
     if (!seen) {      // with no svg the host is saying why
       this.#turnOff(!svg ? null : reason ?? "its picture does not say which box is which");
       return;
     }
+    const before = this.#touched && this.#where && this.#scene ? { where: this.#where, view: this.#drawn.view, scale: this.#scale, boxes: this.#scene.boxes } : null;
     this.#flow = now;
-    this.#drawn = { flow, view: seen.view, boxes: new Map(flow.nodes.map((node, i) => [node.id, { ...seen.nodes[i], node }])),
-      arrows: new Map(flow.edges.map((_, i) => [nameOf(flow.edges, i), seen.edges[i]])) };
+    this.#drawn = { flow, view: seen.view };
+    this.#scene = new Scene(svg, seen, flow, nameOf);
+    // edited here, it goes on at the size it had: cut to another size, it would be fitted into its place at another
+    Object.assign(svg.style, before ? { width: `${seen.view.w * this.#zoom}px`, maxWidth: "none" } : FITTED);
     this.#resized.observe(svg);
     this.#root.hidden = false;
     this.#off.hidden = true;
     this.#render();
-    this.#settle(svg);
-    if (this.#renameNext && this.#drawn.boxes.has(this.#renameNext)) {
-      const id = this.#renameNext;
-      this.#renameNext = null;
-      if (this.#chosen.has(id)) this.#write();
-    }
+    if (before) this.#settle(before, svg);
   }
+  // points to the picture's own pixels, before any zoom of the host's
+  get #zoom() { return this.#root.offsetWidth / (this.#layer.viewBox.baseVal.width || 1); }
 
   #turnOff(reason) {
     this.#cancel();
     this.#words?.close(false);
     this.#root.hidden = true;
     this.#bars.chart.hide();
-    this.#drawn = null;
+    this.#drawn = this.#scene = null;
     this.#off.hidden = !reason;
     this.#off.textContent = reason ? `This figure cannot be edited by clicking on it: ${reason}. Its source can still be edited as text.` : "";
   }
 
-  // The picture is cut to what is drawn, so a box that moved out of it can shift where all of it is on the screen. What is
-  // in hand then glides from where it was let go, rather than jumping.
-  #settle(svg) {
-    const held = this.#held, box = held && this.#box(held.id);
-    this.#held = null;
-    if (!box || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const at = this.#onScreen(box), by = [held.at[0] - at[0], held.at[1] - at[1]];
+  // The picture is cut to what is drawn, so a box that moved out of it would shift where all of it is. It is kept where it was by
+  // the room at its left and top, and by scrolling where there is no more of that; what neither can take up glides, and so does a
+  // box that the layout has put elsewhere.
+  #settle({ where, view, scale, boxes }, svg) {
+    const was = ([x, y]) => [where.left + (x - view.x) * scale, where.top + (y - view.y) * scale], ids = [...this.#scene.boxes.keys()].filter((id) => boxes.has(id));
+    const off = (id) => { const box = boxes.get(id), now = this.#onScreen(this.#box(id)), then = was([box.x, box.y]); return [then[0] - now[0], then[1] - now[1]]; };
+    const id = ids.find((id) => this.#chosen.has(id)) ?? ids[0];
+    if (!id) return;
+    let by = off(id);
+    const from = this.#picture.getBoundingClientRect(), room = [this.#where.left - from.left, this.#where.top - from.top], zoom = this.#scale / this.#zoom || 1;
+    const seen = this.#window(), least = [seen.left + 4 - from.left, seen.top + 4 - from.top];      // up to the edge of what can be seen
+    const [left, top] = room.map((length, i) => Math.max(Math.min(0, least[i]), length + by[i]) / zoom);
+    svg.style.margin = `${top}px 0 0 ${left}px`;
+    this.refresh();
+    by = off(id);
+    for (let el = this.#root.parentElement; el && Math.hypot(...by) > 0.5; el = el.parentElement) {
+      if (!/auto|scroll/.test(getComputedStyle(el).overflow)) continue;
+      el.scrollLeft -= by[0]; el.scrollTop -= by[1];
+      this.#measure();
+      by = off(id);
+      break;
+    }
+    if (still()) return;
+    const ease = { duration: 180, easing: "ease-out" };
+    for (const other of ids) {
+      const [x, y] = off(other).map((far, i) => (far - by[i]) / this.#scale);
+      if (Math.hypot(x, y) * this.#scale > 1.5) this.#scene.glide(other, [{ translate: `${x}px ${y}px` }, { translate: "0 0" }], ease);
+    }
     if (Math.hypot(...by) < 1.5) return;
-    for (const el of [svg, this.#layer]) this.#glide = el.animate([{ translate: `${by[0]}px ${by[1]}px` }, { translate: "0 0" }], { duration: 180, easing: "ease-out" });
+    for (const el of [svg, this.#layer]) this.#glide = el.animate([{ translate: `${by[0]}px ${by[1]}px` }, { translate: "0 0" }], ease);
     this.#glide.onfinish = () => { this.#glide = null; this.refresh(); };
   }
-  #onScreen({ x, y }) {
-    const at = this.#layer.getBoundingClientRect(), { view } = this.#drawn;
-    return [at.left + (x - view.x) * at.width / view.w, at.top + (y - view.y) * at.height / view.h];
+  #onScreen({ x, y }) { const { view } = this.#drawn; return [this.#where.left + (x - view.x) * this.#scale, this.#where.top + (y - view.y) * this.#scale]; }
+  #measure() {
+    const { left, top, width } = this.#layer.getBoundingClientRect();
+    this.#where = { left, top };
+    this.#scale = width / this.#drawn.view.w || 1;
   }
 
   // Over the picture, to the pixel, whatever the host has around it
@@ -186,55 +222,38 @@ export class FlowEditor {
     const svg = this.#drawn && this.#svg;
     if (!svg) return;
     if (this.#glide?.playState === "running" && this.#glide.effect.target.isConnected) { this.#mark(); return; }      // measured now, it would be off by the rest of the way
+    if (!this.#root.offsetParent) { Object.assign(svg.style, FITTED); this.#touched = false; }      // put away: shown again, it is fitted as any picture is
     const root = this.#root.style;
     Object.assign(root, { left: "0px", top: "0px", width: "100px", height: "100px" });
     const mine = this.#root.getBoundingClientRect(), its = svg.getBoundingClientRect(), zoom = mine.width / 100 || 1;      // the host may show both through a transform
     Object.assign(root, { left: (its.left - mine.left) / zoom + "px", top: (its.top - mine.top) / zoom + "px", width: its.width / zoom + "px", height: its.height / zoom + "px" });
-    this.#scale = its.width / this.#drawn.view.w || 1;
+    this.#measure();
     this.#layer.style.setProperty("--px", 1 / this.#scale);
     this.#mark();
   }
 
   // ---- what is where ----
-  // A box as the source has it now, in points: where the drawing has it, unless the source says otherwise since
-  #box(id) {
-    const live = this.#live.get(id), part = this.#drawn?.boxes.get(id), node = M.nodeOf(this.#flow, id);
-    if (live) return live;
-    if (!part || !node) return null;
-    let { x, y, w, h } = part;
-    if (node.at) [x, y] = node.at;
-    if (node.size) {
-      [w, h] = node.size.map((length, i) => Math.max(length, part.least[i]));
-      if (node.shape === "circle") w = h = Math.max(w, h);
-    } else if (part.node.size && node.shape !== "text") [w, h] = part.least;
-    return { x, y, w, h };
-  }
-  #isStale(id) {
-    const part = this.#drawn.boxes.get(id), box = this.#box(id);
-    return !!box && ["x", "y", "w", "h"].some((side) => Math.abs(box[side] - part[side]) > 0.3);
-  }
+  // A box as it is shown, in points: as the source has it, or where a drag has it
+  #box(id) { return this.#live.get(id) ?? this.#scene?.boxes.get(id) ?? null; }
   // A point of a box, or where a line from its middle to `toward` leaves it
   #hold(id, point, toward) {
-    const box = this.#box(id), part = this.#drawn.boxes.get(id);
+    const box = this.#box(id);
     if (point !== "auto") {
-      const [x, y] = part.points[M.POINTS.indexOf(point)];
-      return [box.x + x * box.w / part.w, box.y + y * box.h / part.h];
+      const { shape, least } = this.#scene.boxes.get(id), [x, y] = touch(shape, least, [box.w, box.h], point);
+      return [box.x + x, box.y + y];
     }
     const [dx, dy] = [toward[0] - box.x, toward[1] - box.y], t = Math.min(1, box.w / 2 / Math.abs(dx || 1e-9), box.h / 2 / Math.abs(dy || 1e-9));
     return [box.x + dx * t, box.y + dy * t];
   }
   #middle(id) { const { x, y } = this.#box(id); return [x, y]; }
-  #at(e) {
-    const at = this.#layer.getBoundingClientRect(), { view } = this.#drawn;
-    return [(e.clientX - at.left) * view.w / at.width + view.x, (e.clientY - at.top) * view.h / at.height + view.y];
-  }
+  #at(e) { const { view } = this.#drawn; return [(e.clientX - this.#where.left) / this.#scale + view.x, (e.clientY - this.#where.top) / this.#scale + view.y]; }
   get #arrowIndex() { return this.#arrow === null ? -1 : this.#flow.edges.findIndex((_, i, edges) => nameOf(edges, i) === this.#arrow); }
 
   // The box, and its point if one is near, that an arrow let go at `spot` would take hold of
   #target(spot, not) {
     let best = null;
     const near = (this.#coarse ? 24 : 12) / this.#scale;
-    for (const id of this.#drawn.boxes.keys()) {
+    for (const id of this.#scene.boxes.keys()) {
       const box = id !== not && this.#box(id);
       if (!box || !inside(box, spot, near)) continue;
       for (const point of M.POINTS) {
@@ -249,33 +268,46 @@ export class FlowEditor {
 
   // ---- drawing the overlay ----
   #render() {
-    const { view, boxes, arrows } = this.#drawn, { flow } = { flow: this.#flow };
+    const { view } = this.#drawn, flow = this.#flow;
+    this.#scene.show(flow, this.#live);
     this.#layer.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.h}`);
     for (const id of this.#chosen) if (!M.nodeOf(flow, id)) this.#chosen.delete(id);
     if (this.#arrowIndex < 0) this.#arrow = null;
-    this.#groups.arrows.replaceChildren(...flow.edges.flatMap((_, i) => {
-      const name = nameOf(flow.edges, i), part = arrows.get(name);
+    this.#groups.arrows.replaceChildren(...[...this.#scene.arrows].flatMap(([name, part]) => {
       if (!part) return [];
-      const group = draw("g", { class: "flow-arrow", "data-part": "arrow", "data-arrow": name });
-      for (const { d, matrix: m } of part.lines) {
-        const transform = `matrix(${[m.a, m.b, m.c, m.d, m.e, m.f].join(" ")})`;
-        group.append(draw("path", { class: "line", d, transform }), draw("path", { class: "hit", d, transform }));
-      }
+      const group = draw("g", { class: "flow-arrow", "data-part": "arrow", "data-arrow": name }, draw("path", { class: "line", d: part.d + part.heads }), draw("path", { class: "hit", d: part.d }));
       if (part.label) group.append(draw("rect", rectOf(part.label, 2)));
       return [group];
     }));
-    this.#groups.boxes.replaceChildren(...flow.nodes.filter((node) => boxes.has(node.id)).map((node) => draw("rect", { class: "flow-box", rx: 3, "data-part": "box", "data-id": node.id })));
+    this.#groups.boxes.replaceChildren(...[...this.#scene.boxes.keys()].map((id) => draw("rect", { class: "flow-box", rx: 3, "data-part": "box", "data-id": id })));
     this.refresh();
   }
 
-  // What changes with the choice, a drag and the pointer
+  // One frame of a drag: the boxes in hand and their arrows, in the drawing and in the overlay, and nothing that is measured
+  #follow() {
+    this.#scene.show(this.#flow, this.#live);
+    const px = 1 / this.#scale;
+    for (const el of this.#groups.boxes.children) {
+      const box = this.#live.get(el.dataset.id);
+      if (box) for (const [key, value] of Object.entries(rectOf(box, 2 * px))) el.setAttribute(key, value);
+    }
+    this.#groups.arrows.style.display = "none";
+    this.#groups.marks.replaceChildren(...this.#guides.map(([x1, y1, x2, y2]) => draw("line", { class: "flow-guide", x1, y1, x2, y2 })));
+    for (const bar of [this.#bars.box, this.#bars.arrow]) bar.hide();
+    if (!this.#tools) this.#bars.chart.hide();
+    this.#tell(true);
+  }
+  #tell(on) { if (on !== this.#told) { this.#told = on; this.#busy(on); } }
+
+  // What changes with the choice and the pointer
   #mark() {
-    if (!this.#drawn) return;
+    if (!this.#drawn || !this.#where) return;
     const { view } = this.#drawn, px = 1 / this.#scale, marks = [], only = this.#chosen.size === 1 && !this.#arrow ? [...this.#chosen][0] : null;
     const placing = this.#mode?.kind === "place", room = placing || !this.#flow.nodes.length ? 120 * px : 0;
     this.#root.dataset.mode = this.#mode?.kind ?? "";
+    this.#groups.arrows.style.display = "";
     this.#groups.field.replaceChildren(draw("rect", { class: "flow-field", "data-part": "field", x: view.x - room, y: view.y - room, width: view.w + 2 * room, height: view.h + 2 * room }));
-    for (const el of this.#groups.boxes.children) {
+    for (const el of [...this.#groups.boxes.children]) {
       const box = this.#box(el.dataset.id);
       if (!box) { el.remove(); continue; }
       for (const [key, value] of Object.entries(rectOf(box, 2 * px))) el.setAttribute(key, value);
@@ -283,15 +315,6 @@ export class FlowEditor {
       el.classList.toggle("target", (this.#line?.target?.id ?? this.#mode?.target) === el.dataset.id);
     }
     for (const el of this.#groups.arrows.children) el.classList.toggle("chosen", el.dataset.arrow === this.#arrow);
-
-    const stale = new Set([...this.#drawn.boxes.keys()].filter((id) => M.nodeOf(this.#flow, id) && this.#isStale(id)));
-    for (const id of stale) marks.push(draw("rect", { class: "flow-ghost", rx: 3, "data-ghost": id, ...rectOf(this.#box(id)) }));
-    this.#flow.edges.forEach((edge, i, edges) => {
-      if (!this.#box(edge.from) || !this.#box(edge.to)) return;
-      if (!stale.has(edge.from) && !stale.has(edge.to) && this.#drawn.arrows.has(nameOf(edges, i))) return;
-      const to = this.#hold(edge.to, edge.arrive, this.#middle(edge.from)), from = this.#hold(edge.from, edge.leave, edge.arrive === "auto" ? this.#middle(edge.to) : to);
-      marks.push(draw("line", { class: "flow-live", x1: from[0], y1: from[1], x2: to[0], y2: to[1] }));
-    });
     if (this.#line) marks.push(this.#arrowMark(this.#line, px));
     for (const [x1, y1, x2, y2] of this.#guides) marks.push(draw("line", { class: "flow-guide", x1, y1, x2, y2 }));
     if (this.#gesture?.band) marks.push(draw("rect", { class: "flow-band", ...rectOf(this.#gesture.band) }));
@@ -301,13 +324,14 @@ export class FlowEditor {
     if (idle) {
       for (const id of new Set([holder, this.#coarse ? null : this.#hover])) if (id && this.#box(id)) marks.push(...this.#holds(id, px));
       if (only && this.#box(only)) marks.push(...this.#grips(this.#box(only), px));
-      const part = this.#arrow !== null && this.#drawn.arrows.get(this.#arrow);
-      if (part) for (const end of ["from", "to"]) marks.push(this.#dot("flow-grip", part[end], 5 * px, (this.#coarse ? 20 : 9) * px, { "data-part": "end", "data-end": end }));
+      const part = this.#arrow !== null && this.#scene.arrows.get(this.#arrow);
+      if (part) for (const end of ["from", "to"]) marks.push(this.#dot("flow-grip", part.path.at(end === "from" ? 0 : -1), 5 * px, (this.#coarse ? 20 : 9) * px, { "data-part": "end", "data-end": end }));
     }
     const target = this.#line?.target;
     if (target && this.#box(target.id)) for (const point of M.POINTS) marks.push(this.#dot("flow-hold" + (point === target.point ? " target" : ""), this.#hold(target.id, point), 4 * px, 0));
     this.#groups.marks.replaceChildren(...marks);
     this.#showBars(idle);
+    this.#tell(!!this.#gesture?.moved || !!this.#line || this.#live.size > 0);
   }
 
   #dot(name, [cx, cy], r, reach, data = {}) {
@@ -341,7 +365,7 @@ export class FlowEditor {
       this.#bars.box.show({ count: nodes.length, placed: nodes.some(M.isPlaced), shape: same(nodes.map((node) => node.shape)), colour: same(nodes.map((node) => node.colour === null ? "auto" : M.colourOf(node))) });
       this.#beside(this.#bars.box.el, frameOf(boxes), (this.#coarse ? 44 + 20 : 17 + 8) + 6);
     } else this.#bars.box.hide();
-    const part = index >= 0 && this.#drawn.arrows.get(this.#arrow);
+    const part = index >= 0 && this.#scene.arrows.get(this.#arrow);
     if (idle && part) {
       const edge = this.#flow.edges[index];
       this.#bars.arrow.show({ count: 1, heads: edge.heads, line: edge.line, colour: edge.colour === null ? "auto" : String(edge.colour), width: Object.keys(WIDTHS).find((name) => WIDTHS[name] === edge.width) });
@@ -362,11 +386,11 @@ export class FlowEditor {
   }
   // By a part of the picture, on the side where it is in sight and covers least of the boxes: above, if it is all the same
   #beside(el, box, gap) {
-    const zoom = this.#layer.getBoundingClientRect().width / (this.#root.offsetWidth || 1) || 1, [x, y] = this.#onScreen(box), half = box.h / 2 * this.#scale, room = this.#window();
+    const zoom = this.#scale / this.#zoom || 1, [x, y] = this.#onScreen(box), half = box.h / 2 * this.#scale, room = this.#window();
     el.style.maxWidth = Math.max(160, Math.min(640, room.right - room.left - 8)) / zoom + "px";
     const mine = this.#root.getBoundingClientRect(), width = el.offsetWidth * zoom, height = el.offsetHeight * zoom;
     const across = box.w / 2 * this.#scale, within = (at, low, high, length) => Math.max(low + 4, Math.min(at, high - length - 4));
-    const boxes = [...this.#drawn.boxes.keys()].map((id) => this.#box(id)).filter(Boolean).map((other) => ({ at: this.#onScreen(other), w: other.w * this.#scale, h: other.h * this.#scale }));
+    const boxes = [...this.#scene.boxes.keys()].map((id) => this.#box(id)).filter(Boolean).map((other) => ({ at: this.#onScreen(other), w: other.w * this.#scale, h: other.h * this.#scale }));
     const own = { at: [x, y], w: 2 * (across + gap) - 2, h: 2 * (half + gap) - 2 };      // with its points and grips, which it must leave free before anything
     const covers = (left, top, { at, w, h }) => Math.max(0, Math.min(left + width, at[0] + w / 2) - Math.max(left, at[0] - w / 2)) * Math.max(0, Math.min(top + height, at[1] + h / 2) - Math.max(top, at[1] - h / 2));
     const [{ left, top }] = [[x - width / 2, y - half - gap - height], [x - width / 2, y + half + gap], [x + across + gap, y - height / 2], [x - across - gap - width, y - height / 2]].map(([left, top]) => {
@@ -398,30 +422,32 @@ export class FlowEditor {
     }
     return true;
   }
+  changed() { this.#now(); }
+
   // `make` is given the source as it is now and returns patches (flow-model.js); all of them are one edit.
-  #change(make) {
+  #change(make, how = {}) {
     if (!this.#now()) return false;
-    const edit = M.edit(this.#flow, make(this.#flow)), id = [...this.#chosen].find((id) => this.#box(id));
-    if (id && edit) this.#held = { id, at: this.#onScreen(this.#box(id)) };
-    const done = !!edit && this.#apply(edit) !== false;
+    const edit = M.edit(this.#flow, make(this.#flow));
+    this.#touched ||= !!edit;
+    const done = !!edit && this.#apply(edit, how) !== false;
     if (!this.#now()) return false;
     this.#render();
     return done;
   }
-  // Boxes the layout still places can shift when something is added to or taken from a chart that is partly placed by hand.
-  // They are placed where they are in the same edit, so the picture stands still.
-  #pins(flow, { not = [], always = false } = {}) {
-    if (!always && !flow.nodes.some((node) => node.placed)) return [];
-    const loose = flow.nodes.filter((node) => !node.placed && !not.includes(node.id) && this.#drawn.boxes.has(node.id));
+  // Another box or arrow would have the layout put the boxes it still places elsewhere. They are placed where they are in the
+  // same edit, so that nothing moves but what is moved.
+  #pins(flow, not = []) {
+    const loose = flow.nodes.filter((node) => !node.placed && !not.includes(node.id) && this.#scene.boxes.has(node.id));
     return M.place(flow, Object.fromEntries(loose.map((node) => [node.id, { at: this.#middle(node.id) }])));
   }
 
   #act(name, value) {
     if (!this.#now()) return;
+    this.#last = null;
     const ids = [...this.#chosen], i = this.#arrowIndex, id = ids[0];
     if (name === "add" || name === "text") { this.#mode = { kind: "place", what: name === "add" ? "box" : "text" }; this.#choose([]); this.#layer.focus({ preventScroll: true }); return; }
-    if (name === "dir") { this.#change((flow) => M.setDirection(flow, value)); return; }
-    if (name === "tidy") { this.#change((flow) => M.release(flow)); return; }
+    if (name === "dir") { this.#change((flow) => M.setDirection(flow, value), { soon: true }); return; }
+    if (name === "tidy") { this.#change((flow) => M.release(flow), { soon: true }); return; }
     if (i >= 0) {
       if (name === "rename") this.#write();
       else if (name === "delete") this.#delete();
@@ -433,7 +459,7 @@ export class FlowEditor {
     if (name === "rename") this.#write();
     else if (name === "shape") this.#change((flow) => ids.map((id) => M.setShape(flow, id, value)));
     else if (name === "colour") this.#change((flow) => ids.map((id) => M.setColour(flow, id, value === "auto" ? null : Number(value))));
-    else if (name === "release") this.#change((flow) => M.release(flow, ids));
+    else if (name === "release") this.#change((flow) => M.release(flow, ids), { soon: true });
     else if (name === "after") this.#addAfter(id);
     else if (name === "connect") { this.#mode = { kind: "connect", from: id, target: null }; this.#layer.focus({ preventScroll: true }); this.#mark(); }
     else if (name === "delete") this.#delete();
@@ -447,7 +473,7 @@ export class FlowEditor {
   #delete() {
     const ids = [...this.#chosen], i = this.#arrowIndex;
     if (i >= 0) this.#change((flow) => [...M.removeEdges(flow, [i]), ...this.#pins(flow)]);
-    else if (ids.length) this.#change((flow) => [...M.removeNodes(flow, ids), ...this.#pins(flow, { not: ids })]);
+    else if (ids.length) this.#change((flow) => [...M.removeNodes(flow, ids), ...this.#pins(flow, ids)]);
     this.#layer.focus({ preventScroll: true });
   }
 
@@ -457,19 +483,17 @@ export class FlowEditor {
     if (this.#flow.edges?.length) this.#choose([], nameOf(this.#flow.edges, known < 0 ? this.#flow.edges.length - 1 : known));
   }
 
-  // In a chart that is laid out for its author, the layout finds the place; in one placed by hand it is the next free one along.
+  // The next free place along the way the chart runs
   #addAfter(after) {
-    const label = NEW.box, id = M.freshId(this.#flow, label), node = { id, label };
-    if (this.#flow.nodes.some((node) => node.placed)) {
-      const box = this.#box(after), [dx, dy] = FACES[{ right: "right", left: "left", down: "bottom", up: "top" }[this.#flow.dir]], size = { w: 70, h: 24 };
-      const spot = { ...size, x: box.x + dx * (box.w / 2 + size.w / 2 + 40), y: box.y + dy * (box.h / 2 + size.h / 2 + 30) }, others = [...this.#drawn.boxes.keys()].map((id) => this.#box(id)).filter(Boolean);
-      const taken = () => others.some((other) => Math.abs(other.x - spot.x) < (other.w + spot.w) / 2 + 8 && Math.abs(other.y - spot.y) < (other.h + spot.h) / 2 + 8);
-      for (let i = 0; i < 100 && taken(); i++) { spot.x += Math.abs(dy) * 20; spot.y += Math.abs(dx) * 12; }
-      node.at = [spot.x, spot.y].map((n) => Math.round(n / GRID) * GRID);
-    }
-    this.#change((flow) => [...M.addNode(flow, node, { after, edge: { from: after } }), ...this.#pins(flow)]);
-    this.#renameNext = id;
+    const label = NEW.box, id = M.freshId(this.#flow, label), size = { w: 70, h: 24 };
+    const box = this.#box(after), [dx, dy] = FACES[{ right: "right", left: "left", down: "bottom", up: "top" }[this.#flow.dir]];
+    const spot = { ...size, x: box.x + dx * (box.w / 2 + size.w / 2 + 40), y: box.y + dy * (box.h / 2 + size.h / 2 + 30) }, others = [...this.#scene.boxes.values()];
+    const taken = () => others.some((other) => Math.abs(other.x - spot.x) < (other.w + spot.w) / 2 + 8 && Math.abs(other.y - spot.y) < (other.h + spot.h) / 2 + 8);
+    for (let i = 0; i < 100 && taken(); i++) { spot.x += Math.abs(dy) * 20; spot.y += Math.abs(dx) * 12; }
+    const at = [spot.x, spot.y].map((n) => Math.round(n / GRID) * GRID);
+    this.#change((flow) => [...M.addNode(flow, { id, label, at }, { after, edge: { from: after } }), ...this.#pins(flow)]);
     this.#choose([id]);
+    this.#write();
   }
 
   addAt(clientX, clientY, node, edge = null) {
@@ -478,18 +502,21 @@ export class FlowEditor {
   }
   #put(spot, node, edge = null) {
     const id = node.id ?? M.freshId(this.#flow, node.label), at = node.at ?? spot.map((n) => Math.round(n / GRID) * GRID), free = node.shape === "text" && !edge;      // which the layout leaves out
-    this.#change((flow) => [...M.addNode(flow, { ...node, id, at }, { edge }), ...(free ? [] : this.#pins(flow, { always: true }))]);
+    this.#change((flow) => [...M.addNode(flow, { ...node, id, at }, { edge }), ...(free ? [] : this.#pins(flow))]);
     this.#choose([id]);
     return id;
   }
 
-  // Puts boxes where a drag or the keys have them: { id: { at, size } }
+  // Puts boxes where a drag or the keys have them: { id: { at, size } }. That moves no other, but for one that the layout places
+  // and that would give way, and for words with no arrow, which have a place in the layout only until they are given one.
   #place(places) {
-    const moved = Object.keys(places).map((id) => M.nodeOf(this.#flow, id));
-    // Placing a box moves no other, but for words with no arrow: those have a place in the layout only until they are given one.
-    const pin = moved.some((node) => node.shape === "text" && !node.placed && !this.#flow.edges.some((edge) => edge.from === node.id || edge.to === node.id));
-    this.#live.clear();
-    this.#change((flow) => [M.place(flow, places), ...(pin ? this.#pins(flow, { not: Object.keys(places), always: true }) : [])]);
+    const held = this.#live, here = Object.keys(places).filter((id) => M.nodeOf(this.#flow, id));
+    const loose = here.map((id) => M.nodeOf(this.#flow, id)).some((node) => node.shape === "text" && !node.placed && !this.#flow.edges.some((edge) => edge.from === node.id || edge.to === node.id));
+    const near = (id) => { const box = this.#scene.boxes.get(id); return here.some((other) => { const by = held.get(other); return by && Math.abs(by.x - box.x) < (by.w + box.w) / 2 + CLEAR && Math.abs(by.y - box.y) < (by.h + box.h) / 2 + CLEAR; }); };
+    const stay = loose ? here : [...this.#scene.boxes.keys()].filter((id) => here.includes(id) || !near(id));
+    this.#change((flow) => { this.#live = new Map(); return [M.place(flow, Object.fromEntries(here.map((id) => [id, places[id]]))), ...this.#pins(flow, stay)]; });
+    this.#live = new Map();
+    this.#render();
   }
 
   // ---- the pointer ----
@@ -528,17 +555,30 @@ export class FlowEditor {
     if (e.pointerId !== g.pointer || g.kind === "tap") return;
     if (!g.moved && Math.hypot(e.clientX - g.from[0], e.clientY - g.from[1]) < g.need) return;
     g.moved = true;
-    const by = [spot[0] - g.start[0], spot[1] - g.start[1]];
-    if (g.kind === "move") this.#drag(g, by, !e.altKey);
-    else if (g.kind === "size") this.#resize(g, by, !e.altKey);
-    else if (g.kind === "pull") this.#pull(g.id, g.leave, spot);
+    this.#latest = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey };
+    this.#frame ||= requestAnimationFrame(() => this.#step());
+  }
+
+  // Where the pointer has got to, once a frame however often it is heard of
+  #step() {
+    cancelAnimationFrame(this.#frame);
+    this.#frame = 0;
+    const g = this.#gesture, e = this.#latest;
+    if (!g?.moved || !e || !this.#drawn) return;
+    const spot = this.#at(e), by = [spot[0] - g.start[0], spot[1] - g.start[1]];
+    if (g.kind === "move" || g.kind === "size") {
+      if (g.kind === "move") this.#drag(g, by, !e.altKey); else this.#resize(g, by, !e.altKey);
+      this.#follow();
+      return;
+    }
+    if (g.kind === "pull") this.#pull(g.id, g.leave, spot);
     else if (g.kind === "end") {
       const edge = this.#flow.edges[this.#arrowIndex], other = g.end === "from" ? edge.to : edge.from, target = this.#target(spot, other);
       const free = target ? this.#hold(target.id, target.point, this.#middle(other)) : spot, fixed = this.#hold(other, g.end === "from" ? edge.arrive : edge.leave, free);
       this.#line = { from: g.end === "from" ? free : fixed, to: g.end === "from" ? fixed : free, target };
     } else if (g.kind === "band") {
       g.band = { x: (g.start[0] + spot[0]) / 2, y: (g.start[1] + spot[1]) / 2, w: Math.abs(by[0]), h: Math.abs(by[1]) };
-      const touched = [...this.#drawn.boxes.keys()].filter((id) => { const box = this.#box(id); return box && Math.abs(box.x - g.band.x) < (box.w + g.band.w) / 2 && Math.abs(box.y - g.band.y) < (box.h + g.band.h) / 2; });
+      const touched = [...this.#scene.boxes.keys()].filter((id) => { const box = this.#box(id); return box && Math.abs(box.x - g.band.x) < (box.w + g.band.w) / 2 && Math.abs(box.y - g.band.y) < (box.h + g.band.h) / 2; });
       this.#chosen = new Set([...g.before, ...touched]);
       this.#arrow = null;
     }
@@ -573,7 +613,7 @@ export class FlowEditor {
     }
     return [...lines.values()];
   }
-  #others(ids) { return [...this.#drawn.boxes.keys()].filter((id) => !ids.has(id)).map((id) => this.#box(id)).filter(Boolean); }
+  #others(ids) { return [...this.#scene.boxes.keys()].filter((id) => !ids.has(id)).map((id) => this.#box(id)).filter(Boolean); }
 
   #drag(g, by, snapping) {
     const others = this.#others(g.boxes), moved = [...g.boxes.values()].map((box) => ({ ...box, x: box.x + by[0], y: box.y + by[1] })), all = frameOf(moved), first = g.boxes.get(g.id);
@@ -587,7 +627,7 @@ export class FlowEditor {
 
   // The side across from the one in hand stays. Whole points: with an even size and a whole middle both edges are whole too.
   #resize(g, by, snapping) {
-    const { box, id, side } = g, node = M.nodeOf(this.#flow, id), { least } = this.#drawn.boxes.get(id), others = this.#others(new Set([id])), next = { ...box };
+    const { box, id, side } = g, node = M.nodeOf(this.#flow, id), { least } = this.#scene.boxes.get(id), others = this.#others(new Set([id])), next = { ...box };
     ["x", "y"].forEach((axis, i) => {
       const length = i ? "h" : "w", s = side[i], floor = node.shape === "text" && i ? 0 : least[i];
       if (!s) { next[length] = node.size ? Math.max(node.size[i], least[i]) : evenUp(box[length]); next[axis] = Math.round(box[axis]); return; }
@@ -610,7 +650,8 @@ export class FlowEditor {
   #up(e) {
     const g = this.#gesture;
     if (!g || e.pointerId !== g.pointer) return;
-    this.#gesture = null;
+    if (this.#frame) this.#step();
+    this.#gesture = this.#latest = null;
     this.#guides = [];
     const line = this.#line, live = [...this.#live];
     if (!g.moved) { this.#line = null; this.#live.clear(); this.#tap(g, e); return; }
@@ -632,9 +673,9 @@ export class FlowEditor {
   async #offer(spot, { clientX, clientY }, edge) {
     const what = await this.#drop.ask(clientX, clientY);
     this.#line = null;
-    if (what && this.#now()) this.#renameNext = this.#put(spot, { label: NEW[what], shape: what === "text" ? "text" : undefined }, edge);
     this.#layer.focus({ preventScroll: true });
     this.#mark();
+    if (what && this.#now()) { this.#put(spot, { label: NEW[what], shape: what === "text" ? "text" : undefined }, edge); this.#write(); }
   }
 
   // A press that was no drag
@@ -642,7 +683,8 @@ export class FlowEditor {
     if (this.#mode?.kind === "place") {
       const { what } = this.#mode;
       this.#mode = null;
-      this.#renameNext = this.#put(start, { label: NEW[what], shape: what === "text" ? "text" : undefined });
+      this.#put(start, { label: NEW[what], shape: what === "text" ? "text" : undefined });
+      this.#write();
       return;
     }
     if (this.#mode?.kind === "connect") {
@@ -659,10 +701,12 @@ export class FlowEditor {
   }
 
   #cancel() {
+    cancelAnimationFrame(this.#frame);
+    this.#frame = 0;
     this.#gesture = this.#mode = this.#line = null;
     this.#guides = [];
     this.#live.clear();
-    this.#mark();
+    if (this.#drawn) this.#render();
   }
 
   // ---- the keyboard ----
@@ -673,6 +717,7 @@ export class FlowEditor {
     if (this.#handle(key, e.shiftKey)) { e.preventDefault(); e.stopPropagation(); }
   }
   #handle(key, shift) {      // whether it was one of ours
+    this.#last = null;
     if (key === "Escape") {
       if (this.#gesture || this.#mode || this.#line || this.#live.size) { this.#cancel(); return true; }
       if (!this.#chosen.size && this.#arrow === null) return false;
@@ -682,7 +727,7 @@ export class FlowEditor {
     }
     if (this.#gesture || !this.#now()) return false;
     if (key === "Tab") {
-      const connecting = this.#mode?.kind === "connect", ids = this.#flow.nodes.map((node) => node.id).filter((id) => this.#drawn.boxes.has(id) && !(connecting && id === this.#mode.from));
+      const connecting = this.#mode?.kind === "connect", ids = this.#flow.nodes.map((node) => node.id).filter((id) => this.#scene.boxes.has(id) && !(connecting && id === this.#mode.from));
       const at = ids.indexOf(connecting ? this.#mode.target : [...this.#chosen].at(-1)), next = at < 0 ? (shift ? ids.length - 1 : 0) : at + (shift ? -1 : 1);
       if (!ids[next]) return false;      // past the last box, on to what comes after the picture
       this.#nudged();
@@ -707,7 +752,7 @@ export class FlowEditor {
     }
     clearTimeout(this.#nudge);
     this.#nudge = setTimeout(() => this.#nudged(), 600);
-    this.#mark();
+    this.#follow();
     return true;
   }
   // The keys let go: however long one was held, it is one edit
@@ -748,7 +793,7 @@ export class FlowEditor {
     });
     // done when the focus is elsewhere, but not when the host has only put the picture and this with it in a new element
     el.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== el) close(true); }));
-    const part = node ? this.#box(id) : (() => { const { label, middle } = this.#drawn.arrows.get(name) ?? {}; return label ?? (middle && { x: middle[0], y: middle[1], w: 0, h: 0 }); })();
+    const part = node ? this.#box(id) : (() => { const { label, middle } = this.#scene.arrows.get(name) ?? {}; return label ?? (middle && { x: middle[0], y: middle[1], w: 0, h: 0 }); })();
     if (!part) return;
     this.#words = { el, close };
     this.#root.append(el);

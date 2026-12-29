@@ -1,6 +1,7 @@
 /* The overlay a flowchart is edited through (flow-editor.js). It lies over the picture, in the picture's own units, so
    everything that has a size on the screen gets it from --px, one pixel in those units. */
 .flow-host { position: relative; }
+div.flow-picture { display: flow-root; }      /* the margins that hold the picture in its place stay in it */
 .flow-editor { position: absolute; z-index: 1; pointer-events: none; font: var(--fs-2)/1.45 var(--ui-font, system-ui, sans-serif); }
 .flow-layer { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; outline: none; }
 .flow-layer > *, .flow-drop [data-slot="menu-content"] { pointer-events: auto; }
@@ -20,7 +21,6 @@
 .flow-arrow:hover .line { stroke: color-mix(in srgb, var(--accent) 45%, transparent); stroke-width: 2.4px; }
 .flow-arrow.chosen .line { stroke: var(--accent); stroke-width: 2.4px; }
 
-.flow-ghost { fill: color-mix(in srgb, var(--accent) 10%, transparent); stroke: var(--accent); stroke-width: calc(var(--px) * 1.5); stroke-dasharray: calc(var(--px) * 5) calc(var(--px) * 3); pointer-events: none; }
 .flow-live { fill: none; stroke: var(--accent); stroke-width: calc(var(--px) * 1.5); stroke-dasharray: calc(var(--px) * 5) calc(var(--px) * 3); pointer-events: none; }
 .flow-guide { stroke: var(--accent); stroke-width: var(--px); opacity: .7; pointer-events: none; }
 .flow-band { fill: color-mix(in srgb, var(--accent) 8%, transparent); stroke: var(--accent); stroke-width: var(--px); pointer-events: none; }

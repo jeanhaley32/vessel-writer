@@ -25,11 +25,11 @@ import { Conversation } from "./conversation.js?v=n3";
 import { Documents } from "./documents.js?v=n6";
 import { download } from "./download.js?v=n1";
 import { FigureActions } from "./figure-actions.js?v=n1F";
-import { FigureEmbeds } from "./figure-embeds.js?v=n2E";
-import { FigureGallery } from "./figure-gallery.js?v=n2E";
+import { FigureEmbeds } from "./figure-embeds.js?v=n3E";
+import { FigureGallery } from "./figure-gallery.js?v=n3E";
 import { Figures, isFigure } from "./figure-store.js?v=n1F";
-import { FigureView } from "./figure-view.js?v=n2E";
-import { FlowEditor } from "./flow-editor.js?v=3E";
+import { FigureView } from "./figure-view.js?v=n3E";
+import { FlowEditor } from "./flow-editor.js?v=4E";
 import { paragraphInHand } from "./focus.js?v=n1";
 import { Files, titleOf } from "./files.js?v=n9F";
 import { Journal } from "./journal.js?v=n1";
@@ -169,7 +169,9 @@ const docState = new DocumentState({ saved: $("#save"), slow: $("#still-opening"
 // An embed still draws and a figure still opens where the part is switched off; what makes and lists them goes.
 const figures = new Figures(), figureView = new FigureView($("#work"), $("#figure-view"));
 // a flowchart is edited on its picture as well as in its source
-const flowEditor = new FlowEditor({ tools: figureView.tools, source: () => figureView.source, apply: ({ from, to, insert }) => figureView.replace(from, to, insert) });
+const flowEditor = new FlowEditor({ tools: figureView.tools, source: () => figureView.source, apply: ({ from, to, insert }, how) => figureView.replace(from, to, insert, how),
+  busy: (on) => { figureView.busy = on; } });
+figureView.addEventListener("change", () => flowEditor.changed());
 figureView.addEventListener("drawn", ({ detail: { source, figure } }) => flowEditor.drawn(figure.querySelector(".typst-figure-view"), source));
 const embeds = new FigureEmbeds(figures, { onOpen: (path) => documents.open(path) });
 const figureActions = OFF.has("figures") ? null : new FigureActions(figures, { documents, notice, held: () => !!reading.version,
