@@ -358,7 +358,7 @@ class MarkTest(Case):
         self.assertEqual(self.get()["numbers"], {"disk": 1, "quote": 3, "old": 4})
         self.mark(day(), "review", "none")
         self.assertEqual(self.get()["numbers"], out["numbers"])
-        self.assertEqual(self.put(morning(day(), needs=("quote", "disk")))["numbers"], {"quote": 1, "disk": 2})
+        self.assertEqual(self.put(morning(day(), needs=("quote", "disk")))["numbers"], {"quote": 1, "disk": 2, "old": 3})
 
     def test_marks_go_on_the_latest_morning_only(self):
         self.put(morning(day(1)))
