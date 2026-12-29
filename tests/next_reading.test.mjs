@@ -148,7 +148,7 @@ try {
   await page.waitForFunction(() => window.vesselNext.documents.path === "Page.md");
 
   same("the download link names the document", await page.getAttribute("#download", "href"), "api/export?path=Page.md");
-  same("without a relay the side pane has the comments only", await page.locator("#side-pane ui-tabs-tab:not([hidden])").allTextContents(), ["Comments"]);
+  same("without a relay the side pane has the comments and the figures only", await page.locator("#side-pane ui-tabs-tab:not([hidden])").allTextContents(), ["Comments", "Figures"]);
   same("no page errors", errors, []);
 } finally {
   await browser?.close();

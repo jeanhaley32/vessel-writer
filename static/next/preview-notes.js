@@ -50,13 +50,14 @@ function without(text, from, to) {
 }
 
 export class PreviewNotes {
-  #article; #documents; #notice; #redraw;
+  #article; #documents; #notice; #redraw; #figure;
   #text = "";        // the text the view was drawn from
   #box = null;       // the box being typed in
 
-  // `article` is the rendered view; `redraw()` draws it again from the document as it now is.
-  constructor(article, { documents, notice, redraw }) {
-    this.#article = article; this.#documents = documents; this.#notice = notice; this.#redraw = redraw;
+  // `article` is the rendered view; `redraw()` draws it again from the document as it now is. `figure()` resolves with the
+  // markdown of a figure to add, or null.
+  constructor(article, { documents, notice, redraw, figure }) {
+    this.#article = article; this.#documents = documents; this.#notice = notice; this.#redraw = redraw; this.#figure = figure;
     article.addEventListener("pointermove", (e) => {
       const text = article.querySelector(":scope > [data-from]");
       article.classList.toggle("at-left", !!text && e.clientX < text.getBoundingClientRect().left + LEFT_PX);
@@ -133,7 +134,12 @@ export class PreviewNotes {
       for (const item of menu.querySelectorAll("[data-for]")) {
         item.hidden = item.dataset.for === "list" ? !inList : item.dataset.for === "tasks" ? !tasks : inList;
       }
-      menu.onPicked = (kind) => this.#begin(gap, place, kind);
+      menu.onPicked = (kind) => {
+        if (kind !== "figure") { this.#begin(gap, place, kind); return; }
+        // a dialog, which the menu would take the focus from until it has closed
+        const was = this.#text;
+        menu.addEventListener("openchangecomplete", () => this.#addFigure(place.at, was), { once: true });
+      };
       menu.api.open({ anchor: add });
     };
     gap.append(add);
@@ -161,6 +167,13 @@ export class PreviewNotes {
     say();
     gap.after(box);
     box.focus();
+  }
+
+  // `was`: the text `at` is a place in, for the view may be drawn again while the figure is chosen.
+  async #addFigure(at, was) {
+    const path = this.#article.dataset.path, embed = await this.#figure();
+    if (!embed || this.#article.dataset.path !== path) return;
+    if (this.#add(at, embed, false, was)) this.#redraw();
   }
 
   #addItem(at, value, like, step, boxed) {
@@ -240,8 +253,8 @@ export class PreviewNotes {
   }
 
   // `value` goes in at `at`, set off by blank lines: as a note, or as it was typed.
-  #add(at, value, asNote) {
-    const view = this.#view, said = asNote ? value.trim() : value.replace(/\s+$/, "").replace(/^\s*\n/, ""), was = this.#text;
+  #add(at, value, asNote, was = this.#text) {
+    const view = this.#view, said = asNote ? value.trim() : value.replace(/\s+$/, "").replace(/^\s*\n/, "");
     if (!said) return true;
     if (!view) return this.#refuse("Not written: the document is not ready.");
     // Others may have typed since the view was drawn: the place is followed, and must still be between the same lines.

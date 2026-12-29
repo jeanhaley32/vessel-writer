@@ -29,6 +29,7 @@ const LANGUAGES = {
   toml: ["TOML", mode("toml"), "  ", "toml", ""],
   docker: ["Dockerfile", mode("dockerFile"), "    ", "dockerfile", "dockerfile containerfile"],
   make: ["Makefile", null, "\t", "mk", "makefile gnumakefile"],
+  typst: ["Typst", null, "  ", "typ", ""],
   plain: ["Plain text", null, "    ", "txt log csv tsv ini cfg conf env mod sum service timer", ""],
 };
 const byExtension = new Map(), byName = new Map();
