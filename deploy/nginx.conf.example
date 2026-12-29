@@ -3,7 +3,7 @@
 location /writer/ {
     client_max_body_size 14m;           # pasted screenshots
     proxy_pass http://127.0.0.1:8791/;
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;   # with its port: a save is refused if this and the page's address differ
     proxy_http_version 1.1;
     proxy_buffering off;                # live sync and the activity rail are SSE
     proxy_read_timeout 1d;
@@ -26,6 +26,7 @@ location = /writer-authcheck {
     proxy_pass_request_body off;
     proxy_set_header Content-Length "";
     proxy_set_header Cookie $http_cookie;
+    proxy_set_header Host $http_host;   # so the writer judges the name the terminal was asked for by
 }
 
 # The assistant's chat: agent-relay's "web" block, on loopback. Listen on your Tailscale address only: the relay asks

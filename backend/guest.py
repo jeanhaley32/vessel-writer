@@ -16,6 +16,7 @@ from pathlib import Path
 
 from fastapi.responses import JSONResponse, Response
 
+import origincheck
 import siteconfig
 
 # The admin's own surfaces: the lessons (Play), the activity feed and the terminal behind it, the tickets. Closed for
@@ -177,23 +178,13 @@ def admit(length: int, shrinking=False) -> JSONResponse | None:
     return None
 
 
-def _same_origin(headers: dict) -> bool:
-    """The guest's browser posts from the page itself. A request another site caused is refused."""
-    if headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
-        return False
-    origin = headers.get("origin")
-    if origin is None:
-        return True
-    return origin.split("://", 1)[-1] == headers.get("host", "")
-
-
 def _refuse(detail: str, status: int) -> JSONResponse:
     return JSONResponse({"detail": detail}, status_code=status)
 
 
 def check_write(method: str, path: str, headers: dict) -> JSONResponse | None:
     """Why this write from the guest is refused, or None."""
-    if not _same_origin(headers):
+    if not origincheck.same_origin(headers):
         return _refuse("not from this page", 403)
     if "transfer-encoding" in headers:       # a streamed body has no length to check
         return _refuse("send a whole request", 411)

@@ -115,6 +115,11 @@ BD_BINARY = os.environ.get("WRITER_BD", "").strip() or "bd"
 # chat: two tabs stall each other. HTTP/2 has no such limit, so the next page moves itself to this origin.
 SECURE_ORIGIN = os.environ.get("WRITER_SECURE_ORIGIN", "").strip().rstrip("/")
 
+# The names this writer answers to, comma-separated, ports ignored. IP addresses, localhost and the host of
+# WRITER_SECURE_ORIGIN need no listing. Unset, any name is answered (and one line logged), so an install already
+# reached by a name of its own keeps working.
+ALLOWED_HOSTS = os.environ.get("WRITER_ALLOWED_HOSTS", "")
+
 
 def browser_config() -> dict:
     """What the page needs to know, injected into index.html."""

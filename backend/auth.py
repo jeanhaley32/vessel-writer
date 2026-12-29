@@ -13,6 +13,10 @@ Two rules that are easy to get wrong:
 
 The cookie carries an HMAC of the token, never the token itself, so changing
 the token signs every browser out.
+
+Ahead of all that, token or not, the middleware refuses a request for a name the
+writer does not answer to, and a write or websocket that another site's page
+caused (origincheck.py).
 """
 from __future__ import annotations
 
@@ -20,6 +24,7 @@ import asyncio
 import hashlib
 import hmac
 import ipaddress
+import logging
 import os
 import secrets
 import time
@@ -31,7 +36,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 import accessjwt
+import origincheck
 import siteconfig
+
+log = logging.getLogger("vessel-writer.auth")
 
 COOKIE = os.environ.get("WRITER_COOKIE_NAME") or "vw_session"
 COOKIE_MAX_AGE_S = 90 * 86400
@@ -43,6 +51,7 @@ TOKEN_FILE = Path(os.path.expanduser(os.environ.get("WRITER_TOKEN_FILE") or str(
 # login form in place of the app.
 OPEN_PATHS = {("POST", "/api/login"), ("GET", "/login")}
 LOGIN_PAGES = {"/", "/launcher"}
+READ_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 VIA_CLOUDFLARE = b"cf-ray"
 
@@ -140,8 +149,15 @@ class AuthMiddleware:
         if scope["type"] not in ("http", "websocket"):
             return await self.app(scope, receive, send)
         websocket = scope["type"] == "websocket"
-        tok = token()
         request = HTTPConnection(scope)
+        if not origincheck.known_host(request.headers.get("host", "")):
+            return await _refuse(scope, receive, send, 403, "this writer does not answer to that name "
+                                                            "(WRITER_ALLOWED_HOSTS)")
+        if (websocket or scope["method"] not in READ_METHODS) and not origincheck.same_origin(request.headers):
+            log.warning("refused a request from another site: Origin %r, Sec-Fetch-Site %r, Host %r",
+                        *(request.headers.get(name) for name in ("origin", "sec-fetch-site", "host")))
+            return await _refuse(scope, receive, send, 403, "not from this page")
+        tok = token()
         state = scope.setdefault("state", {})
         if not tok:
             # No token: an instance reached only over the tailnet. Everyone who gets this far is the owner,
@@ -169,10 +185,10 @@ class AuthMiddleware:
         await response(scope, receive, send)
 
 
-async def _refuse(scope, receive, send, status: int):
+async def _refuse(scope, receive, send, status: int, detail: str = "not found"):
     if scope["type"] == "websocket":
         return await send({"type": "websocket.close", "code": 1008})
-    await JSONResponse({"detail": "not found"}, status_code=status)(scope, receive, send)
+    await JSONResponse({"detail": detail}, status_code=status)(scope, receive, send)
 
 
 def _set_session(response: Response, request: Request, tok: str) -> Response:

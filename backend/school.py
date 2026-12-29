@@ -12,6 +12,8 @@ import os
 
 from fastapi.responses import JSONResponse, RedirectResponse
 
+import origincheck
+
 # The lessons room, and the writer for his own notes. The writer here is a separate folder of his own;
 # nothing that reaches the assistant (listening), the owner's terminal (activity), the shared board or
 # comments is on the list.
@@ -55,15 +57,11 @@ def missing_settings() -> list[str]:
             + [f"{name} unset" for name in REFUSED_IF_SET if os.environ.get(name, "").strip()])
 
 
-def _same_origin(headers: dict) -> bool:
+def _from_the_page(headers: dict) -> bool:
     """A student's browser posts from the page itself. A post from another site, or one that is not JSON
     (which skips the browser's preflight), is refused."""
-    if not headers.get("content-type", "").lower().startswith("application/json"):
-        return False
-    if headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
-        return False
-    origin = headers.get("origin")
-    return origin is None or origin.split("://", 1)[-1] == headers.get("host", "")
+    return (headers.get("content-type", "").lower().startswith("application/json")
+            and origincheck.same_origin(headers))
 
 
 def student_may(method: str, path: str) -> bool:
@@ -99,7 +97,7 @@ class SchoolGate:
                 return await JSONResponse({"detail": "not found"}, status_code=404)(scope, receive, send)
             headers = {k.decode().lower(): v.decode("latin-1") for k, v in scope["headers"]}
             if method in ("POST", "PUT"):
-                if not _same_origin(headers):
+                if not _from_the_page(headers):
                     return await JSONResponse({"detail": "not from this page"}, status_code=403)(scope, receive, send)
                 if "transfer-encoding" in headers:       # a streamed body has no length to check
                     return await JSONResponse({"detail": "send a whole request"}, status_code=411)(scope, receive, send)

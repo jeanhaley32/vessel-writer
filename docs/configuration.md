@@ -37,6 +37,18 @@ loopback-only install behaves as before.
 - With no token, the app refuses to start on any host but loopback
   (`WRITER_HOST`, which `run.sh` passes to uvicorn).
 
+## Which requests are answered
+
+The writer refuses changes that another website asks your browser to make,
+whether or not there is a token. Programs such as `writer-mcp` and curl are not
+affected. Set `WRITER_ALLOWED_HOSTS` to the names you reach the writer by
+(comma-separated, ports ignored) and requests for any other name are refused too.
+IP addresses, `localhost` and the name in `WRITER_SECURE_ORIGIN` need no listing.
+Include the name your scripts and a peer instance use, and a public name if there
+is one. While the setting is empty every name is answered, and the log says so
+once. A reverse proxy must pass on the `Host` the browser sent, port included
+(nginx: `proxy_set_header Host $http_host;`), or saving is refused.
+
 ## Configuration
 
 | Variable | Default | What it does |
@@ -44,6 +56,7 @@ loopback-only install behaves as before.
 | `WRITER_ROOT` | `./data/writing` | documents, blobs, index |
 | `WRITER_STATE_DIR` | `./data/state` | comments, listening mode, uploads, the token file, the launcher list |
 | `WRITER_HOST` / `WRITER_PORT` | `127.0.0.1` / `8791` | bind address (`run.sh`) |
+| `WRITER_ALLOWED_HOSTS` | empty | the names this writer answers to; empty answers any (see above) |
 | `WRITER_TOKEN` / `WRITER_TOKEN_FILE` | unset / `<state>/token` | owner token; auth is off without one |
 | `WRITER_OWNER_NAME` / `WRITER_ASSISTANT_NAME` | `You` / `Assistant` | what the page and the assistant's messages call each of you |
 | `WRITER_PAGE` | unset | `classic` makes the earlier page what opens at `/`. Without it the current page (`static/next`) opens there, and the earlier one stays at `/classic`. Guest and school instances always get the earlier page |

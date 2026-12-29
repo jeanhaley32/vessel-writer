@@ -103,6 +103,7 @@ Outside that setup there is no authentication to rely on and no guarantee of sec
 | Setting | What it does |
 |---|---|
 | `WRITER_TOKEN` | The password for your writer |
+| `WRITER_ALLOWED_HOSTS` | The names you reach your writer by. It then answers to no other name |
 | `WRITER_ROOT` | Where documents are kept |
 | `WRITER_RELAY_CHAT` | The address of a chat relay, which turns on the assistant's parts |
 | `WRITER_TICKETS=1` | Turns on tickets. Set `WRITER_TICKETS_DIR` to the beads project |
