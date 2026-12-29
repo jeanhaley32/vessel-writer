@@ -20,8 +20,10 @@ It has forty-three tools: `doc_read`, `doc_list`, `doc_edit`, `doc_create`,
 people say and what things read; see docs/lessons-people.md), and `morning_put`,
 `morning_get` and `morning_reply` for the [Morning page](morning.md): the first
 sends a whole day's page (its description tells the assistant how to fill one),
-the second reads it with the owner's ticks and notes, private things included,
-and the third answers a note.
+the second reads it with every row's id, the owner's ticks and the conversations
+on the rows, private things included, and under `unanswered` those the owner
+spoke last in. The third writes on any row, by `part` and `id` (`part` left out
+means `needs`), and with `handled` says the row is dealt with.
 The first four board tools take an optional `board`, `main`
 when omitted. `board_snapshot` runs `tools/board_snapshot.py` (`-python`,
 `-snapshot` flags; `--board` on the script), which needs node,

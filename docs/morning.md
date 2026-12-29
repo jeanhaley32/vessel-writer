@@ -13,12 +13,39 @@ those.
 - **Done** strikes a thing through. **Tomorrow** takes it off, and it is on the next morning whether or not the
   assistant lists it again. Ticks are kept on the server, so they follow the owner between devices, and are set on the
   latest morning only. Done belongs to its day: a thing listed again on a later one is open again.
-- **Note** says something about one thing. It is delivered to the assistant as a comment is (`LISTEN_INJECT_URL`); the
-  answer shows under it. A note that could not be delivered says so, and `morning_get` lists it as unanswered.
+- **Talk** opens the conversation on one row, under the row: a need, an alert, a meeting (under the timeline, with its
+  name), a person waiting or a ticket. Outside the needs the control shows when the row is pointed at or has the focus,
+  and always on a touch screen. Enter sends, Shift Enter makes a line, Escape folds it; what is written and not sent is
+  kept. See [Conversations](#conversations).
 - **Hide private** takes everything marked private off the page, on every device: needs, alerts, people waiting and
   tickets go, a meeting keeps its time under the word "Private", and only the number hidden is said. Also `Ctrl Alt P`
   and the palette. It hides from a screen and is not access control: anyone who can use the writer can show it all
   again, and `GET /api/morning/latest?all=1` answers with all of it.
+
+## Conversations
+
+A message of the owner's is delivered to the assistant as a comment is (`LISTEN_INJECT_URL`), with the row's part, id
+and own words and the last few messages, so that it can answer without the page in mind. One that could not be delivered
+says so, and `morning_get` lists the conversation as unanswered until the assistant writes in it.
+
+The assistant can write on any row, first or in answer, and more than once (`morning_reply`). What it writes marks the
+row and the Morning button until the owner has had the conversation unfolded on a page that is on show; while the
+morning is not on show it is also said at the foot of the page. With `handled: true` the row shows **Handled**, a need
+no longer counts as left, and **Undo** takes it off. Like Done it belongs to its day.
+
+A row is addressed by its part (`needs`, `calendar`, `alerts`, `waiting`, `tickets`) and an id:
+
+- needs, alerts and tickets have one. No two rows of a part may share it, and a ticket is listed once, under changed or
+  under stuck.
+- meetings and people waiting may be given one, which is best: the calendar's or the mailbox's own. Without it one is
+  made from the meeting's title and the clock time it starts, or from who is waiting, where and since when. A meeting
+  that is renamed or moved is then a new row. Two identical rows get different ids.
+
+A conversation follows its row: the next morning that lists the same part and id shows it. A row that is not listed
+again keeps it on the days it was on, where it can still be read and gone on with, and `unanswered` still finds it. If
+the assistant writes about such a row, the latest page points to the day. What is written after a day has passed, or
+names an older date, goes to the latest morning that has the conversation. A second put of a day never takes a
+conversation off it: a row left out is kept, marked "No longer listed".
 
 ## The shape of a morning
 
@@ -27,9 +54,9 @@ those.
 | `date`, `summary`, `generated` | the day; a sentence or two on how it stands (never hidden); when it was made |
 | `sources[]` | `id`, `name`, `ok`; with `ok` true `checked`, with `ok` false `note` saying why. `calendar`, `email`, `tickets` and `alerts` must be listed |
 | `needs[]` | five at most, most important first: `id`, `what`, `why`, `source`; `due`, `urgent`, `link` |
-| `calendar[]` | that day's meetings: `title`, `start`, `end`; `prep`, `optional`, `link` |
+| `calendar[]` | that day's meetings: `title`, `start`, `end`; `id`, `prep`, `optional`, `link` |
 | `alerts` | `from`, `to`, `items[]`: `id`, `name`, `severity` (`critical` or `warning`), `note`, `fired` as `[start, end]` pairs with `end` null while it goes on; `week`, `link` |
-| `waiting[]` | `from`, `where`, `asks`, `since`; `link` |
+| `waiting[]` | `from`, `where`, `asks`, `since`; `id`, `link` |
 | `tickets` | `changed[]`: `id`, `title`, `change`; `stuck[]`: `id`, `title`, `why`, `days`; both may have `link` |
 
 Every need, meeting, alert, person waiting and ticket may carry `"private": true`. Times are ISO 8601 with their zone.
@@ -84,8 +111,11 @@ Everything here is invented.
 
 ## Where it is kept
 
-`<state dir>/mornings/<date>.json`, one file a day holding the morning, what was carried over, the ticks and the notes;
-the last 60 are kept. Whether private things are hidden is in `<state dir>/morning.json`; if that file cannot be read,
+`<state dir>/mornings/<date>.json`, one file a day holding the morning, what was carried over and kept, the ticks and
+what was said that day; the last 60 are kept. A message is stored once, on the day it was said, and is never moved by a
+put; when the oldest day goes, what a conversation that goes on said there is handed to the next. A day stored with
+notes, as before there were conversations, is read with each note and answer as a message. A file that cannot be read
+is put aside as `<date>.damaged-<time>` if the day is put again. Whether private things are hidden is in `<state dir>/morning.json`; if that file cannot be read,
 they are hidden.
 
 ## The routes
@@ -93,12 +123,16 @@ they are hidden.
 | Route | What it does |
 |---|---|
 | `GET /api/morning` | the dates there are, latest first, and `hide_private` |
-| `GET /api/morning/{date}` or `/latest` | one morning with its marks and notes; private things left out while hidden, unless `?all=1` |
+| `GET /api/morning/{date}` or `/latest` | one morning, every row with its id, with `marks`, `talk[part][id]`, `elsewhere` and `unanswered`; private things left out while hidden, unless `?all=1` |
 | `PUT /api/morning/{date}` | check and store a morning |
 | `POST /api/morning/mark` | `{date, id, mark: done \| tomorrow \| none}` |
-| `POST /api/morning/note` | `{date, id, text}`, the owner's |
-| `POST /api/morning/reply` | `{date, id, note, text}`, the assistant's answer |
+| `POST /api/morning/note` | `{date, part, id, text}`, the owner's message |
+| `POST /api/morning/reply` | `{part, id, text, handled, date, note}`, the assistant's; only `id` and `text` are required |
+| `POST /api/morning/handled` | `{date, part, id, handled: false}`, the owner's Undo |
+| `POST /api/morning/seen` | `{date, part, id, messages: [ids]}` |
 | `POST /api/morning/private` | `{hide: true \| false}` |
+
+Where `part` is left out it means `needs`.
 
 Open pages follow along on `/api/comments/stream`, which they already hold: an event of type `morning` carries the date
 that changed, or `hide_private`, and nothing of the morning itself.
