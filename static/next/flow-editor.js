@@ -27,10 +27,10 @@
 //   editor.destroy()
 import * as M from "./flow-model.js?v=6T";
 import { readPicture } from "./flow-picture.js?v=4S";
-import { FlowBar, FlowDrop, WIDTHS, make } from "./flow-bar.js?v=7T";
-import { KeyList, commandOf } from "./flow-keys.js?v=6T";
-import { LayerList } from "./flow-layers.js?v=3T";
-import { Scene } from "./flow-scene.js?v=7T";
+import { FlowBar, FlowDrop, WIDTHS, make } from "./flow-bar.js?v=8V";
+import { KeyList, commandOf } from "./flow-keys.js?v=7V";
+import { LayerList } from "./flow-layers.js?v=4V";
+import { Scene } from "./flow-scene.js?v=8V";
 import { FACES, touch } from "./flow-shape.js?v=3S";
 
 const SVG = "http://www.w3.org/2000/svg";

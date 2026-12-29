@@ -1,6 +1,6 @@
 // The list of a flowchart's layers, the front one at the top: which are seen, which are locked, and which new things go into.
 // It says what is wanted, `act(name, …)`; what that does to the source is flow-editor.js's.
-import { make } from "./flow-bar.js?v=7T";
+import { make } from "./flow-bar.js?v=8V";
 
 const ICONS = {
   eye: "M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8zM8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6z",
@@ -20,7 +20,6 @@ const button = (name, label, run, props = {}) => {
   el.addEventListener("click", run);
   return el;
 };
-const things = (count) => (count === 1 ? "1 thing" : `${count} things`);
 
 export class LayerList {
   #act; #list = make("ol"); #note = make("p"); #said = make("p", { role: "status" }); #add; #remove; #state = null; #drag = null; #renaming = null;
@@ -43,20 +42,21 @@ export class LayerList {
     const { layers, current, alone } = state, i = layers.findIndex((layer) => layer.name === current), focus = this.el.contains(document.activeElement) && document.activeElement.dataset.does;
     if (this.#drag || this.#renaming) return;
     this.#list.replaceChildren(...layers.map((layer) => this.#row(layer, layer.name === current, alone)).reverse());
-    this.#remove.disabled = layers.length < 2;
-    const below = layers[i ? i - 1 : 1]?.name;
-    this.#note.textContent = layers.length < 2 ? "Layers are parts of a chart that can be hidden, shown or locked together. Everything is in this one." : `New things go into “${current}”. `
-      + (layers[i]?.count ? `Deleting it moves its ${things(layers[i].count)} to “${below}”.` : "It is empty.");
+    this.#remove.hidden = layers.length < 2;
+    this.#remove.title = `Delete “${current}”`;
+    const count = layers[i]?.count, below = layers[i ? i - 1 : 1]?.name;
+    this.#note.textContent = layers.length < 2 ? "Put parts of the chart in a layer of their own to hide, show or lock them together."
+      : `New things go into “${current}”.${count ? ` If you delete it, the ${count === 1 ? "one thing" : `${count} things`} in it will be in “${below}”.` : ""}`;
     this.#said.textContent = said;
     if (rename) this.#rename(this.#list.querySelector(`[data-layer="${CSS.escape(rename)}"]`)); else if (focus) this.#list.querySelector(`[data-does="${CSS.escape(focus)}"]`)?.focus();
   }
   hide() { this.el.hidden = true; }
 
-  #row({ name, hidden, locked, count }, current, alone) {
-    const use = make("button", { type: "button", className: "flow-layer-name", title: "New things go into this layer. Double click to rename" }, make("span", {}, name), make("small", {}, String(count)));
+  #row({ name, hidden, locked }, current, alone) {
+    const use = make("button", { type: "button", className: "flow-layer-name", title: "New things go into this layer. Double click to rename" }, name);
     const row = make("li", { className: current ? "current" : "" }, button("grip", `Move ${name}`, () => {}, { className: "tool flow-layer-grip" }), use,
-      button(hidden ? "closed" : "eye", hidden ? `Show ${name}` : `Hide ${name}`, () => this.#act("hide", name, !hidden), { disabled: alone }),
-      button(locked ? "locked" : "open", locked ? `Unlock ${name}` : `Lock ${name}`, () => this.#act("lock", name, !locked), { disabled: alone }));
+      button(hidden ? "closed" : "eye", hidden ? `Show ${name}` : `Hide ${name}`, () => this.#act("hide", name, !hidden)),
+      button(locked ? "locked" : "open", locked ? `Unlock ${name}` : `Lock ${name}`, () => this.#act("lock", name, !locked)));
     const [grip, , eye, lock] = row.children;
     row.dataset.layer = name;
     row.classList.toggle("hidden-layer", hidden);
@@ -64,9 +64,13 @@ export class LayerList {
     eye.setAttribute("aria-pressed", String(hidden)); lock.setAttribute("aria-pressed", String(locked));
     [["grip", grip], ["use", use], ["hide", eye], ["lock", lock]].forEach(([does, el]) => { el.dataset.does = `${does}:${name}`; });
     grip.title = "Drag, or press the up and down arrow keys";
-    grip.disabled = alone || this.#state.layers.length < 2;
-    let last = -Infinity;      // the row is made anew by the first press, so a double one is not the browser's to tell
-    use.addEventListener("click", (e) => { last = e.timeStamp; if (this.#pressed?.name === name && e.timeStamp - this.#pressed.at < 400 && !alone) { this.#pressed = null; this.#rename(row); return; } this.#pressed = { name, at: last }; this.#act("use", name); });
+    for (const el of [eye, lock]) el.style.visibility = alone ? "hidden" : "";      // there is nothing to hide it from
+    grip.style.visibility = this.#state.layers.length < 2 ? "hidden" : "";
+    use.addEventListener("click", (e) => {      // the row is made anew by the first press, so a double one is not the browser's to tell
+      const twice = this.#pressed?.name === name && e.timeStamp - this.#pressed.at < 400;
+      this.#pressed = twice ? null : { name, at: e.timeStamp };
+      if (twice && !alone) this.#rename(row); else this.#act("use", name);
+    });
     use.addEventListener("keydown", (e) => { if (e.key === "F2" && !alone) { e.preventDefault(); this.#rename(row); } });
     grip.addEventListener("keydown", (e) => {
       const by = { ArrowUp: 1, ArrowDown: -1 }[e.key];

@@ -63,6 +63,7 @@ const BARS = {
     { act: "arrow", icon: "M3 13 13 3M7.5 3H13v5.5", label: "Arrow", title: "Draw an arrow from one box to another (A)", tool: true },
     { act: "keys", icon: "M5.8 6a2.2 2.2 0 1 1 3.3 1.9C8.3 8.4 8 8.8 8 9.7M8 12.2v.1", label: "Keys", title: "The keys (?)" },
     { act: "area", icon: "M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3M5.5 6.5h5v3h-5z", words: "Boundary", title: "A titled frame round some of the boxes: draw it, or choose the boxes first (F)", tool: true },
+    { act: "layers", icon: "M8 2.5 14 6 8 9.5 2 6zM2.5 9 8 12.2 13.5 9", words: "Layers", title: "The layers of the chart: hide, show and lock parts of it", tool: true },
     { menu: "chart", label: "Chart", options: [], more: DIRECTIONS.map((dir) => ["arrange:" + dir, { right: "Arrange again, to the right", down: "Arrange again, down", left: "Arrange again, to the left", up: "Arrange again, up" }[dir]]) },
   ],
 };

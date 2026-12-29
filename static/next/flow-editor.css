@@ -79,10 +79,13 @@ div.flow-picture { display: flow-root; }      /* the margins that hold the pictu
 #figure-view .flow-host:has(.flow-editor.coarse) { padding: 64px 56px; }
 .figure-stage .flow-picture.held { align-content: start; }      /* its margins say where it is (flow-editor.js) */
 .figure-tools > .flow-bar { order: -1; flex: none; margin: 0; }
-.figure-view:not(.narrow) .figure-tools > .flow-bar { width: 100%; }
-.figure-view:not(.narrow) .figure-tools .flow-bar ui-toolbar { display: grid; grid-template-columns: repeat(auto-fill, minmax(26px, 1fr)); gap: 2px; }
-.figure-view:not(.narrow) .figure-tools .flow-bar .flow-worded { grid-column: 1 / -1; }
-.figure-view:not(.narrow) .figure-tools .flow-bar .tool { width: 100%; justify-content: center; }
+.figure-view:not(.narrow) .figure-tools > .flow-bar { box-sizing: border-box; width: 100%; }
+.figure-view:not(.narrow) .figure-tools .flow-bar ui-toolbar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
+.figure-view:not(.narrow) .figure-tools .flow-bar .tool { box-sizing: border-box; width: 100%; min-width: 0; justify-content: center; }
+.figure-view:not(.narrow) .figure-tools .flow-tool { min-height: clamp(28px, 14cqw, 52px); }
+.figure-view:not(.narrow) .figure-tools .flow-tool svg { width: clamp(16px, 10cqw, 34px); height: clamp(16px, 10cqw, 34px); }
+.figure-view:not(.narrow) .figure-tools .flow-bar .flow-worded { grid-column: 1 / -1; font-size: clamp(var(--fs-1), 5.5cqw, var(--fs-3)); }
+.figure-view:not(.narrow) .figure-tools .flow-worded svg { width: clamp(16px, 8cqw, 24px); height: clamp(16px, 8cqw, 24px); }
 .figure-view:not(.narrow) .figure-tools .flow-bar ui-menu { display: block; grid-column: 1 / -1; }
 .figure-view.narrow .flow-tool:is([data-act="select"], [data-act="pan"], [data-act="ellipse"], [data-act="diamond"], [data-act="keys"]) { display: none; }      /* a finger moves the canvas as it is, and has no keys */
 .figure-says .flow-off { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-2) var(--s-3); margin: 0; }
@@ -100,21 +103,18 @@ div.flow-picture { display: flow-root; }      /* the margins that hold the pictu
 .flow-layers li.dragged { background: var(--surface); box-shadow: 0 2px 8px var(--shadow); }
 .flow-layers li .tool { display: inline-flex; align-items: center; justify-content: center; min-width: 0; min-height: 28px; padding: 0; border: 0; background: none; color: var(--ink); }
 .flow-layers li .tool[aria-pressed="false"] { color: var(--ink-3); }
-.flow-layers li .tool:disabled { visibility: hidden; }
 .flow-layers .flow-layer-grip { cursor: grab; touch-action: none; }
 .flow-layers li button:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--ink) 8%, transparent); }
 .flow-layers svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 .flow-layers .flow-layer-grip svg { stroke-width: 2; }
-button.flow-layer-name { display: flex; align-items: center; justify-content: space-between; gap: var(--s-1); min-width: 0; min-height: 28px; padding: 0 var(--s-1); border: 0; border-radius: var(--r); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.flow-layer-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.flow-layer-name small { color: var(--ink-3); font-size: var(--fs-1); }
-.current > .flow-layer-name span { font-weight: 600; }
+button.flow-layer-name { overflow: hidden; min-width: 0; min-height: 28px; padding: 0 var(--s-1); border: 0; border-radius: var(--r); background: none; color: inherit; font: inherit; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.current > .flow-layer-name { font-weight: 600; }
 .hidden-layer > .flow-layer-name { color: var(--ink-3); }
 input.flow-layer-name { box-sizing: border-box; width: 100%; min-width: 0; min-height: 28px; padding: 0 var(--s-1); border: 1px solid var(--accent); border-radius: var(--r); background: var(--paper); color: var(--ink); font: inherit; }
 .flow-layers .row { display: flex; flex-wrap: wrap; gap: var(--s-1); }
 .flow-layers .row .tool { padding: 2px var(--s-2); }
 .flow-layers p { margin: 0; color: var(--ink-3); font-size: var(--fs-1); }
-.flow-layers p:empty { display: none; }
+.flow-layers p:empty, .flow-layers [hidden] { display: none; }
 .figure-view.narrow { position: relative; }
 .figure-view.narrow > .flow-layers { position: absolute; inset: auto 0 0; z-index: 3; width: auto; max-height: 70%; padding: var(--s-2) var(--s-3) var(--s-3); border: 0; border-top: 1px solid var(--rule); border-radius: 10px 10px 0 0; box-shadow: 0 -6px 20px var(--shadow); }
 .figure-view.narrow > .flow-layers li { grid-template-columns: 44px minmax(0, 1fr) 44px 44px; }

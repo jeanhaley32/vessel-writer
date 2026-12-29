@@ -66,7 +66,7 @@ try {
   await start();
   for (const [p, content] of [["One.md", "# One\n"], ["Two.md", "# Two\n"], ["folder/Three.md", "# Three\n"], ["Shared.md", "shared\n"], ["Restart.md", "before\n"], ["Offline.md", "start\n"],
     ["Blank.md", "keep me\n"], ["Gone.md", "gone\n"], ["Idle.md", "idle\n"], ["Slow.md", "slow\n"], ["Race.md", "race\n"], ["Twice.md", "twice\n"],
-    ["Watched.md", "watched\n"], ["box/In.md", "in\n"], ["Busy.md", "busy\n"], ["Del.md", "del\n"], ["Dbl.md", "dbl\n"], ["Split.md", "split\n"],
+    ["Watched.md", "watched\n"], ["box/In.md", "in\n"], ["Busy.md", "busy\n"], ["Del.md", "del\n"], ["Dbl.md", "dbl\n"], ["Split.md", "split\n"], ["Early.md", "early\n"], ["Words.md", "words\n"],
     ["Caret.md", "alpha beta gamma"], ["Above.md", "first line\nlast line"], ["code/main.go", "package main\n"]]) await send("PUT", "api/doc", { path: p, content });
   browser = await chromium.launch({ executablePath: chromiumPath });
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } }), page = await context.newPage();
@@ -243,6 +243,29 @@ try {
   rule = () => null;
   await live();
 
+  // renamed here just as the document is being read again, whose answer still has the old name: it stays open under the
+  // new one, and what is typed meanwhile goes there
+  for (const [old, now, words] of [["Early.md", "Late.md", ""], ["Words.md", "Kept.md", "typed"]]) {
+    await open(old);
+    await page.click(".cm-content"); await page.keyboard.press("Control+End");
+    let reading;
+    const read = new Promise((ok) => { reading = ok; });
+    rule = (req) => {
+      if (req.method === "GET" && req.url.startsWith("/api/doc?") && req.url.endsWith("path=" + old)) { reading(); return { after: 300 }; }
+      return req.url.startsWith("/api/move") ? { before: 600 } : req.url.startsWith("/api/ysync") ? { before: 900 } : null;
+    };
+    await stop(); await start();
+    await read;
+    await page.evaluate(([from, to]) => { window.vesselNext.files.move("f:" + from, to); }, [old, now]);
+    await pause(450);
+    if (words) await page.keyboard.type(words);
+    const followed = await page.waitForFunction((p) => window.vesselNext.documents.path === p, now, { timeout: 8000 }).then(() => true, () => false);
+    const want = old.toLowerCase().replace(".md", "\n") + words;
+    same(`a rename while it is read again keeps it open${words && ", with what is typed"}`, [followed, await storedAs(now, want), (await listed()).includes(old), await text()], [true, want, false, want]);
+    rule = () => null;
+    await live();
+  }
+
   // others wrote above while the session was away: the caret stays where it was in the text
   await open("Caret.md");
   await page.click(".cm-content"); await page.keyboard.press("Control+End");
@@ -290,6 +313,18 @@ try {
   same("the title in the bar renames the document", await page.waitForFunction(() => window.vesselNext.documents.path === "Premier.md", null, { timeout: 10000 }).then(() => true, () => false), true);
   await page.evaluate(() => window.vesselNext.files.move("f:Premier.md", "First.md"));
   await page.waitForFunction(() => window.vesselNext.documents.path === "First.md", null, { timeout: 10000 }).catch(() => {});
+
+  // a name typed the moment the dialog takes focus is kept whole
+  await page.evaluate(() => {
+    document.addEventListener("focusin", ({ target }) => queueMicrotask(() => { target.select(); document.execCommand("insertText", false, "Sec"); }), { once: true });
+    document.querySelector("#title button").click();
+  });
+  await page.waitForFunction(() => document.querySelector("#name .fields input")?.value === "Sec");
+  await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+  await page.keyboard.type("ond");
+  same("a name typed at once is kept whole", await page.inputValue("#name .fields input"), "Second");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#name .fields input", { state: "hidden" });
 
   // dragging a row into a folder
   await page.dragAndDrop('ui-tree-item[value="f:Two.md"] ui-tree-item-label', 'ui-tree-item[value="d:folder"] > ui-tree-item-label');

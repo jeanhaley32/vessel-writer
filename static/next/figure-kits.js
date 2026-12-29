@@ -159,5 +159,5 @@ export class KitPalette {
 // small enough for its button
 function fit(figure) {
   const svg = figure.querySelector(".typst-figure-view")?.shadowRoot?.querySelector("svg");
-  if (svg) Object.assign(svg.style, { maxWidth: "100%", maxHeight: "28px", width: "auto", height: "auto" });
+  if (svg) Object.assign(svg.style, { maxWidth: "100%", width: "auto", height: "calc(var(--thumb-h, 30px) - 2px)" });
 }

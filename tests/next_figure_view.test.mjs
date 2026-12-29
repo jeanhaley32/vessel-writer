@@ -132,18 +132,22 @@ await run(async (h) => {
   // ---- the strip of tools is as wide as it is dragged ----
   {
   const strip = () => page.evaluate(() => { const rail = document.querySelector(".figure-tools"), stage = document.querySelector(".figure-stage").getBoundingClientRect(), r = rail.getBoundingClientRect();
-    const tops = [...rail.querySelectorAll(".kit-piece")].map((p) => Math.round(p.getBoundingClientRect().top)); return { width: Math.round(r.width), columns: tops.filter((top) => top === tops[0]).length, apart: stage.left >= r.right - 1 }; });
+    const tops = [...rail.querySelectorAll(".kit-piece")].map((p) => Math.round(p.getBoundingClientRect().top)); return { width: Math.round(r.width), columns: tops.filter((top) => top === tops[0]).length, across: rail.scrollWidth - rail.clientWidth,
+      icons: [rail.querySelector(".flow-tool svg"), rail.querySelector(".kit-thumb .typst-figure-view").shadowRoot.querySelector("svg")].map((el) => Math.round(el.getBoundingClientRect().height)), apart: stage.left >= r.right - 1 }; });
   const narrow = await strip(), grip = await page.locator(".rail-grip").boundingBox();
   await page.mouse.move(grip.x + grip.width / 2, grip.y + 200);
   await page.mouse.down(); await page.mouse.move(grip.x + grip.width / 2 + 160, grip.y + 200, { steps: 6 }); await page.mouse.up();
   const wide = await strip();
-  report(Math.abs(wide.width - narrow.width - 160) <= 2 && narrow.columns === 1 && wide.columns === 3 && wide.apart, "dragged wider, its pieces stand in columns and the picture is beside it", [narrow, wide], "160 wider, 1 then 3 columns");
+  report(Math.abs(wide.width - narrow.width - 160) <= 2 && narrow.columns === 1 && wide.columns === 2 && wide.apart, "dragged wider, its pieces stand in columns and the picture is beside it", [narrow, wide], "160 wider, 1 then 2 columns");
+  report(wide.icons.every((size, i) => size >= narrow.icons[i] * 1.25), "the tools and the drawings of the pieces grow with it", [narrow.icons, wide.icons], "a quarter larger at least");
+  same("nothing in it is cut off at either width", [narrow.across, wide.across], [0, 0]);
   await w.shot("view-rail-wide");
   await page.locator(".rail-grip").focus();
   const text = await w.text();
   await page.keyboard.press("ArrowLeft");
   same("its arrow keys size it, and move no box", [(await strip()).width, await w.text() === text], [wide.width - 24, true]);
   await page.reload(); await page.waitForFunction(() => window.vesselNext?.kits?.kit);
+  await page.waitForFunction(() => document.querySelector(".kit-thumb .typst-figure-view")?.shadowRoot?.querySelector("svg"));
   same("it is remembered", (await strip()).width, wide.width - 24);
   await page.locator(".rail-grip").dblclick();
   same("and a double click gives the usual width", (await strip()).width, narrow.width);
