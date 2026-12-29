@@ -305,6 +305,7 @@ try {
   same("no way back before any move", await back.isVisible(), false);
   await show({ path: "Note.md", passages });
   same("a way back after a move to another document", [await where(), await back.isVisible()], ["Note.md", true]);
+  await shot("way-back");
   await show({ path: "Note.md", heading: "After" });
   await back.click();
   await becomes("it returns the document, view, scroll and caret, from where the first show found them", home, place);
@@ -363,6 +364,16 @@ try {
     same(`each note beside its number, in the ${view}`, (await tags(where)).map(([n, note, seen]) => [n, note.slice(0, 10), seen]), [["1", "the animal", true], ["2", "a note far", true]]);
     same("and none past the right edge", await page.$$eval(`${where} .show-tag`, (els) => els.every((e) => e.getBoundingClientRect().right <= (e.closest(".cm-scroller") ?? e.closest("#preview")).getBoundingClientRect().right)), true);
     await shot(`notes-${view.split(" ")[0]}`);
+    const three = await show({ path: "Note.md", passages: [{ quote: "brown** fox", note: "the animal" }, { quote: "first item", note: "where it starts" }, { quote: "second item" }] });
+    same(`three numbered in the ${view}`, [three.lit, await numbers(where)], [[1, 2, 3], ["1", "2", "3"]]);
+    await shot(`three-${view.split(" ")[0]}`);
+    if (view !== "editor") {
+      await page.emulateMedia({ colorScheme: "dark" });
+      await pause(800);
+      await shot("three-rendered-dark");
+      await page.emulateMedia({ colorScheme: "light" });
+      await pause(800);
+    }
     await show({ path: "Note.md", passages: [{ quote: "second item", note: "alone" }] });
     same("one alone has its note and no number", await tags(where), [["", "alone", true]]);
     const one = await show({ path: "Note.md", passages: [{ quote: "second item" }] });

@@ -273,7 +273,7 @@ try {
   await tap("#view ui-menu-trigger button");
   await shot("phone-menu");
   same("the menu leaves out what a phone has no use for", await page.locator("#view [value]:visible").evaluateAll((items) => items.map((i) => i.getAttribute("value"))),
-    ["details", "full", "focus", "screen", "features", "everything", "small:appearance", "small:tools", "small:classic"]);
+    ["details", "full", "focus", "follow", "screen", "features", "everything", "small:appearance", "small:tools", "small:classic"]);
   same("its items are big enough", await small('#view [data-slot^="menu"][data-slot$="item"]'), []);
   await tap('#view [value="small:appearance"]');
   same("Appearance opens from it", await visible("#appearance ui-menu-sub-trigger >> nth=0"), true);
