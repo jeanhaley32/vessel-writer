@@ -1,0 +1,74 @@
+[
+ {
+  "name": "doc0",
+  "theme": "light",
+  "source": "#flow((\n  (\"req\", \"Request\", \"pill\"),\n  (\"auth\", \"Signed in?\", \"diamond\"),\n  (\"load\", \"Load profile\"),\n  (\"cache\", \"Cache\", \"db\"),\n  (\"deny\", \"Reject 401\", \"pill\", 6),\n  (\"out\", \"Respond\", \"pill\"),\n), edges: (\n  (\"req\", \"auth\"), (\"auth\", \"load\", \"yes\"), (\"auth\", \"deny\", \"no\"),\n  (\"load\", \"cache\", \"miss\", \"dashed\"), (\"load\", \"out\"), (\"cache\", \"out\"),\n  (\"out\", \"req\", \"next\", \"dashed\"),\n))\n",
+  "sha256": "a88553f40f5c6b9ecc233aa2c4a39247bd0269bc7181aeb6ff3135842c056342"
+ },
+ {
+  "name": "doc1",
+  "theme": "light",
+  "source": "#flow(dir: \"down\", (\n  (\"fetch\", \"Fetch feed\", 1),\n  (\"parse\", \"Parse\", 1),\n  (\"ok\", \"Valid?\", \"diamond\"),\n  (\"store\", \"Store\", \"db\", 3),\n  (\"log\", \"Log and skip\", \"pill\", 6),\n  (\"done\", \"Notify\", \"pill\"),\n), edges: (\n  (\"fetch\", \"parse\"), (\"parse\", \"ok\"), (\"ok\", \"store\", \"yes\"), (\"ok\", \"log\", \"no\"),\n  (\"store\", \"done\"), (\"log\", \"done\"),\n))\n",
+  "sha256": "35fcf492df4766c500f21f2b820ccacca49f78e8d7b3a2a7648ab97808b00409"
+ },
+ {
+  "name": "doc2",
+  "theme": "light",
+  "source": "#flow(dir: \"down\", (\n  (\"tick\", \"Cull tick\", \"pill\"),\n  (\"small\", \"Library under 50 items?\", \"diamond\"),\n  (\"fav\", \"Favourite, or played in 30 days?\", \"diamond\"),\n  (\"keep\", \"Keep everything\", \"pill\"),\n  (\"drop\", \"Drop the oldest\", \"hex\", 6),\n), edges: (\n  (\"tick\", \"small\"), (\"small\", \"keep\", \"yes\"), (\"small\", \"fav\", \"no\"),\n  (\"fav\", \"keep\", \"yes\"), (\"fav\", \"drop\", \"no\"),\n))\n",
+  "sha256": "33a36f55e484745d249f2184812cbec42349bc2d5bf88dc1ff4600ab2a6b674f"
+ },
+ {
+  "name": "doc3",
+  "theme": "light",
+  "source": "#seq((\"Browser\", \"API\", (\"db\", \"Postgres\", \"database\")), (\n  (\"Browser\", \"API\", \"POST /login\"),\n  (\"API\", \"db\", \"SELECT user\", \"async\"),\n  (\"#note\", \"db\", \"index hit\"),\n  (\"db\", \"API\", \"row\", \"reply\"),\n  (\"API\", \"API\", \"sign JWT\"),\n  (\"API\", \"Browser\", \"200 + cookie\", \"reply\"),\n))\n",
+  "sha256": "16e80eea436bed20358c384bfaa668b0673f5a4477d013bd36ec773d17f77112"
+ },
+ {
+  "name": "doc4",
+  "theme": "light",
+  "source": "#callout(\"warn\")[Takes the *write lock*. Do not call it from a hot path.]\n#v(6pt)\n#callout(\"tip\", title: \"Faster\")[Batch the inserts: one lock for the lot.]\n",
+  "sha256": "95f6ca61e0adf94f3d5fd47b70a1055649745064a5633a306793da710e0560fd"
+ },
+ {
+  "name": "doc5",
+  "theme": "light",
+  "source": "#timeline(\n  (\"2026 Q1\", \"Kickoff\", \"scope agreed\"),\n  (\"2026 Q2\", \"Alpha\"),\n  (\"2026 Q3\", \"Beta\", \"10 users\", 2),\n  (\"2026 Q4\", \"Launch\"),\n)\n#v(12pt)\n#timeline(dir: \"down\", (\"Mon\", \"Plan\"), (\"Tue\", \"Build\", \"two services\"), (\"Fri\", \"Ship\"))\n",
+  "sha256": "2cfbe806e2230339aa522a36f04456e6b7711e9e1b1ff70120f6f4d09a90c5b5"
+ },
+ {
+  "name": "doc6",
+  "theme": "light",
+  "source": "#import \"@preview/cetz:0.5.3\"\n#cetz.canvas({\n  import cetz.draw: *\n  for (i, x) in (0, 3, 6).enumerate() {\n    circle((x, 0), radius: 0.7, fill: tint(dia(i + 1)), stroke: 1pt + dia(i + 1), name: \"c\" + str(i))\n    content((x, 0), [#(i + 1)])\n    if i > 0 { line(\"c\" + str(i - 1), \"c\" + str(i), stroke: theme.ink-soft, mark: (end: \">\")) }\n  }\n})\n",
+  "sha256": "366303d7bf0f72b1bc1bb6292473a18d8379cec2dd39ba1dce7c51e29f8d10ee"
+ },
+ {
+  "name": "right",
+  "theme": "light",
+  "source": "#flow(dir: \"right\", ((\"a\", \"Start\", \"pill\"), (\"b\", \"Is it a rather long question?\", \"diamond\"), (\"c\", \"Load\", 4), (\"d\", \"Store\", \"db\"), (\"e\", \"Beside\", \"hex\"), (\"f\", \"End\", \"circle\")), edges: ((\"a\", \"b\"), (\"b\", \"c\", \"yes\"), (\"b\", \"e\", \"no\", \"dashed\"), (\"c\", \"d\", \"write\", \"both\"), (\"b\", \"d\", \"skip\"), (\"d\", \"a\", \"again\", \"plain\"), (\"e\", \"f\"), (\"f\", \"e\", \"back\"), (\"c\", \"e\", \"side\")))",
+  "sha256": "0a9c4b24e7b38080f53c55e251ece3f2ca84da0f1c3ccd452d1ce7cfe9cf1253"
+ },
+ {
+  "name": "left",
+  "theme": "light",
+  "source": "#flow(dir: \"left\", ((\"a\", \"Start\", \"pill\"), (\"b\", \"Is it a rather long question?\", \"diamond\"), (\"c\", \"Load\", 4), (\"d\", \"Store\", \"db\"), (\"e\", \"Beside\", \"hex\"), (\"f\", \"End\", \"circle\")), edges: ((\"a\", \"b\"), (\"b\", \"c\", \"yes\"), (\"b\", \"e\", \"no\", \"dashed\"), (\"c\", \"d\", \"write\", \"both\"), (\"b\", \"d\", \"skip\"), (\"d\", \"a\", \"again\", \"plain\"), (\"e\", \"f\"), (\"f\", \"e\", \"back\"), (\"c\", \"e\", \"side\")))",
+  "sha256": "d6b09ed7a16780911097134bd2b0d214ed78f5a933449bc5f608d0fcbb173890"
+ },
+ {
+  "name": "down",
+  "theme": "light",
+  "source": "#flow(dir: \"down\", ((\"a\", \"Start\", \"pill\"), (\"b\", \"Is it a rather long question?\", \"diamond\"), (\"c\", \"Load\", 4), (\"d\", \"Store\", \"db\"), (\"e\", \"Beside\", \"hex\"), (\"f\", \"End\", \"circle\")), edges: ((\"a\", \"b\"), (\"b\", \"c\", \"yes\"), (\"b\", \"e\", \"no\", \"dashed\"), (\"c\", \"d\", \"write\", \"both\"), (\"b\", \"d\", \"skip\"), (\"d\", \"a\", \"again\", \"plain\"), (\"e\", \"f\"), (\"f\", \"e\", \"back\"), (\"c\", \"e\", \"side\")))",
+  "sha256": "d34559cbe6f9083ff1db58565caea8c085ced92dd9f11b12099f7d6edee3572b"
+ },
+ {
+  "name": "up",
+  "theme": "light",
+  "source": "#flow(dir: \"up\", ((\"a\", \"Start\", \"pill\"), (\"b\", \"Is it a rather long question?\", \"diamond\"), (\"c\", \"Load\", 4), (\"d\", \"Store\", \"db\"), (\"e\", \"Beside\", \"hex\"), (\"f\", \"End\", \"circle\")), edges: ((\"a\", \"b\"), (\"b\", \"c\", \"yes\"), (\"b\", \"e\", \"no\", \"dashed\"), (\"c\", \"d\", \"write\", \"both\"), (\"b\", \"d\", \"skip\"), (\"d\", \"a\", \"again\", \"plain\"), (\"e\", \"f\"), (\"f\", \"e\", \"back\"), (\"c\", \"e\", \"side\")))",
+  "sha256": "14afefafd5668b5809c3e8a44d1819654ad02e9c32b20b12e4042c9a1599379b"
+ },
+ {
+  "name": "shapes",
+  "theme": "dark",
+  "source": "#flow(((\"a\", \"One\", \"rect\"), (\"b\", \"Two\", \"ellipse\", 6), (\"c\", \"Three\", \"io\"), (\"d\", \"Four\", \"house\"), (\"e\", \"Five\", \"chevron\", 2), (\"f\", \"Six\")), gap: 40pt)",
+  "sha256": "92ab47d8037b89b881775ab42960cddd8694820e7e9eca47034255ea380ca089"
+ }
+]

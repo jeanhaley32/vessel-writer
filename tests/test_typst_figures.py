@@ -8,6 +8,7 @@ sandbox (bubblewrap on Linux, sandbox-exec on macOS), and skip without them. The
 command line, the macOS profile and the seeder's choice of binary are built need none of that: they mock
 the platform and run anywhere.
 """
+import hashlib
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import sys
 import tempfile
 import time
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest import mock
 
@@ -810,10 +812,216 @@ class EndpointTest(unittest.TestCase):
         self.assertEqual((status, second["cached"], second["svg"]), (200, True, first["svg"]))
 
     @NEEDS_TYPST
+    def test_a_drawing_with_its_parts_marked_is_asked_for_by_name(self):
+        source = '#flow((("a", "One"), ("b", "Two")))'
+        for extra, boxes in (({}, 0), ({"parts": True}, 2), ({"parts": False}, 0)):
+            status, body = self.post({"source": source, "theme": "light", **extra})
+            self.assertEqual((status, len(flow_marks(body["svg"])["node"])), (200, boxes))
+        self.assertEqual(self.post({"source": source, "theme": "light", "parts": "maybe"})[0], 400)
+
+    @NEEDS_TYPST
     def test_a_compile_error_is_a_422_with_typsts_message(self):
         status, body = self.post({"source": '#panic("nope")', "theme": "light"})
         self.assertEqual(status, 422)
         self.assertIn("nope", body["detail"])
+
+
+def flow_marks(svg: str) -> dict:
+    """What a drawing made with parts carries: {"node": {i: (left, top, width, height)}, "least", "label", "origin",
+    "edge": {k: how many strokes}}, in the drawing's own units."""
+    out = {"node": {}, "least": {}, "label": {}, "origin": {}, "edge": {}}
+    kinds = {1: "node", 2: "least", 3: "label", 4: "origin"}
+
+    def times(m, n):
+        return (m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3],
+                m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5])
+
+    def walk(el, m):
+        for name, args in re.findall(r"(\w+)\(([^)]*)\)", el.get("transform") or ""):
+            a = [float(x) for x in args.replace(",", " ").split()]
+            m = times(m, tuple(a) if name == "matrix" else (1, 0, 0, 1, a[0], a[1] if len(a) > 1 else 0))
+        code = float(el.get("stroke-miterlimit") or 0)
+        if code >= 100000:
+            w, h = (float(re.search(rf"{axis} ([-\d.]+)", el.get("d")).group(1)) for axis in "hv")
+            kind, i = divmod(round(code), 100000)
+            out[kinds[kind]][i] = (m[4], m[5], w, h)
+        extra = round((float(el.get("stroke-width") or 0) - 0.9) * 1e6)
+        if 0 < extra < 10000:
+            out["edge"][extra - 1] = out["edge"].get(extra - 1, 0) + 1
+        for child in el:
+            walk(child, m)
+
+    walk(ET.fromstring(svg), (1, 0, 0, 1, 0, 0))
+    return out
+
+
+def flow_places(svg: str) -> dict:
+    """{i: (x, y, width, height)} of each node's middle, in the units of `at`."""
+    marks = flow_marks(svg)
+    ox, oy = marks["origin"][0][:2]
+    return {i: (x + w / 2 - ox, y + h / 2 - oy, w, h) for i, (x, y, w, h) in marks["node"].items()}
+
+
+SHAPES = ("rect", "pill", "diamond", "circle", "ellipse", "hex", "io", "db", "house", "chevron")
+SIDES = ("right", "down", "left", "up")
+
+
+@NEEDS_TYPST
+class FlowPlaceTest(CacheDir):
+    """A node's `at` and `size`."""
+    CHART = ('#flow(check: {check}, dir: "{dir}", (("a", "Start", "pill"{a}), ("b", "Is it OK?", "diamond"{b}), ("c", "Load", 4{c}), ("d", "Store", "db"{d})), '
+             'edges: (("a", "b"), ("b", "c", "yes"), ("b", "d", "no", "dashed"), ("c", "d"), ("d", "a", "again")))')
+
+    def chart(self, dir="right", check="false", **nodes):
+        return tf.compile_svg(self.CHART.format(dir=dir, check=check, **{k: nodes.get(k, "") for k in "abcd"}), "light", True)
+
+    def near(self, got, want, tol=0.01, msg=None):
+        self.assertEqual(len(got), len(want), msg)
+        for g, w in zip(got, want):
+            self.assertAlmostEqual(g, w, delta=tol, msg=msg)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "recorded on Linux; another libm may round a coordinate otherwise")
+    def test_a_chart_with_neither_draws_byte_for_byte_as_before(self):
+        # recorded before `at` and `size` were added, with the Typst and packages of that lock
+        for case in json.loads((REPO / "tests" / "flow_automatic.json").read_text()):
+            svg = tf.compile_svg(case["source"], case["theme"])
+            self.assertEqual(hashlib.sha256(svg.encode()).hexdigest(), case["sha256"], case["name"])
+
+    def test_a_box_goes_where_at_says_in_every_direction_and_no_other_moves(self):
+        for d in SIDES:
+            before = flow_places(self.chart(d))
+            after = flow_places(self.chart(d, c=", (at: (120pt, -90pt))"))
+            self.near(after[2][:2], (120, -90), msg=d)
+            self.near(after[2][2:], before[2][2:], msg=d)
+            for i in (0, 1, 3):
+                self.near(after[i], before[i], msg=f"{d} {i}")
+            self.near(before[0][:2], (0, 0), msg=d)
+
+    def test_moving_one_shifts_no_placed_one_and_the_page_holds_them_all(self):
+        others = {"a": ", (at: (0pt, 0pt))", "b": ", (at: (100pt, 60pt))", "d": ", (at: (-80pt, 200pt), size: (60pt, 90pt))"}
+        for c in ("(300pt, 10pt)", "(-900pt, -700pt)", "(20cm, 0.5cm)"):
+            svg = self.chart(c=f", (at: {c})", **others)
+            places, marks = flow_places(svg), flow_marks(svg)
+            self.near(places[0][:2], (0, 0))
+            self.near(places[1][:2], (100, 60))
+            self.near(places[3], (-80, 200, 60, 90))
+            for x, y, w, h in marks["node"].values():
+                self.assertTrue(x > 7 and y > 7 and x + w < drawing_width(svg) - 7 and y + h < drawing_height(svg) - 7, c)
+        self.near(places[2][:2], (20 * 72 / 2.54, 0.5 * 72 / 2.54))
+
+    def test_a_shape_is_drawn_as_large_as_its_size_and_no_smaller_than_its_text(self):
+        for w, h in ((180, 60), (90, 160), (180, 170), (5, 5)):
+            for shape in SHAPES:
+                svg = tf.compile_svg(f'#flow((("a", "Some words", "{shape}", 1, (at: (0pt, 0pt), size: ({w}pt, {h}pt))),))', "light", True)
+                marks = flow_marks(svg)
+                (_, _, lw, lh), got = marks["least"][0], marks["node"][0][2:]
+                want = (max(w, lw), max(h, lh))
+                if shape == "circle":
+                    want = (max(want),) * 2
+                self.near(got, want, msg=f"{shape} {w} {h}")
+                # the page is cut to the outline and has 8pt round it, so its size says how large the outline really is
+                self.near((drawing_width(svg), drawing_height(svg)), (want[0] + 16, want[1] + 16), msg=f"{shape} {w} {h}")
+
+    def test_a_size_alone_is_laid_out_like_any_other(self):
+        plain, sized = flow_places(self.chart()), flow_places(self.chart(check="true", b=", (size: (200pt, 80pt))"))
+        self.near(sized[1][2:], (200, 80))
+        self.assertGreater(sized[3][0] - plain[3][0], 100, "the chart makes room for it")
+        self.near(flow_places(self.chart(b=", (size: (200pt, 80pt), at: (100pt, 200pt))"))[3], plain[3], msg="and for a placed one it need not")
+
+    def test_an_automatic_box_makes_way_for_a_placed_one(self):
+        for d in SIDES:
+            home = flow_places(self.chart(d))[1]
+            places = flow_places(self.chart(d, c=f", (at: ({home[0]:.0f}pt, {home[1]:.0f}pt))"))
+            for i in range(4):
+                for j in range(i):
+                    (x, y, w, h), (p, q, s, t) = places[i], places[j]
+                    self.assertTrue(abs(x - p) >= (w + s) / 2 or abs(y - q) >= (h + t) / 2, f"{d}: {i} on {j}")
+
+    def test_an_arrow_goes_round_a_box_that_is_in_the_way(self):
+        # check refuses an arrow through a box: a, b and d in one line, and one arrow from b to d and one from d to a
+        for d in SIDES:
+            self.chart(d, "true", a=", (at: (0pt, 0pt))", b=", (at: (0pt, 100pt))", c=", (at: (0pt, 200pt))", d=", (at: (0pt, 300pt))")
+            self.chart(d, "true", a=", (at: (0pt, 0pt))", b=", (at: (150pt, 0pt))", c=", (at: (300pt, 0pt))", d=", (at: (450pt, 0pt))")
+
+    def test_boxes_on_top_of_each_other_still_draw(self):
+        for x in (0, 1, 10, 30, 60):
+            marks = flow_marks(self.chart(a=", (at: (0pt, 0pt))", b=f", (at: ({x}pt, 0pt))", c=f", (at: ({x}pt, {x}pt))", d=f", (at: (0pt, {x}pt))"))
+            self.assertEqual(sorted(marks["node"]), [0, 1, 2, 3])
+
+    def test_an_arrow_there_and_one_back_are_apart(self):
+        source = '#flow((("a", "A", (at: (0pt, 0pt))), ("b", "B", (at: (100pt, 0pt)))), edges: (("a", "b"){}))'
+        one, two = (drawing_height(tf.compile_svg(source.format(more), "light")) for more in (",", ', ("b", "a")'))
+        self.assertGreater(two, one)
+
+    def test_a_wrong_place_or_size_names_the_node(self):
+        for value, want in (("at: (120, 40)", "two lengths"), ("at: 120pt", "two lengths"), ("at: (1pt, 2pt, 3pt)", "two lengths"),
+                            ("at: (10%, 4pt)", "two lengths"), ("size: (90pt, auto)", "two lengths"), ('size: "big"', "two lengths"),
+                            ("size: (-90pt, 34pt)", "between"), ("size: (90pt, 9999pt)", "between"), ("at: (0pt, 1e9pt)", "between"),
+                            ("at: (calc.inf * 1pt, 0pt)", "between")):
+            with self.assertRaises(tf.FigureError) as ctx:
+                tf.render(f'#flow((("a", "A"), ("box-7", "B", ({value}))))', "light")
+            self.assertEqual(ctx.exception.status, 422)
+            self.assertIn("box-7", ctx.exception.message, value)
+            self.assertIn(want, ctx.exception.message, value)
+
+    def test_other_keys_draw_nothing_and_harm_nothing(self):
+        plain = tf.compile_svg('#flow((("a", "A", "db"), ("b", "B", (at: (90pt, 9pt)))))', "light")
+        more = tf.compile_svg('#flow((("a", "A", "db", (kind: "database")), ("b", "B", (kind: "person", at: (90pt, 9pt), note: [x]))))', "light")
+        self.assertEqual(plain, more)
+
+    def test_a_chart_can_have_no_arrows_and_no_boxes(self):
+        self.assertEqual(flow_marks(tf.compile_svg('#flow((("a", "A"), ("b", "B")), edges: none)', "light", True))["edge"], {})
+        for edges in ("", ", edges: none"):
+            svg = tf.compile_svg(f"#flow((){edges})", "light", True)
+            self.assertEqual((flow_marks(svg)["node"], list(flow_marks(svg)["origin"])), ({}, [0]))
+            self.assertEqual(drawing_width(svg), drawing_width(tf.compile_svg(f"#flow((){edges})", "light")))
+
+
+@NEEDS_TYPST
+class FlowPartsTest(CacheDir):
+    """The marks a drawing carries when it is asked for with parts."""
+    def test_every_box_label_and_arrow_is_marked_once_in_every_direction(self):
+        for d in SIDES:
+            marks = flow_marks(tf.compile_svg(f'#flow(dir: "{d}", {REPORTED})', "light", True))
+            self.assertEqual(sorted(marks["node"]), list(range(6)), d)
+            self.assertEqual(sorted(marks["least"]), list(range(6)), d)
+            self.assertEqual(sorted(marks["edge"]), list(range(5)), d)
+            self.assertEqual(sorted(marks["label"]), [0, 2, 4], d)
+
+    def test_a_mark_is_where_its_box_is_drawn(self):
+        svg = tf.compile_svg('#flow((("a", "A", 1), ("b", "Bee", 2), ("c", "Sea", 6, (at: (50pt, 70pt), size: (80pt, 30pt)))))', "light", True)
+        palette, marks = tf.themes()["light"], flow_marks(svg)["node"]
+        for i, colour in enumerate((1, 2, 6)):
+            # the one path drawn in the node's colour, a rectangle: its marks' left, top and width
+            box = next(p for p in svg_paths(svg) if p.get("stroke") == palette[f"dia-{colour}"])
+            group = re.search(r'<g transform="translate\(([\d.]+) ([\d.]+)\)"><g>', svg)
+            self.assertAlmostEqual(box["x"] + float(group.group(1)), marks[i][0], delta=0.01)
+            self.assertAlmostEqual(box["y"] + float(group.group(2)), marks[i][1], delta=0.01)
+
+    def test_the_drawing_is_the_same_but_for_the_marks(self):
+        def drawn(svg):      # (all but the arrows, how many strokes the arrows have)
+            svg = re.sub(r'<path fill="none" stroke="#00000000"[^>]*></path>', "", svg)
+            svg, arrows = re.subn(r'<path [^>]*stroke-width="0\.9\d*"[^>]*></path>', "<arrow>", svg)
+            while re.search(r"<g[^>]*></g>", svg):
+                svg = re.sub(r"<g[^>]*></g>", "", svg)
+            return svg, arrows
+        for case in json.loads((REPO / "tests" / "flow_automatic.json").read_text()):
+            plain, marked = (drawn(tf.compile_svg(case["source"], case["theme"], parts)) for parts in (False, True))
+            self.assertTrue(plain == marked, case["name"])
+
+    def test_a_drawing_not_asked_for_with_parts_has_none_and_is_kept_apart(self):
+        source = '#flow((("a", "One"), ("b", "Two")))'
+        plain, _ = tf.render(source, "light")
+        marked, cached = tf.render(source, "light", True)
+        self.assertFalse(cached)
+        self.assertEqual(flow_marks(plain), {"node": {}, "least": {}, "label": {}, "origin": {}, "edge": {}})
+        self.assertEqual(len(flow_marks(marked)["node"]), 2)
+        self.assertEqual((tf.render(source, "light"), tf.render(source, "light", True)), ((plain, True), (marked, True)))
+
+    def test_the_cleaner_has_nothing_new_to_let_through(self):
+        marked = tf.compile_svg(f"#flow({REPORTED})", "light", True)
+        self.assertEqual(tf.sanitize_svg(marked), marked)
+        self.assertEqual(tf.SANITIZER, "1")
 
 
 if __name__ == "__main__":
