@@ -21,7 +21,10 @@ export function asker(dialog) {
     fields.replaceChildren(...wanted.map(({ label, value = "" }) => Object.assign(document.createElement("input"), {
       value, placeholder: label, ariaLabel: label, autocomplete: "off", spellcheck: false, maxLength: 2000 })));
     dialog.open = true;
-    requestAnimationFrame(() => { fields.firstChild.focus(); fields.firstChild.select(); });
+    requestAnimationFrame(() => {      // the dialog focuses and selects it as it opens; again would select what is typed by now
+      const [first] = fields.children;
+      if (document.activeElement !== first) { first.focus(); first.select(); }
+    });
     return new Promise((resolve) => { answer = resolve; });
   };
 }
