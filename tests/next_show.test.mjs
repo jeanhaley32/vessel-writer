@@ -90,9 +90,9 @@ try {
   await chat();
   await show({ path: "Note.md", heading: "far part" });
   same("a heading leaves its section bright", await page.$$eval(".cm-shown-line", (els) => [els[0].textContent, els.some((e) => e.textContent === "## After")]), ["## Far part", false]);
-  await page.goBack();
-  await page.waitForFunction(() => window.vesselNext.documents.path === "Other.md").catch(() => {});
-  same("Back goes where they were", await open(), "Other.md");
+  // every move since the document was opened has its own entry, the owner having done things in between
+  for (let n = 0; n < 6 && await open() !== "Other.md"; n++) { await page.goBack(); await pause(400); }
+  same("Back, move by move, goes where they were", await open(), "Other.md");
   await page.evaluate(() => window.vesselNext.documents.open("Note.md"));
   await page.click(".cm-content");
   await page.keyboard.press("Control+Home");
@@ -171,6 +171,7 @@ try {
   const becomes = async (what, want, read = lit) => {
     let got;
     for (const end = Date.now() + 6000; Date.now() < end; await pause(100)) if (JSON.stringify(got = await read()) === JSON.stringify(want)) break;
+    if (JSON.stringify(got) !== JSON.stringify(want)) console.log("     wanted", JSON.stringify(want));
     same(what, got, want);
   };
   const SENTENCE = "The quick brown fox jumps over the lazy dog.", REST = "\n\nAnother paragraph that stays.\n";
@@ -253,6 +254,92 @@ try {
   await edit("striped badger ", "");
   await becomes("and one whose text is gone goes away", "");
   same("with the dimming", await page.locator(".cm-showing").count(), 0);
+
+  // ---- the way back ----
+  await send("PUT", "api/doc", { path: "Home.md", content: `# Home\n\n${FILLER}\n` });
+  const goHome = async () => {
+    await page.evaluate(() => window.vesselNext.documents.open("Home.md"));
+    await page.waitForFunction(() => window.vesselNext.documents.path === "Home.md");
+    if (await page.locator("#editor").isHidden()) await page.click("#preview-toggle button");
+    await page.evaluate(() => {
+      const { view } = window.vesselNext.documents.active;
+      view.dispatch({ selection: { anchor: 100, head: 108 } });
+      view.scrollDOM.scrollTop = 700;
+    });
+    await pause(300);
+  };
+  // where the page is by what is at its top: a view made anew estimates the heights above, so pixels are not compared
+  const place = () => page.evaluate(() => {
+    const session = window.vesselNext.documents.active, article = document.querySelector("#preview"), { view } = session, { anchor, head } = view.state.selection.main;
+    let at;
+    if (article.hidden) {
+      const height = view.scrollDOM.getBoundingClientRect().top - view.documentTop, block = view.lineBlockAtHeight(height);
+      at = [view.state.doc.lineAt(block.from).number, Math.round((height - block.top) / 8)];
+    } else {
+      const top = article.getBoundingClientRect().top, el = [...article.children].find((c) => c.getBoundingClientRect().bottom > top + 1);
+      at = [Number(el.dataset.from), Math.round((top - el.getBoundingClientRect().top) / 8)];
+    }
+    return { path: session.path, preview: !article.hidden, at, anchor, head };
+  });
+  const back = page.locator("#show-back");
+  const where = () => page.evaluate(() => window.vesselNext.documents.path);
+
+  await goHome();
+  await page.click(".cm-content");
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("Typed just now.");
+  await pause(500);
+  await page.evaluate(() => { const { view } = window.vesselNext.documents.active; view.dispatch({ selection: { anchor: 100, head: 108 } }); view.scrollDOM.scrollTop = 700; });
+  await pause(300);
+  const home = await place();
+  await chat();
+  same("no way back before any move", await back.isVisible(), false);
+  await show({ path: "Note.md", passages });
+  same("a way back after a move to another document", [await where(), await back.isVisible()], ["Note.md", true]);
+  await show({ path: "Note.md", heading: "After" });
+  await back.click();
+  await becomes("it returns the document, view, scroll and caret, from where the first show found them", home, place);
+  same("with nothing lit, and the way back gone", [await page.locator("[data-shown], .cm-showing").count(), await back.isVisible()], [0, false]);
+  same("what was typed before is there", (await send("GET", "api/doc?path=Home.md")).content.endsWith("Typed just now."), true);
+
+  await chat();
+  await show({ path: "Note.md", passages });
+  await page.goBack();
+  await becomes("the browser's Back does the same", home, place);
+
+  await chat();
+  await show({ path: "Home.md", passages: [{ quote: "Filler paragraph 55." }] });
+  same("a move within the document has a way back too", [await back.isVisible(), (await place()).at[0] !== home.at[0]], [true, true]);
+  await back.click();
+  await becomes("to the same scroll and caret", home, place);
+
+  await chat();
+  await show({ path: "Home.md", passages: [{ quote: "Filler paragraph 20." }] });
+  await back.click();
+  await chat();
+  await show({ path: "Home.md", quote: "Filler paragraph 14." });      // already where the page is
+  await show({ path: "Home.md", quote: "Filler paragraph 14." });
+  same("a show that leaves the page where it was offers no new way", await page.evaluate(() => history.state?.vwnShowTo !== undefined), await back.isVisible());
+  await chat();
+  await show({ path: "Note.md", passages });
+  await page.keyboard.press("Escape");
+  same("Escape puts the way back away", await back.isVisible(), false);
+  await goHome();
+  await chat();
+  await show({ path: "Note.md", passages });
+  await page.evaluate(() => window.vesselNext.documents.open("Other.md"));
+  await page.waitForFunction(() => window.vesselNext.documents.path === "Other.md");
+  same("and so does the next switch by hand", await back.isVisible(), false);
+
+  await goHome();
+  await page.click("#preview-toggle button");
+  await page.evaluate(() => { document.querySelector("#preview").scrollTop = 900; });
+  const drawnHome = await place();
+  await chat();
+  await show({ path: "Note.md", passages });
+  await back.click();
+  await becomes("from the rendered view it returns there", drawnHome, place);
+  await page.click("#preview-toggle button");
 
   // ---- the Morning page ----
   await send("POST", "api/features", { set: { morning: true } });

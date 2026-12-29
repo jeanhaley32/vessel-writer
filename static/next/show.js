@@ -1,13 +1,14 @@
 // The assistant pointing (backend/extensions/show.py): a document opened, its section or passages left bright while the
-// rest of the text is dimmed, the passages numbered. Only while the focus is in the chat, which keeps it. Drawn only,
-// never written into the text. Every page that hears a show tells the server what it did: shown, or not and why, by a
-// name the server has words for.
+// rest of the text is dimmed (show-marks.js draws that). Only while the focus is in the chat, which keeps it. Every page
+// that hears a show tells the server what it did: shown, or not and why, by a name the server has words for. After a move
+// there is a way back: the button by the title, and the browser's Back.
 import { EditorView } from "../vendor/editor/vessel-editor.bundle.mjs?v=ed2";
 import { api } from "./api.js?v=n2";
 import { placeIn } from "./rebase.js?v=n2";
 import { draw, lights, lightsOf, lit, NONE, undraw } from "./show-marks.js?v=n1";
 
 const PAGE = Math.random().toString(36).slice(2);      // this page, among those that answer
+const MOVED_PX = 40;      // a scroll smaller than this has not taken anyone anywhere
 const frame = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
 const answer = (id, said) => { api("POST", "api/show/answer", { id, page: PAGE, ...said }).catch(() => {}); };      // one that is lost is "no answer"
 
@@ -35,17 +36,47 @@ function locate(doc, { line, col, quote }) {
 }
 
 export class Show {
-  #documents; #reading; #preview; #morning; #small; #asked = 0; #here = null;      // the path what is lit belongs to
+  #documents; #reading; #preview; #button; #morning; #small; #figure; #notice; #asked = 0; #here = null;      // the path what is lit belongs to
   #view = null;          // the editor of the open document
+  #target = null;        // where this is taking the page, so that it is not taken for the owner's own switch
+  #touched = 0;          // counts what the owner does in the document
+  #leaving = null;       // where the page was before a move that is not finished
+  #back = null;          // and where they were before it was moved, while the way back is offered
+  #spots = new Map();    // those places, by the number the browser's history has
+  #count = 0;
 
-  constructor({ stream, documents, reading, preview, morning, small }) {
-    this.#documents = documents; this.#reading = reading; this.#preview = preview; this.#morning = morning; this.#small = small;
-    stream.addEventListener("stream", ({ detail }) => { if (detail.type === "show") this.#receive(detail); });
-    // Escape brings the rest back, when nothing nearer took the key
+  // `button` is the way back. `small()` and `morning()` are those parts, where there are. `figure(path)` asks for a
+  // figure's source to be on show.
+  constructor({ stream, documents, reading, preview, button, morning, small, figure, notice }) {
+    this.#documents = documents; this.#reading = reading; this.#preview = preview; this.#button = button;
+    this.#morning = morning; this.#small = small; this.#figure = figure; this.#notice = notice;
+    stream.addEventListener("stream", ({ detail }) => this.#heard(detail));
+    for (const type of ["keydown", "pointerdown", "wheel", "touchstart"]) {
+      preview.parentElement.addEventListener(type, (e) => { if (e.key !== "Escape") this.#touched++; }, { capture: true, passive: true });
+    }
+    button.onclick = () => this.goBack();
+    this.#escape();
+    window.addEventListener("popstate", (e) => { const spot = this.#spots.get(e.state?.vwnShow); if (spot) this.#restore(spot); });
+  }
+
+  #heard(event) {
+    if (event.type === "show") this.#receive(event);
+    else if (event.type === "moved") {
+      for (const spot of this.#spots.values()) if (spot.path === event.old) spot.path = event.path;
+      if (this.#here === event.old) this.#here = event.path;
+    }
+  }
+
+  // Escape brings the rest back, and puts the way back away, when nothing nearer took the key.
+  #escape() {
+    const over = () => !!document.querySelector('[data-slot$="-content"][data-open]');
+    let was = null;
+    document.addEventListener("keydown", () => { was = { page: document.body.className, over: over() }; }, true);
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !e.defaultPrevented && this.#lit && !document.querySelector('[data-slot$="-content"][data-open]')) this.clear();
+      if (e.key !== "Escape" || e.defaultPrevented || was?.over || document.body.className !== was?.page) return;
+      if (this.#lit) this.clear();
+      this.#forget();
     });
-    window.addEventListener("popstate", (e) => { if (e.state?.vwnShow) documents.open(e.state.vwnShow); });
   }
 
   get #lit() { const view = this.#documents.active?.view; return !!view && lit(lightsOf(view.state)); }
@@ -70,11 +101,15 @@ export class Show {
     this.rendered();
   }
 
+  // Another document is being opened: unless this is doing it, the owner is, and the way back is no longer wanted.
+  opening(path) { if (path !== this.#target && path !== this.#documents.active?.path) this.#forget(); }
+
   // `view` is the open document's editor, or null. `reopened`: a new one for the same document (a restart, a rename),
   // which takes the lights.
   attach(view, reopened = false) {
     const old = this.#view;
     this.#view = view;
+    if (!view) this.#forget();
     if (!view || !reopened || !old || old === view || !lit(lightsOf(old.state))) return;
     const was = old.state.doc.toString(), now = view.state.doc.toString(), { passages, sections } = lightsOf(old.state);
     const carried = (list) => list.map((s) => ({ ...s, from: placeIn(was, now, s.from), to: placeIn(was, now, s.to) })).filter((s) => s.to > s.from);
@@ -89,17 +124,26 @@ export class Show {
     if (show.clear) { this.clear(); answer(show.id, { shown: true }); return; }
     const why = this.#why(show);
     if (why) { not(why); return; }
-    const before = documents.path, preview = reading.preview;
-    if (before !== show.path) {
-      const url = location.search;
+    const spot = this.#leaving ?? this.#where();      // the first place, where a newer show overtakes one on its way
+    this.#leaving = spot;
+    this.#target = show.path;
+    try {
+      await this.#go(show, asked, spot);
+    } finally {
+      if (asked === this.#asked) this.#target = this.#leaving = null;
+    }
+  }
+
+  async #go(show, asked, spot) {
+    const documents = this.#documents, reading = this.#reading;
+    const not = (reason) => answer(show.id, { shown: false, reason });
+    if (documents.path !== show.path) {
+      const touched = this.#touched;
+      if (show.passages.length || show.target || show.heading) this.#figure(show.path);
       answer(show.id, { opening: true });
-      const failed = await documents.open(show.path, { quietly: true, unless: () => asked !== this.#asked || !this.#inChat });
+      const failed = await documents.open(show.path, { quietly: true, unless: () => asked !== this.#asked || touched !== this.#touched || !this.#inChat });
       if (documents.path !== show.path) { not(asked !== this.#asked ? "replaced" : failed || "left"); return; }
-      if (before) {
-        reading.setPreview(preview, false);      // the view they were in
-        history.replaceState({ vwnShow: before }, "", url);      // Back goes where they were
-        history.pushState(null, "", "?doc=" + encodeURIComponent(show.path));
-      }
+      if (spot) reading.setPreview(spot.preview, false);      // the view they were in
     }
     // what was just written may not have arrived yet
     const wanted = [...show.passages, ...(show.target ? [show.target] : [])];
@@ -108,6 +152,7 @@ export class Show {
     this.#light(show);
     await frame();      // "shown" is said of what is on the screen
     if (asked !== this.#asked || documents.path !== show.path) { not(asked !== this.#asked ? "replaced" : "opening"); return; }
+    if (spot) this.#offer(spot);
     answer(show.id, this.#report(show));
   }
 
@@ -153,5 +198,66 @@ export class Show {
     undraw(article);
     if (!this.#reading.preview || this.#reading.version || !session || session.path !== this.#here || !this.#lit) return;
     draw(article, session.view.state.doc, lightsOf(session.view.state));
+  }
+
+  // ---- the way back ----
+  #where() {
+    const session = this.#documents.active;
+    if (!session) return null;
+    const { view } = session, { anchor, head } = view.state.selection.main;
+    return { url: location.pathname + location.search, path: session.path, preview: this.#reading.preview, version: this.#reading.version,
+      anchor, head, text: view.state.doc.toString(), focused: view.hasFocus, top: view.scrollDOM.scrollTop, snapshot: view.scrollSnapshot(), read: this.#preview.scrollTop };
+  }
+
+  // Offered where the page was in fact moved. The first place is kept while the owner has done nothing in the document
+  // since: several shows in a row are one trip away from it.
+  #offer(spot) {
+    const { view } = this.#documents.active, now = this.#reading.preview ? this.#preview.scrollTop : view.scrollDOM.scrollTop;
+    if (spot.path === this.#documents.path && Math.abs(now - (spot.preview ? spot.read : spot.top)) <= MOVED_PX) return;
+    const kept = this.#back?.touched === this.#touched ? this.#back : null;
+    if (kept) { history.replaceState({ vwnShowTo: kept.n }, ""); return; }
+    const here = location.pathname + location.search;
+    this.#back = { ...spot, n: ++this.#count, touched: this.#touched };
+    this.#spots.set(this.#back.n, this.#back);
+    history.replaceState({ vwnShow: this.#back.n }, "", spot.url);
+    history.pushState({ vwnShowTo: this.#back.n }, "", here);
+    this.#button.hidden = false;
+  }
+
+  #forget() {
+    this.#back = null;
+    this.#button.hidden = true;
+  }
+
+  goBack() {
+    const back = this.#back;
+    if (!back) return;
+    if (history.state?.vwnShowTo === back.n) history.back(); else this.#restore(back);      // the browser's own Back, where that is it
+  }
+
+  // Document, view, caret and scroll, as they were.
+  async #restore(spot) {
+    const documents = this.#documents, reading = this.#reading;
+    if (documents.path !== spot.path && reading.writing) { this.#notice("Finish the note you are writing first."); return; }
+    this.#asked++;      // a show on its way is given up
+    this.#leaving = null;
+    this.clear();
+    this.#forget();
+    this.#target = spot.path;
+    try {
+      if (documents.path !== spot.path) {
+        await documents.open(spot.path, { quietly: !spot.focused });
+        if (documents.path !== spot.path) return;
+      }
+      this.#small()?.away();
+      if (reading.preview !== spot.preview) reading.setPreview(spot.preview, false);
+      const { view } = documents.active, now = view.state.doc.toString();
+      view.dispatch({ selection: { anchor: placeIn(spot.text, now, spot.anchor), head: placeIn(spot.text, now, spot.head) } });
+      if (spot.version) await reading.show(spot.version);
+      if (spot.preview || spot.version) this.#preview.scrollTop = spot.read;
+      else if (now === spot.text) view.dispatch({ effects: spot.snapshot });
+      else view.scrollDOM.scrollTop = spot.top;
+      if (spot.focused && !reading.covering) view.focus();
+    } finally { this.#target = null; }
   }
 }

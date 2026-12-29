@@ -237,3 +237,6 @@ body.next.full { grid-template-rows: minmax(0, 1fr); }      /* the bars are gone
 .next :is(.cm-shown-first, mark.next-shown)[data-shown] { position: relative; }
 .next :is(.cm-shown-first, mark.next-shown)[data-shown]::before { content: attr(data-shown); position: absolute; left: 0; top: 0; transform: translate(-80%, -60%); min-width: 14px; height: 14px; border-radius: 7px;
   background: var(--agent); color: var(--paper); font: 700 10px/14px var(--ui); text-align: center; text-indent: 0; pointer-events: none; user-select: none; }
+#show-back { flex: none; align-self: center; margin-left: var(--s-2); color: var(--agent); font-size: var(--fs-1); }
+#show-back[hidden] { display: none; }
+@media (max-width: 760px) { #show-back span { display: none; } }

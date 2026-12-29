@@ -23,7 +23,7 @@
 <link rel="stylesheet" href="static/wren/m12-type.css?v=meas2">
 <link rel="stylesheet" href="static/wren/m17-journal.css?v=bj1">
 <link rel="stylesheet" href="static/wren/m19-links.css?v=dl2">
-<link rel="stylesheet" href="static/next/next.css?v=n25">
+<link rel="stylesheet" href="static/next/next.css?v=n26">
 <link rel="stylesheet" href="static/next/chat.css?v=n6">
 <link rel="stylesheet" href="static/next/status.css?v=n1">
 <link rel="stylesheet" href="static/next/comments.css?v=n7Z">
@@ -146,6 +146,7 @@
       <main>
         <div class="page-bar">
           <span id="where"></span><h1 id="title"><button type="button" title="Rename this document" disabled>No document open</button></h1>
+          <button type="button" class="tool" id="show-back" title="Back to where you were before the page was moved" hidden>&#8592; Back<span> to where you were</span></button>
           <span class="page-tools" hidden>
             <ui-toggle id="preview-toggle"><button type="button" class="tool" title="Read it as it will look (Ctrl Shift P)">Preview</button></ui-toggle>
             <ui-toggle id="source-toggle" hidden><button type="button" class="tool" title="The figure's Typst source, beside the picture (Ctrl Shift P)" aria-label="Edit source"><svg class="i" aria-hidden="true"><use href="#i-code"/></svg><span>Edit source</span></button></ui-toggle>
@@ -577,6 +578,6 @@
   <script src="static/markdown.js?v=md3"></script>
   <script src="static/diagrams.js?v=slow1"></script>
   <script src="static/typst-figures.js?v=tf5J"></script>
-  <script type="module" src="static/next/next.js?v=n113"></script>
+  <script type="module" src="static/next/next.js?v=n114"></script>
 </body>
 </html>

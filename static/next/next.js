@@ -44,7 +44,7 @@ import { Reading, versionRows } from "./reading.js?v=n18";
 import { Ruler } from "./ruler.js?v=n3";
 import { SlidingPane } from "./slide.js?v=n6";
 import { showExtension } from "./show-marks.js?v=n1";
-import { answerAsPart, Show } from "./show.js?v=n3";
+import { answerAsPart, Show } from "./show.js?v=n4";
 import { SidePane } from "./side.js?v=n7";
 import { SmallScreen } from "./small.js?v=s3";
 import { DocumentState } from "./state.js?v=n1";
@@ -145,6 +145,7 @@ const documents = new Documents({
   onStatus: showStatus,
   onNotice: notice,
   onOpening(path) {
+    show?.opening(path);
     morning?.opening(path);
     small?.away(); showTitle(path); files.showCurrent(path); docState.opening(path); showStatus("opening…", "saving"); $("#editor").classList.add("opening");
   },
@@ -559,7 +560,8 @@ if (figureActions && (!solo || solo === "figures")) {
 }
 side.finish();
 if (solo) answerAsPart(commentStore);
-else show = new Show({ stream: commentStore, documents, reading, preview: $("#preview"), morning: () => morning, small: () => small });
+else show = new Show({ stream: commentStore, documents, reading, preview: $("#preview"), button: $("#show-back"), notice, morning: () => morning,
+  small: () => small, figure: (path) => { if (isFigure(path)) figureView.wantSource(path); } });
 if (!solo) {
   const beside = $("#side-pane") ? slideRight : null;
   if (beside) side.foldWith(beside); else for (const el of document.querySelectorAll(".needs-side")) el.remove();
