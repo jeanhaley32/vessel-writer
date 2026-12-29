@@ -58,6 +58,8 @@ try {
   await page.keyboard.type(" typed");
   await chat();
   await box.fill("half a message");
+  await page.click(".chat .talk", { position: { x: 20, y: 20 } });
+  same("a click on the transcript keeps the focus in the chat", await inChat(), true);
   const out = await show({ path: "Note.md", passages });
   same("what was found is said", out.passages.map((p) => p.found), [true, true, false]);
   same("success says the view and the numbers lit, and why one was not", [out.shown, out.view, out.lit, out.missed, out.pages, out.answered],
@@ -165,6 +167,11 @@ try {
   await page.click(".cm-content");
   const neither = await show({ path: "Other.md" });
   same("with neither in the chat, both answer and it is said", [neither.shown, neither.answered, neither.reason], [false, 2, "the cursor was in the document, not the chat"]);
+  await chat();
+  await other.evaluate(() => document.querySelector(".chat textarea").focus());      // chosen there too, whether or not on show
+  await other.evaluate(() => { document.hasFocus = () => false; });      // as a tab behind another is
+  const behind = await show({ path: "Note.md", passages });
+  same("two tabs with the chat box chosen: the one in use", [behind.shown, await other.evaluate(() => window.vesselNext.documents.path)], [true, "Other.md"]);
   await other.close();
 
   // ---- the light through a rewrite ----
@@ -396,13 +403,43 @@ try {
 
   // ---- a phone, where the chat is over the page ----
   const phone = await browser.newPage({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
+  phone.on("pageerror", (e) => errors.push(e.message));
   await page.close();
   await phone.goto(base + "next?doc=Other.md");
   await phone.waitForFunction(() => window.vesselNext?.documents.path === "Other.md");
-  await phone.click('.tabbar [data-tab="chat"]');
-  await phone.locator(".chat textarea").click();
-  same("on a phone the chat is over it", await why({ path: "Note.md" }), [false, "on that small screen something was over the document"]);
+  const sheet = () => phone.evaluate(() => document.body.classList.contains("slide-right-out"));
+  const draft = phone.locator(".chat textarea");
+  const tab = () => phone.click('.tabbar [data-tab="chat"]');
+  await tab();
+  await draft.fill("half a thought");
+  const onPhone = await show({ path: "Note.md", passages: passages.slice(0, 2) });
+  same("on a phone the document is put in front", [onPhone.shown, await sheet(), await phone.evaluate(() => window.vesselNext.documents.path)], [true, false, "Note.md"]);
+  same("with the passage in sight", await phone.$eval("mark.next-shown, .cm-shown", (e) => { const r = e.getBoundingClientRect(); return r.top > 0 && r.bottom < innerHeight && r.right <= innerWidth; }), true);
+  same("and nothing wider than the screen", await phone.evaluate(() => [...document.querySelectorAll("#preview, .cm-scroller")].every((e) => !e.clientWidth || e.scrollWidth <= e.clientWidth)), true);
+  await pause(500);      // the sheet slides away
+  if (shots) await phone.screenshot({ path: path.join(shots, "phone.png") });
+  same("there is a way back", await phone.locator("#show-back").isVisible(), true);
+  await tab();
+  same("one tap is the chat again, its draft kept", [await sheet(), await draft.inputValue()], [true, "half a thought"]);
+  same("up, the chat is enough: the box need not have the focus", (await show({ path: "Note.md", quote: "The end." })).shown, true);
+  same("for the same document too the sheet goes", await sheet(), false);
+  same("on the document, a phone is not moved", (await show({ path: "Other.md" })).shown, false);
+  await phone.click('.tabbar [data-tab="comments"]');
+  same("nor behind another sheet", await why({ path: "Other.md" }), [false, "on that small screen something was over the document"]);
   await phone.close();
+
+  // ---- an upright tablet, where the chat is beside the page ----
+  const tablet = await browser.newPage({ viewport: { width: 820, height: 1100 }, hasTouch: true, isMobile: true });
+  tablet.on("pageerror", (e) => errors.push(e.message));
+  await tablet.goto(base + "next?doc=Other.md");
+  await tablet.waitForFunction(() => window.vesselNext?.documents.path === "Other.md");
+  if (!await tablet.locator(".chat textarea").isVisible()) await tablet.click('.top [data-part="chat"]');
+  await tablet.locator(".chat textarea").click();
+  await tablet.locator(".chat textarea").fill("on the tablet");
+  const onTablet = await show({ path: "Note.md", passages: passages.slice(0, 2) });
+  same("on a tablet the page moves beside the chat, which keeps the focus", [onTablet.shown,
+    await tablet.evaluate(() => [!!document.activeElement.closest(".chat"), document.activeElement.value])], [true, [true, "on the tablet"]]);
+  await tablet.close();
   await pause(500);
   same("no page open", await why({ path: "Note.md" }), [false, "no page of the writer was open"]);
   same("no page errors", errors, []);

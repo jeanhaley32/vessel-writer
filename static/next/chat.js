@@ -38,6 +38,7 @@ export class ChatPane {
   constructor(root, conversation, { assistant, notice, onReply, saveFigure = null }) {
     this.#root = root; this.#talk = conversation; this.notice = notice; this.#saveFigure = saveFigure;
     this.#list = root.querySelector(".talk"); this.#box = root.querySelector("textarea");
+    root.tabIndex = -1;      // a click anywhere in it keeps the focus in the chat
     root.style.setProperty("--assistant", JSON.stringify(assistant));
     for (const message of conversation.history()) this.#show(message);
     conversation.addEventListener("message", ({ detail: { message } }) => { this.#show(message); if (message.role !== "user") onReply(message); });
@@ -153,6 +154,7 @@ export class ChatPane {
     const box = this.#box, form = this.#root.querySelector("form");
     this.#draft(localStorage.getItem(DRAFT) || "");
     box.addEventListener("input", () => this.#draft(box.value));
+    form.querySelector("[type=submit]").onmousedown = (e) => e.preventDefault();      // the focus stays in the box
     // another text size; a hidden box has no height to measure, and would be squashed
     new MutationObserver(() => { if (box.clientHeight) this.#fit(); }).observe(document.documentElement, { attributeFilter: ["style"] });
     box.addEventListener("keydown", (e) => {

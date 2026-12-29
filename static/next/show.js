@@ -1,5 +1,6 @@
 // The assistant pointing (backend/extensions/show.py): a document opened, its section or passages left bright while the
-// rest of the text is dimmed (show-marks.js draws that). Only while the focus is in the chat, which keeps it. Every page
+// rest of the text is dimmed (show-marks.js draws that). Only while the focus is in the chat, which keeps it; on a phone,
+// while the chat is the sheet over the page, which the show takes away, and the chat's tab brings back. Every page
 // that hears a show tells the server what it did: shown, or not and why, by a name the server has words for. After a move
 // there is a way back: the button by the title, and the browser's Back.
 import { EditorView } from "../vendor/editor/vessel-editor.bundle.mjs?v=ed2";
@@ -98,16 +99,17 @@ export class Show {
 
   get #lit() { const view = this.#documents.active?.view; return !!view && lit(lightsOf(view.state)); }
 
-  get #inChat() { return document.hasFocus() && !focusedIn(); }
-
   // Why this page is not to act on a show, or null.
   #why(show) {
     const documents = this.#documents;
     if (!document.hasFocus()) return "away";
     if (this.#morning()?.shown) return "morning";
-    const at = focusedIn();
-    if (at) return at;
-    if (this.#small()?.covered) return "covered";
+    const small = this.#small();
+    if (!small?.chatInFront) {      // a phone with its chat up: nothing is under anyone's hands
+      if (small?.covered) return "covered";
+      const at = focusedIn();
+      if (at) return at;
+    }
     if (documents.opening) return "opening";
     if (documents.path !== show.path) return this.#reading.writing ? "writing" : null;
     return this.#reading.version ? "version" : null;
@@ -158,10 +160,13 @@ export class Show {
       const touched = this.#touched;
       if (show.passages.length || show.target || show.heading) this.#figure(show.path);
       answer(show.id, { opening: true });
-      const failed = await documents.open(show.path, { quietly: true, unless: () => asked !== this.#asked || touched !== this.#touched || !this.#inChat });
+      // a phone's sheet closes as the document opens, and the focus goes to nothing
+      const left = () => !document.hasFocus() || !["nowhere", null].includes(focusedIn());
+      const failed = await documents.open(show.path, { quietly: true, unless: () => asked !== this.#asked || touched !== this.#touched || left() });
       if (documents.path !== show.path) { not(asked !== this.#asked ? "replaced" : failed || "left"); return; }
       if (spot) reading.setPreview(spot.preview, false);      // the view they were in
     }
+    this.#small()?.away();      // the document in front, the chat's draft kept
     // what was just written may not have arrived yet
     const wanted = [...show.passages, ...(show.target ? [show.target] : [])];
     for (let i = 0; i < 20 && wanted.some((p) => !locate(documents.active.view.state.doc, p)); i++) await new Promise((ok) => setTimeout(ok, 100));

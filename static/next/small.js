@@ -52,6 +52,9 @@ export class SmallScreen {
   // Whether the list or a sheet is over the page: the phone's layout.
   get covered() { return this.#mode === "phone" && (this.#list.out || !!this.#beside?.out); }
 
+  // Whether the chat is a sheet over the page: the phone's layout, with the chat up.
+  get chatInFront() { return this.#mode === "phone" && !!this.#beside?.out && this.#side.shows("chat"); }
+
   // Back to the page: a document was chosen.
   away() {
     if (!this.#mode) return;
