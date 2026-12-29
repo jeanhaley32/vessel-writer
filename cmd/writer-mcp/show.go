@@ -19,12 +19,15 @@ type showPassage struct {
 }
 
 type showArgs struct {
-	Path       string        `json:"path,omitempty" jsonschema:"the document to show, as the structure listing prints it; not needed with clear"`
+	Path       string        `json:"path,omitempty" jsonschema:"the document to show, as the structure listing prints it; not needed with morning or clear"`
 	Heading    string        `json:"heading,omitempty" jsonschema:"a heading's words: without passages, its whole section stays bright"`
 	Quote      string        `json:"quote,omitempty" jsonschema:"exact text to scroll to, without numbering it"`
 	Before     string        `json:"before,omitempty" jsonschema:"with quote: words that come just before it"`
 	Occurrence int           `json:"occurrence,omitempty" jsonschema:"with quote: which one, counting from 1"`
 	Passages   []showPassage `json:"passages,omitempty" jsonschema:"up to 8 passages to mark, numbered in this order"`
+	Morning    bool          `json:"morning,omitempty" jsonschema:"show the Morning page instead of a document, with date and row or neither"`
+	Date       string        `json:"date,omitempty" jsonschema:"with morning: the day, e.g. 2026-12-29; omit for the latest"`
+	Row        string        `json:"row,omitempty" jsonschema:"with morning: the id of the row to go to, as morning_get gives it"`
 	Clear      bool          `json:"clear,omitempty" jsonschema:"take the marks off; give nothing else"`
 }
 
@@ -36,6 +39,9 @@ const showDescription = "Put a document, and a place in it, in front of the owne
 	"discussion or when they ask to be taken there, never for every mention. Say in the chat what you are pointing at; " +
 	"with more than one passage they are numbered 1, 2, 3 on the page in the order you give them, so say \"look at 2\". " +
 	"A few words of note are shown beside each number.\n" +
+	"With morning true it is the Morning page that is put in front, at a row of it if you give one, which is marked for a " +
+	"moment. The needs there are numbered as morning_get and morning_put give them under numbers, so say \"number 2\". A " +
+	"row that is private is not shown while the owner hides what is private.\n" +
 	"It only acts while the owner is in the chat beside their document. Anywhere else (they are writing, or in another " +
 	"window or app), or with Follow switched off, nothing moves and nothing is kept for later.\n" +
 	"The answer says what came of it, after a few seconds. shown true: a page has it lit and in sight, which is not " +
@@ -47,10 +53,16 @@ const showDescription = "Put a document, and a place in it, in front of the owne
 
 func showDoc(ctx context.Context, c *Client, in showArgs) (*mcp.CallToolResult, map[string]any, error) {
 	if in.Clear {
-		if in.Heading != "" || in.Quote != "" || len(in.Passages) > 0 {
+		if in.Heading != "" || in.Quote != "" || len(in.Passages) > 0 || in.Morning {
 			return nil, nil, fmt.Errorf("clear takes nothing else")
 		}
 		in = showArgs{Clear: true}
+	} else if in.Morning {
+		if in.Path != "" || in.Heading != "" || in.Quote != "" || len(in.Passages) > 0 {
+			return nil, nil, fmt.Errorf("morning takes a date and a row, and nothing of a document")
+		}
+	} else if in.Date != "" || in.Row != "" {
+		return nil, nil, fmt.Errorf("date and row are for the Morning page: give morning true with them")
 	} else {
 		path, err := cleanPath(in.Path)
 		if err != nil {

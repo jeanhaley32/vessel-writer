@@ -11,6 +11,7 @@ import unittest
 import urllib.request
 
 from test_auth import Server, auth
+from test_morning import day, morning, need
 from test_school import SCHOOL_ENV
 
 DOC = """# Plan
@@ -271,6 +272,50 @@ class FollowTest(Case):
         self.assertEqual((out["shown"], out["reason"], out["pages"]), (False, "the owner has Follow switched off", 1))
         self.assertEqual([e["type"] for e in stream.events], ["show_follow"])
         self.assertEqual(self.call("POST", "/api/show/follow", {"follow": "no"})[0], 400)
+
+
+class MorningTest(Case):
+    """The Morning page pointed at, and a row of it."""
+    env = {"WRITER_FEATURES_ON": "morning"}
+
+    def setUp(self):
+        super().setUp()
+        for back in (1, 0):
+            self.assertEqual(self.call("PUT", f"/api/morning/{day(back)}", morning(day(back), needs=("disk", need("own", private=True))))[0], 200)
+
+    def test_the_page_is_told_the_day_and_the_row_and_what_it_did_is_handed_on(self):
+        stream = self.listen()
+        for body, want in (({}, (day(), True, None, "")), ({"date": day(1), "row": "disk"}, (day(1), False, "needs", "disk")),
+                           ({"row": "a1"}, (day(), True, "alerts", "a1"))):
+            box, after = {}, len(stream.events)
+            thread = threading.Thread(target=lambda: box.update(self.show(morning=True, **body)))
+            thread.start()
+            event = stream.next(after=after, type="show_morning")
+            self.assertEqual((event["date"], event["latest"], event["part"], event["row"]), want)
+            self.call("POST", "/api/show/answer", {"id": event["id"], "page": "a", "shown": True})
+            thread.join(10)
+            self.assertEqual(box, {"ok": True, "date": want[0], "shown": True, "reason": "shown on the Morning page", "pages": 1, "answered": 1})
+
+    def test_what_is_not_there_is_an_error(self):
+        self.show(expect=404, morning=True, date="2001-01-01")
+        self.show(expect=404, morning=True, row="nothing")
+        self.show(expect=400, morning=True, date="yesterday")
+        self.show(expect=400, morning=True, path="plan.md")
+
+    def test_a_private_row_is_not_shown_while_they_are_hidden_and_not_named(self):
+        self.call("POST", "/api/morning/private", {"hide": True})
+        stream = self.listen()
+        out = self.show(morning=True, row="own")
+        self.assertEqual((out["shown"], out["reason"]), (False, "that is private, and Hide private is on"))
+        self.assertEqual(set(out), {"ok", "date", "shown", "reason", "pages", "answered"})
+        self.assertEqual(stream.events, [])
+
+    def test_follow_or_the_feature_switched_off_is_said(self):
+        self.call("POST", "/api/show/follow", {"follow": False})
+        self.assertEqual(self.show(morning=True)["reason"], "the owner has Follow switched off")
+        self.call("POST", "/api/features", {"set": {"morning": False}})
+        out = self.show(morning=True)
+        self.assertEqual((out["shown"], out["reason"]), (False, "the Morning page is switched off"))
 
 
 class NumberTest(Case):

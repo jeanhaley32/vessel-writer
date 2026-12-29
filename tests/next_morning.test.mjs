@@ -194,14 +194,17 @@ try {
   same("done is struck through and no longer counted", [await badge(page), await page.locator(`${thing("disk")} .mo-why`).isVisible(), await text(page, ".mo-needs h2 small")], ["3", false, ["3 left"]]);
   same("a second tab sees it without a reload", [await until(() => second.locator(`${thing("disk")}.mo-done`).count(), 1), await until(() => badge(second), "3")], [1, "3"]);
   await act(page, "quote", "tomorrow");
-  await page.waitForSelector(thing("quote"), { state: "detached" });
-  same("put off leaves the list", [await badge(page), await text(page, ".mo-later")], ["2", ["1 thing put off until tomorrow. Bring back"]]);
+  await page.waitForSelector(`${thing("quote")}.mo-off`);
+  const lastOne = () => page.evaluate(() => { const li = document.querySelector(".mo-things").lastElementChild; return [li.dataset.id, li.querySelector(".mo-meta b")?.textContent, li.querySelector(".mo-rank").textContent]; });
+  same("put off, it is last, says Tomorrow and has no number", [await badge(page), await lastOne()], ["2", ["quote", "Tomorrow", ""]]);
+  same("the others keep theirs", await text(page, ".mo-things .mo-rank"), ["1", "2", "4", ""]);
+  await shot(page, "morning-put-off");
   await page.reload({ waitUntil: "load" });
   await page.waitForSelector(".mo-things li");
-  same("both are kept after a reload", [await page.locator(`${thing("disk")}.mo-done`).count(), await page.locator(thing("quote")).count(), await badge(page)], [1, 0, "2"]);
-  await page.click('[data-key="back"]');
-  await page.waitForSelector(thing("quote"));
-  same("and can be brought back", [await badge(page), await page.locator(".mo-later").count()], ["3", 0]);
+  same("both are kept after a reload", [await page.locator(`${thing("disk")}.mo-done`).count(), await page.locator(`${thing("quote")}.mo-off`).count(), await badge(page)], [1, 1, "2"]);
+  await act(page, "quote", "tomorrow");
+  await page.waitForSelector(`${thing("quote")}:not(.mo-off)`);
+  same("brought back, it has its place and its number", [await badge(page), await text(page, ".mo-things .mo-rank"), (await whats(page))[2]], ["3", ["1", "2", "3", "4"], "Answer the storage quote"]);
   await act(page, "disk", "done");
   await page.waitForSelector(`${thing("disk")}:not(.mo-done)`);
   same("done can be undone", (await read()).marks, {});
@@ -349,11 +352,11 @@ try {
 
   // ---- put off, it is back the next day ----
   await act(page, "quote", "tomorrow");
-  await page.waitForSelector(thing("quote"), { state: "detached" });
+  await page.waitForSelector(`${thing("quote")}.mo-off`);
   const next = morning(TOMORROW);
   next.needs = next.needs.slice(0, 1);
   await put(next);
-  await page.waitForSelector(thing("quote"));
+  await page.waitForSelector(`${thing("quote")}:not(.mo-off)`);
   same("a thing put off is on the next morning, listed or not", await whats(page), ["Free up disk on the build runners", "Answer the storage quote"]);
   fs.rmSync(`${root}/state/mornings/${TOMORROW}.json`);
 
@@ -521,6 +524,9 @@ try {
     .map((s) => document.querySelector(s).getBoundingClientRect().top).every((top, i, all) => !i || top > all[i - 1])), true);
   same("and nothing is wider than the screen", await page.evaluate(() => { const mo = document.querySelector(".mo"); return [mo.scrollWidth <= mo.clientWidth, document.documentElement.scrollWidth <= innerWidth,
     [...mo.querySelectorAll(".mo-panel, .mo-panel *")].filter((e) => !e.closest(".mo-short") && e.getBoundingClientRect().right > innerWidth + 1).map((e) => e.className)]; }), [true, true, []]);
+  await act(page, "quote", "tomorrow");
+  await page.waitForSelector(`${thing("quote")}.mo-off`);
+  same("a thing put off fits there too", await page.evaluate(() => [...document.querySelectorAll(".mo-off *")].every((e) => e.getBoundingClientRect().right <= innerWidth)), true);
   await shot(page, "morning-phone");
   await page.click('.tabbar [data-tab="documents"]');
   await row(page, "Note.md");

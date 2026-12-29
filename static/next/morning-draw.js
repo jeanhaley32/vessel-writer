@@ -1,7 +1,7 @@
 // Draws one morning: what needs the owner, the alerts and who is waiting beside the day's meetings and the tickets.
 // Everything in a morning came through the assistant from mail, chat and tickets, so text is only ever set as text,
 // and a link is followed only when it is http, https, slack, mailto or a document of this writer.
-import { talkOf, things, unseen } from "./morning-store.js?v=n3";
+import { talkOf, things, unseen } from "./morning-store.js?v=n4";
 
 const DAY_PX = 58, HOUR = 36e5, SHORT = 45 * 6e4, DRAWN_AT_LEAST = 27 * 6e4;      // the last: what a meeting's box covers
 const WEB = /^(https?:|slack:|mailto:)/i, DOC = /^doc:/i;
@@ -103,6 +103,7 @@ function thread(how, ref, talk) {
 function talkable(node, page, how, part, id, name) {
   const ref = `${part}:${id}`, talk = talkOf(page, part, id);
   how.drawn.add(ref);
+  node.dataset.row = ref;
   node.classList.add("mo-talkable");
   node.append(...[talkButton(how, ref, name, "tool mo-talk"), line(how, ref, talk), thread(how, ref, talk)].filter(Boolean));
   return node;
@@ -120,32 +121,30 @@ const unless = (page, words) => (page.private_hidden ? "" : words);
 
 function needs(page, how) {
   const all = things(page), put = all.filter((t) => t.mark === "tomorrow"), listed = all.filter((t) => t.mark !== "tomorrow");
-  const list = el("ol", "mo-things", ...listed.map(({ item, mark, talk }, i) => {
-    const done = mark === "done", id = item.id, ref = "needs:" + id;
+  const list = el("ol", "mo-things", ...[...listed, ...put].map(({ item, number, mark, talk }) => {
+    const done = mark === "done", off = mark === "tomorrow", id = item.id, ref = "needs:" + id;
     how.drawn.add(ref);
     const act = (label, verb, run) => {
       const b = button(label, `${verb}:${id}`, run);
       b.disabled = !page.latest;
       return b;
     };
-    const row = el("li", [done && "mo-done", talk?.handled && "mo-is-handled"].filter(Boolean).join(" "), el("span", "mo-rank", String(i + 1)),
+    const row = el("li", [done && "mo-done", off && "mo-off", talk?.handled && "mo-is-handled"].filter(Boolean).join(" "), el("span", "mo-rank", String(number ?? "")),
       el("div", "mo-body", el("p", "mo-what", link(item.what, item.link, how.openDoc)), el("p", "mo-why", item.why),
-        el("p", "mo-meta", item.due && el("span", item.urgent ? "mo-now" : "", item.due),
+        el("p", "mo-meta", off && el("b", "", "Tomorrow"), item.due && el("span", item.urgent ? "mo-now" : "", item.due),
           el("span", "mo-quiet", sourceOf(page, item.source)?.name ?? item.source_name ?? item.source)),
         line(how, ref, talk),
         thread(how, ref, talk)),
-      el("div", "mo-acts", done ? act("Undo", "done", () => how.mark([id], "none")) : act("Done", "done", () => how.mark([id], "done")),
-        !done && act("Tomorrow", "tomorrow", () => how.mark([id], "tomorrow")),
+      el("div", "mo-acts", done ? act("Undo", "done", () => how.mark(id, "none")) : !off && act("Done", "done", () => how.mark(id, "done")),
+        off ? act("Bring back", "tomorrow", () => how.mark(id, "none")) : !done && act("Tomorrow", "tomorrow", () => how.mark(id, "tomorrow")),
         talkButton(how, ref, item.what, "tool boxed")));
     row.dataset.id = id;
+    row.dataset.row = ref;
     return row;
   }));
   const left = listed.filter((t) => !t.mark && !t.talk?.handled).length;
-  const back = button("Bring back", "back", () => how.mark(put.map((t) => t.item.id), "none"));
-  back.disabled = !page.latest;
   return el("section", "mo-panel mo-needs", heading("Needs you", left ? `${left} left` : unless(page, listed.length ? "all done" : "nothing")),
-    list, !listed.length && !put.length && !page.private_hidden && el("p", "mo-quiet", "Nothing needs you."),
-    put.length > 0 && el("p", "mo-later", `${many(put.length, "thing")} put off until tomorrow. `, back));
+    list, !listed.length && !put.length && !page.private_hidden && el("p", "mo-quiet", "Nothing needs you."));
 }
 
 // Meetings that overlap stand side by side.
@@ -189,6 +188,7 @@ function calendar(page, how) {
     box.title = [e.title, e.prep].filter(Boolean).join("\n");
     if (e.id) {      // a hidden meeting is only its time, with none
       const talk = talkOf(page, "calendar", e.id);
+      box.dataset.row = "calendar:" + e.id;
       box.classList.add("mo-boxed");
       if (talk) box.classList.add("mo-talked");
       if (talk && newIn(talk)) box.append(el("i", "mo-dot"));
@@ -212,8 +212,10 @@ function talks(page, how) {
     const ref = "calendar:" + e.id, talk = talkOf(page, "calendar", e.id);
     how.drawn.add(ref);
     if (!talk && !how.open.has(ref)) return null;
-    return el("li", "", el("p", "mo-meeting", el("b", "", e.title), " ", el("span", "mo-num mo-quiet", time(e.start)), e.gone && el("span", "mo-quiet", " No longer listed")),
+    const row = el("li", "", el("p", "mo-meeting", el("b", "", e.title), " ", el("span", "mo-num mo-quiet", time(e.start)), e.gone && el("span", "mo-quiet", " No longer listed")),
       line(how, ref, talk), thread(how, ref, talk));
+    row.dataset.row = ref;
+    return row;
   }).filter(Boolean);
   return rows.length ? el("ul", "mo-talks", ...rows) : null;
 }
@@ -271,7 +273,7 @@ function tickets(page, how) {
     ...gone(page, how, "tickets", (i) => i.title));
 }
 
-// The whole page for `page`, as GET /api/morning/{date} says it. `how`: assistant, today, mark(ids, mark), open (the refs
+// The whole page for `page`, as GET /api/morning/{date} says it. `how`: assistant, today, mark(id, mark), open (the refs
 // of the conversations that are unfolded), toggle(ref), composer(ref, listed), unhandle(ref), drafting(ref), openDoc(path),
 // go(date, ref), hide(on), and drawn, a set this fills with the refs of the rows that are on the page.
 export function drawMorning(page, how) {

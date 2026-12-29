@@ -484,6 +484,13 @@ def _elsewhere(book: talk.Book) -> list[dict]:
             if book.dates[0] not in run and any(m["by"] == "assistant" and not m.get("seen") for _, m in said)]
 
 
+def _numbers(date: str, book: talk.Book) -> dict[str, int]:
+    """The number of each need, by id: its place among the needs as they were put, so that a tick moves no other. One
+    put off keeps its place and has no number until it is brought back."""
+    marks = book.day(date)["marks"]
+    return {key: n for n, key in enumerate(book.rows(date)["needs"], 1) if marks.get(key) != "tomorrow"}
+
+
 def _view(date: str, book: talk.Book) -> dict:
     """One day as it is read: every row with its id, and the conversations of those that have one."""
     record = _read(date)
@@ -507,7 +514,7 @@ def _view(date: str, book: talk.Book) -> dict:
                "alerts": {**morning["alerts"], "items": rows["alerts"]},
                "tickets": {"changed": rows["tickets"][:changed], "stuck": rows["tickets"][changed:]}}
     return {"date": date, "latest": date == book.dates[0], "dates": book.dates, "morning": morning,
-            "carried": rows["needs"][needs:], "kept": kept, "marks": record["marks"], "talk": said_on,
+            "carried": rows["needs"][needs:], "kept": kept, "marks": record["marks"], "numbers": _numbers(date, book), "talk": said_on,
             "elsewhere": _elsewhere(book), "unanswered": _unanswered(book), "hide_private": _hiding(),
             "notes": {}}      # for a tab still running the page from before conversations
 
@@ -535,8 +542,30 @@ def _without_private(view: dict) -> dict:
                "tickets": {key: open_("tickets", rows) for key, rows in morning["tickets"].items()}}
     return {**view, "morning": morning, "carried": carried, "kept": kept, "unanswered": [], "private_hidden": hidden,
             "marks": {i: mark for i, mark in view["marks"].items() if i in there["needs"]},
+            "numbers": {i: n for i, n in view["numbers"].items() if i in there["needs"]},
             "talk": {part: shown for part, on in view["talk"].items() if (shown := {i: said for i, said in on.items() if i in there[part]})},
             "elsewhere": [other for other in view["elsewhere"] if not other["private"]]}
+
+
+def place(date: str, key: str) -> dict:
+    """What /api/show points at: the day (the latest when `date` is empty) and the part of the row `key`, the needs
+    looked through first. `hidden` when that row is not on the page now. A day or a row that is not there is a 404."""
+    book = _book()
+    if not date and not book.dates:
+        raise HTTPException(404, "there is no morning yet")
+    date = date or book.dates[0]
+    if _day(date) is None:
+        raise HTTPException(400, "date must look like 2026-12-29")
+    _read(date)
+    found = {"date": date, "latest": date == book.dates[0], "part": None, "hidden": False}
+    if key:
+        part = next((part for part in talk.PARTS if key in book.rows(date)[part]), None)
+        if part is None:
+            raise HTTPException(404, f"the morning of {date} has no row with that id")
+        private = book.rows(date)[part][key].get("private") or (
+            _talked(book, date, part, key) and book.private(book.run(date, part, key), part, key))
+        found.update(part=part, hidden=bool(private) and _hiding())
+    return found
 
 
 def _changed(date: str) -> None:
@@ -599,8 +628,9 @@ async def put_morning(date: str, request: Request):
     _save(date, record)
     _prune()
     _changed(date)
+    book = _book()
     return {"ok": True, "date": date, "carried": [item["id"] for item in record["carried"]],
-            "unanswered": _unanswered(_book())}
+            "numbers": _numbers(date, book), "unanswered": _unanswered(book)}
 
 
 @router.post("/api/morning/private")

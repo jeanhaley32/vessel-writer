@@ -26,6 +26,7 @@ spoke last in. The third writes on any row, by `part` and `id` (`part` left out
 means `needs`), and with `handled` says the row is dealt with.
 `doc_show` points the owner at a document, a section or up to eight passages in it (`path`, `heading`, `quote`,
 `passages` of `quote`, `note`, `before`, `occurrence`; or `clear`). Their page acts on it only while they are in its chat, or in a conversation on a row of the Morning page, which then makes way.
+With `morning` true, and optionally `date` and `row` (a row's id), it is the Morning page that is put in front.
 The call waits a few seconds for the pages to say what they did and answers `shown` (true, false, or null when none
 answered, which is not a failure), `reason` in words, `pages` and `answered` (how many were open and answered), and, by
 passage number, `passages` (found, and how many times), `lit` and `missed`. The reasons for false are that the owner was

@@ -1,7 +1,8 @@
 // The assistant pointing (backend/extensions/show.py): a document opened, its section or passages left bright while the
 // rest of the text is dimmed (show-marks.js draws that). Only while the focus is in the chat, which keeps it, or in a
 // conversation on a row of the Morning page, which makes way; on a phone also while the chat is the sheet over the page,
-// which the show takes away, and the chat's tab brings back. Every page
+// which the show takes away, and the chat's tab brings back. The
+// Morning page and a row of it can be pointed at too: it comes over the document, or goes to the row where it is up. Every page
 // that hears a show tells the server what it did: shown, or not and why, by a name the server has words for. After a move
 // there is a way back: the button by the title, and the browser's Back.
 import { EditorView } from "../vendor/editor/vessel-editor.bundle.mjs?v=ed2";
@@ -26,7 +27,7 @@ function focusedIn() {
 
 // A window that is one part alone has no document: it answers, so that what is in use can be told.
 export function answerAsPart(stream) {
-  stream.addEventListener("stream", ({ detail }) => { if (detail.type === "show") answer(detail.id, detail.clear ? { shown: true } : { shown: false, reason: "part" }); });
+  stream.addEventListener("stream", ({ detail }) => { if (["show", "show_morning"].includes(detail.type)) answer(detail.id, detail.clear ? { shown: true } : { shown: false, reason: "part" }); });
 }
 
 // Where `place` ({ line, col, quote }) is now: the occurrence of its words nearest to where the server saw them.
@@ -38,7 +39,7 @@ function locate(doc, { line, col, quote }) {
 }
 
 export class Show {
-  #documents; #reading; #preview; #button; #morning; #small; #figure; #toChat; #notice; #asked = 0; #here = null;      // the path what is lit belongs to
+  #documents; #reading; #preview; #button; #title; #morning; #small; #figure; #toChat; #notice; #asked = 0; #here = null;      // the path what is lit belongs to
   #view = null;          // the editor of the open document
   #follow = true;        // the owner's switch, kept by the server, which tells no page to move while it is off
   #target = null;        // where this is taking the page, so that it is not taken for the owner's own switch
@@ -54,6 +55,7 @@ export class Show {
   constructor({ stream, documents, reading, preview, button, morning, small, figure, toChat, notice }) {
     this.#documents = documents; this.#reading = reading; this.#preview = preview; this.#button = button;
     this.#morning = morning; this.#small = small; this.#figure = figure; this.#toChat = toChat; this.#notice = notice;
+    this.#title = button.previousElementSibling;
     stream.addEventListener("stream", ({ detail }) => this.#heard(detail));
     for (const type of ["keydown", "pointerdown", "wheel", "touchstart"]) {
       preview.parentElement.addEventListener(type, (e) => { if (e.key !== "Escape") this.#touched++; }, { capture: true, passive: true });
@@ -89,7 +91,7 @@ export class Show {
   }
 
   #heard(event) {
-    if (event.type === "show") this.#receive(event);
+    if (event.type === "show" || event.type === "show_morning") this.#receive(event);
     else if (event.type === "show_follow") this.#follow = event.follow;
     else if (event.type === "moved") {
       for (const spot of this.#spots.values()) if (spot.path === event.old) spot.path = event.path;
@@ -123,6 +125,7 @@ export class Show {
     }
     if (morning?.unsent) return "writing";
     if (documents.opening && documents.opening !== this.#target) return "opening";      // the owner's choice; a show's own gives way
+    if (show.type === "show_morning") return !morning ? "unloaded" : !morning.shown && this.#reading.writing ? "writing" : null;
     if (documents.path !== show.path) return this.#reading.writing ? "writing" : null;
     return this.#reading.version && !morning?.shown ? "version" : null;      // under the Morning page it is not on show
   }
@@ -134,6 +137,9 @@ export class Show {
 
   // Another document is being opened: unless this is doing it, the owner is, and the way back is no longer wanted.
   opening(path) { if (path !== this.#target && path !== this.#documents.active?.path) this.#forget(); }
+
+  // The Morning page was closed: by the owner, the way back from it is no longer wanted.
+  left() { if (this.#back?.over && !this.#target) this.#forget(); }
 
   // `view` is the open document's editor, or null. `reopened`: a new one for the same document (a restart, a rename),
   // which takes the lights.
@@ -163,6 +169,7 @@ export class Show {
     const asked = ++this.#asked;
     // the first place, where a newer show overtakes one on its way; the Morning page is always a place of its own
     const spot = (!this.#morning()?.shown && this.#leaving) || this.#where();
+    if (show.type === "show_morning") { await this.#toMorning(show, asked, spot); return; }
     this.#leaving = spot;
     this.#target = show.path;
     try {
@@ -170,6 +177,16 @@ export class Show {
     } finally {
       if (asked === this.#asked) this.#target = this.#leaving = null;
     }
+  }
+
+  // Up already, the Morning page only goes to the day and the row; else it comes over the document, with a way back to it.
+  async #toMorning(show, asked, spot) {
+    const morning = this.#morning(), over = !morning.shown;
+    this.#leaving = this.#target = null;
+    morning.show(show.latest ? null : show.date, { push: over && !spot, focus: false });
+    if (over && spot) this.#offer(spot, morning);
+    const wrong = await morning.reach(show), reason = asked !== this.#asked ? "replaced" : wrong;
+    answer(show.id, reason ? { shown: false, reason } : { shown: true });
   }
 
   async #go(show, asked, spot) {
@@ -269,14 +286,15 @@ export class Show {
   }
 
   // Offered where the page was in fact moved. The first place is kept while the owner has done nothing in the document
-  // since: several shows in a row are one trip away from it.
-  #offer(spot) {
-    const { view } = this.#documents.active, now = this.#reading.preview ? this.#preview.scrollTop : view.scrollDOM.scrollTop;
-    if (!spot.morning && spot.path === this.#documents.path && Math.abs(now - (spot.preview ? spot.read : spot.top)) <= MOVED_PX) return;
-    const kept = !spot.morning && this.#back?.touched === this.#touched ? this.#back : null;
-    if (kept) { history.replaceState({ vwnShowTo: kept.n }, ""); return; }
-    const here = location.pathname + "?doc=" + encodeURIComponent(this.#documents.path);
-    this.#back = { ...spot, n: ++this.#count, touched: this.#touched };
+  // since: several shows in a row are one trip away from it. `over` is the Morning page, when that is where it went.
+  #offer(spot, over = null) {
+    const view = this.#documents.active?.view, now = this.#reading.preview ? this.#preview.scrollTop : view?.scrollDOM.scrollTop;
+    if (!over && !spot.morning && spot.path === this.#documents.path && Math.abs(now - (spot.preview ? spot.read : spot.top)) <= MOVED_PX) return;
+    const kept = !spot.morning && this.#back?.touched === this.#touched && (!over || history.state?.vwnShowTo === this.#back.n) ? this.#back : null;
+    if (over) over.carry(this.#button); else this.#title.after(this.#button);
+    if (kept) { kept.over = !!over; history.replaceState({ vwnShowTo: kept.n }, ""); return; }
+    const here = location.pathname + (over?.address ?? "?doc=" + encodeURIComponent(this.#documents.path));
+    this.#back = { ...spot, over: !!over, n: ++this.#count, touched: this.#touched };
     this.#spots.set(this.#back.n, this.#back);
     history.replaceState({ vwnShow: this.#back.n }, "", spot.url);
     history.pushState({ vwnShowTo: this.#back.n }, "", here);
@@ -286,6 +304,7 @@ export class Show {
   #forget() {
     this.#back = null;
     this.#button.hidden = true;
+    this.#title.after(this.#button);
   }
 
   goBack() {
@@ -305,6 +324,7 @@ export class Show {
     this.#target = spot.path;
     // the Morning page first, so that the document under it is not seen on the way
     if (spot.morning) this.#morning()?.back(spot.morning); else this.#morning()?.leave();
+    if (!spot.morning && new URLSearchParams(location.search).has("morning")) history.replaceState(null, "", spot.url);
     try {
       if (elsewhere) {
         await documents.open(spot.path, { quietly: !spot.focused });

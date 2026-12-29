@@ -2,11 +2,12 @@
 // (?morning, ?morning=2026-12-29) and the way back. The document underneath stays open, its session saving what was
 // typed; it is only covered, and made inert so that nothing is typed into it unseen. Loaded only where the part is on.
 import { api } from "./api.js?v=n2";
-import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n9";
-import { left, MorningStore, news, talkOf, unseen } from "./morning-store.js?v=n3";
+import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n10";
+import { left, MorningStore, news, talkOf, unseen } from "./morning-store.js?v=n4";
 
-const STYLE = "static/next/morning.css?v=n8";
+const STYLE = "static/next/morning.css?v=n9";
 const REDRAW_MS = 60000, NOTE_CAP = 2000;      // redrawn for the time: the line at now, and a day that has ended
+const MARKED_MS = 3000, SOON = 20;             // how long a row pointed at stays marked, and tenths of a second it is waited for
 const JUST_SENT_MS = 120000;                   // how long after a message its row is still where the talking is
 
 const dayIn = (text) => (/^\d{4}-\d{2}-\d{2}$/.test(text) ? text : null);      // it goes into the server's address
@@ -29,6 +30,7 @@ class Morning {
   #refocus = null;      // the control to give the focus back to once the page is drawn again
   #sent = null;         // { ref, at }: the last message sent from a row
   #scroll = null;       // where the page is to be scrolled once it is drawn
+  #marked = null; #unmark = null;      // the ref of the row the assistant points at, for a moment
 
   // `bar` is the list's top row. `main` is where a document shows, null in a window that has none (the list's own),
   // where the button asks `elsewhere()`. `stream` is comment-store.js's. `keys` is the list of keyboard shortcuts.
@@ -77,8 +79,8 @@ class Morning {
     catch (e) { this.#notice(`${on ? "Not hidden" : "Still hidden"}: ${reason(e)}`); return false; }
   }
 
-  // Asked for: by the button, the palette or the address.
-  show(date = null, { push = true } = {}) {
+  // Asked for: by the button, the palette, the address or the assistant, who leaves the focus where it is.
+  show(date = null, { push = true, focus = true } = {}) {
     date = dayIn(date);
     this.#address = date ? "?morning=" + date : "?morning";
     if (push && location.search !== this.#address) history.pushState(null, "", this.#address);
@@ -90,7 +92,7 @@ class Morning {
     this.#store.ask(date);
     this.still();
     this.#draw();
-    if (!was) this.#root.focus({ preventScroll: true });
+    if (!was && focus) this.#root.focus({ preventScroll: true });
   }
 
   // ---- for show.js, which takes the owner from here to a document and back ----
@@ -108,6 +110,33 @@ class Morning {
 
   // Where the page is, to be come back to.
   get place() { return { date: this.#store.shown?.date ?? this.#store.date, scroll: this.#root.scrollTop, open: [...this.#open] }; }
+
+  get address() { return this.#address; }
+
+  // The way back (show.js) is by the title, which this page covers: it stays in sight here instead.
+  carry(back) { this.#root.prepend(back); }
+
+  // Once the page is up: brings a row into sight and marks it for a moment. What stood in the way, or null.
+  async reach({ date, part, row }) {
+    const ref = part && `${part}:${row}`, there = () => this.#store.shown?.date === date;
+    const found = () => this.#root.querySelector(`[data-row="${CSS.escape(ref)}"]`);
+    for (let i = 0; i < SOON && !(there() && (!ref || found())); i++) await new Promise((ok) => setTimeout(ok, 100));
+    if (!this.shown || !there()) return "unread";
+    if (!ref) return null;
+    const node = found();
+    if (!node) return "row";
+    clearTimeout(this.#unmark);
+    this.#point(ref);
+    this.#unmark = setTimeout(() => this.#point(null), MARKED_MS);
+    const at = node.getBoundingClientRect(), within = this.#root.getBoundingClientRect();
+    this.#root.scrollTop += at.top - within.top - Math.max(0, within.height - at.height) / 3;
+    return null;
+  }
+
+  #point(ref) {
+    this.#marked = ref;
+    for (const node of this.#root.querySelectorAll("[data-row]")) node.classList.toggle("mo-shown", node.dataset.row === ref);
+  }
 
   // Off show for a document that is already underneath. The address and its history are the caller's.
   leave() { if (this.shown) this.#uncover(); }
@@ -129,7 +158,7 @@ class Morning {
   // What is underneath changed by itself (opened again, renamed, deleted): the page, its address and its title stay.
   still() {
     if (!this.shown) return;
-    history.replaceState(null, "", this.#address);
+    history.replaceState(history.state?.vwnShowTo ? history.state : null, "", this.#address);      // the way back (show.js) knows its entry by it
     this.#title();
     this.#files.showCurrent(null);
   }
@@ -225,13 +254,14 @@ class Morning {
         : [el("h1", "", "Morning"), say(`A page of what needs you today, from your calendar, messages, tickets and alerts. ${this.#assistant} fills it in, and has not put anything here yet.`)];
     } else {
       content = drawMorning(page, { assistant: this.#assistant, today: isoDay(new Date()), open: this.#open, drawn,
-        mark: (ids, mark) => this.#mark(ids, mark), toggle: (ref) => this.#toggleTalk(ref), composer: (ref, listed) => this.#composer(ref, listed),
+        mark: (id, mark) => this.#mark(id, mark), toggle: (ref) => this.#toggleTalk(ref), composer: (ref, listed) => this.#composer(ref, listed),
         drafting: (ref) => !!this.#drafts.get(ref)?.trim(), unhandle: (ref) => this.#unhandle(ref), openDoc: (path) => this.#openDoc(path),
         go: (to, ref) => { if (ref) this.#open.add(ref); this.show(to === page.dates[0] ? null : to, { push: false }); },
         hide: (on) => this.#press(on) });
       if (failed) content.unshift(el("p", "mo-stale", "The server could not be reached, so this may be out of date."));
     }
     this.#page.replaceChildren(...content);
+    if (this.#marked) this.#point(this.#marked);
     const again = key && this.#root.querySelector(`[data-key="${CSS.escape(key)}"]`);
     if (page) this.#refocus = null;
     if (again) {
@@ -262,8 +292,8 @@ class Morning {
   }
 
   // ---- what can be done to a thing ----
-  async #mark(ids, mark) {
-    try { for (const id of ids) await this.#store.mark(id, mark); }
+  async #mark(id, mark) {
+    try { await this.#store.mark(id, mark); }
     catch (e) { this.#notice(`Not saved: ${reason(e)}`); this.#store.refresh(); }
   }
 

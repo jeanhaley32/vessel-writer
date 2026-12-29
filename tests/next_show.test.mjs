@@ -602,6 +602,49 @@ try {
   await page.click("#morning-btn");
   await pause(500);
 
+  // ---- the Morning page itself pointed at ----
+  const marked = () => page.$$eval(".mo-shown", (all) => all.map((e) => e.dataset.row));
+  const rowInSight = (ref) => page.$eval(`[data-row="${ref}"]`, (e) => { const r = e.getBoundingClientRect(), m = e.closest(".mo").getBoundingClientRect(); return r.top >= m.top && r.bottom <= m.bottom; });
+  if ((await state()).up) await page.click("#morning-btn");
+  await page.evaluate(() => window.vesselNext.documents.open("Note.md"));
+  await page.waitForFunction(() => window.vesselNext.documents.path === "Note.md");
+  await page.evaluate(() => { window.vesselNext.documents.active.view.scrollDOM.scrollTop = 700; });
+  await pause(300);
+  await page.click(".cm-content");
+  same("the Morning page does not come over someone writing", [await why({ morning: true }), (await state()).up], [[false, "the cursor was in the document, not the chat"], false]);
+  await chat();
+  const docTop = () => page.evaluate(() => Math.round(window.vesselNext.documents.active.view.scrollDOM.scrollTop)), wasAt = await docTop(), entries = (await state()).entries;
+  const brought = await show({ morning: true, row: "w30" });
+  same("from the chat it comes, at the row, which is marked, and the chat keeps the focus",
+    [brought.shown, brought.reason, (await state()).up, (await state()).address, await marked(), await rowInSight("waiting:w30"), await inChat()],
+    [true, "shown on the Morning page", true, "?morning", ["waiting:w30"], true, true]);
+  if (shots) await shot("morning-row");
+  const placed = async () => [(await state()).up, (await state()).under, (await state()).address, await docTop()];
+  same("with one entry in the history, and the way back in sight", [(await state()).entries - entries <= 1, await back.isVisible(), await back.evaluate((b) => { const r = b.getBoundingClientRect(); return document.elementFromPoint(r.left + 9, r.top + 9)?.closest("#show-back") === b; })], [true, true, true]);
+  await show({ morning: true, date: YESTERDAY, row: "disk" });
+  same("up already, it goes to the day and the row, in the same entry", [(await state()).address, await marked(), await rowInSight("needs:disk"), (await state()).entries - entries <= 1], [`?morning=${YESTERDAY}`, ["needs:disk"], true, true]);
+  await pause(3300);
+  same("the mark goes by itself", await marked(), []);
+  await back.click();
+  await pause(800);
+  same("the button returns to the document and the place", [await placed(), await back.isVisible(), await page.locator(".page-bar #show-back").count()], [[false, "Note.md", "?doc=Note.md", wasAt], false, 1]);
+  await chat();
+  await show({ morning: true });
+  await page.goBack();
+  await pause(800);
+  same("and so does the browser's Back", await placed(), [false, "Note.md", "?doc=Note.md", wasAt]);
+  await chat();
+  await show({ morning: true });
+  await page.click("#morning-btn");
+  same("closed by the owner, no way back is left over", [(await state()).up, await back.isVisible()], [false, false]);
+  await openMorning();
+  if (!await talkBox().count()) await key("talk:needs:disk").click();
+  await talkBox().fill("half a thought");
+  same("nor does it move under something half written", await why({ morning: true, row: "w30" }), [false, "something half written would have been covered"]);
+  await talkBox().fill("");
+  await page.click("#morning-btn");
+  await pause(300);
+
   // ---- a phone, where the chat is over the page ----
   const phone = await browser.newPage({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
   phone.on("pageerror", (e) => errors.push(e.message));
@@ -633,6 +676,13 @@ try {
   await phone.click("#show-back");
   await pause(600);
   same("and back to the Morning page", await phone.locator("main > .mo").isVisible(), true);
+  await phone.evaluate(() => document.querySelector("#morning-btn").click());
+  await tab();
+  same("the Morning page is put in front of the chat's sheet", [(await show({ morning: true, row: "review" })).shown, await phone.locator('.mo-shown[data-row="needs:review"]').isVisible(), await sheet(), await phone.locator("#show-back").isVisible()], [true, true, false, true]);
+  await phone.click("#show-back");
+  await pause(500);
+  same("and Back is the document", await phone.locator("main > .mo").isHidden(), true);
+  await phone.evaluate(() => document.querySelector("#morning-btn").click());
   await phone.click('.mo [data-key="talk:needs:disk"]');
   await phone.locator('.mo [data-key="draft:needs:disk"]').click();
   same("a Talk box on a phone", [(await show({ path: "Note.md", passages: passages.slice(0, 2) })).shown, await phone.evaluate(() => document.activeElement === document.body)], [true, true]);

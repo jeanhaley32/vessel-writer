@@ -14,9 +14,9 @@ const own = (map, id) => (map && Object.hasOwn(map, id) ? map[id] : undefined); 
 export const talkOf = (page, part, id) => own(own(page.talk, part), id);
 export const unseen = (message) => message.by === "assistant" && !message.seen;
 
-// The things that need the owner: those listed, then those carried over, each with the owner's tick and its conversation.
+// The things that need the owner: those listed, then those carried over, each with its number, the owner's tick and its conversation.
 export function things(page) {
-  return [...page.morning.needs, ...page.carried].map((item) => ({ item, mark: own(page.marks, item.id), talk: talkOf(page, "needs", item.id) }));
+  return [...page.morning.needs, ...page.carried].map((item) => ({ item, number: own(page.numbers, item.id), mark: own(page.marks, item.id), talk: talkOf(page, "needs", item.id) }));
 }
 
 export const left = (page) => things(page).filter((t) => !t.mark && !t.talk?.handled).length;

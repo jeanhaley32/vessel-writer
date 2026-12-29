@@ -213,7 +213,7 @@ func registerMorningTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Too
 	mcp.AddTool(s, add(&mcp.Tool{
 		Name: "morning_get",
 		Description: "Read the latest Morning page, or one day's: the morning as it was put, every row with its id, what " +
-			"was carried over or kept, the owner's marks (done or tomorrow, by id), the conversations by part and id under " +
+			"was carried over or kept, the owner's marks (done or tomorrow, by id), the numbers the needs have on the page (by id; one put off has none), the conversations by part and id under " +
 			"talk, and under unanswered every conversation the owner spoke last in, with part, id, the row's own words and " +
 			"the messages. delivered false means their message never reached you any other way.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in morningGetArgs) (*mcp.CallToolResult, map[string]any, error) {

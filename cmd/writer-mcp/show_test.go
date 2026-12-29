@@ -64,12 +64,21 @@ func TestDocShowClearNeedsNoPath(t *testing.T) {
 	}
 }
 
+func TestDocShowCanShowTheMorningPage(t *testing.T) {
+	sent := sentBy(t, showArgs{Morning: true, Date: "2026-12-29", Row: "disk"})
+	if len(sent) != 3 || sent["morning"] != true || sent["date"] != "2026-12-29" || sent["row"] != "disk" {
+		t.Errorf("sent %v", sent)
+	}
+}
+
 func TestDocShowRefusesWhatCannotBeShownWithoutAsking(t *testing.T) {
 	c := toolsOnDeadWriter(t)
 	for name, in := range map[string]showArgs{
 		"no path":        {Heading: "Plan"},
 		"too many":       {Path: "a.md", Passages: make([]showPassage, 9)},
 		"an empty quote": {Path: "a.md", Passages: []showPassage{{Quote: " "}}},
+		"both":           {Morning: true, Path: "a.md"},
+		"a row alone":    {Path: "a.md", Row: "disk"},
 		"clear and more": {Clear: true, Quote: "a"},
 	} {
 		_, _, err := showDoc(context.Background(), c, in)

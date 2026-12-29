@@ -28,7 +28,7 @@ has them and the small edits that change it, `flow-picture.js` which part of its
 Typst's, `flow-scene.js` what the source says by now shown in the picture before Typst has drawn it, `flow-editor.js` with `flow-bar.js`,
 `flow-keys.js` and `flow-layers.js` editing it by clicking and dragging on the picture (it takes any host: `tests/pages/flow_host.html` is the smallest), `show.js` the assistant pointing at a section or numbered passages (`POST /api/show`,
 `backend/extensions/show.py`; writer-mcp's `doc_show`) with `show-marks.js` what is drawn for it and how it follows the
-text (a page acts only while the focus is in its chat, each says what it did, and after a move there is a way back), `view.js` the View menu, `ruler.js` the width ruler and `focus.js` the paragraph in hand,
+text (a page acts only while the focus is in its chat, each says what it did, and after a move there is a way back; the Morning page can be pointed at the same way), `view.js` the View menu, `ruler.js` the width ruler and `focus.js` the paragraph in hand,
 `small.js` with `small.css` the phone's and the upright tablet's layout (the list as a drawer, the side pane as a sheet under a bar of tabs on a phone). In
 the bottom bar, `assistant.js` and `assistant-status.js` are what the assistant runs on, `listening.js` and
 `listening-switch.js` whether it sees your edits, `activity.js` and `activity-line.js` what it is doing. `next.js` is the wiring.

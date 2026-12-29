@@ -44,7 +44,7 @@ import { Reading, versionRows } from "./reading.js?v=n19";
 import { Ruler } from "./ruler.js?v=n3";
 import { SlidingPane } from "./slide.js?v=n6";
 import { showExtension } from "./show-marks.js?v=n3";
-import { answerAsPart, Show } from "./show.js?v=n10";
+import { answerAsPart, Show } from "./show.js?v=n11";
 import { SidePane } from "./side.js?v=n7";
 import { SmallScreen } from "./small.js?v=s4";
 import { DocumentState } from "./state.js?v=n1";
@@ -589,10 +589,10 @@ parts.addEventListener("morning", () => { morning?.show(); window.focus(); });
 // The Morning page. Nothing of it is loaded while it is switched off.
 if (!OFF.has("morning") && (!solo || solo === "documents")) {
   try {
-    const { setUpMorning } = await import("./morning.js?v=n17");
+    const { setUpMorning } = await import("./morning.js?v=n18");
     morning = await setUpMorning({ bar: $(".ws-bar"), main: solo ? null : $("main"), stream: commentStore, keys: $("#keys dl"), documents, files, notice,
       arrivals, assistant: CONFIG.assistant || "Assistant", elsewhere: () => parts.openMorning(), onShow: () => small?.away(),
-      onClose() { showTitle(documents.path); files.showCurrent(documents.path); } });
+      onClose() { show?.left(); showTitle(documents.path); files.showCurrent(documents.path); } });
     if (!solo) Object.assign(COMMANDS, { Morning: () => morning.show(), "Hide or show private": () => morning.togglePrivate() });
   } catch (e) { clientLog("error", `next: the Morning page did not load: ${e.message}`); }
 }

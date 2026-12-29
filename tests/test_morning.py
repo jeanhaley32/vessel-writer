@@ -346,6 +346,20 @@ class MarkTest(Case):
         self.assertEqual(self.ids(page), (["review"], []))
         self.assertEqual(page["morning"]["needs"][0]["what"], "Listed again")
 
+    def test_the_needs_are_numbered_when_put_and_a_mark_moves_no_other(self):
+        self.put(morning(day(1), needs=("old",)))
+        self.mark(day(1), "old", "tomorrow")
+        self.assertEqual(self.get()["numbers"], {})
+        out = self.put(morning(day(), needs=("disk", "review", "quote")))
+        self.assertEqual(out["numbers"], {"disk": 1, "review": 2, "quote": 3, "old": 4})
+        self.assertEqual(self.get()["numbers"], out["numbers"])
+        self.mark(day(), "disk", "done")
+        self.mark(day(), "review", "tomorrow")
+        self.assertEqual(self.get()["numbers"], {"disk": 1, "quote": 3, "old": 4})
+        self.mark(day(), "review", "none")
+        self.assertEqual(self.get()["numbers"], out["numbers"])
+        self.assertEqual(self.put(morning(day(), needs=("quote", "disk")))["numbers"], {"quote": 1, "disk": 2})
+
     def test_marks_go_on_the_latest_morning_only(self):
         self.put(morning(day(1)))
         self.put(morning(day()))

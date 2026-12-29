@@ -10,8 +10,11 @@ those.
 
 ## What the owner can do
 
-- **Done** strikes a thing through. **Tomorrow** takes it off, and it is on the next morning whether or not the
-  assistant lists it again. Ticks are kept on the server, so they follow the owner between devices, and are set on the
+- Each need has a number, the same one the assistant is given, so either can say "number 3". Numbers follow the order
+  of the page, with what was carried over last, and are given when the morning is put: marking one does not move the
+  others.
+- **Done** strikes a thing through. **Tomorrow** moves it to the end of the list, greyed and without a number, until
+  **Bring back** returns it to its place; and it is on the next morning whether or not the assistant lists it again. Ticks are kept on the server, so they follow the owner between devices, and are set on the
   latest morning only. Done belongs to its day: a thing listed again on a later one is open again.
 - **Talk** opens the conversation on one row, under the row: a need, an alert, a meeting (under the timeline, with its
   name), a person waiting or a ticket. Outside the needs the control shows when the row is pointed at or has the focus,
@@ -21,6 +24,11 @@ those.
   tickets go, a meeting keeps its time under the word "Private", and only the number hidden is said. Also `Ctrl Alt P`
   and the palette. It hides from a screen and is not access control: anyone who can use the writer can show it all
   again, and `GET /api/morning/latest?all=1` answers with all of it.
+
+The assistant can open the page at a day and a row (`POST /api/show` with `{"morning": true, "date", "row"}`; writer-mcp's
+`doc_show`), under the same rules as a document: only from the chat or an empty Talk box, never over something half
+written, and not with Follow switched off. The row is marked for a moment, and Back returns to the document. An id that is
+in several parts means the need. A private row is not shown while private things are hidden.
 
 ## Conversations
 
@@ -123,8 +131,8 @@ they are hidden.
 | Route | What it does |
 |---|---|
 | `GET /api/morning` | the dates there are, latest first, and `hide_private` |
-| `GET /api/morning/{date}` or `/latest` | one morning, every row with its id, with `marks`, `talk[part][id]`, `elsewhere` and `unanswered`; private things left out while hidden, unless `?all=1` |
-| `PUT /api/morning/{date}` | check and store a morning |
+| `GET /api/morning/{date}` or `/latest` | one morning, every row with its id, with `marks`, `numbers` (of the needs, by id; one put off has none), `talk[part][id]`, `elsewhere` and `unanswered`; private things left out while hidden, unless `?all=1` |
+| `PUT /api/morning/{date}` | check and store a morning; answers with `carried`, `numbers` and `unanswered` |
 | `POST /api/morning/mark` | `{date, id, mark: done \| tomorrow \| none}` |
 | `POST /api/morning/note` | `{date, part, id, text}`, the owner's message |
 | `POST /api/morning/reply` | `{part, id, text, handled, date, note}`, the assistant's; only `id` and `text` are required |
@@ -135,4 +143,4 @@ they are hidden.
 Where `part` is left out it means `needs`.
 
 Open pages follow along on `/api/comments/stream`, which they already hold: an event of type `morning` carries the date
-that changed, or `hide_private`, and nothing of the morning itself.
+that changed, or `hide_private`, and nothing of the morning itself. One of type `show_morning` has the date and the id of the row pointed at.

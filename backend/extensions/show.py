@@ -1,4 +1,4 @@
-"""Show: the assistant points the owner at a document, and at places in it (writer-mcp's doc_show).
+"""Show: the assistant points the owner at a document and at places in it, or at the Morning page (writer-mcp's doc_show).
 
 POST /api/show finds the passages in the document's text as it is now and says so on the comments' stream, which every
 page already holds. A page acts on it only while the focus is in its chat. Each page that hears it answers
@@ -21,7 +21,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 import school
 import siteconfig
 
-from . import comments, registry, statefile
+from . import comments, features, morning, registry, statefile
 
 router = APIRouter()
 _STATE = "show"
@@ -57,6 +57,9 @@ REASONS = {
     "covered": "on that small screen something was over the document",
     "missing": "nothing that was asked for could be lit in the document",
     "sight": "it could not be brought into sight",
+    "unloaded": "that window was opened without the Morning page: a reload brings it",
+    "unread": "the Morning page came up, but that day could not be read",
+    "row": "the Morning page came up, but the row was not on it",
 }
 NOT_IN_USE = ("away", "part")      # said only where no page has more to say
 MISSED = {"missing": "not in the document as the page has it", "unmarked": "its block is bright, but the words could not be marked in the rendered view"}
@@ -331,15 +334,40 @@ def _asked_for(body: dict, path: str, text: str) -> tuple[dict, dict]:
     return event, told
 
 
+async def _show_morning(body: dict) -> dict:
+    if any(body.get(key) for key in ("path", "heading", "quote", "passages")):
+        raise HTTPException(400, "morning takes a date and a row, and nothing of a document")
+    day, row = _words(body, "date", 10), _words(body, "row", 200)
+    told: dict = {"ok": True}
+    no = lambda reason: {**told, "shown": False, "reason": reason, "pages": comments.listeners(), "answered": 0}
+    if not features.enabled("morning"):
+        return no("the Morning page is switched off")
+    at = morning.place(day, row)
+    told["date"] = at["date"]
+    if at["hidden"]:
+        return no("that is private, and Hide private is on")
+    if not _follows():
+        return no("the owner has Follow switched off")
+    # a type of its own, which a page from before this leaves alone
+    out = _outcome(await _publish_and_hear({"type": "show_morning", "id": uuid.uuid4().hex[:12], "date": at["date"],
+                                            "latest": at["latest"], "part": at["part"], "row": row}))
+    if out["shown"]:
+        out = {"pages": out["pages"], "answered": out["answered"], "shown": True, "reason": "shown on the Morning page"}
+    return {**told, **out}
+
+
 @router.post("/api/show")
 async def show(body: dict):
-    """{path, heading?, quote?, before?, occurrence?, passages?: [{quote, before?, occurrence?, note?}]}, or {clear: true}.
+    """{path, heading?, quote?, before?, occurrence?, passages?: [{quote, before?, occurrence?, note?}]},
+    {morning: true, date?, row?} for the Morning page, the latest without a date, or {clear: true}.
     The answer has `shown` (true, false, or null where no page's answer says), `reason` in words, `pages` and `answered`."""
     if _flag(body, "clear"):
         out = _outcome(await _publish_and_hear({"type": "show", "id": uuid.uuid4().hex[:12], "clear": True}))
         if out["shown"]:
             out = {"pages": out["pages"], "answered": out["answered"], "shown": True, "reason": "the marks are off"}
         return {"ok": True, **out}
+    if _flag(body, "morning"):
+        return await _show_morning(body)
     name = _words(body, "path", PATH_CAP)
     if not name:
         raise HTTPException(400, "path is required")
