@@ -222,5 +222,10 @@ body.next.full { grid-template-rows: minmax(0, 1fr); }      /* the bars are gone
 .move .choices button:is(:hover, :focus-visible) { background: var(--bg); }
 @media (hover: none) { .move .choices button { min-height: 44px; } }
 
+/* the question after a rename or a move */
+.link-moves { width: min(420px, calc(100vw - 32px)); display: grid; gap: var(--s-3); }
+.link-moves ul { max-height: 40dvh; margin: 0; padding: 0; overflow-y: auto; list-style: none; overflow-wrap: anywhere; font: var(--fs-3)/1.8 var(--ui); }
+.link-moves small { margin-inline-start: var(--s-1); color: var(--ink-3); font-size: var(--fs-1); }
+
 @media (max-width: 640px) { #save-now, #connection:not([data-state="offline"]), #connection span:last-child { display: none; } #connection { margin-right: 0; } }
 @media (max-width: 760px) { .top .wordmark, .top #classic, .top .tool span, ui-dialog-shortcut { display: none; } }

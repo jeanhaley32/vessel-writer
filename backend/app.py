@@ -46,6 +46,7 @@ from vfs import VFS, BadPath, norm as _norm
 from extensions import features, registry
 from extensions import ingestion
 from extensions import hidden
+from extensions import linkmoves
 from extensions import comments
 from extensions import board as boards
 
@@ -648,6 +649,39 @@ async def _apply_proposal(path: str, comment: dict, detach_comments: bool):
 comments.bind_editor(_apply_proposal)
 
 
+async def _rewrite_links(path: str, splices_for) -> bool:
+    """The splices splices_for(text) gives, made to the document as it is now: POST /api/move/links. Comments follow,
+    open tabs get them as they happen, and what they replace stays in the history. Refused rather than take the text
+    a proposal is about. False when there was nothing to change."""
+    def work(session):
+        doc = vfs.read(path, live_only=True)
+        if doc is None:
+            raise HTTPException(404, "it is not there any more")
+        current = _session_text(session) if session is not None else doc["content"]
+        group = splices_for(current)
+        if not group:
+            return False
+        updated = _splice_group(current, group)
+        steps = _steps(current, [group]) if comments.open_quoted(path) else None
+        if _lost_comments(path, current, updated, steps):
+            raise HTTPException(409, "a proposed change quotes one of its links")
+        _store(path, current)        # what a tab had typed but not yet saved, so that the history has it
+        if session is not None:
+            _apply_as_owner(path, session, [group])
+        _follow_comments(path, current, updated, steps)
+        _store(path, updated, keep_previous=True)
+        return True
+    return await _with_session(path, work)
+
+
+def _live_text(path: str) -> str | None:
+    session = _ysessions.get(path)
+    return _session_text(session) if session is not None else (vfs.read(path, live_only=True) or {}).get("content")
+
+
+linkmoves.bind(vfs, _live_text, _rewrite_links)
+
+
 def _edit(path: str, session: dict | None, ops: list[EditOp], detach_comments: bool = False):
     doc = vfs.read(path)
     if doc is None or path in {t["path"] for t in vfs.tombstones()}:
@@ -735,10 +769,7 @@ async def replace_doc(body: ReplaceBody):
 @app.get("/api/comments/orphans")
 async def comment_orphans(path: str = "", folder: str = ""):
     """The comments whose quoted text is no longer in their document."""
-    def text_of(name: str) -> str | None:
-        session = _ysessions.get(name)
-        return _session_text(session) if session is not None else (vfs.read(name, live_only=True) or {}).get("content")
-    return {"comments": comments.orphans(text_of, _norm(folder), _norm(path))}
+    return {"comments": comments.orphans(_live_text, _norm(folder), _norm(path))}
 
 
 @app.get("/api/search")
@@ -1058,20 +1089,13 @@ async def _merge_external(path: str, session: dict, new: str, max_chars: int | N
                 log.exception("could not place Rodin's cursor in %s", path)
 
 
-def _apply_splices(session: dict, groups: list[list[tuple[int, int, str]]]) -> None:
-    """Apply groups of (at, delete, insert) splices, as one Yjs transaction by
-    the session's own client, then broadcast it and show Rodin's cursor after
-    the last one. A group is ascending and non-overlapping, positioned in the
-    text the groups before it left. That client is how a tab attributes text to
-    Rodin, so the splices must be exactly the edit: an anchored insert goes in
-    as itself, never as an equivalent diff that would shift which characters
-    count as his. pycrdt indexes text by UTF-8 byte, so character offsets are
+def _splice_doc(doc: Doc, groups: list[list[tuple[int, int, str]]]) -> tuple[bytes, str]:
+    """Apply groups of (at, delete, insert) splices to `doc` as one Yjs transaction by its client; returns the
+    update that carries it and the text it left. A group is ascending and non-overlapping, positioned in the
+    text the groups before it left. pycrdt indexes text by UTF-8 byte, so character offsets are
     converted, once per group in a single pass over the text it covers. A group
     is applied front to back: pycrdt finds a position quickly when the last one
     was just before it, and a hundred times slower when it was just after."""
-    if not groups:
-        return
-    doc = session["doc"]
     text = doc.get("content", type=Text)
     before = doc.get_state()
     current = str(text)         # read once per group, not per splice; pycrdt's read beats rebuilding it in Python
@@ -1093,8 +1117,20 @@ def _apply_splices(session: dict, groups: list[list[tuple[int, int, str]]]) -> N
                     text.insert(start, insert)
                 shift += len(insert.encode()) - width
             current = str(text)
+    return doc.get_update(before), current
+
+
+def _apply_splices(session: dict, groups: list[list[tuple[int, int, str]]]) -> None:
+    """The splices by the session's own client, then broadcast and Rodin's cursor shown after
+    the last one. That client is how a tab attributes text to
+    Rodin, so the splices must be exactly the edit: an anchored insert goes in
+    as itself, never as an equivalent diff that would shift which characters
+    count as his."""
+    if not groups:
+        return
+    update, current = _splice_doc(session["doc"], groups)
     path = next(p for p, s in _ysessions.items() if s is session)
-    _broadcast(path, base64.b64encode(doc.get_update(before)).decode())
+    _broadcast(path, base64.b64encode(update).decode())
     last = groups[-1]
     # where the last splice ends in the finished text
     end = last[-1][0] + sum(len(insert) - delete for _, delete, insert in last[:-1]) + len(last[-1][2])
@@ -1103,6 +1139,15 @@ def _apply_splices(session: dict, groups: list[list[tuple[int, int, str]]]) -> N
     except Exception:
         # presence is a nicety; it must never fail the write it decorates
         log.exception("could not place Rodin's cursor in %s", path)
+
+
+def _apply_as_owner(path: str, session: dict, groups: list[list[tuple[int, int, str]]]) -> None:
+    """The splices by a client of their own, so that no tab shows them as the assistant's words."""
+    other = Doc(client_id=secrets.randbits(30) + 1)
+    other.apply_update(session["doc"].get_update())
+    update, _ = _splice_doc(other, groups)
+    session["doc"].apply_update(update)
+    _broadcast(path, base64.b64encode(update).decode())
 
 
 # Rodin has no editor tab, so it publishes its own presence: a named cursor at

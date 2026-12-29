@@ -76,7 +76,7 @@ function find(items, value) {
 }
 
 export class Files {
-  #tree; #menu; #documents; #askName; #choose; #notice; #workspaces; #entry; #more;
+  #tree; #menu; #documents; #askName; #choose; #notice; #workspaces; #entry; #more; #moved;
   #etag = null; #busy = false; #dragged = null; #waiting = null;
   #noted = {};      // path → how many open comments it has
   #details = localStorage.getItem(DETAILS) === "1"; #dated = null; #day = "";      // #dated: path → document, while details show
@@ -85,11 +85,13 @@ export class Files {
   // askName({ title, value, action }) resolves with a name or null, and choose({ title, choices }) with one of the choices'
   // values or null; notice(text, action, run) offers an undo. `workspaces` is the store, `entry(row)` what the row menu offers
   // about them ({ label, run(anchor) } or null), and `more(row)` the other parts' entries for a row ([{ label, run() }]).
-  constructor({ tree, menu, documents, askName, choose, notice, onList, workspaces, entry, more = () => [] }) {
+  // onMoved({ old, new, kind }) is told of each rename and move that was made.
+  constructor({ tree, menu, documents, askName, choose, notice, onList, onMoved, workspaces, entry, more = () => [] }) {
     this.#tree = tree; this.#menu = menu; this.#documents = documents; this.#askName = askName; this.#choose = choose; this.#notice = notice;
     this.#workspaces = workspaces; this.#entry = entry; this.#more = more;
     workspaces.addEventListener("changed", () => this.#draw());
     this.onList = onList;
+    this.#moved = onMoved;
     tree.addEventListener("action", (e) => { if (!isFolder(e.detail.value)) documents.open(e.detail.value.slice(2)); });
     tree.addEventListener("expandedchange", () => queueMicrotask(() => this.#remember()));
     tree.addEventListener("contextmenu", (e) => {
@@ -275,9 +277,13 @@ export class Files {
     const from = value.slice(2);
     if (from === to) return;
     const newPath = (path) => (path === from ? to : isFolder(value) && path.startsWith(from + "/") ? to + path.slice(from.length) : null);
-    await this.#attempt(`move “${nameOf(from)}”`, () => this.#documents.moving(newPath, () =>
-      api("POST", "api/move", { old: from, new: to, kind: isFolder(value) ? "folder" : "document" })));
+    const kind = isFolder(value) ? "folder" : "document";
+    let made = null;
+    await this.#attempt(`move “${nameOf(from)}”`, async () => {
+      made = await this.#documents.moving(newPath, () => api("POST", "api/move", { old: from, new: to, kind }));
+    });
     this.#workspaces.refresh();      // a workspace follows what is renamed
+    if (made && made.path !== from) this.#moved({ old: from, new: made.path, kind });
   }
 
   async remove(value) {
