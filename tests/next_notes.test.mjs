@@ -176,7 +176,7 @@ try {
   // the document's own words can be added from here too, with or without the notes on show
   await gaps.nth(1).evaluate((b) => b.click());
   same("the menu says what can be added between blocks", await page.locator("#add-menu ui-menu-item:visible").evaluateAll((items) => items.map((i) => i.getAttribute("value"))),
-    ["text", "h2", "h3", "bullet", "numbered", "task", "quote", "code", "note", "divider"]);
+    ["text", "h2", "h3", "bullet", "numbered", "task", "quote", "code", "figure", "note", "divider"]);
   await pick("text");
   await page.locator("#preview .text-box").fill("Between, in **markdown**.");
   await page.keyboard.press("Shift+Enter"); await page.keyboard.type("A second line.");

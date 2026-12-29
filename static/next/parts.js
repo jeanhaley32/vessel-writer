@@ -1,11 +1,11 @@
-// A part of the writer in a window of its own, to give it its own screen: the document list, the chat, the tickets or
-// the terminal. The window is this same page with ?part=<name>; it shows that part alone and opens no document. While
+// A part of the writer in a window of its own, to give it its own screen: the document list, the chat, the tickets, the
+// figures or the terminal. The window is this same page with ?part=<name>; it shows that part alone and opens no document. While
 // it is open the writer's own window leaves the part out, and closing it puts the part back. The windows find each other
 // over a BroadcastChannel, so everything stays in this browser.
 //
-// Events, in the writer's own window: "out" { part }, "back" { part }, and "open" { path } when a document was chosen in
-// the list's window.
-export const PARTS = { documents: ["Document list", 340, 900], chat: ["Chat", 520, 900], tickets: ["Tickets", 520, 900], terminal: ["Terminal", 960, 700] };
+// Events, in the writer's own window: "out" { part }, "back" { part }, "open" { path } when a document was chosen in
+// the list's window, and "insert" { path } when a figure was to go into the open document.
+export const PARTS = { documents: ["Document list", 340, 900], chat: ["Chat", 520, 900], tickets: ["Tickets", 520, 900], figures: ["Figures", 520, 900], terminal: ["Terminal", 960, 700] };
 const MISSED_AFTER_MS = 4000, PING_MS = 2000;
 
 export class Parts extends EventTarget {
@@ -51,6 +51,7 @@ export class Parts extends EventTarget {
       if (fresh) this.#tell("out", { part: data.part });
     } else if (data.kind === "gone") this.#back(data.part);
     else if (data.kind === "open") { this.#say({ kind: "taken" }); this.#tell("open", { path: data.path }); }
+    else if (data.kind === "insert") this.#tell("insert", { path: data.path });
   }
 
   #back(part) { if (this.#seen.delete(part)) this.#tell("back", { part }); }
@@ -62,6 +63,9 @@ export class Parts extends EventTarget {
     const [, width, height] = PARTS[part];
     window.open(`${location.pathname}?part=${part}`, "vwn-" + part, `popup,width=${width},height=${height}`);
   }
+
+  // In the figures' window: the figure goes into the document in the writer's own.
+  insert(path) { this.#say({ kind: "insert", path }); }
 
   // A passage to ask about goes to the chat's own window.
   ask(passage) { this.#say({ kind: "ask", passage }); }

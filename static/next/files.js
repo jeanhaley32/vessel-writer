@@ -1,6 +1,6 @@
 // The document list: the server's folders and documents as a ui-sdk tree, kept up to date by polling, with the row
 // menu, moving into folders (by dragging or from the menu), and the operations behind them.
-import { codeLanguage } from "../code.js?v=cf1";
+import { codeLanguage } from "../code.js?v=cf1F";
 import { api } from "./api.js?v=n2";
 import { download } from "./download.js?v=n1";
 

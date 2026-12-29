@@ -1,0 +1,88 @@
+// A figure open as a document: its source in the editor and its picture, side by side where there is room and the
+// picture above where there is not (figure.css), or the picture alone for Preview. The picture follows the typing.
+//
+// For what is built over the picture (a graphical editor):
+//   tools              an empty element under the picture, for a toolbar
+//   source             the source as it now is, "" when no figure is on show
+//   replace(from, to, text)  puts `text` in place of that range of `source`, as one edit to undo; false when it cannot
+//   "drawn" event      { source, figure, svg } for each new picture, a new theme's too: what it was drawn from, the
+//                      .typst-figure element, and the <svg> in its shadow root. `drawn` holds the last of them.
+import { Picture } from "./figure-draw.js?v=n1F";
+import { change } from "./notes.js?v=n2";
+
+const REDRAW_AFTER_MS = 600, WIDE_PX = 760;
+
+export class FigureView extends EventTarget {
+  #work; #root; #failure; #picture;
+  #session = null; #path = null; #timer = null;
+  #asked = null; #failed = false;
+  drawn = null;
+
+  // `work` holds the editor and `root`, the view of the picture beside it (next.html's #work and #figure-view).
+  constructor(work, root) {
+    super();
+    this.#work = work; this.#root = root;
+    this.#failure = root.querySelector(".figure-failure");
+    this.tools = root.querySelector(".figure-tools");
+    this.#picture = new Picture(root.querySelector(".figure-stage"), {
+      viewer: true,
+      onDrawn: (figure, source) => {
+        if (source === this.#asked) this.#say("", source);
+        const svg = figure.querySelector(".typst-figure-view")?.shadowRoot?.querySelector("svg");
+        this.drawn = { source, figure, svg };
+        this.dispatchEvent(new CustomEvent("drawn", { detail: this.drawn }));
+      },
+      onFailed: (message, source) => this.#say(message, source),
+    });
+    new ResizeObserver(() => { if (work.clientWidth) work.classList.toggle("wide", work.clientWidth >= WIDE_PX); }).observe(work);
+  }
+
+  // The session of the figure on show, or null for none. `alone`: without its source.
+  show(session, { alone = false } = {}) {
+    this.#session = session;
+    this.#root.hidden = !session;
+    this.#work.classList.toggle("figure", !!session);
+    this.#work.classList.toggle("alone", !!session && alone);
+    if (session?.path !== this.#path) {
+      clearTimeout(this.#timer);
+      this.#path = session?.path ?? null;
+      this.#asked = this.drawn = null;
+      this.#picture.clear();
+      this.#say("", "");
+      this.#draw();
+    } else if (session && this.source !== this.#asked) this.changed();
+  }
+
+  // The source changed, here or elsewhere.
+  changed() {
+    if (!this.#session) return;
+    clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => this.#draw(), REDRAW_AFTER_MS);
+  }
+
+  get source() { return this.#session?.view.state.doc.toString() ?? ""; }
+
+  replace(from, to, text) {
+    const view = this.#session?.view;
+    if (!view || view.dom.inert || !(from >= 0 && from <= to && to <= view.state.doc.length)) return false;
+    change(view, { changes: { from, to, insert: text } });
+    return true;
+  }
+
+  #draw() {
+    const source = this.source;
+    if (!this.#session || (source === this.#asked && !this.#failed)) return;
+    this.#asked = source;
+    this.#failed = false;
+    this.#picture.draw(source);
+  }
+
+  // Typst's message, and under it the line it is about.
+  #say(message, source) {
+    this.#failed = !!message;
+    this.#failure.hidden = !message;
+    const line = /^line (\d+):/m.exec(message)?.[1], text = line && source.split("\n")[line - 1];
+    this.#failure.replaceChildren(...(message ? [Object.assign(document.createElement("p"), { textContent: message })] : []),
+      ...(message && text ? [Object.assign(document.createElement("code"), { textContent: text })] : []));
+  }
+}

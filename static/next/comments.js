@@ -1,7 +1,7 @@
 // The comments pane: the threads in document order, the box for a new comment, the resolved ones and the assistant's notes.
 // What the comments are is in comment-store.js, where they are in the text in comment-marks.js. Comments, replies and notes
 // are other people's text and go in as text. Only what you do here takes the focus; nothing that arrives does.
-import { drawFigures } from "./figures.js?v=n4";
+import { drawFigures } from "./figures.js?v=n4F";
 import { inSource, markRendered } from "./comment-marks.js?v=n6";
 
 const KINDS = { note: "", praise: "Praise", flag: "Flag" };

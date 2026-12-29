@@ -2,6 +2,7 @@
 // the same chapters, marks and figures.
 import { api } from "./api.js?v=n2";
 import { pageTitle } from "./book-store.js?v=n1";
+import { figureTarget } from "./figure-store.js?v=n1F";
 import { withoutNotes } from "./notes.js?v=n2";
 
 const AT_ONCE = 8;
@@ -24,9 +25,37 @@ async function picture(src) {
   return { type: r.headers.get("Content-Type").split(";")[0], bytes: new Uint8Array(await r.arrayBuffer()) };
 }
 
+const parsed = (md) => new DOMParser().parseFromString(window.vesselMarkdown.sanitize(window.marked.parse(md, { gfm: true })), "text/html");
+
+// { path: source } of every figure the chapters embed, but those that are not there.
+async function figureSources(chapters) {
+  const images = chapters.flatMap((c) => [...parsed(c.md).querySelectorAll("img")]);
+  const wanted = new Set(images.map((img) => figureTarget(img.getAttribute("src"))).filter(Boolean));
+  if (!wanted.size) return new Map();
+  const there = (await api("GET", "api/structure")).documents.map((d) => d.path).filter((path) => wanted.has(path));      // a deleted one still reads
+  return new Map(await Promise.all(there.map(async (path) => [path, (await api("GET", "api/doc?collab=1&path=" + encodeURIComponent(path))).content])));
+}
+
+// An embedded figure becomes the ```typst block it holds, drawn as one is, with its caption under it.
+function embedded(page, sources) {
+  for (const img of page.querySelectorAll("img")) {
+    const path = figureTarget(img.getAttribute("src"));
+    if (!path) continue;
+    const caption = img.getAttribute("alt"), block = page.createElement("pre"), code = block.appendChild(page.createElement("code"));
+    if (!sources.has(path)) { img.replaceWith(`There is no figure ${path}.`); continue; }
+    code.className = "language-typst";
+    code.textContent = sources.get(path);
+    const under = caption ? page.createElement("p") : null;
+    if (under) under.appendChild(page.createElement("em")).textContent = caption;
+    const alone = img.parentElement.tagName === "P" && img.parentElement.childNodes.length === 1;
+    (alone ? img.parentElement : img).replaceWith(block, ...(under ? [under] : []));
+  }
+  return page;
+}
+
 // No comment reaches the file, not one the text left open either.
-function uncommented(html) {
-  const page = new DOMParser().parseFromString(html, "text/html"), comments = page.createTreeWalker(page.body, NodeFilter.SHOW_COMMENT), found = [];
+function uncommented(page) {
+  const comments = page.createTreeWalker(page.body, NodeFilter.SHOW_COMMENT), found = [];
   while (comments.nextNode()) found.push(comments.currentNode);
   found.forEach((node) => node.remove());
   return page.body.innerHTML;
@@ -44,11 +73,12 @@ export async function makeBook(book, pages) {
     })));
   }
   if (chapters.some((c) => BOARD_FENCE.test(c.md))) await loadBoards();
+  const sources = await figureSources(chapters);
   // a folder that is not a book has no id of its own
   const random = () => [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, "0")).join("");
   const id = book.id || "00000000-0000-4000-8000-" + random();
   return makeEpub({ ...book, id, chapters }, {
-    parse: (md) => uncommented(window.vesselMarkdown.sanitize(window.marked.parse(md, { gfm: true }))),
+    parse: (md) => uncommented(embedded(parsed(md), sources)),
     marks: (root, path) => { drawMarks(root, path); plainLinks(root); },
     figure, fetchImage: picture,
   });

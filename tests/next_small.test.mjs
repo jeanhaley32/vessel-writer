@@ -122,7 +122,7 @@ try {
   same("nothing sticks out sideways", await overflow(), []);
   const inTop = await page.locator(".top button:visible, .top a:visible").evaluateAll((all) => all.map((el) => el.getAttribute("aria-label") || el.textContent.trim().slice(0, 7)));
   same("the top bar is the search and a menu", inTop, ["Go to a", "Menu"]);
-  same("the tabs", await page.locator(".tabbar button:visible").evaluateAll((tabs) => tabs.map((t) => t.textContent)), ["Documents", "Comments", "Tickets", "Rodin", "Terminal"]);
+  same("the tabs", await page.locator(".tabbar button:visible").evaluateAll((tabs) => tabs.map((t) => t.textContent)), ["Documents", "Comments", "Tickets", "Figures", "Rodin", "Terminal"]);
   same("the list's tab stands for the page", await pressed(), ["documents"]);
   same("the list and the parts are away", [await drawer(), await sheet()], [false, false]);
   same("everything to press in the bars is big enough", await small(".top button, .tabbar button, .page-bar button, .page-bar a, .status button"), []);

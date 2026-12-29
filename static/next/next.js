@@ -1,7 +1,7 @@
 // The next writer: a second page on the same documents and server, built from ui-sdk's behaviours. This file wires the
 // parts together; what each does is in its own module.
 import { EditorView, markdown, syntaxHighlighting, HighlightStyle, defaultHighlightStyle, Decoration, ViewPlugin } from "../vendor/editor/vessel-editor.bundle.mjs?v=ed2";
-import { codeExtensions, codeLanguage, documentName } from "../code.js?v=cf1";
+import { codeExtensions, codeLanguage, documentName } from "../code.js?v=cf1F";
 import { imageExtensions } from "../images.js?v=cf1";
 import { bujoExtensions } from "../bujo.js?v=cf1";
 import { linkExtensions } from "../doclinks.js?v=cf1";
@@ -14,28 +14,33 @@ import { Assistant } from "./assistant.js?v=n1";
 import { clientLog } from "./api.js?v=n2";
 import { asker, chooser } from "./ask.js?v=n3";
 import { Books } from "./book-store.js?v=n1";
-import { BookBar } from "./books.js?v=n2";
+import { BookBar } from "./books.js?v=n2F";
 import { Arrivals } from "./arrivals.js?v=n1";
-import { ChatPane } from "./chat.js?v=n9";
+import { ChatPane } from "./chat.js?v=n9F";
 import { CommentMarks } from "./comment-marks.js?v=n6";
 import { CommentStore } from "./comment-store.js?v=n3";
-import { CommentsPane, proposes } from "./comments.js?v=n12";
-import { CommentPeek } from "./comment-peek.js?v=n4";
+import { CommentsPane, proposes } from "./comments.js?v=n12F";
+import { CommentPeek } from "./comment-peek.js?v=n4F";
 import { Conversation } from "./conversation.js?v=n3";
 import { Documents } from "./documents.js?v=n6";
 import { download } from "./download.js?v=n1";
+import { FigureActions } from "./figure-actions.js?v=n1F";
+import { FigureEmbeds } from "./figure-embeds.js?v=n1F";
+import { FigureGallery } from "./figure-gallery.js?v=n1F";
+import { Figures, isFigure } from "./figure-store.js?v=n1F";
+import { FigureView } from "./figure-view.js?v=n1F";
 import { paragraphInHand } from "./focus.js?v=n1";
-import { Files, titleOf } from "./files.js?v=n9";
+import { Files, titleOf } from "./files.js?v=n9F";
 import { Journal } from "./journal.js?v=n1";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
 import { noteExtensions } from "./notes.js?v=n2";
-import { Parts } from "./parts.js?v=n2";
-import { Reading, versionRows } from "./reading.js?v=n14";
+import { Parts } from "./parts.js?v=n2F";
+import { Reading, versionRows } from "./reading.js?v=n14F";
 import { Ruler } from "./ruler.js?v=n3";
 import { SlidingPane } from "./slide.js?v=n6";
 import { SidePane } from "./side.js?v=n7";
-import { SmallScreen } from "./small.js?v=s2";
+import { SmallScreen } from "./small.js?v=s2F";
 import { DocumentState } from "./state.js?v=n1";
 import { TerminalPane } from "./terminal.js?v=n1";
 import { setUpTools } from "./tools.js?v=n3";
@@ -48,6 +53,8 @@ import { Tickets } from "./tickets-data.js?v=n4";
 const $ = (selector) => document.querySelector(selector);
 const CONFIG = window.vesselConfig || {};
 const parts = new Parts(), solo = parts.mine;      // `solo`: this window is one part alone
+// What Features has switched off here. The server stops answering for those parts; the page leaves them out.
+const OFF = new Set(CONFIG.off || []);
 const LAST_KEY = "vwn_last";
 const RECENT_KEY = "vwn_recent", RECENT = 8;      // the documents opened last, newest first
 const recent = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY)) || []; } catch { return []; } };
@@ -105,7 +112,7 @@ function extensions(path, text, authorship) {
     authorshipExtension(authorship),
     paragraphInHand,
     marks.extension(),
-    EditorView.updateListener.of((u) => { if (u.docChanged) { countWords(u.state); reading.changed(); } }),
+    EditorView.updateListener.of((u) => { if (u.docChanged) { countWords(u.state); reading.changed(); figureView.changed(); } }),
   ];
 }
 
@@ -157,8 +164,28 @@ const documents = new Documents({
 const docState = new DocumentState({ saved: $("#save"), slow: $("#still-opening"), failed: $("#open-failed"), unsaved: $("#not-saved") },
   { documents, titleOf, wait: Number(new URLSearchParams(location.search).get("unsaved-wait")) || undefined });      // the wait: for the browser test
 
+// ---- figures: documents of their own, embedded in others ----
+// An embed still draws and a figure still opens where the part is switched off; what makes and lists them goes.
+const figures = new Figures(), figureView = new FigureView($("#work"), $("#figure-view"));
+const embeds = new FigureEmbeds(figures, { onOpen: (path) => documents.open(path) });
+const figureActions = OFF.has("figures") ? null : new FigureActions(figures, { documents, notice, held: () => !!reading.version,
+  ask: (what) => ask(what), choose: (what) => choose(what), send: solo === "figures" ? (path) => parts.insert(path) : null,
+  async onMade(path) { await files.sync(); workspaces.created(path, false)?.catch(() => {}); } });
+if (!figureActions) for (const el of document.querySelectorAll(".needs-figures")) el.remove();
+// the panel a link between documents opens (doclinks.js) is a document on show too
+new MutationObserver((changes, watch) => {
+  const body = changes.flatMap((c) => [...c.addedNodes]).find((node) => node.id === "doc-peek")?.querySelector(".doc-peek-body");
+  if (!body) return;
+  watch.disconnect();      // it is built once
+  embeds.draw(body);
+  new MutationObserver(() => embeds.draw(body)).observe(body, { childList: true });
+}).observe(document.body, { childList: true });
+
 // ---- reading: the rendered view and earlier versions ----
-const reading = new Reading({ article: $("#preview"), bar: $("#version-bar"), documents, notice, onChange() {
+const reading = new Reading({ article: $("#preview"), bar: $("#version-bar"), documents, notice, embeds, figures: figureActions, onChange() {
+  const figure = !reading.version && isFigure(documents.active?.path);
+  figureView.show(figure ? documents.active : null, { alone: reading.preview });
+  $("#work").hidden = reading.covering && !figure;
   $("#editor").hidden = reading.covering;
   $("#preview-toggle").pressed = reading.preview;
   $("#notes-toggle").hidden = !reading.notable;
@@ -180,7 +207,7 @@ $("#versions").addEventListener("openchange", async (e) => {
 });
 
 // ---- asking for a name ----
-const ask = asker($("#name"));
+const ask = asker($("#name")), choose = chooser($("#move"));
 async function askName({ title, value, action, where }) {
   const asked = await ask({ title, action, hint: where ? `In ${where}` : "At the top level", fields: [{ label: "Name", value }] });
   return asked && asked[0].replace(/^\/+|\/+$/g, "");
@@ -192,8 +219,8 @@ const picker = new WorkspacePicker(workspaces, { bar: $(".ws-bar"), menu: $("#ws
   confirm: $("#ws-delete"), addMenu: $("#ws-add") }, { ask, notice, tickets: !!CONFIG.tickets && !(CONFIG.off || []).includes("tickets") });
 const books = new Books();
 const bookBar = new BookBar(books, $(".book-bar"), { documents, ask, notice, onAdded: () => files.sync() });
-const files = new Files({ tree: $("#tree"), menu: $("#row-menu"), documents, askName, choose: chooser($("#move")), notice, workspaces,
-  entry: (row) => picker.entryFor(row), more: (row) => bookBar.entries(row), onList() { fillPalette(); books.load().catch(() => {}); } });
+const files = new Files({ tree: $("#tree"), menu: $("#row-menu"), documents, askName, choose, notice, workspaces,
+  entry: (row) => picker.entryFor(row), more: (row) => bookBar.entries(row), onList(list) { fillPalette(); figures.list(list.documents); books.load().catch(() => {}); } });
 new Journal($("#today"), { documents, notice, here: solo !== "documents", async onOpen(path) { await files.sync(); files.reveal(path); } });
 // Coming into a workspace opens the document it was last on.
 let inWorkspace = workspaces.chosen;
@@ -217,8 +244,6 @@ $("#save-now").onclick = () => documents.active?.save();
 $("#leave-full").onclick = () => view.set("full", false);
 $("#title button").onclick = () => { if (documents.path) files.rename("f:" + documents.path); };
 $("#download").onclick = (e) => { e.preventDefault(); download(e.currentTarget.getAttribute("href").split("?")[1], notice); };
-// What Features has switched off here. The server stops answering for those parts; the page leaves them out.
-const OFF = new Set(CONFIG.off || []);
 const hasChat = !!CONFIG.relay && !OFF.has("chat"), hasTerminal = !!CONFIG.relay && !OFF.has("activity"), hasTickets = !!CONFIG.tickets && !OFF.has("tickets");
 if (!hasChat) for (const el of document.querySelectorAll(".needs-relay:not([value='window:terminal'])")) el.remove();
 if (!hasTerminal) $('[value="window:terminal"]')?.remove();
@@ -269,7 +294,11 @@ function setUpChat() {
   conversation.addEventListener("state", showConnection);
   connection.onclick = () => { if (conversation.state === "offline") conversation.connect(); };
   showConnection();
-  chat = new ChatPane($(".chat"), conversation, { assistant: name, notice, onReply: (message) => {
+  const saveFigure = figureActions && (async (source) => {
+    const path = await figureActions.save(source);
+    return path && (() => figureActions.insert(path));
+  });
+  chat = new ChatPane($(".chat"), conversation, { assistant: name, notice, saveFigure, onReply: (message) => {
     if (solo) return;
     side.mark("chat");
     if (!side.shows("chat") && !parts.isOut("chat") && !/^\s*✓ handled:/.test(message.text)) {
@@ -359,6 +388,7 @@ const COMMANDS = {
   "Show or hide the comments": () => side.toggle("comments"),
   ...(hasTerminal && { "Show or hide the terminal": () => side.toggle("terminal") }),
   ...(hasTickets && { "Show or hide the tickets": () => side.toggle("tickets"), "New ticket": () => showTicket(null) }),
+  ...(!OFF.has("figures") && { "Show or hide the figures": () => side.toggle("figures"), "New figure": () => figureActions.create() }),
   "Larger text": () => resizeText(1),
   "Smaller text": () => resizeText(-1),
   "Save now": () => documents.active?.save(),
@@ -453,7 +483,7 @@ await Promise.all(["ui-tree", "ui-resizable", "ui-menu", "ui-tabs", "ui-popover"
   ...(hasTickets ? ["ui-select", "ui-toggle-group", "ui-segmented-control", "ui-alert-dialog"] : [])].map((tag) => customElements.whenDefined(tag)));
 if (solo) {      // one part alone: it has the window, and nothing else is set up
   document.body.classList.add("part");
-  $("#solo").append($({ documents: ".docs", chat: ".chat", tickets: ".tickets", terminal: ".terminal" }[solo]));
+  $("#solo").append($({ documents: ".docs", chat: ".chat", tickets: ".tickets", figures: ".figures", terminal: ".terminal" }[solo]));
   documents.open = (path) => parts.openDocument(path);      // a document chosen here opens in the writer's own window
 }
 if (hasChat && (!solo || solo === "chat")) setUpChat();
@@ -466,6 +496,11 @@ if (hasTerminal && (!solo || solo === "terminal")) {      // where there is an a
   const terminal = new TerminalPane($(".terminal"), { assistant: CONFIG.assistant });
   beside("terminal", { onShow: () => terminal.show(), onHide: () => terminal.hide(), focus: () => terminal.focus() });
   $('.top [data-part="terminal"]').title = `${CONFIG.assistant}'s live terminal, to step in when it needs it`;
+}
+if (figureActions && (!solo || solo === "figures")) {
+  const gallery = new FigureGallery($(".figures"), figures, figureActions, { onOpen: (path) => { small?.away(); documents.open(path); } });
+  beside("figures", { focus: () => gallery.focus() });
+  parts.addEventListener("insert", (e) => figureActions.insert(e.detail.path));
 }
 side.finish();
 if (!solo) {
@@ -489,4 +524,4 @@ parts.addEventListener("open", (e) => { documents.open(e.detail.path); window.fo
 await Promise.all([files.sync(), Promise.race([workspaces.refresh(), new Promise((ok) => setTimeout(ok, 4000))])]);
 const wanted = [new URLSearchParams(location.search).get("doc"), workspaces.opening(), localStorage.getItem(LAST_KEY)].find((path) => path && files.has(path));
 if (wanted && !solo) documents.open(wanted);
-window.vesselNext = { documents, files, parts };      // for the browser tests
+window.vesselNext = { documents, files, parts, figureView };      // for the browser tests
