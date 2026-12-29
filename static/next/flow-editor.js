@@ -700,7 +700,7 @@ export class FlowEditor {
   }
   // Whether a box here would lie in an area it is not in
   #strange([x, y], [w, h], home) {
-    return [...this.#scene.areas].some(([id, area]) => id !== home && !(home && M.heldBy(this.#flow, id).includes(home)) 
+    return [...this.#scene.areas].some(([id, area]) => id !== home && !(home && M.heldBy(this.#flow, id).includes(home))
       && Math.abs(area.x - x) < (area.w + w) / 2 + 4 && Math.abs(area.y - y) < (area.h + h) / 2 + 4);
   }
   // `area` is the one it goes into, null for none; not said, it is the one it is put down in
