@@ -81,7 +81,12 @@ try {
 
   // ---- a rename keeps the kind of file; F2 is how these are renamed ----
   const rename = async (from, typed, want) => {
-    await row("f:" + from).focus();
+    // the dialog that was just closed gives the focus back a moment later, to the row it was opened from
+    for (let settled = false; !settled;) {
+      await row("f:" + from).focus();
+      await pause(120);
+      settled = await page.evaluate((value) => document.activeElement?.getAttribute("value") === value, "f:" + from);
+    }
     await page.keyboard.press("F2");
     await answer(typed);
     same(`${from} renamed to "${typed}" is ${want}`, await moved(from === want ? "" : from, want), [want]);
