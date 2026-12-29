@@ -88,6 +88,8 @@ div.flow-picture { display: flow-root; }      /* the margins that hold the pictu
 .figure-view:not(.narrow) .figure-tools .flow-worded svg { width: clamp(16px, 8cqw, 24px); height: clamp(16px, 8cqw, 24px); }
 .figure-view:not(.narrow) .figure-tools .flow-bar ui-menu { display: block; grid-column: 1 / -1; }
 .figure-view.narrow .flow-tool:is([data-act="select"], [data-act="pan"], [data-act="ellipse"], [data-act="diamond"], [data-act="keys"]) { display: none; }      /* a finger moves the canvas as it is, and has no keys */
+.figure-view.narrow .figure-tools .flow-bar.coarse .tool { padding-inline: var(--s-1); }      /* so that some of the pieces are in sight after them */
+.figure-view.narrow .figure-tools [data-act="layers"] span { display: none; }
 .figure-says .flow-off { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-2) var(--s-3); margin: 0; }
 
 /* the list of layers: beside the picture, in a wide strip of tools, or a sheet over the foot of a narrow view */

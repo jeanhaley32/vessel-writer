@@ -27,9 +27,9 @@
 //   editor.destroy()
 import * as M from "./flow-model.js?v=6T";
 import { readPicture } from "./flow-picture.js?v=4S";
-import { FlowBar, FlowDrop, WIDTHS, make } from "./flow-bar.js?v=8V";
-import { KeyList, commandOf } from "./flow-keys.js?v=7V";
-import { LayerList } from "./flow-layers.js?v=4V";
+import { FlowBar, FlowDrop, WIDTHS, make } from "./flow-bar.js?v=9V";
+import { KeyList, commandOf } from "./flow-keys.js?v=8V";
+import { LayerList } from "./flow-layers.js?v=7V";
 import { Scene } from "./flow-scene.js?v=8V";
 import { FACES, touch } from "./flow-shape.js?v=3S";
 
@@ -544,6 +544,8 @@ export class FlowEditor {
       [left, top, right, bottom] = [Math.max(left, at.left), Math.max(top, at.top), Math.min(right, at.left + el.clientWidth), Math.min(bottom, at.top + el.clientHeight)];
     }
     for (const { el } of [this.#bars.box, this.#bars.arrow, this.#bars.area]) if (!el.hidden && !this.#root.contains(el)) bottom = Math.min(bottom, el.getBoundingClientRect().top);
+    const { el: list } = this.#layers;      // a sheet over the foot of a small view
+    if (!list.hidden && !this.#root.contains(list) && getComputedStyle(list).position === "absolute") bottom = Math.min(bottom, list.getBoundingClientRect().top);
     return { left, top, right, bottom };
   }
   // By a part of the picture, on the side where it is in sight and covers least of the boxes: above, if it is all the same
@@ -1050,14 +1052,17 @@ export class FlowEditor {
     if (!open.length) { this.#layersOpen = true; this.#showLayers({ said: "Every layer is hidden or locked. Show or unlock one, and new things can go into it." }); return false; }
     return open[0] ? layers[open[0]].name : undefined;
   }
-  #showLayers(how) {
+  // `said` stays until something else is done in the list, however often the chart is drawn anew
+  #showLayers({ rename = null, said = this.#layersSaid } = {}) {
+    this.#layersSaid = said;
     const flow = this.#flow, alone = !flow.layers.length, layers = alone ? [{ name: "Base", hidden: false, locked: false }] : flow.layers;
     const usable = flow.layers.some((layer) => !layer.hidden && !layer.locked), into = usable && this.#into;
     const things = [...flow.nodes, ...flow.areas, ...flow.edges].map((thing) => M.layerOf(flow, thing));
     this.#homeLayers();
     this.#layers.show({ alone, current: into || layers[usable || alone ? 0 : Math.max(0, layers.findIndex(({ name }) => name === this.#using))].name,
-      layers: layers.map(({ name, hidden, locked }, i) => ({ name, hidden, locked, count: things.filter((at) => at === i).length })) }, how);
+      layers: layers.map(({ name, hidden, locked }, i) => ({ name, hidden, locked, count: things.filter((at) => at === i).length })) }, { rename, said });
   }
+  #layersSaid = "";
   #homeLayers() {
     const home = this.#panel() ?? this.#root, { el } = this.#layers;
     if (el.parentElement !== home && !el.contains(document.activeElement)) home.append(el);
@@ -1066,8 +1071,8 @@ export class FlowEditor {
     if (what === "close") { this.#layersOpen = false; this.#layers.hide(); this.#layer.focus({ preventScroll: true }); this.#mark(); return; }
     if (!this.#now()) return;
     const { layers } = this.#flow, i = layers.findIndex((layer) => layer.name === name);
-    let how = {};
-    if (what === "use") { if (layers[i] && !layers[i].hidden && !layers[i].locked) this.#using = name; else how.said = `“${name}” is ${layers[i]?.hidden ? "hidden" : "locked"}, so nothing new can go into it.`; }
+    const how = { said: "" };
+    if (what === "use") { if (!layers.length) return; if (layers[i] && !layers[i].hidden && !layers[i].locked) this.#using = name; else how.said = `“${name}” is ${layers[i]?.hidden ? "hidden" : "locked"}, so nothing new can go into it.`; }
     else if (what === "add") {
       let n = Math.max(1, layers.length) + 1;
       while (layers.some((layer) => layer.name === `Layer ${n}`)) n++;
@@ -1081,16 +1086,26 @@ export class FlowEditor {
       if (this.#using === name) this.#using = below;
       this.#change((flow) => M.removeLayer(flow, name));
       how.said = `“${name}” is deleted. What was in it is in “${below}” now.`;
-    } else if (what === "move") this.#change((flow) => M.moveLayer(flow, name, value));
+    } else if (what === "move") {
+      this.#using = (this.#into || layers[0].name);      // which the first may no longer be
+      this.#change((flow) => M.moveLayer(flow, name, value));
+    }
     else if (what === "hide") this.#change((flow) => M.hideLayer(flow, name, value), { soon: true });      // only Typst knows the key without it
     else if (what === "lock") this.#change((flow) => M.lockLayer(flow, name, value));
     this.#showLayers(how);
   }
-  // What is chosen, and with an area what is in it, to a layer
+  // What is chosen, and with an area what is in it, to a layer. An arrow that is in the front layer of its two ends, as a new one is,
+  // goes on being that.
   #toLayer(name) {
     const i = this.#arrowIndex, ids = [...this.#withContents([...this.#chosen])];
-    const things = i >= 0 ? { edges: [i] } : { nodes: ids.filter((id) => !this.#isArea(id)), areas: ids.filter((id) => this.#isArea(id)) };
-    this.#change((flow) => M.setLayer(flow, name, things));
+    if (i >= 0) { this.#change((flow) => M.setLayer(flow, name, { edges: [i] })); return; }
+    const flow = this.#flow, to = flow.layers.findIndex((layer) => layer.name === name), was = (id) => M.layerOf(flow, this.#thing(id)), now = (id) => (ids.includes(id) ? to : was(id)), follow = new Map();
+    flow.edges.forEach((edge, k) => {
+      const at = Math.max(was(edge.from), was(edge.to)), next = Math.max(now(edge.from), now(edge.to));
+      if (next !== at && M.layerOf(flow, edge) === at) follow.set(next, [...follow.get(next) ?? [], k]);
+    });
+    this.#change((flow) => M.inTurn(flow, (now) => M.setLayer(now, name, { nodes: ids.filter((id) => !this.#isArea(id)), areas: ids.filter((id) => this.#isArea(id)) }),
+      ...[...follow].map(([layer, edges]) => (now) => M.setLayer(now, flow.layers[layer].name, { edges }))));
   }
   // In front of the others of its layer, or behind them. A box's place in the list is one in the layout too, so they are all given theirs.
   #reorder(front) {

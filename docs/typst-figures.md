@@ -45,6 +45,11 @@ or another boundary dropped with its middle in one joins it, and dragged out lea
 of by its title or its border and goes with all that is in it; a press on nothing in it chooses it, and a drag from there frames
 boxes. Its menu has its background, or none, and Delete with or without what is in it. "Arrange again" changes places only: sizes stay.
 
+**Layers**: the Layers button opens a list of them, the front one at the top: hide, lock, drag to another place, double click to
+rename. New things go into the marked one, or the nearest that is seen and not locked. "Move to layer" in the bar of what is chosen
+takes a boundary with what is in it, and an arrow stays in the front layer of its two ends. ] and [ bring to the front and send to
+the back within a layer. What was in a deleted layer is in the one below.
+
 Every action is a small edit of the source, written at once, so Ctrl Z takes it back, there is nothing to save, and the
 rest of the text stays as it was written. The picture shows it at once too, and is drawn by Typst when nothing has been done for a
 second or so. Dragging a box gives a place to that box only. Adding, joining or deleting gives every box the place it has, as the

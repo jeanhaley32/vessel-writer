@@ -62,8 +62,8 @@ const BARS = {
     { act: "text", icon: "M3.5 5.5V4h9v1.5M8 4v8.5M6.5 12.5h3", label: "Text", title: "Add text: click where it goes (T)", tool: true },
     { act: "arrow", icon: "M3 13 13 3M7.5 3H13v5.5", label: "Arrow", title: "Draw an arrow from one box to another (A)", tool: true },
     { act: "keys", icon: "M5.8 6a2.2 2.2 0 1 1 3.3 1.9C8.3 8.4 8 8.8 8 9.7M8 12.2v.1", label: "Keys", title: "The keys (?)" },
-    { act: "area", icon: "M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3M5.5 6.5h5v3h-5z", words: "Boundary", title: "A titled frame round some of the boxes: draw it, or choose the boxes first (F)", tool: true },
-    { act: "layers", icon: "M8 2.5 14 6 8 9.5 2 6zM2.5 9 8 12.2 13.5 9", words: "Layers", title: "The layers of the chart: hide, show and lock parts of it", tool: true },
+    { act: "area", icon: "M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3M5.5 6.5h5v3h-5z", label: "Boundary", words: "Boundary", title: "A titled frame round some of the boxes: draw it, or choose the boxes first (F)", tool: true },
+    { act: "layers", icon: "M8 2.5 14 6 8 9.5 2 6zM2.5 9 8 12.2 13.5 9", label: "Layers", words: "Layers", title: "The layers of the chart: hide, show and lock parts of it", tool: true },
     { menu: "chart", label: "Chart", options: [], more: DIRECTIONS.map((dir) => ["arrange:" + dir, { right: "Arrange again, to the right", down: "Arrange again, down", left: "Arrange again, to the left", up: "Arrange again, up" }[dir]]) },
   ],
 };
@@ -80,8 +80,9 @@ export class FlowBar {
   }
 
   #button({ act: name, label, words, title, icon, tool }, act) {
-    const button = make("button", { type: "button", className: icon ? "tool flow-tool" : "tool", title }, icon ? drawn(icon) : label, words ?? "");
-    if (words) button.classList.add("flow-worded"); else if (icon) button.setAttribute("aria-label", label);
+    const button = make("button", { type: "button", className: icon ? "tool flow-tool" : "tool", title }, icon ? drawn(icon) : label, ...(words ? [make("span", {}, words)] : []));
+    if (words) button.classList.add("flow-worded");
+    if (icon) button.setAttribute("aria-label", label);
     if (tool) button.setAttribute("aria-pressed", "false");
     button.dataset.act = name;
     button.addEventListener("click", () => act(name));

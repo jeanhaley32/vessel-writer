@@ -1,6 +1,6 @@
 // The list of a flowchart's layers, the front one at the top: which are seen, which are locked, and which new things go into.
 // It says what is wanted, `act(name, …)`; what that does to the source is flow-editor.js's.
-import { make } from "./flow-bar.js?v=8V";
+import { make } from "./flow-bar.js?v=9V";
 
 const ICONS = {
   eye: "M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8zM8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6z",
@@ -32,7 +32,10 @@ export class LayerList {
     this.#remove = make("button", { type: "button", className: "tool boxed", onclick: () => act("remove", this.#state.current) }, "Delete layer");
     this.el = make("section", { className: "flow-layers", hidden: true }, head, this.#list, make("div", { className: "row" }, this.#add, this.#remove), this.#note, this.#said);
     this.el.setAttribute("aria-label", "Layers");
-    this.el.addEventListener("keydown", (e) => { if (e.key === "Escape" && !this.#renaming) { e.stopPropagation(); act("close"); } });
+    this.el.addEventListener("keydown", (e) => {
+      if (!e.ctrlKey && !e.metaKey) e.stopPropagation();      // the letters and Delete are the picture's elsewhere
+      if (e.key === "Escape") act("close");
+    });
   }
 
   // `layers` from the back, [{ name, hidden, locked, count }], `current` the one in use, and `alone` when the chart has none of its own
@@ -108,9 +111,9 @@ export class LayerList {
       this.#renaming = null;
       const to = input.value.trim();
       if (keep && to && to !== name) this.#act("rename", name, to); else this.show(this.#state);
-      if (keep !== "left") this.#list.querySelector(`[data-does="use:${CSS.escape(keep && to ? to : name)}"]`)?.focus();
+      if (keep !== "left") [to, name].map((name) => this.#list.querySelector(`[data-does="use:${CSS.escape(name)}"]`)).find(Boolean)?.focus();
     };
-    input.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.isComposing) return; if (e.key === "Enter") done(true); else if (e.key === "Escape") done(false); });
+    input.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.isComposing || (e.key !== "Enter" && e.key !== "Escape")) return; e.preventDefault(); done(e.key === "Enter"); });      // or Enter would press the button that has the focus next
     input.addEventListener("blur", () => done("left"));
     input.focus();
     input.select();
