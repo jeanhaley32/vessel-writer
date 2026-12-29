@@ -52,14 +52,14 @@
 // the picture is which box or arrow, and the drawing's text is outlines, so with the input `parts` set each
 // one also carries a number in a stroke attribute that no reader sees: an invisible rectangle whose miter
 // limit is the number for a box, its smallest size, a label and the origin, the same eight-sided through the
-// points an arrow can take hold of, and a stroke width a few millionths wider for an arrow. A mark takes no room, so the drawing is the same with and without them.
+// points an arrow can take hold of, one inside the words of a box or an arrow, and a stroke width a few millionths wider for an arrow. A mark takes no room, so the drawing is the same with and without them.
 #let _parts = "parts" in sys.inputs
 #let _mark(code, w, h, dx: 0pt, dy: 0pt, through: none) = {
   let stroke = (paint: rgb(0, 0, 0, 0), thickness: 1pt, miter-limit: code)
   box(width: 0pt, height: 0pt, place(top + left, dx: dx, dy: dy,
     if through == none { rect(width: calc.max(w, 0.01pt), height: calc.max(h, 0.01pt), fill: none, stroke: stroke) } else { polygon(fill: none, stroke: stroke, ..through) }))
 }
-#let _mark-of = (node: 100000, least: 200000, label: 300000, origin: 400000, points: 500000)
+#let _mark-of = (node: 100000, least: 200000, label: 300000, origin: 400000, points: 500000, words: 600000, word: 700000)
 
 // `at` and `size` as two lengths in points, or an error that names the node
 #let _pair(id, key, value, low, high) = {
@@ -579,7 +579,10 @@
 
   let name(i) = label("n" + str(i))
   let body = ()
-  for (i, s) in nodes.enumerate() { body.push(_fl-node(page(..spot.at(i)), s, name: name(i))) }
+  for (i, s) in nodes.enumerate() {
+    if _parts { s.label = _mark(_mark-of.words + i, 0pt, 0pt) + [#s.label] }
+    body.push(_fl-node(page(..spot.at(i)), s, name: name(i)))
+  }
 
   let boxes = ()     // (what, u, m, across, along): every node and label as laid out, for check
   for i in range(n) { boxes.push((str(nodes.at(i).id), ..spot.at(i), ..ext.at(i), true)) }
@@ -698,6 +701,7 @@
         }
       }
     }
+    if _parts and tell != none { words.at(k) = _mark(_mark-of.word + k, 0pt, 0pt) + words.at(k) }
     if label-at != none {
       boxes.push((str(e.label), label-at.at(0), label-at.at(1), tell.u, tell.m, false))
       body.push(_cetz.draw.content(page(..label-at), words.at(k)))

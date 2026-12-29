@@ -4,20 +4,23 @@
 // For what is built over the picture (a graphical editor):
 //   tools              an empty element under the picture, for a toolbar
 //   source             the source as it now is, "" when no figure is on show
-//   replace(from, to, text)  puts `text` in place of that range of `source`, as one edit to undo, and draws it at once;
-//                      false when it cannot. Ctrl Z and Ctrl Y on the picture undo and redo in the source
+//   replace(from, to, text, { soon })  puts `text` in place of that range of `source`, as one edit to undo; false when it
+//                      cannot. It is drawn when nothing has been done for a while, the editor showing it until then, or `soon`.
+//                      Ctrl Z and Ctrl Y on the picture undo and redo in the source
+//   busy               set while something on the picture is being dragged: no new picture comes in until it no longer is
+//   "change" event     the source has changed, whoever did it
 //   "drawn" event      { source, figure, svg } for each new picture, a new theme's too: what it was drawn from, the
 //                      .typst-figure element, and the <svg> in its shadow root. `drawn` holds the last of them.
 import { historyKeymap } from "../vendor/editor/vessel-editor.bundle.mjs?v=ed2";
-import { Picture } from "./figure-draw.js?v=n2E";
+import { Picture } from "./figure-draw.js?v=n3E";
 import { change } from "./notes.js?v=n2";
 
-const REDRAW_AFTER_MS = 600, WIDE_PX = 760;
+const REDRAW_AFTER_MS = 600, EDITED_AFTER_MS = 1200, WIDE_PX = 760;
 
 export class FigureView extends EventTarget {
   #work; #root; #failure; #picture;
   #session = null; #path = null; #timer = null;
-  #asked = null; #failed = false;
+  #asked = null; #failed = false; #busy = false;
   drawn = null;
 
   // `work` holds the editor and `root`, the view of the picture beside it (next.html's #work and #figure-view).
@@ -29,6 +32,8 @@ export class FigureView extends EventTarget {
     this.#picture = new Picture(root.querySelector(".figure-stage"), {
       viewer: true,
       parts: true,
+      // not in the middle of a drag, and not one that is behind the source: the next one is on its way
+      wanted: (source) => { const wanted = !this.#busy && source === this.source; if (!wanted) { this.#asked = null; if (!this.#busy) this.#later(EDITED_AFTER_MS); } return wanted; },
       onDrawn: (figure, source) => {
         if (source === this.#asked) this.#say("", source);
         const svg = figure.querySelector(".typst-figure-view")?.shadowRoot?.querySelector("svg");
@@ -60,18 +65,25 @@ export class FigureView extends EventTarget {
   // The source changed, here or elsewhere.
   changed() {
     if (!this.#session) return;
+    this.#later(REDRAW_AFTER_MS);
+    this.dispatchEvent(new Event("change"));
+  }
+  #later(ms) {
     clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => this.#draw(), REDRAW_AFTER_MS);
+    if (!this.#busy) this.#timer = setTimeout(() => this.#draw(), ms);
+  }
+  set busy(on) {
+    this.#busy = on;
+    this.#later(EDITED_AFTER_MS);
   }
 
   get source() { return this.#session?.view.state.doc.toString() ?? ""; }
 
-  replace(from, to, text) {
+  replace(from, to, text, { soon = false } = {}) {
     const view = this.#session?.view;
     if (!view || view.dom.inert || !(from >= 0 && from <= to && to <= view.state.doc.length)) return false;
     change(view, { changes: { from, to, insert: text } });
-    clearTimeout(this.#timer);
-    this.#draw();
+    this.#later(soon ? 0 : EDITED_AFTER_MS);
     return true;
   }
 
@@ -81,8 +93,7 @@ export class FigureView extends EventTarget {
     if (!view || view.dom.inert || e.altKey || !(e.ctrlKey || e.metaKey) || (key !== "z" && key !== "y")) return;
     e.preventDefault();
     historyKeymap[key === "y" || e.shiftKey ? 1 : 0].run(view);
-    clearTimeout(this.#timer);
-    this.#draw();
+    this.#later(EDITED_AFTER_MS);
   }
 
   #draw() {

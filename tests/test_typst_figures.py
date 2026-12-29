@@ -869,7 +869,7 @@ def along_path(d: str) -> list[tuple[float, float]]:
 def flow_marks(svg: str) -> dict:
     """What a drawing made with parts carries: {"node": {i: (left, top, width, height)}, "least", "label", "origin",
     "points": {i: [(x, y) of the eight]}, "edge": {k: how many strokes}}, in the drawing's own units."""
-    out = {"node": {}, "least": {}, "label": {}, "origin": {}, "points": {}, "edge": {}}
+    out = {"node": {}, "least": {}, "label": {}, "origin": {}, "points": {}, "edge": {}, "words": [], "word": []}
     kinds = {1: "node", 2: "least", 3: "label", 4: "origin"}
 
     def times(m, n):
@@ -883,7 +883,9 @@ def flow_marks(svg: str) -> dict:
         code = float(el.get("stroke-miterlimit") or 0)
         if code >= 100000:
             kind, i = divmod(round(code), 100000)
-            if kind == 5:
+            if kind > 5:
+                out["words" if kind == 6 else "word"].append(i)
+            elif kind == 5:
                 out["points"][i] = [(m[4] + x, m[5] + y) for x, y in path_corners(el.get("d"))]
             else:
                 w, h = (float(re.search(rf"{axis} ([-\d.]+)", el.get("d")).group(1)) for axis in "hv")
@@ -1139,6 +1141,7 @@ class FlowPartsTest(CacheDir):
             self.assertEqual(sorted(marks["edge"]), list(range(5)), d)
             self.assertEqual({i: len(p) for i, p in marks["points"].items()}, {i: 8 for i in range(6)}, d)
             self.assertEqual(sorted(marks["label"]), [0, 2, 4], d)
+            self.assertEqual((sorted(marks["words"]), sorted(marks["word"])), (list(range(6)), [0, 2, 4]), d)
 
     def test_a_mark_is_where_its_box_is_drawn(self):
         svg = tf.compile_svg('#flow((("a", "A", 1), ("b", "Bee", 2), ("c", "Sea", 6, (at: (50pt, 70pt), size: (80pt, 30pt)))))', "light", True)
@@ -1166,7 +1169,7 @@ class FlowPartsTest(CacheDir):
         plain, _ = tf.render(source, "light")
         marked, cached = tf.render(source, "light", True)
         self.assertFalse(cached)
-        self.assertEqual(flow_marks(plain), {"node": {}, "least": {}, "label": {}, "origin": {}, "points": {}, "edge": {}})
+        self.assertEqual(flow_marks(plain), {"node": {}, "least": {}, "label": {}, "origin": {}, "points": {}, "edge": {}, "words": [], "word": []})
         self.assertEqual(len(flow_marks(marked)["node"]), 2)
         self.assertEqual((tf.render(source, "light"), tf.render(source, "light", True)), ((plain, True), (marked, True)))
 

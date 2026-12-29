@@ -21,7 +21,8 @@ are one and the order of their pages, the page bar and row menu entries, the EPU
 `tickets-data.js` and `tickets.js` the beads tracker and its pane, `figure-store.js` which documents are figures (`.typ`) and how one is embedded,
 `figure-draw.js` a figure's picture, `figure-view.js` one open as a document, `figure-embeds.js` those in a rendered view, `figure-actions.js`
 making one and putting one in a document, `figure-gallery.js` the Figures pane, `flow-model.js` a flowchart's boxes and arrows as its source
-has them and the small edits that change it, `flow-picture.js` which part of its picture is which of them, `flow-editor.js` with `flow-bar.js`
+has them and the small edits that change it, `flow-picture.js` which part of its picture is which of them, `flow-shape.js` and `flow-route.js` its boxes and arrows drawn by the same rules as
+Typst's, `flow-scene.js` what the source says by now shown in the picture before Typst has drawn it, `flow-editor.js` with `flow-bar.js`
 editing it by clicking and dragging on the picture (it takes any host: `tests/pages/flow_host.html` is the smallest), `view.js` the View menu, `ruler.js` the width ruler and `focus.js` the paragraph in hand,
 `small.js` with `small.css` the phone's and the upright tablet's layout (the list as a drawer, the side pane as a sheet under a bar of tabs on a phone). In
 the bottom bar, `assistant.js` and `assistant-status.js` are what the assistant runs on, `listening.js` and
