@@ -20,10 +20,10 @@
 //                               with a `kind` look like, and the kinds there are
 //   editor.refresh()            the picture has another size or place and no resize of it said so (a zoom by transform)
 //   editor.destroy()
-import * as M from "./flow-model.js?v=2J";
-import { readPicture } from "./flow-picture.js?v=3J";
-import { FlowBar, FlowDrop, WIDTHS, make } from "./flow-bar.js?v=2J";
-import { Scene } from "./flow-scene.js?v=2J";
+import * as M from "./flow-model.js?v=3A";
+import { readPicture } from "./flow-picture.js?v=4A";
+import { FlowBar, FlowDrop, WIDTHS, make } from "./flow-bar.js?v=3A";
+import { Scene } from "./flow-scene.js?v=3A";
 import { FACES, touch } from "./flow-shape.js?v=1E";
 
 const SVG = "http://www.w3.org/2000/svg";

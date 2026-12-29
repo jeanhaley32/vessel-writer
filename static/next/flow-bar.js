@@ -1,6 +1,6 @@
 // The small bar beside what is chosen in a flowchart, and the one for the whole chart: buttons and menus that say what is
 // wanted, `act(name, value)`. What it does to the source is flow-editor.js's.
-import { SHAPES, DIRECTIONS } from "./flow-model.js?v=2J";
+import { SHAPES, DIRECTIONS } from "./flow-model.js?v=3A";
 
 export function make(tag, props = {}, ...children) {
   const el = document.createElement(tag);

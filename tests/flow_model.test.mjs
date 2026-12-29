@@ -100,6 +100,9 @@ same("unknown keys and comments stay", [change(KIT, (f) => M.place(f, { a: { at:
     '#flow((("a", "A", (kind: "database", /* here */ note: [x, (y)])), ("b", "B", (size: (9pt, 9pt),)), ("c", "C", (:))))',
     '#flow((("a", "A", (kind: "database", /* here */ note: [x, (y)])), ("b", "B"), ("c", "C", (:))))',
     '#flow((("a", "A", (kind: "database", /* here */ at: (1cm, 2pt), note: [x, (y)])), ("b", "B", (at: (1pt, 1pt))), ("c", "C", (at: (2pt, 2pt)))))']);
+same("several keys go from before one that stays", [change('#flow((("a", "A", (at: (1pt, 2pt), size: (3pt, 4pt), note: 1)),))', (f) => M.release(f)),
+  change('#flow((("a", "A", (at: (1pt, 2pt), /* w */ size: (3pt, 4pt), note: 1)),))', (f) => M.release(f))],
+  ['#flow((("a", "A", (note: 1)),))', '#flow((("a", "A", ( /* w */ note: 1)),))']);
 {
   const placed = change(ONE, (f) => M.place(f, { a: { at: [1, 2] }, b: { size: [3, 4] } }));
   same("release gives back the source", change(placed, (f) => M.release(f)), ONE);
@@ -228,6 +231,142 @@ for (const id of ["a", "b", "c", "d"]) for (const make of [(f) => M.removeNodes(
     ['("a", "b", (kind: "message", line: "solid"))', '("a", "b", (kind: "message"))', '("a", "b", (kind: "cable", heads: "end"))', '("a", "b", (kind: "message"))']);
   same("the first box of a list on lines gets one", withKit("#flow(kit: \"Mine\", (\n), edges: (\n))", (f) => M.addNode(f, { label: "A", keys: { kind: "db" } })), '#flow(kit: "Mine", (\n  ("a", "A", (kind: "db")),\n), edges: none)');
 }
+
+// ---- areas and layers ----
+{
+  const MAP = `#flow((
+  ("web", "Web"), // the front
+  ("api", "API", (layer: "Planned")),
+  ("db", "Store", "db"),
+  ("pay", "Pay"),
+), edges: (
+  ("web", "api"), ("api", "db"), ("web", "cloud", "uses"),
+), areas: (
+  ("cloud", "In the cloud", ("web", "api", "inner"), (note: 1)), // ours
+  ("inner", "Payments", ("pay",), (colour: 2, at: (10pt, 20pt), size: (90pt, 60pt), layer: "Planned")),
+  ("spare", "Nothing yet", ()),
+), layers: ("Today", ("Planned", (hidden: true, locked: true))))`;
+  const flow = read(MAP);
+  same("areas are read", flow.areas.map(({ id, title, holds, colour, at, size, layer }) => [id, title, holds, colour, at, size, layer]),
+    [["cloud", "In the cloud", ["web", "api", "inner"], null, null, null, null], ["inner", "Payments", ["pay"], 2, [10, 20], [90, 60], "Planned"], ["spare", "Nothing yet", [], null, null, null, null]]);
+  same("layers are read", flow.layers.map(({ name, hidden, locked }) => [name, hidden, locked]), [["Today", false, false], ["Planned", true, true]]);
+  same("what says which layer", [flow.nodes.map((n) => n.layer), flow.edges.map((e) => e.layer), M.layerOf(flow, flow.nodes[1]), M.layerOf(flow, flow.nodes[0])],
+    [[null, "Planned", null, null], [null, null, null], 1, 0]);
+  same("who holds what", [M.holderOf(flow, "pay").id, M.holderOf(flow, "inner").id, M.holderOf(flow, "db"), M.heldBy(flow, "cloud")], ["inner", "cloud", null, ["web", "api", "inner", "pay"]]);
+  same("what is not drawn", ["nodes", "edges", "areas"].map((list) => [...M.hiddenOf(flow)[list]]), [[1], [0, 1], [1]]);
+  same("without layers a layer says nothing", read('#flow((("a", "A", (layer: "Q")),))').nodes[0].layer, null);
+  same("a chart without them has none", [read(ONE).areas, read(ONE).layers], [[], []]);
+
+  for (const [areas, why] of [
+    ['(("m", "M", ("zz",)),)', "neither"], ['(("m", "M", ("m",)),)', "circle"], ['(("m", "M", ("n",)), ("n", "N", ("m",)))', "circle"],
+    ['(("m", "M", ("a",)), ("n", "N", ("a",)))', "twice"], ['(("m", "M", ()), ("m", "N", ()))', "both called"], ['(("a", "M", ()),)', "both a box and an area"],
+    ['(("m", "M", ("a")),)', "comma"], ['(("m", "M", ("a",)))', "comma"], ['(("m", [M], ()),)', "title"], ['(("m", "M", held),)', "holds"],
+    ['(("m", "M", (), 3),)', "cannot be read"], ['(("m", "M", (), (at: (x, 1pt))),)', "plain lengths"], ["more", "come from"], ['(..more, ("m", "M", ()))', "come from"],
+  ]) truthy(`areas ${areas}`, M.readFlow(`#flow((("a","A"),), areas: ${areas})`).reason?.includes(why));
+  for (const [rest, why] of [['layers: ("A")', "comma"], ['layers: ("A", "A")', "one name"], ['layers: (("A", (hidden: h)),)', "hidden"], ['layers: names', "come from"]]) truthy(rest, M.readFlow(`#flow((("a","A"),), ${rest})`).reason?.includes(why));
+  truthy("an unknown layer is said", M.readFlow('#flow((("a","A", (layer: "Z")),), layers: ("B",))').reason?.includes("no such layer"));
+
+  const after = (make, source = MAP) => change(source, make);
+  const areas = (source) => read(source).areas.map((a) => [a.id, a.holds]);
+  const comments = (source) => ["// the front", "// ours", "note: 1"].every((text) => source.includes(text));
+
+  const added = after((f) => M.addArea(f, { title: "Data", holds: ["db"] }));
+  same("a new area", [areas(added).at(-1), comments(added), added.includes('("data", "Data", ("db",))')], [["data", ["db"]], true, true]);
+  same("round things of one area, it goes in there, and they leave it", areas(after((f) => M.addArea(f, { id: "n", title: "N", holds: ["web", "api"], colour: 3 }))).filter(([id]) => ["cloud", "n"].includes(id)),
+    [["cloud", ["inner", "n"]], ["n", ["web", "api"]]]);
+  same("round things of two, it goes in none", areas(after((f) => M.addArea(f, { id: "n", title: "N", holds: ["pay", "db"] }))), [["cloud", ["web", "api", "inner"]], ["inner", []], ["spare", []], ["n", ["pay", "db"]]]);
+  same("the first of a chart", after((f) => M.addArea(f, { title: "All", holds: ["a", "b"] }), ONE), '#flow((("a", "A"), ("b", "B", "db", 3)), areas: (("all", "All", ("a", "b")),))');
+  same("an id of its own", [M.freshAreaId(flow, "Web"), M.freshAreaId(flow, "  ")], ["web-2", "area"]);
+  same("a title", after((f) => M.renameArea(f, "cloud", 'Our "cloud"')).includes('("cloud", "Our \\"cloud\\"", ("web"'), true);
+
+  const gone = after((f) => M.removeAreas(f, ["inner"]));
+  same("delete keeps what it held, in the area around it", [areas(gone), comments(gone)], [[["cloud", ["web", "api", "pay"]], ["spare", []]], true]);
+  const top = after((f) => M.removeAreas(f, ["cloud"]));
+  same("with its arrows", [areas(top), read(top).edges.length, top.includes("// ours")], [[["inner", ["pay"]], ["spare", []]], 2, true]);
+  same("several at once", areas(after((f) => M.removeAreas(f, ["cloud", "inner", "spare"]))), []);
+  same("an empty one out of another", areas(after((f) => M.removeAreas(f, ["b"]), '#flow((), areas: (("a", "A", ("b",)), ("b", "B", ())))')), [["a", []]]);
+
+  const into = after((f) => M.putIn(f, "spare", ["db", "pay"]));
+  same("put in", [areas(into), comments(into)], [[["cloud", ["web", "api", "inner"]], ["inner", []], ["spare", ["db", "pay"]]], true]);
+  same("from one into another", areas(after((f) => M.putIn(f, "inner", ["web"]))).slice(0, 2), [["cloud", ["api", "inner"]], ["inner", ["pay", "web"]]]);
+  same("never into itself", [M.edit(flow, M.putIn(flow, "inner", ["cloud", "inner"])), M.edit(flow, M.putIn(flow, "cloud", ["web"]))], [null, null]);
+  same("take out, one step", [areas(after((f) => M.takeOut(f, ["pay"]))).slice(0, 2), areas(after((f) => M.takeOut(f, ["web", "db"])))[0]],
+    [[["cloud", ["web", "api", "inner", "pay"]], ["inner", []]], ["cloud", ["api", "inner"]]]);
+
+  const moved = after((f) => M.moveArea(f, "cloud", [100, -10], { nodes: { web: [0, 0], api: [60, 0], pay: [120, 5] }, areas: { inner: [50, 50] } }));
+  same("move with everything in it", [read(moved).nodes.map((n) => n.at), read(moved).areas.map((a) => a.at), comments(moved)],
+    [[[100, -10], [160, -10], null, [220, -5]], [null, [150, 40], null], true]);
+  same("a placed thing moves from its place", read(after((f) => M.moveArea(f, "inner", [1, 1], {}))).areas[1].at, [11, 21]);
+  same("an empty one moves itself", read(after((f) => M.moveArea(f, "spare", [5, 5], { areas: { spare: [1, 2] } }))).areas[2].at, [6, 7]);
+
+  same("frame and options", [read(after((f) => M.setArea(f, "spare", { at: [1, 2], size: [30, 40], colour: 5 }))).areas[2], read(after((f) => M.setArea(f, "inner", { at: null, size: null, colour: null }))).areas[1]]
+    .map(({ at, size, colour }) => [at, size, colour]), [[[1, 2], [30, 40], 5], [null, null, null]]);
+  const kit = { pieces: [], arrows: [], areas: [{ id: "host", line: "solid", colour: null }, { id: "out", line: "dashed", colour: 2 }] };
+  const kitted = M.readFlow('#flow(kit: "K", (), areas: (("m", "M", (), (kind: "out")),))', () => kit);
+  same("a kind gives the look", [kitted.areas[0].colour, kitted.areas[0].line, kitted.areas[0].kind], [2, "dashed", "out"]);
+  same("another kind takes the colour with it", M.applied(kitted.source, M.edit(kitted, M.setArea(kitted, "m", { kind: "host" }))), '#flow(kit: "K", (), areas: (("m", "M", (), (kind: "host")),))');
+
+  const renamed = after((f) => M.renameId(f, "web", "front"));
+  same("an id renamed is followed", [read(renamed).edges.map((e) => [e.from, e.to]), areas(renamed)[0][1]], [[["front", "api"], ["api", "db"], ["front", "cloud"]], ["front", "api", "inner"]]);
+  same("an area's too", [read(after((f) => M.renameId(f, "cloud", "sky"))).edges[2].to, areas(after((f) => M.renameId(f, "inner", "in")))[0][1]], ["sky", ["web", "api", "in"]]);
+  same("to one that is taken is no edit", [M.renameId(flow, "web", "db"), M.renameId(flow, "web", "cloud")], [[], []]);
+  same("a deleted box leaves its area", [areas(after((f) => M.removeNodes(f, ["pay", "web"]))), comments(after((f) => M.removeNodes(f, ["api"])))], [[["cloud", ["api", "inner"]], ["inner", []], ["spare", []]], true]);
+  const born = after((f) => M.addNode(f, { label: "New", layer: "Planned" }, { area: "spare" }));
+  same("a new box in an area and a layer", [areas(born)[2], read(born).nodes.at(-1).layer], [["spare", ["new"]], "Planned"]);
+
+  const layers = (source) => read(source).layers.map(({ name, hidden, locked }) => name + (hidden ? " hidden" : "") + (locked ? " locked" : ""));
+  const inLayer = (source) => { const f = read(source); return [...f.nodes, ...f.areas, ...f.edges].map((thing) => f.layers[M.layerOf(f, thing)]?.name); };
+  const was = inLayer(MAP);
+  same("a new layer, in front", layers(after((f) => M.addLayer(f, "Later"))), ["Today", "Planned hidden locked", "Later"]);
+  const behind = after((f) => M.addLayer(f, "Below", { at: 0 }));
+  same("or at the back, and nothing changes layer", [layers(behind), inLayer(behind), comments(behind)], [["Below", "Today", "Planned hidden locked"], was, true]);
+  same("between", layers(after((f) => M.addLayer(f, "Mid", { at: 1, locked: true }))), ["Today", "Mid locked", "Planned hidden locked"]);
+  same("the first layers of a chart", after((f) => M.addLayer(f, "Next", { base: "Now" }), ONE), '#flow((("a", "A"), ("b", "B", "db", 3)), layers: ("Now", "Next",))');
+  same("a name that is taken is no edit", [M.addLayer(flow, "Today"), M.renameLayer(flow, "Today", "Planned"), M.setLayer(flow, "No", { nodes: ["web"] })], [[], [], []]);
+  const later = after((f) => M.renameLayer(f, "Planned", "Later"));
+  same("renamed, with what is in it", [layers(later), read(later).nodes[1].layer, read(later).areas[1].layer], [["Today", "Later hidden locked"], "Later", "Later"]);
+  const only = after((f) => M.removeLayer(f, "Planned"));
+  same("deleted, its things go below", [layers(only), inLayer(only).every((name) => name === "Today"), comments(only)], [["Today"], true, true]);
+  same("from the first they go above", inLayer(after((f) => M.removeLayer(f, "Today"))).every((name) => name === "Planned"), true);
+  const none = after((f) => M.removeLayer(f, "Today"), only);
+  same("with the last goes all talk of layers", [none.includes("layer"), comments(none)], [false, true]);
+  const turned = after((f) => M.moveLayer(f, "Planned", 0));
+  same("reordered, and everything stays where it was", [layers(turned), inLayer(turned), comments(turned)], [["Planned hidden locked", "Today"], was, true]);
+  same("no further than the ends", M.edit(flow, M.moveLayer(flow, "Planned", 9)), null);
+  same("shown, hidden, locked, unlocked", [after((f) => M.hideLayer(f, "Planned", false)), after((f) => M.lockLayer(f, "Today")), after((f) => M.hideLayer(f, "Today"))].map(layers),
+    [["Today", "Planned locked"], ["Today locked", "Planned hidden locked"], ["Today hidden", "Planned hidden locked"]]);
+  same("options that are done with go", after((f) => M.lockLayer(f, "Planned", false), after((f) => M.hideLayer(f, "Planned", false))).includes('layers: ("Today", "Planned"))'), true);
+  same("unless there is something said about them", after((f) => M.hideLayer(f, "A", false), '#flow((), layers: (("A", (hidden: true /* why */)),))'), '#flow((), layers: (("A", (hidden: false /* why */)),))');
+
+  const set = after((f) => M.setLayer(f, "Planned", { nodes: ["db"], areas: ["spare"], edges: [0] }));
+  same("the layer of a box, an area and an arrow", [read(set).nodes[2].layer, read(set).areas[2].layer, read(set).edges[0].layer, comments(set)], ["Planned", "Planned", "Planned", true]);
+  same("the first needs no saying", after((f) => M.setLayer(f, "Today", { nodes: ["db"], areas: ["spare"], edges: [0] }), set), MAP);
+  same("an arrow of a chain writes the rest out", after((f) => M.setLayer(f, "B", { edges: [0] }), '#flow((("a", "A"), ("b", "B")), layers: ("A", "B"))'),
+    '#flow((("a", "A"), ("b", "B")), layers: ("A", "B"), edges: (("a", "b", (layer: "B")),))');
+
+  const LINES = `#flow((
+  ("a", "A"), // first
+  // between
+  ("b", "B"), // second
+  ("c", "C", (layer: "up"))
+), edges: (("a", "b"), ("b", "c"), ("a", "c")), layers: ("down", "up"))`;
+  same("to front in its layer, with what is beside it", after((f) => M.toFront(f, "node", "a"), LINES), `#flow((
+  ("b", "B"), // second
+  // between
+  ("a", "A"), // first
+  ("c", "C", (layer: "up"))
+), edges: (("a", "b"), ("b", "c"), ("a", "c")), layers: ("down", "up"))`);
+  same("and back again", after((f) => M.toBack(f, "node", "a"), after((f) => M.toFront(f, "node", "a"), LINES)), LINES);
+  same("already there, or alone, is no edit", [M.toFront(read(LINES), "node", "b"), M.toBack(read(LINES), "node", "a"), M.toFront(read(LINES), "node", "c")], [[], [], []]);
+  same("an arrow", read(after((f) => M.toFront(f, "edge", 0), LINES)).edges.map((e) => e.from + e.to), ["bc", "ac", "ab"]);
+  same("the arrows of a chain stay as they were", edges(after((f) => M.toFront(f, "node", "a"), '#flow((("a", "A"), ("b", "B"), ("c", "C")))')).map(([x, y]) => x + y), ["ab", "bc"]);
+  const SIBLINGS = '#flow((), areas: (("o", "O", ("i", "j")), ("p", "P", ()), ("i", "I", ()), ("j", "J", ())))';
+  same("an area, among those in the same one", [areas(after((f) => M.toFront(f, "area", "i"), SIBLINGS)).map(([id]) => id), areas(after((f) => M.toBack(f, "area", "p"), SIBLINGS)).map(([id]) => id)],
+    [["o", "p", "j", "i"], ["p", "o", "i", "j"]]);
+
+  same("changes one after another are one edit", after((f) => M.inTurn(f, (now) => M.addArea(now, { id: "n", title: "N" }), (now) => M.putIn(now, "n", ["db"]))).includes('("n", "N", ("db",))'), true);
+}
+for (const source of fs.readFileSync(new URL("../docs/typst-figures.md", import.meta.url), "utf8").matchAll(/```typst\n(#flow[\s\S]*?)```/g)) same("a flowchart in the docs", M.readFlow(source[1]).reason, undefined);
 
 for (const { what, got, want } of failures) console.log(`FAIL  ${what}\n      got  ${JSON.stringify(got)}\n      want ${JSON.stringify(want)}`);
 console.log(failures.length ? `${failures.length} of ${checks} checks failed` : `ok    ${checks} checks`);
