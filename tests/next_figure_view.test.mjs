@@ -125,7 +125,7 @@ await run(async (h) => {
   const spots = [...(await w.text()).matchAll(/at: \((-?\d+)pt, (-?\d+)pt\)/g)].map((m) => [Number(m[1]), Number(m[2])]);
   report(spots.length === 6 && new Set(spots.map((p) => p[1])).size <= 2 && spots.slice(1, 3).every((p, i) => p[1] === spots[0][1] && p[0] - spots[i][0] >= 80), "pieces that are clicked stand in rows, with room for arrows between them", spots, "one or two rows, 80pt or more apart");
   const seen = await page.evaluate(() => { const s = document.querySelector(".figure-stage").getBoundingClientRect(); return [...document.querySelectorAll(".flow-box")].map((el) => { const r = el.getBoundingClientRect(); return r.left >= s.left && r.right <= s.right && r.top >= s.top && r.bottom <= s.bottom; }); });
-  same("and all of them in sight", seen, [true, true, true, true, true]);
+  same("and all of them in sight", seen, [true, true, true, true, true, true]);
   await w.shot("view-kit");
   await w.drawn();
   await page.context().close();
