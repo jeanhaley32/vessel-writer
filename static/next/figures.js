@@ -1,8 +1,14 @@
 // Diagrams and typeset figures in rendered markdown, drawn by the modules the current page uses (diagrams.js,
 // typst-figures.js). A fence that cannot be drawn stays the code block it was, with a line saying why.
-// With `withSource`, as in the chat, each diagram has its source to copy, and to put into the open document.
-export async function drawFigures(box, { withSource = false } = {}) {
+// With `withSource`, as in the chat, each diagram has its source to copy, and to put into the open document. With
+// `save(source, nth)`, each drawn ```typst block has a button for it: `nth` counts the blocks of the same source.
+export async function drawFigures(box, { withSource = false, save = null } = {}) {
+  const typst = save ? [...box.querySelectorAll("pre > code.language-typst")].map((code) => code.textContent.replace(/\n$/, "")) : [];
   window.vesselTypst?.renderIn(box, { viewer: true });
+  if (save) {
+    const drawn = [...box.querySelectorAll(".typst-figure:not(.blueprint-figure)")].filter((figure) => !figure.closest(".next-figure"));
+    drawn.forEach((figure, i) => figure.append(saveBar(typst[i], typst.slice(0, i).filter((s) => s === typst[i]).length, save)));
+  }
   const diagrams = window.vesselDiagrams, fences = [...box.querySelectorAll("pre > code.language-mermaid")];
   if (!fences.length || !diagrams?.available()) return;
   for (const code of fences) {
@@ -33,6 +39,21 @@ export async function drawFigures(box, { withSource = false } = {}) {
     figure.append(view, actions);
     pre.replaceWith(figure);
   }
+}
+
+// Where `save` answers with what puts the new figure into the open document, the button then does that.
+function saveBar(source, nth, save) {
+  const bar = Object.assign(document.createElement("div"), { className: "figure-save" });
+  const button = Object.assign(document.createElement("button"), { type: "button", className: "tool boxed", textContent: "Save as a figure" });
+  button.onmousedown = (e) => e.preventDefault();      // the caret stays where it is
+  button.onclick = async () => {
+    const insert = await save(source, nth);
+    if (!insert) return;
+    button.textContent = "Insert into document";
+    button.onclick = () => { if (insert()) button.textContent = "Inserted"; };
+  };
+  bar.append(button);
+  return bar;
 }
 
 // The clipboard API wants a secure page; over plain http the old way still works.

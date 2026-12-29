@@ -1,11 +1,12 @@
 // Reading the open document instead of writing it: the rendered view (Preview), and its earlier versions, each shown as
 // it was and restorable. The editor stays as it is underneath; this only covers it.
-import { codeBlock, codeLanguage } from "../code.js?v=cf1";
+import { codeBlock, codeLanguage } from "../code.js?v=cf1F";
 import { drawMarks } from "../bujo.js?v=cf1";
 import { drawLinks } from "../doclinks.js?v=cf1";
 import { api } from "./api.js?v=n2";
-import { drawFigures } from "./figures.js?v=n4";
-import { PreviewNotes } from "./preview-notes.js?v=n7";
+import { drawFigures } from "./figures.js?v=n4F";
+import { isFigure } from "./figure-store.js?v=n1F";
+import { PreviewNotes } from "./preview-notes.js?v=n7F";
 import { placeIn } from "./rebase.js?v=n2";
 import { mapBlocks, stamp } from "./source-map.js?v=n2";
 import { Tables } from "./tables.js?v=n1";
@@ -17,6 +18,7 @@ const when = (at) => new Date(at * 1000).toLocaleString([], { month: "short", da
 
 export class Reading {
   #last; #first = window.vesselConfig?.opens !== "edit"; #article; #bar; #documents; #notice; #onChange; #tables; #notes;
+  #embeds; #figures;
   #timer = null; #asked = 0;
   #drawn = "";       // the text the rendered view was drawn from
   preview = false;      // the rendered view is wanted
@@ -24,10 +26,13 @@ export class Reading {
   notes = localStorage.getItem(NOTES_KEY) === "1";      // the Notes switch
 
   // `article` shows what is read and `bar` names an earlier version; `onChange()` is told when what is on show changes.
-  constructor({ article, bar, documents, notice, onChange }) {
+  // `embeds` draws the figures a document embeds. `figures` is what can be done with them (figure-actions.js), null where
+  // that part is switched off.
+  constructor({ article, bar, documents, notice, onChange, embeds, figures }) {
     this.#article = article; this.#bar = bar; this.#documents = documents; this.#notice = notice; this.#onChange = onChange;
+    this.#embeds = embeds; this.#figures = figures;
     this.#tables = new Tables(article);
-    this.#notes = new PreviewNotes(article, { documents, notice, redraw: () => this.#draw() });
+    this.#notes = new PreviewNotes(article, { documents, notice, redraw: () => this.#draw(), figure: figures && (() => figures.pick()) });
     bar.querySelector(".back").onclick = () => this.back();
     bar.querySelector(".restore").onclick = () => this.restore();
     article.addEventListener("click", (e) => { if (e.target.matches("input[data-task]") && !this.#tick(e.target)) e.preventDefault(); });
@@ -57,7 +62,7 @@ export class Reading {
 
   // The document's text changed, here or elsewhere.
   changed() {
-    if (!this.preview || this.version) return;
+    if (!this.preview || this.version || isFigure(this.#documents.active?.path)) return;
     clearTimeout(this.#timer);
     this.#timer = setTimeout(() => this.#draw(), RENDER_AFTER_MS);
   }
@@ -70,7 +75,7 @@ export class Reading {
     this.#asked++;
     const session = this.#documents.active, changed = session?.path !== this.#last;
     this.#last = session?.path;
-    if (!session) this.preview = false;
+    if (!session || (anew && changed && isFigure(session.path))) this.preview = false;      // a figure opens with its source
     else if (anew && changed && this.#first) this.preview = !!session.content.trim() && !codeLanguage(session.path, session.content);
     this.#draw();
   }
@@ -84,13 +89,13 @@ export class Reading {
       return;
     }
     this.#tables.leave();
-    article.hidden = !this.covering;
+    article.hidden = !this.covering || (!this.version && isFigure(session?.path));      // figure-view.js has a figure's picture
     this.#bar.hidden = !this.version;
     article.classList.toggle("raw", !!this.version);
     if (this.version) {
       article.textContent = this.version.content;
       this.#bar.querySelector("span").textContent = `The version from ${when(this.version.at)}. Read-only.`;
-    } else if (this.preview && session) this.#render(session.path, session.content);
+    } else if (this.preview && session && !isFigure(session.path)) this.#render(session.path, session.content);
     else article.replaceChildren();
     this.#onChange();
   }
@@ -102,14 +107,16 @@ export class Reading {
     this.#drawn = text;
     if (code) article.replaceChildren(codeBlock(text, code));
     else {
-      article.innerHTML = window.vesselMarkdown.sanitize(window.marked.parse(text, { gfm: true }));      // others write these documents too
+      // others write these documents too
+      article.replaceChildren(...this.#embeds.prepare(window.vesselMarkdown.sanitize(window.marked.parse(text, { gfm: true }))));
       const source = text.replace(/\r\n?/g, "\n"), blocks = mapBlocks(article, source);      // before more is drawn
       // markdown's own boxes arrive disabled and now work; one written as HTML has no line to tick
       article.querySelectorAll('input[type="checkbox"]').forEach((box, n) => { box.dataset.task = n; box.disabled = !box.disabled; });
       drawMarks(article, path);
       drawLinks(article);
       this.#tables.draw(path);
-      drawFigures(article);
+      this.#embeds.draw(article);
+      drawFigures(article, { save: this.#figures && ((source, nth) => this.#figures.saveBlock(source, nth)) });
       // where the lines cannot be told, nothing is added from here and no note is shown
       if (blocks && stamp(article, blocks)) this.#notes.draw(source, { notes: this.notes });
     }
