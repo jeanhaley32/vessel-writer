@@ -184,6 +184,7 @@ try {
   const before = await page.evaluate(() => [window.vesselNext.documents.active.view.state.selection.main.head, window.vesselNext.documents.active.view.scrollDOM.scrollTop]);
   await thread(far).locator(".quote").click();
   await page.waitForSelector(".cm-content .cm-comment-mark.flash");
+  await page.waitForFunction((top) => window.vesselNext.documents.active.view.scrollDOM.scrollTop > top, before[1], { timeout: 4000 }).catch(() => {});
   const after = await page.evaluate(() => [window.vesselNext.documents.active.view.state.selection.main.head, window.vesselNext.documents.active.view.scrollDOM.scrollTop]);
   same("a click on a thread scrolls to its text and leaves the caret", [after[0] === before[0], after[1] > before[1]], [true, true]);
   await page.click('.top [data-part="comments"]');
