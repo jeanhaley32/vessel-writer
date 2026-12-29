@@ -178,18 +178,6 @@ try {
   same("Escape goes back to the text", await focused(), "editor");
   await shot("threads");
 
-  // ---- a line that does not break stays in its box ----
-  const wide = [await post("Note.md", "    " + "a line of code that goes on ".repeat(30)), await post("Note.md", "```\n" + "x".repeat(900) + "\n```\n\n| " + "wide | ".repeat(40) + "\n| " + "--- | ".repeat(40))];
-  await becomes(() => thread(wide[1]).locator(".reply").count(), 1);
-  same("a comment with a long line of code keeps to the pane, and the others stay in sight", await page.evaluate(() => {
-    const scroll = document.querySelector(".comments .scroll"), right = scroll.getBoundingClientRect().right;
-    scroll.scrollLeft = 500;
-    return [scroll.scrollLeft, scroll.scrollWidth <= scroll.clientWidth, [...scroll.querySelectorAll(".thread, .message, .reply pre")].every((el) => el.getBoundingClientRect().right <= right)];
-  }), [0, true, true]);
-  await shot("long-line");
-  for (const id of wide) await send("POST", "api/comments/resolve", { path: "Note.md", id });
-  await becomes(() => thread(wide[1]).count(), 0);
-
   // ---- from the thread to the text, and back ----
   const far = await post("Note.md", "Right at the end", { quote: "The last words" });
   await becomes(() => thread(far).count(), 1);
@@ -426,6 +414,22 @@ try {
   same("the same in the rendered view", await becomes(says, ["Rodin", "The last word", "2 messages"]), ["Rodin", "The last word", "2 messages"]);
   await send("POST", "api/comments/resolve", { path: "Peek.md", id: talked });
   same("a comment resolved meanwhile takes its card with it", await becomes(says, null), null);
+
+  // ---- a line that does not break stays in its box ----
+  const LONG = "a line of code that goes on ".repeat(30);
+  await send("PUT", "api/doc", { path: "Wide.md", content: "# Wide\n\nOne here.\n\nTwo here.\n\nThree here.\n" });
+  for (const [quote, said] of [["One", "```\n" + LONG + "\n```"], ["Two", "- in a list\n\n      " + LONG], ["Three", "| " + "wide | ".repeat(40) + "\n| " + "--- | ".repeat(40)]]) await post("Wide.md", said, { quote });
+  await page.evaluate(() => window.vesselNext.documents.open("Wide.md"));
+  const parts = page.locator(".comments .threads .reply :is(pre, table)");
+  await becomes(() => parts.count(), 3);
+  await page.evaluate(() => document.querySelectorAll(".comments .thread.folded .fold").forEach((fold) => fold.click()));
+  await parts.last().waitFor({ state: "visible" });
+  same("comments with a long line of code or a wide table keep to the pane", await page.evaluate(() => {
+    const scroll = document.querySelector(".comments .scroll"), right = scroll.getBoundingClientRect().right;
+    scroll.scrollLeft = 500;
+    return [scroll.scrollLeft, [...scroll.querySelectorAll(".thread, .message, .reply")].every((el) => el.getBoundingClientRect().right <= right), scroll.querySelector("pre").scrollWidth <= scroll.querySelector("pre").clientWidth];
+  }), [0, true, true]);
+  await shot("long-line");
 
   same("no page errors", errors, []);
 } finally {
