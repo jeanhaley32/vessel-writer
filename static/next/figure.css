@@ -34,8 +34,12 @@
 .figure-view.narrow .figure-says { inset: auto var(--s-2) var(--s-2); }
 .figure-says > * { pointer-events: auto; }
 /* a rail at the picture's left, a strip under it where the view is narrow */
-.figure-tools { flex: none; order: -1; box-sizing: border-box; display: flex; flex-direction: column; gap: var(--s-2); width: 96px; padding: var(--s-2) 6px; overflow-y: auto; border-right: 1px solid var(--rule); scrollbar-width: thin; }
+.figure-tools { flex: none; order: -1; box-sizing: border-box; display: flex; flex-direction: column; gap: var(--s-2); width: min(var(--rail-w, 96px), 45%); padding: var(--s-2) 6px; overflow-y: auto; border-right: 1px solid var(--rule); scrollbar-width: thin; }
 .figure-view.narrow > .figure-tools { order: 1; flex-direction: row; align-items: center; width: auto; overflow: auto hidden; border-right: 0; border-top: 1px solid var(--rule); }
+.rail-grip { flex: none; order: -1; z-index: 2; width: 6px; margin: 0 -3px; cursor: col-resize; touch-action: none; }
+.rail-grip:is(:hover, :focus-visible, :active) { background: color-mix(in srgb, var(--accent) 45%, transparent); outline: none; }
+@media (pointer: coarse) { .rail-grip { width: 20px; margin: 0 -10px; } }
+.figure-view.narrow > .rail-grip, .figure-tools:empty + .rail-grip, .figure-tools:not(:has(> :not([hidden]))) + .rail-grip { display: none; }
 .figure-tools:empty, .figure-tools:not(:has(> :not([hidden]))) { display: none; }
 
 .next-figure { display: block; margin: 0 0 1.2rem; }

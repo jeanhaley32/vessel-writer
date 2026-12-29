@@ -39,6 +39,7 @@ import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
 import { noteExtensions } from "./notes.js?v=n2";
 import { Parts } from "./parts.js?v=n2F";
+import { sizeRail } from "./rail-width.js?v=n1";
 import { Reading, versionRows } from "./reading.js?v=n16P";
 import { Ruler } from "./ruler.js?v=n3";
 import { SlidingPane } from "./slide.js?v=n6";
@@ -171,6 +172,7 @@ const docState = new DocumentState({ saved: $("#save"), slow: $("#still-opening"
 // ---- figures: documents of their own, embedded in others ----
 // An embed still draws and a figure still opens where the part is switched off; what makes and lists them goes.
 const figures = new Figures(), figureView = new FigureView($("#work"), $("#figure-view"));
+sizeRail(figureView.tools, $("#figure-view"));
 // a flowchart is edited on its picture as well as in its source
 const flowEditor = new FlowEditor({ tools: figureView.tools, dock: () => (figureView.narrow ? figureView.says : null), says: figureView.says, onSource: () => figureView.showSource(true), source: () => figureView.source, apply: ({ from, to, insert }, how) => figureView.replace(from, to, insert, how),
   busy: (on) => { figureView.busy = on; } });
