@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import parse_qs
 
+from anyio import from_thread
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -167,11 +168,13 @@ def mkdir(body: PathBody):
 
 
 @app.post("/api/rmdir")
-def rmdir(body: RmdirBody):
+async def rmdir(body: RmdirBody):      # on the loop, as delete is: no save can come between the delete and the end of its session
     try:
         res = vfs.rmdir(body.path, body.recursive)
     except ValueError as e:
         raise HTTPException(409, str(e))
+    for d in res.get("deleted_docs", []):
+        _end_session(d)
     for d in res.get("deleted_docs", []):
         registry.fire("on_delete", vfs=vfs, path=d)
     res["workspace_items"] = []          # what the workspaces lost with it, which Undo puts back
@@ -201,8 +204,15 @@ def _deleted_on_guest_instance() -> None:
         if oldest is None:
             break
         registry.fire("on_purge", vfs=vfs, path=oldest["path"])
-        vfs.purge(oldest["path"])
+        _purge_document(oldest["path"])
     guest.remeasure()
+
+
+def _purge_document(path: str) -> None:
+    """Purge, and end any session on it: one left behind would give its text to whatever has the path next. On the
+    loop, with no wait between the two, so that no save lands between them."""
+    vfs.purge(path)
+    _end_session(path)
 
 
 @app.get("/api/doc")
@@ -271,8 +281,10 @@ async def put_doc(body: SaveBody, request: Request):
         raise HTTPException(400, "author must be \"assistant\" or absent")
     role = getattr(request.state, "role", None)
     path = _norm(body.path)
-    if body.create and vfs.has_document(path):
-        raise HTTPException(409, "there is already a document with that name")
+    if body.create:
+        if vfs.has_document(path):
+            raise HTTPException(409, "there is already a document with that name")
+        _end_session(path)      # a tab may have reopened the deleted document of this name, which this is not
     session = _ysessions.get(path)
     if role in ("student", "guest") and body.author:
         raise HTTPException(400, "a student saves as himself" if role == "student" else "this login saves as itself")
@@ -841,7 +853,7 @@ def reap(grace_days: float = 7):
     purged = []
     for t in vfs.tombstones(older_than_s=older):
         registry.fire("on_purge", vfs=vfs, path=t["path"])  # ingestion clears PG + Qdrant
-        vfs.purge(t["path"])
+        from_thread.run_sync(_purge_document, t["path"])    # sessions belong to the loop
         purged.append(t["path"])
     return {"grace_days": grace_days, "purged": purged, "count": len(purged)}
 
