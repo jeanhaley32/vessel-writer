@@ -255,7 +255,11 @@ def reconcile(vfs) -> dict:
             for d in vfs.tree():
                 row = c.execute("SELECT hash FROM writing_documents WHERE path=%s", (d["path"],)).fetchone()
                 if not row or row[0] != d["current_hash"]:
-                    doc = vfs.read(d["path"])
+                    try:
+                        doc = vfs.read(d["path"])
+                    except OSError as e:
+                        log.warning("left %r out of recall: %s", d["path"], e)
+                        continue
                     _ingest(d["path"], doc["title"], doc["content"], d["current_hash"])
                     done += 1
     return {"reconciled": done}

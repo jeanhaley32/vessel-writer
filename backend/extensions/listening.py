@@ -190,7 +190,10 @@ def _previous_version_content(vfs, path: str) -> str:
     versions = vfs.history(path)
     if len(versions) < 2:
         return ""
-    return vfs.version_content(path, versions[1]["hash"]) or ""
+    try:
+        return vfs.version_content(path, versions[1]["hash"]) or ""
+    except OSError:      # nothing to compare with: start from what is there now, not from an empty page
+        return (vfs.read(path) or {}).get("content", "")
 
 
 def _on_save(vfs=None, path=None, **_):
@@ -242,8 +245,13 @@ def _flush(now: bool = False):
         batch = dict(_pending)
         _pending.clear()
         vfs = _vfs
-    current = {path: ((vfs.read(path) or {}).get("content", "")) for path in batch}
-    sections = [_section(path, before, current[path]) for path, before in batch.items()]
+    current = {}
+    for path in batch:
+        try:
+            current[path] = (vfs.read(path) or {}).get("content", "")
+        except OSError as e:      # left out, with what was last sent of it kept: it has not been emptied
+            log.warning("listening passed over %r: %s", path, e)
+    sections = [_section(path, batch[path], text) for path, text in current.items()]
     sections = [s for s in sections if s]
     if not sections:
         with _lock:

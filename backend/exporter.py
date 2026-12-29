@@ -188,9 +188,13 @@ def build_zip_file(vfs: VFS, folder: str = "", spool_dir=None):
     out = tempfile.SpooledTemporaryFile(max_size=SPOOL_BYTES, dir=spool_dir)
     try:
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
-            names, total = _Names(), 0
+            names, total, unreadable = _Names(), 0, []
             for meta in documents:
-                doc = vfs.read(meta["path"], live_only=True)
+                try:
+                    doc = vfs.read(meta["path"], live_only=True)
+                except OSError:
+                    unreadable.append(meta["path"])
+                    continue
                 if doc is None:         # deleted while the zip was being built
                     continue
                 total += _add_document(zf, names.file(entry_name(top, meta["path"][strip:])), doc["content"],
@@ -203,6 +207,9 @@ def build_zip_file(vfs: VFS, folder: str = "", spool_dir=None):
                 name = names.folder(entry_name(top, path[strip:]))
                 if name:
                     _add_folder(zf, name)
+            if unreadable:      # said in the download itself, or it would pass for a whole one
+                note = "Not in this download, because the stored text could not be read:\n\n" + "\n".join(unreadable) + "\n"
+                _add_document(zf, names.file(entry_name(top, "NOT EXPORTED.txt")), note, time.time())
     except BaseException:
         out.close()
         raise

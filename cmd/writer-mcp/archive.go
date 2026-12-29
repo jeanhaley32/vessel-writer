@@ -59,8 +59,9 @@ type searchMatch struct {
 }
 
 type searchOut struct {
-	Matches []searchMatch `json:"matches"`
-	More    bool          `json:"more"`
+	Matches    []searchMatch `json:"matches"`
+	More       bool          `json:"more"`
+	Unreadable []string      `json:"unreadable,omitempty" jsonschema:"documents that were not searched, as their stored text could not be read"`
 }
 
 type version struct {

@@ -43,6 +43,7 @@ import mergework
 import pycrdt
 import siteconfig
 import textdiff
+from blobstore import BlobDamaged
 from vfs import VFS, BadPath, norm as _norm
 from extensions import features, registry
 from extensions import ingestion
@@ -63,8 +64,8 @@ if school.enabled() and not auth.enabled():
 if school.enabled() and school.missing_settings():
     raise SystemExit("vessel-writer: SCHOOL_MODE needs " + ", ".join(school.missing_settings()))
 vfs = VFS(ROOT)
-comments.bind_documents(lambda path: (vfs.read(path) or {}).get("path"))
-boards.bind_documents(lambda path: (vfs.read(path, live_only=True) or {}).get("path"))
+comments.bind_documents(vfs.find)
+boards.bind_documents(lambda path: vfs.find(path, live_only=True))
 typst_kits.bind_documents(lambda path: (vfs.read(path, live_only=True) or {}).get("content"),
                           lambda: [d["path"] for d in hidden.visible(vfs.structure())["documents"]])
 app = FastAPI(title="vessel-writer")
@@ -73,6 +74,13 @@ app = FastAPI(title="vessel-writer")
 @app.exception_handler(BadPath)
 async def bad_path(request: Request, exc: BadPath):
     return JSONResponse({"detail": str(exc)}, status_code=400)
+
+
+@app.exception_handler(BlobDamaged)
+async def blob_damaged(request: Request, exc: BlobDamaged):
+    log.error("%s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse({"detail": "the stored text of this document is damaged or cannot be read, so nothing was "
+                                   "changed. An earlier version may still be whole: see its history."}, status_code=500)
 
 
 app.add_middleware(features.FeatureGate)
@@ -314,7 +322,7 @@ async def put_doc(body: SaveBody, request: Request):
         return await _rejoin_put(body, role, path)
     if role == "guest":
         size = len(body.content.encode())
-        stored = len((vfs.read(body.path) or {}).get("content", "").encode())
+        stored = _stored_bytes(body.path)
         refusal = guest.admit(max(0, size - stored), shrinking=size <= stored)
         if refusal is not None:
             return refusal
@@ -342,6 +350,14 @@ async def put_doc(body: SaveBody, request: Request):
     res = _store(body.path, content, body.title, keep_previous=body.create)      # a name deleted a moment ago keeps its last version
     _fire_assistant_edit(body, res, before, body.content if body.external else content)
     return res
+
+
+def _stored_bytes(path: str) -> int:
+    """For a guest's allowance only. A text that cannot be read counts as none, which asks for more room, not less."""
+    try:
+        return len((vfs.read(path) or {}).get("content", "").encode())
+    except OSError:
+        return 0
 
 
 def _fire_assistant_edit(body: "SaveBody", res: dict, before: str, after: str) -> None:
@@ -458,7 +474,10 @@ async def _rejoin_content(path: str, ours: str, base: str, exact: bool = False) 
 
 
 def _store(path: str, content: str, title: str | None = None, keep_previous: bool = False) -> dict:
-    before = vfs.read(path) if comments.open_quoted(_norm(path)) else None
+    try:
+        before = vfs.read(path) if comments.open_quoted(_norm(path)) else None
+    except BlobDamaged:
+        before = None      # the comments stay as they are; what is written here does not come from what was read
     try:
         res = vfs.save(path, content, title, keep_previous)
     except ValueError as e:
@@ -703,8 +722,15 @@ async def _rewrite_links(path: str, splices_for) -> bool:
 
 
 def _live_text(path: str) -> str | None:
+    """The document's text now, or None when there is none to be had. For reading only: what gets None is passed over."""
     session = _ysessions.get(path)
-    return _session_text(session) if session is not None else (vfs.read(path, live_only=True) or {}).get("content")
+    if session is not None:
+        return _session_text(session)
+    try:
+        return (vfs.read(path, live_only=True) or {}).get("content")
+    except BlobDamaged as e:
+        log.warning("passed over %r: %s", path, e)
+        return None
 
 
 linkmoves.bind(vfs, _live_text, _rewrite_links)
@@ -1320,8 +1346,7 @@ def _live_session_bytes() -> int:
     """What open documents hold that the files do not: text past what is stored, and updates still waiting."""
     total = 0
     for path, session in list(_ysessions.items()):
-        stored = len((vfs.read(path) or {}).get("content", "").encode())
-        total += max(0, len(session["doc"].get("content", type=Text)) - stored) + sum(map(len, session["pending"]))
+        total += max(0, len(session["doc"].get("content", type=Text)) - _stored_bytes(path)) + sum(map(len, session["pending"]))
     return total
 
 

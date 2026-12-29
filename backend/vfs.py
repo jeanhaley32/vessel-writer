@@ -217,9 +217,9 @@ class VFS:
         listed = self.structure()
         for document in listed["documents"]:
             if words:
-                document["words"] = self._words(document["current_hash"])
+                document["words"] = self._if_readable(self._words, document["current_hash"])
             if headings and document["path"].endswith(".md"):
-                document["heading"] = self._heading(document["current_hash"])
+                document["heading"] = self._if_readable(self._heading, document["current_hash"])
         return listed
 
     @_locked
@@ -231,6 +231,13 @@ class VFS:
         content = self.blobs.get(r["current_hash"]).decode("utf-8", "replace")
         return {"path": r["path"], "title": r["title"], "hash": r["current_hash"],
                 "content": content, "created_at": r["created_at"], "updated_at": r["updated_at"]}
+
+    @_locked
+    def find(self, path: str, live_only: bool = False) -> str | None:
+        """The path of the document at `path` as it is stored, or None. Its text is not read."""
+        path = norm(path)
+        r = self.db.execute("SELECT deleted_at FROM documents WHERE path=?", (path,)).fetchone()
+        return path if r and not (live_only and r["deleted_at"] is not None) else None
 
     @_locked
     def live_documents(self, folder: str = "") -> list[dict]:
@@ -264,17 +271,19 @@ class VFS:
         ).fetchall()
         return [dict(x) for x in rows]
 
-    def _count_words(self, digest: str) -> int | None:
+    @staticmethod
+    def _if_readable(read, digest: str):
+        """read(digest), or None for a blob that cannot be read. Outside the caches, so that one put right is read."""
         try:
-            return len(self.blobs.get(digest).decode("utf-8", "replace").split())
+            return read(digest)
         except (OSError, ValueError):
             return None
 
+    def _count_words(self, digest: str) -> int:
+        return len(self.blobs.get(digest).decode("utf-8", "replace").split())
+
     def _first_heading(self, digest: str) -> str | None:
-        try:
-            text = self.blobs.get(digest).decode("utf-8", "replace")
-        except (OSError, ValueError):
-            return None
+        text = self.blobs.get(digest).decode("utf-8", "replace")
         fenced = False
         for line in text.split("\n"):
             if FENCE.match(line):
@@ -291,7 +300,7 @@ class VFS:
     def history_with_words(self, path: str) -> list[dict]:
         """The versions of history() with each one's word count, for the page's list of earlier versions. The
         counts are read outside the lock and remembered, so opening the list twice costs one pass over the blobs."""
-        return [dict(v, words=self._words(v["hash"])) for v in self.history(path)]
+        return [dict(v, words=self._if_readable(self._words, v["hash"])) for v in self.history(path)]
 
     @_locked
     def version_content(self, path: str, digest: str) -> str | None:
@@ -330,10 +339,19 @@ class VFS:
 
     def search(self, needle: str, folder: str = "", limit: int = 100) -> dict:
         """The lines of live documents that contain `needle`, whatever its case, in path order: at most
-        `limit` of them, and `more` when there are others. The documents are read outside the lock."""
-        needle, matches = needle.casefold(), []
+        `limit` of them, and `more` when there are others. The documents are read outside the lock.
+        `unreadable` names those that were passed over because their text could not be read."""
+        needle, matches, unreadable = needle.casefold(), [], []
+
+        def found(more: bool) -> dict:
+            return {"matches": matches, "more": more, **({"unreadable": unreadable} if unreadable else {})}
+
         for entry in self.live_documents(folder):
-            doc = self.read(entry["path"], live_only=True)
+            try:
+                doc = self.read(entry["path"], live_only=True)
+            except OSError:
+                unreadable.append(entry["path"])
+                continue
             if doc is None or needle not in doc["content"].casefold():
                 continue
             for number, line in enumerate(doc["content"].split("\n"), 1):
@@ -341,9 +359,9 @@ class VFS:
                 if at < 0:
                     continue
                 if len(matches) == limit:
-                    return {"matches": matches, "more": True}
+                    return found(True)
                 matches.append({"path": doc["path"], "line": number, "snippet": _snippet(line, at, len(needle))})
-        return {"matches": matches, "more": False}
+        return found(False)
 
     # --- writes ---
     @_locked
