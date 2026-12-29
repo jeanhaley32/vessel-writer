@@ -36,6 +36,24 @@ class HiddenTest(unittest.TestCase):
         self.call("POST", "/api/hidden", {"folders": []})
         self.assertIn("job-search/a.md", self.paths())
 
+    def test_a_hidden_folder_stays_hidden_through_a_rename_or_a_move(self):
+        for path in ("plans/private/a.md", "plans/open.md", "secret/b.md", "secretly.md", "box/c.md"):
+            self.call("PUT", "/api/doc", {"path": path, "content": "x"})
+        self.call("POST", "/api/hidden", {"folders": ["plans/private", "secret"], "ticket_labels": ["kept"]})
+        self.addCleanup(self.call, "POST", "/api/hidden", {"folders": [], "ticket_labels": []})
+
+        def move(old, new, kind="folder"):
+            self.assertEqual(self.call("POST", "/api/move", {"old": old, "new": new, "kind": kind})[0], 200)
+            return self.call("GET", "/api/hidden")[1]
+
+        self.assertEqual(move("plans", "ideas")["folders"], ["ideas/private", "secret"], "one above it is renamed")
+        self.assertEqual(move("secret", "box/quiet")["folders"], ["box/quiet", "ideas/private"], "it is moved into another")
+        self.assertEqual(move("secretly.md", "secret.md", "document")["folders"], ["box/quiet", "ideas/private"], "a name that only begins alike")
+        self.assertEqual(move("box/quiet", "secret")["ticket_labels"], ["kept"], "and moved back")
+        shown = self.paths()
+        self.assertIn("ideas/open.md", shown)
+        self.assertFalse(shown & {"ideas/private/a.md", "plans/private/a.md", "secret/b.md", "box/quiet/b.md"})
+
     def test_folders_must_be_a_list_of_paths(self):
         self.assertEqual(self.call("POST", "/api/hidden", {"folders": "job-search"})[0], 400)
         self.assertEqual(self.call("POST", "/api/hidden", {"folders": [3]})[0], 400)

@@ -73,4 +73,13 @@ async def set_hidden(body: dict):
     return {"folders": cleaned, **kept}
 
 
+def _on_rename(old: str, new: str, **_) -> None:
+    """A folder stays hidden when it, or one above it, is renamed or moved."""
+    old, new = norm(old), norm(new)
+    now = [new + f[len(old):] if _under(f, [old]) else f for f in folders()]
+    if now != folders():
+        statefile.save(_STATE, {**statefile.load(_STATE, {}), "folders": sorted(set(now))})
+
+
+registry.on("on_rename", _on_rename)
 registry.route(router)
