@@ -257,8 +257,27 @@ class ReportTest(Case):
         self.assertEqual(self.call("POST", "/api/show/answer", {"id": ident, "page": "a", "shown": True})[1], {"ok": False})
 
 
+class FollowTest(Case):
+    def test_follow_is_on_until_the_owner_turns_it_off_and_every_page_is_told(self):
+        self.put()
+        self.assertEqual(self.call("GET", "/api/show")[1], {"follow": True})
+        stream = self.listen()
+        self.assertEqual(self.call("POST", "/api/show/follow", {"follow": False})[0], 200)
+        self.assertFalse(stream.next(type="show_follow")["follow"])
+        self.assertEqual(self.call("GET", "/api/show")[1], {"follow": False})
+        started = time.monotonic()
+        out = self.show(path="plan.md", passages=[{"quote": "quick"}])
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual((out["shown"], out["reason"], out["pages"]), (False, "the owner has Follow switched off", 1))
+        self.assertEqual([e["type"] for e in stream.events], ["show_follow"])
+        self.assertEqual(self.call("POST", "/api/show/follow", {"follow": "no"})[0], 400)
+
+
 class TokenTest(Case):
     token = "t"
+
+    def test_only_the_owner_turns_follow(self):
+        self.assertEqual(self.call("POST", "/api/show/follow", {"follow": False})[0], 403)
 
     def test_a_caller_with_no_token_is_refused(self):
         self.assertEqual(self.call("POST", "/api/show", {"path": "plan.md"}, headers={})[0], 401)
@@ -270,6 +289,7 @@ class GuestTest(Case):
     def test_a_guest_instance_has_none_of_it(self):
         self.put()
         self.show(expect=404, path="plan.md")
+        self.assertEqual(self.call("GET", "/api/show")[0], 404)
 
 
 class SchoolTest(Case):

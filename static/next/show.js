@@ -38,6 +38,7 @@ function locate(doc, { line, col, quote }) {
 export class Show {
   #documents; #reading; #preview; #button; #morning; #small; #figure; #notice; #asked = 0; #here = null;      // the path what is lit belongs to
   #view = null;          // the editor of the open document
+  #follow = true;        // the owner's switch, kept by the server, which tells no page to move while it is off
   #target = null;        // where this is taking the page, so that it is not taken for the owner's own switch
   #touched = 0;          // counts what the owner does in the document
   #leaving = null;       // where the page was before a move that is not finished
@@ -46,7 +47,7 @@ export class Show {
   #count = 0;
 
   // `button` is the way back. `small()` and `morning()` are those parts, where there are. `figure(path)` asks for a
-  // figure's source to be on show.
+  // figure's source to be on show. `ready` resolves true where this instance has the server's side of it.
   constructor({ stream, documents, reading, preview, button, morning, small, figure, notice }) {
     this.#documents = documents; this.#reading = reading; this.#preview = preview; this.#button = button;
     this.#morning = morning; this.#small = small; this.#figure = figure; this.#notice = notice;
@@ -57,10 +58,26 @@ export class Show {
     button.onclick = () => this.goBack();
     this.#escape();
     window.addEventListener("popstate", (e) => { const spot = this.#spots.get(e.state?.vwnShow); if (spot) this.#restore(spot); });
+    this.ready = this.#read();
+    stream.addEventListener("connected", () => this.#read());      // it may have been switched elsewhere meanwhile
+  }
+
+  get follows() { return this.#follow; }
+
+  async setFollow(on) {
+    this.#follow = on;
+    try { await api("POST", "api/show/follow", { follow: on }); }
+    catch { this.#follow = !on; this.#notice("Not changed: the server could not be reached."); }
+  }
+
+  async #read() {
+    try { this.#follow = (await api("GET", "api/show")).follow; return true; }
+    catch { return false; }
   }
 
   #heard(event) {
     if (event.type === "show") this.#receive(event);
+    else if (event.type === "show_follow") this.#follow = event.follow;
     else if (event.type === "moved") {
       for (const spot of this.#spots.values()) if (spot.path === event.old) spot.path = event.path;
       if (this.#here === event.old) this.#here = event.path;

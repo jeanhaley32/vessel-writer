@@ -6,6 +6,7 @@ const KEPT = { full: "vwn_full", focus: "vwn_focus" };
 
 export class View {
   #menu; #panes; #notice; #features = null;
+  #kept = {};      // switches other parts keep: name → { is(), set(on) }
 
   // els: menu, features (the dialog), keys (the dialog). `settle()` resolves when what is typed is on the server.
   constructor(els, { panes, notice, settle, slide, slideRight, files }) {
@@ -34,8 +35,18 @@ export class View {
     }).catch(() => {});
   }
 
+  // A switch another part keeps. Its item is in next.html, hidden until now.
+  add(what, { label, is, set }) {
+    this.#kept[what] = { is, set };
+    const item = this.#menu.querySelector(`[value="${what}"]`);
+    item.append(label);
+    item.hidden = false;
+    this.#mark();
+  }
+
   // While the list is folded into the side, showing it means sliding it out.
   is(what) {
+    if (this.#kept[what]) return this.#kept[what].is();
     if (what === "slide") return this.slide.on;
     if (what === "slide-right") return this.slideRight.on;
     if (what === "details") return this.files.details;
@@ -44,7 +55,8 @@ export class View {
   }
 
   set(what, on) {
-    if (what === "slide") this.slide.set(on);
+    if (this.#kept[what]) this.#kept[what].set(on);
+    else if (what === "slide") this.slide.set(on);
     else if (what === "slide-right") this.slideRight.set(on);
     else if (what === "details") this.files.showDetails(on);
     else if (what === "list" && this.slide.on) this.slide.show(on);

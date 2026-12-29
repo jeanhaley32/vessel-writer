@@ -6,8 +6,9 @@ page already holds. A page acts on it only while the focus is in its chat. Each 
 seconds for that, longer while a page says it is opening the document, and says in words what came of it. A page that
 did not answer is not said to have failed.
 
-Nothing is kept once the request is answered, and the highlights are the pages' own, never part of a document. A guest or
-a school instance has none of it: there the one at the page is not the one the assistant works for.
+Nothing is kept once the request is answered, and the highlights are the pages' own, never part of a document. What is
+kept is the owner's switch, "Follow", in <state dir>/show.json: off, the pages are not told. A guest or a school instance
+has none of it: there the one at the page is not the one the assistant works for.
 """
 from __future__ import annotations
 
@@ -15,14 +16,15 @@ import asyncio
 import re
 import uuid
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request, Response
 
 import school
 import siteconfig
 
-from . import comments, registry
+from . import comments, registry, statefile
 
 router = APIRouter()
+_STATE = "show"
 PASSAGES_MAX = 8
 PATH_CAP, HEADING_CAP, QUOTE_CAP, BEFORE_CAP, NOTE_CAP = 512, 300, 1000, 200, 80
 MATCHES_MAX = 100
@@ -345,6 +347,8 @@ async def show(body: dict):
         raise HTTPException(404, "there is no such document")
     event, told = _asked_for(body, found[0], _plain(found[1]))
     wanted = any(body.get(key) for key in ("passages", "heading", "quote"))
+    if not _follows():
+        return {"ok": True, **told, "shown": False, "reason": "the owner has Follow switched off", "pages": comments.listeners(), "answered": 0}
     out = _outcome(await _publish_and_hear(event))
     if out["shown"] and wanted and not (event["passages"] or event.get("heading") or event.get("target")):
         out = {"pages": out["pages"], "answered": out["answered"], "shown": False,
@@ -353,6 +357,31 @@ async def show(body: dict):
     if unfound:
         out["missed"] = sorted(out.get("missed", []) + unfound, key=lambda m: m["number"])
     return {"ok": True, **told, **out}
+
+
+# ---- the owner's switch ----
+
+def _follows() -> bool:
+    return statefile.load(_STATE, {}).get("follow") is not False
+
+
+@router.get("/api/show")
+async def state(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return {"follow": _follows()}
+
+
+@router.post("/api/show/follow")
+async def follow(body: dict, request: Request):
+    """The switch, for every device. It is the owner's: the assistant's token may not turn it."""
+    if getattr(request.state, "role", None) == "assistant":
+        raise HTTPException(403, "only the owner can switch this")
+    on = body.get("follow")
+    if not isinstance(on, bool):
+        raise HTTPException(400, "follow must be true or false")
+    statefile.save(_STATE, {"follow": on})
+    comments._publish({"type": "show_follow", "follow": on})
+    return {"ok": True, "follow": on}
 
 
 if not (siteconfig.GUEST or school.enabled()):

@@ -341,6 +341,29 @@ try {
   await becomes("from the rendered view it returns there", drawnHome, place);
   await page.click("#preview-toggle button");
 
+  // ---- the Follow switch ----
+  const follow = page.locator('#view ui-menu-checkbox-item[value="follow"]');
+  const toggle = async () => { await page.click("#view ui-menu-trigger > button"); await follow.waitFor(); await follow.click(); await page.keyboard.press("Escape"); await pause(300); };
+  await page.click("#view ui-menu-trigger > button");
+  await follow.waitFor();
+  same("View has Follow, on at first", [(await follow.innerText()).trim(), await follow.getAttribute("aria-checked")], ["Follow Helper", "true"]);
+  await page.keyboard.press("Escape");
+  await toggle();
+  same("switched off, the server keeps it", await send("GET", "api/show"), { follow: false });
+  await chat();
+  const before = await where();
+  same("and no page is moved, with that said", await why({ path: "Other.md" }), [false, "the owner has Follow switched off"]);
+  same("it stays", await where(), before);
+  const elsewhere = await browser.newPage({ viewport: { width: 1440, height: 860 } });
+  await elsewhere.goto(base + "next?doc=Other.md");
+  await elsewhere.waitForFunction(() => window.vesselNext?.documents.path === "Other.md");
+  await elsewhere.click("#view ui-menu-trigger > button");
+  await elsewhere.locator('#view ui-menu-checkbox-item[value="follow"]').waitFor();
+  same("another device finds it off", await elsewhere.locator('#view ui-menu-checkbox-item[value="follow"]').getAttribute("aria-checked"), "false");
+  await elsewhere.close();
+  await toggle();
+  same("and on again", await send("GET", "api/show"), { follow: true });
+
   // ---- the Morning page ----
   await send("POST", "api/features", { set: { morning: true } });
   await page.reload();
