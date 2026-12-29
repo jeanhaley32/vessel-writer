@@ -178,6 +178,18 @@ try {
   same("Escape goes back to the text", await focused(), "editor");
   await shot("threads");
 
+  // ---- a line that does not break stays in its box ----
+  const wide = [await post("Note.md", "    " + "a line of code that goes on ".repeat(30)), await post("Note.md", "```\n" + "x".repeat(900) + "\n```\n\n| " + "wide | ".repeat(40) + "\n| " + "--- | ".repeat(40))];
+  await becomes(() => thread(wide[1]).locator(".reply").count(), 1);
+  same("a comment with a long line of code keeps to the pane, and the others stay in sight", await page.evaluate(() => {
+    const scroll = document.querySelector(".comments .scroll"), right = scroll.getBoundingClientRect().right;
+    scroll.scrollLeft = 500;
+    return [scroll.scrollLeft, scroll.scrollWidth <= scroll.clientWidth, [...scroll.querySelectorAll(".thread, .message, .reply pre")].every((el) => el.getBoundingClientRect().right <= right)];
+  }), [0, true, true]);
+  await shot("long-line");
+  for (const id of wide) await send("POST", "api/comments/resolve", { path: "Note.md", id });
+  await becomes(() => thread(wide[1]).count(), 0);
+
   // ---- from the thread to the text, and back ----
   const far = await post("Note.md", "Right at the end", { quote: "The last words" });
   await becomes(() => thread(far).count(), 1);
