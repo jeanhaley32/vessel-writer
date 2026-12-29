@@ -31,6 +31,9 @@ house.typ (next to this file) is put in front of every source: the theme colours
 helpers. Results are cached on disk by sha256 of the source, the theme's colours, the Typst version,
 the package lock and house.typ, so a changed theme, template or pin never serves a stale drawing.
 
+A source that names a component kit (typst_kits.py) is compiled with that kit's text in the root as one more
+file, held to the same size and packages as the source and part of the cache key.
+
 Installing the renderer needs the network once: tools/typst_seed.py (pinned and hash-checked, the
 binary chosen for this machine's platform).
 """
@@ -62,6 +65,7 @@ from pydantic import BaseModel
 import siteconfig
 
 from . import registry
+from . import typst_kits as kits
 
 log = logging.getLogger("vessel-writer.typst")
 
@@ -90,6 +94,7 @@ CACHE_DIR = Path(os.environ.get("WRITER_TYPST_CACHE") or str(siteconfig.STATE_DI
 CACHE_CAP = int(os.environ.get("WRITER_TYPST_CACHE_MB", 64)) * 1024 * 1024
 ERROR_CAP = 800                                                                 # characters of Typst's message
 PREFIX = '#import "house.typ": *; #show: house\n'                               # one line: errors shift by one
+KIT_PREFIX = '#import "house.typ": *; #import "kits.typ": flow; #show: house\n'
 PREFIX_LINES = PREFIX.count("\n")
 
 # what a source may import: @preview packages from the lock that are marked for authors
@@ -154,6 +159,17 @@ def check_source(source: str) -> None:
         raise FigureError(413, f"the figure's source is over the {MAX_SOURCE // 1024} KB limit")
     if not source.strip():
         raise FigureError(422, "the figure is empty")
+    check_packages(source)
+
+
+def check_kit(name: str, text: str) -> None:
+    """A kit's text is held to what a figure's source is."""
+    if len(text.encode()) > MAX_SOURCE:
+        raise FigureError(413, f'the kit "{name}" is over the {MAX_SOURCE // 1024} KB limit')
+    check_packages(text)
+
+
+def check_packages(source: str) -> None:
     for m in PACKAGE_REF.finditer(source):
         ns, name, version = m.groups()
         if ns != "preview" or (name, version) not in ALLOWED:
@@ -199,9 +215,12 @@ _house_digest = hashlib.sha256((PREFIX + HOUSE).encode()).hexdigest()
 SANITIZER = "1"      # bumped when sanitize_svg changes what it lets through
 
 
-def cache_key(source: str, theme: str, version: str = VERSION, lock: str = _lock_digest, house: str = _house_digest, parts: bool = False) -> str:
+def cache_key(source: str, theme: str, version: str = VERSION, lock: str = _lock_digest, house: str = _house_digest, parts: bool = False,
+              kit_files: dict[str, str] | None = None) -> str:
     colours = json.dumps(_inputs(theme), sort_keys=True)
     fields = [source, colours, version, lock, house, SANITIZER] + (["parts"] if parts else [])
+    if kit_files:
+        fields += ["kits", json.dumps(kit_files, sort_keys=True)]
     return hashlib.sha256("\0".join(fields).encode()).hexdigest()
 
 
@@ -338,18 +357,21 @@ def sanitize_svg(text: str) -> str:
 
 
 # --- the sandboxed compile -----------------------------------------------------------------------
-def _typst_args(typst: str, root: str, packages: str, inputs: dict[str, str]) -> list[str]:
-    args = [typst, "compile", "--root", root, "--ignore-system-fonts", "--package-cache-path", packages,
-            "--package-path", packages, "--diagnostic-format", "short", "--format", "svg", "--pages", "1"]
+def _typst_args(typst: str, root: str, packages: str, inputs: dict[str, str], query: str | None = None) -> list[str]:
+    """To draw main.typ, or with query to print that expression about it as JSON."""
+    args = [typst, "compile" if query is None else "eval", "--root", root, "--ignore-system-fonts", "--package-cache-path", packages,
+            "--package-path", packages, "--diagnostic-format", "short"]
+    if query is None:
+        args += ["--format", "svg", "--pages", "1"]
     for key in COLOUR_KEYS:
         args += ["--input", f"{key}={inputs[key]}"]
     if "parts" in inputs:
         args += ["--input", "parts=1"]
-    return args + ["main.typ", "-"]
+    return args + (["main.typ", "-"] if query is None else ["--in", "main.typ", query])
 
 
-def _argv_linux(workdir: str, inputs: dict[str, str]) -> list[str]:
-    typst = _typst_args("/typst", "/work", "/pkgs", inputs)
+def _argv_linux(workdir: str, inputs: dict[str, str], query: str | None = None) -> list[str]:
+    typst = _typst_args("/typst", "/work", "/pkgs", inputs, query)
     sandbox = [BWRAP, "--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
                "--ro-bind", str(BINARY), "/typst", "--ro-bind", str(PACKAGES), "/pkgs", "--ro-bind", workdir, "/work",
                "--chdir", "/work", "--setenv", "RUST_BACKTRACE", "0"]
@@ -411,15 +433,15 @@ def _real(path: str | Path) -> str:
     return os.path.realpath(str(path))
 
 
-def _argv_darwin(workdir: str, inputs: dict[str, str]) -> list[str]:
+def _argv_darwin(workdir: str, inputs: dict[str, str], query: str | None = None) -> list[str]:
     binary, packages, work = _real(BINARY), _real(PACKAGES), _real(workdir)
     params = [arg for k, v in (("BIN", binary), ("PKGS", packages), ("WORK", work)) for arg in ("-D", f"{k}={v}")]
     # main.typ is relative to the working directory (_launch sets it to the root), so Typst's messages read as on Linux
-    return [SANDBOX_EXEC, *params, "-p", SANDBOX_PROFILE, *_typst_args(binary, work, packages, inputs)]
+    return [SANDBOX_EXEC, *params, "-p", SANDBOX_PROFILE, *_typst_args(binary, work, packages, inputs, query)]
 
 
-def _argv(workdir: str, inputs: dict[str, str]) -> list[str]:
-    return (_argv_darwin if sandbox_kind() == "sandbox-exec" else _argv_linux)(workdir, inputs)
+def _argv(workdir: str, inputs: dict[str, str], query: str | None = None) -> list[str]:
+    return (_argv_darwin if sandbox_kind() == "sandbox-exec" else _argv_linux)(workdir, inputs, query)
 
 
 def _limits_darwin() -> None:
@@ -508,8 +530,11 @@ def _explain(stderr: str) -> str:
     lines = []
     for raw in stderr.splitlines():
         m = re.match(r"^main\.typ:(\d+):(\d+): (.*)$", raw)
+        kit = re.match(r"^kits/(.+)\.typ:(\d+):(\d+): (.*)$", raw)
         if m:
             raw = f"line {max(int(m.group(1)) - PREFIX_LINES, 1)}:{m.group(2)}: {m.group(3)}"
+        elif kit:
+            raw = f'kit "{kit.group(1)}", line {max(int(kit.group(2)) - PREFIX_LINES, 1)}:{kit.group(3)}: {kit.group(4)}'
         else:
             m = re.match(r"^house\.typ:\d+:\d+: (.*)$", raw)
             if m:
@@ -527,10 +552,8 @@ def _explain(stderr: str) -> str:
 _slots = threading.BoundedSemaphore(PARALLEL)
 
 
-def compile_files(files: dict[str, str], theme: str, explain=None, parts: bool = False) -> str:
-    """The cleaned SVG of main.typ in files (name -> text, the whole sandbox root), drawn now. explain turns
-    Typst's stderr into the message of the 422. Raises FigureError. Blueprint figures (blueprint.py) draw
-    through this too, with their own files."""
+def _sandboxed(files: dict[str, str], theme: str, parts: bool, query: str | None, explain) -> bytes:
+    """What typst prints for main.typ in files (name -> text, the whole sandbox root). Raises FigureError."""
     why = available()
     if why:
         raise FigureError(503, why)
@@ -540,31 +563,64 @@ def compile_files(files: dict[str, str], theme: str, explain=None, parts: bool =
     try:
         with tempfile.TemporaryDirectory(prefix="typst-fig-") as work:
             for name, text in files.items():
-                Path(work, name).write_text(text)
-            code, out, err = _run(_argv(work, inputs), TIMEOUT, MAX_SVG, **_launch(work))
+                path = Path(work, name)
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(text)
+            code, out, err = _run(_argv(work, inputs, query), TIMEOUT, MAX_SVG, **_launch(work))
     finally:
         _slots.release()
     if code != 0 or not out:
         raise FigureError(422, (explain or _explain)(err.decode("utf-8", "replace")))
-    return sanitize_svg(out.decode("utf-8", "replace"))
+    return out
 
 
-def compile_svg(source: str, theme: str, parts: bool = False) -> str:
-    """The cleaned SVG for a source, drawn now, with a flowchart's parts marked if asked. Raises FigureError."""
-    return compile_files({"main.typ": PREFIX + source, "house.typ": HOUSE}, theme, parts=parts)
+def compile_files(files: dict[str, str], theme: str, explain=None, parts: bool = False) -> str:
+    """The cleaned SVG of main.typ in files, drawn now. explain turns Typst's stderr into the message of the 422.
+    Raises FigureError. Blueprint figures (blueprint.py) draw through this too, with their own files."""
+    return sanitize_svg(_sandboxed(files, theme, parts, None, explain).decode("utf-8", "replace"))
+
+
+def query_files(files: dict[str, str], query: str):
+    """The value of a Typst expression about main.typ in files, read from the same sandbox as a drawing."""
+    try:
+        return json.loads(_sandboxed(files, "light", False, query, None))
+    except ValueError:
+        raise FigureError(422, "typst's answer could not be read")
+
+
+def kit_files(source: str) -> dict[str, str]:
+    """The files a source's kits add to its compile: none for one that says nothing of kits."""
+    named = kits.named_in(source)
+    if named is None:
+        return {}
+    if len(named) > kits.MOST:
+        raise FigureError(422, f"a figure can use at most {kits.MOST} kits")
+    texts = {name: text for name in named if (text := kits.text(name)) is not None}      # flow() says which are not there
+    for name, text in texts.items():
+        check_kit(name, text)
+    return kits.sandbox_files(texts)
+
+
+def compile_svg(source: str, theme: str, parts: bool = False, extra: dict[str, str] | None = None) -> str:
+    """The cleaned SVG for a source, drawn now, with a flowchart's parts marked if asked. extra: its kits' files,
+    when the caller has already read them. Raises FigureError."""
+    extra = kit_files(source) if extra is None else extra
+    prefix = KIT_PREFIX if extra else PREFIX
+    return compile_files({"main.typ": prefix + source, "house.typ": HOUSE, **extra}, theme, parts=parts)
 
 
 def render(source: str, theme: str, parts: bool = False) -> tuple[str, bool]:
     """(svg, whether it came from the cache). Raises FigureError."""
     check_source(source)
-    key = cache_key(source, theme, parts=parts)
+    extra = kit_files(source)
+    key = cache_key(source, theme, parts=parts, kit_files=extra)
     svg = cache_get(key)
     if svg is not None:
         return svg, True
     if key in _errors:
         raise FigureError(422, _errors[key])
     try:
-        svg = compile_svg(source, theme, parts)
+        svg = compile_svg(source, theme, parts, extra)
     except FigureError as exc:
         if exc.status == 422:
             _errors[key] = exc.message

@@ -48,6 +48,7 @@ from extensions import ingestion
 from extensions import hidden
 from extensions import comments
 from extensions import board as boards
+from extensions import typst_kits
 
 log = logging.getLogger("vessel-writer")
 ROOT = siteconfig.WRITER_ROOT
@@ -61,6 +62,8 @@ if school.enabled() and school.missing_settings():
 vfs = VFS(ROOT)
 comments.bind_documents(lambda path: (vfs.read(path) or {}).get("path"))
 boards.bind_documents(lambda path: (vfs.read(path, live_only=True) or {}).get("path"))
+typst_kits.bind_documents(lambda path: (vfs.read(path, live_only=True) or {}).get("content"),
+                          lambda: [d["path"] for d in hidden.visible(vfs.structure())["documents"]])
 app = FastAPI(title="vessel-writer")
 
 
