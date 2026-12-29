@@ -20,6 +20,22 @@ layout will not do. Everything below needs no import.
 - An error shows under the figure with Typst's message. Its line numbers count from the first line of
   your block.
 
+## Figures as documents
+
+A document whose name ends in `.typ` is a figure: its text is what would go in a `typst` block. On the next page
+(`/next`) it opens with its picture, which follows the typing, and the Figures pane lists them all. A markdown
+document draws one with an image whose target is the figure's path from the writer's root:
+
+    ![What it shows](figures/marsh.typ)
+    ![With a space in its name](<figures/north marsh.typ>)
+
+The words in brackets are the caption. The figure is drawn again where it is embedded when it changes. Renaming or
+moving a figure does not rewrite the embeds (no link between documents is rewritten). The page at `/` shows an
+embed as a picture that does not load.
+
+For what is built over the picture, `static/next/figure-view.js` says what it offers: the source, replacing a range
+of it as one edit, a place for a toolbar and an event for each new drawing.
+
 ## The helpers
 
 | Call | Draws |

@@ -9,7 +9,7 @@ import { commentExtensions, commentsAttach, commentsDetach } from "./comments.js
 import { imageExtensions } from "./images.js?v=cf1";
 import { bujoExtensions, drawMarks } from "./bujo.js?v=cf1";
 import { drawLinks, linkExtensions } from "./doclinks.js?v=cf1";
-import { codeBlock, codeExtensions, codeLanguage, documentName } from "./code.js?v=cf1";
+import { codeBlock, codeExtensions, codeLanguage, documentName } from "./code.js?v=cf1F";
 import { authorshipExtension } from "./authorship.js?v=cf1";
 import { latestWins, wasAborted } from "./latest.js?v=slow1";
 import { updateOutbox } from "./youtbox.js?v=yob5";

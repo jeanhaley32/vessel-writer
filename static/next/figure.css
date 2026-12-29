@@ -1,0 +1,54 @@
+/* Figures: one open as a document (figure-view.js), those a document embeds (figure-embeds.js), and the pane of them
+   (figure-gallery.js). */
+#work { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.next #work > #editor { min-width: 0; overflow: hidden; }
+#work > #editor > .cm-editor { min-width: 0; }      /* a long line scrolls in the editor, not under the picture */
+
+.figure-view { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--paper); }
+#work.figure > .figure-view { order: -1; flex: 0 1 45%; border-bottom: 1px solid var(--rule); }      /* the picture above its source */
+#work.figure.wide { flex-direction: row; }
+#work.figure.wide > :is(#editor, .figure-view) { flex: 1 1 0; }
+#work.figure.wide > .figure-view { order: 1; border-bottom: 0; border-left: 1px solid var(--rule); }
+#work.figure.alone > .figure-view { flex: 1 1 0; border: 0; }
+.next main:has(#work.figure) #measure-ruler { display: none; }      /* there is no column to set */
+.figure-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.figure-stage > .figure-layer { height: 100%; overflow: auto; padding: var(--s-4); box-sizing: border-box; }
+.figure-layer.waiting { position: absolute; inset: 0 0 auto 0; visibility: hidden; pointer-events: none; }
+:is(.figure-stage, .f-thumb) > .figure-layer.waiting { inset: 0; }
+.figure-failure { flex: none; max-height: 45%; overflow: auto; padding: var(--s-2) var(--s-4); border-top: 1px solid var(--rule); color: var(--bad);
+  font: var(--fs-1)/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.figure-failure p { margin: 0; }
+.figure-failure code { display: block; margin-top: var(--s-1); padding-left: var(--s-2); border-left: 2px solid var(--bad); color: var(--ink); }
+.figure-tools { flex: none; display: flex; flex-wrap: wrap; gap: var(--s-2); padding: var(--s-2) var(--s-4); border-top: 1px solid var(--rule); }
+.figure-tools:empty { display: none; }
+
+.next-figure { display: block; margin: 0 0 1.2rem; }
+.next-figure[role="button"] { cursor: pointer; }
+.next-figure:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.next-figure .figure-host { display: block; position: relative; }
+.next-figure .typst-figure { margin: 0; }
+.figure-note { display: block; color: var(--ink-3); font: var(--fs-2) var(--ui); }
+.figure-note:empty { display: none; }
+.figure-caption { display: block; margin-top: var(--s-2); color: var(--ink-3); font-size: .9em; font-style: italic; text-align: center; }
+.figure-save { display: flex; justify-content: flex-end; gap: var(--s-2); margin-top: var(--s-1); font: var(--fs-1) var(--ui); }
+
+.figures { display: flex; flex-direction: column; height: 100%; background: var(--bg); }
+.f-head { display: flex; align-items: center; gap: var(--s-2); flex: none; padding: var(--s-2) var(--s-4); }
+.f-count { flex: 1; color: var(--ink-3); font-size: var(--fs-1); }
+.f-search { flex: none; margin: 0 var(--s-4) var(--s-2); padding: var(--s-1) var(--s-2); border: 1px solid var(--rule); border-radius: var(--r);
+  background: var(--surface); color: var(--ink); font: inherit; }
+.f-none { margin: 0; padding: var(--s-3) var(--s-4); color: var(--ink-3); }
+.f-cards { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  align-content: start; gap: var(--s-3); margin: 0; padding: var(--s-2) var(--s-4) var(--s-6); list-style: none; }
+.f-card { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; padding: var(--s-2); border: 1px solid var(--rule); border-radius: var(--r);
+  background: var(--surface); }
+.f-card:hover, .f-card:focus-within { border-color: var(--accent); }
+.f-open { display: grid; gap: var(--s-1); cursor: pointer; }
+.f-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.f-thumb { position: relative; height: 160px; overflow: hidden; }
+.f-thumb > .figure-layer { display: flex; flex-direction: column; justify-content: center; height: 100%; }
+.f-thumb .typst-figure { margin: 0; }
+.f-name { font: var(--fs-3)/1.4 var(--text); overflow-wrap: anywhere; }
+.f-note { color: var(--ink-3); font-size: var(--fs-1); }
+.f-note:empty { display: none; }
+.f-card > .tool { justify-content: center; }

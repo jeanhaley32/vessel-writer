@@ -52,6 +52,8 @@ FEATURES = {
                       ("wren/m22-status.js",), "", ("/api/assistant",),
                       offered=os.environ.get("ACTIVITY_ENABLED") == "1" and not siteconfig.GUEST),
     "tickets": Feature("Tickets", "The ticket list beside your documents.", (), "", ("/api/tickets",), offered=siteconfig.TICKETS and bool(shutil.which(siteconfig.BD_BINARY))),
+    "figures": Feature("Figures", "Typst diagrams as documents of their own: a gallery of them, and putting them into your writing.",
+                       offered=not (siteconfig.GUEST or _SCHOOL)),
     "lessons": Feature("Lessons", "The lessons room.", ("lesson-link.js",), "#lesson-btn, #wren-view-lessons", ("/lessons", "/api/lessons"),
                        offered=os.environ.get("LESSONS_HOME") != "1" and not siteconfig.GUEST),
     "board": Feature("Board", "The drawing board. Boards already in a document still show as pictures.", (),

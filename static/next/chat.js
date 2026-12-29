@@ -1,7 +1,7 @@
 // The chat pane: the transcript, the box to write in, and pictures to send along. What is said and how it travels is in
 // conversation.js. Replies are markdown, cleaned by markdown.js; what you write is plain text.
 import { imageFiles, uploadImage } from "../images.js?v=cf1";
-import { drawFigures } from "./figures.js?v=n4";
+import { drawFigures } from "./figures.js?v=n4F";
 
 const NEAR_END_PX = 40, DRAFT = "vwn_chat_draft";
 const PICTURE_LINE = /^!\[\]\((api\/upload\/[0-9a-f]{20}\.(?:png|jpg|gif|webp))\)$/;
@@ -29,13 +29,14 @@ const plain = (text) => text.split("\n").map((line) => {
 });
 
 export class ChatPane {
-  #root; #talk; #list; #box; #images = []; #quote = "";
+  #root; #talk; #list; #box; #images = []; #quote = ""; #saveFigure;
   #rows = new Map();      // message → its element
   #following = true;
 
-  // `root` is the pane, `assistant` its name for the headings, `onReply` is told of a reply that arrives.
-  constructor(root, conversation, { assistant, notice, onReply }) {
-    this.#root = root; this.#talk = conversation; this.notice = notice;
+  // `root` is the pane, `assistant` its name for the headings, `onReply` is told of a reply that arrives. `saveFigure(source)`
+  // makes a figure of a drawn block (figures.js), where there are figures.
+  constructor(root, conversation, { assistant, notice, onReply, saveFigure = null }) {
+    this.#root = root; this.#talk = conversation; this.notice = notice; this.#saveFigure = saveFigure;
     this.#list = root.querySelector(".talk"); this.#box = root.querySelector("textarea");
     root.style.setProperty("--assistant", JSON.stringify(assistant));
     for (const message of conversation.history()) this.#show(message);
@@ -68,7 +69,7 @@ export class ChatPane {
       const text = make("div", { className: "reply" }, reply);
       this.#offerAnswers(text, message.text);
       row.append(text);
-      drawFigures(text, { withSource: true });
+      drawFigures(text, { withSource: true, save: this.#saveFigure });
     } else row.append(...plain(message.text));
     this.#rows.set(message, row);
     this.#mark(message);

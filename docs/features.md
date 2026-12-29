@@ -52,6 +52,9 @@ What each part does and the rules it follows. The [README](../README.md) is the 
   that says to export a smaller folder. It only reads: it is open wherever
   `GET /api/doc` is (the owner, the assistant's token, a guest in their own
   writer, a student in theirs), and is not counted against a guest's storage.
+- **Figures.** A document named `*.typ` is a diagram of its own, edited beside its picture on the next page,
+  listed in the Figures pane, and embedded in a markdown document with `![caption](figures/name.typ)`
+  (`docs/typst-figures.md`). Switched off under Features, what makes and lists them goes; embeds still draw.
 - **Typst figures.** A ```` ```typst ```` block, in a document or a chat reply, is
   drawn as a figure in the theme's colours: a flowchart, sequence diagram, timeline or callout
   from a few lines of house helpers, or hand-drawn with CeTZ or fletcher

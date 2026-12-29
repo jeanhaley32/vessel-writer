@@ -83,7 +83,9 @@ body.next {
 
 #side { height: 100%; }
 #side > ui-tabs-list { flex: none; height: 40px; padding: 0 var(--s-2); }
-#side ui-tabs-tab > button { height: 100%; }
+#side ui-tabs-tab { min-width: 0; }
+#side ui-tabs-tab > button { height: 100%; min-width: 0; max-width: 100%; padding-inline: var(--s-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #side > ui-tabs-panel { flex: 1; min-height: 0; padding: 0; }
 .top .unread { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 

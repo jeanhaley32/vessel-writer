@@ -7,7 +7,7 @@
 const PHONE = "(max-width: 760px)";      // small.css has the same two
 const UPRIGHT = "(any-pointer: coarse) and (min-width: 761px) and (max-width: 1024px)";
 const UPRIGHT_SIDE = "vwn_side_upright";      // whether the part beside the page is out, kept apart from the computer's panes
-const PARTS = ["comments", "tickets", "chat", "terminal"];      // as the tabs stand, after the list's
+const PARTS = ["comments", "tickets", "figures", "chat", "terminal"];      // as the tabs stand, after the list's
 const LIST_PX = 240, SIDE_PX = 360;      // next.html's default sizes of the two panes
 const KEYBOARD_PX = 120;      // less than this gone from the height is a browser's own bar
 
@@ -91,8 +91,8 @@ export class SmallScreen {
     };
     // the list's tab goes back to the page from a sheet, and from the page opens or closes the drawer
     tab("documents", "doc", "Documents", () => { if (this.#beside?.out) this.#side.hide(); else this.#list.show(!this.#list.out); });
-    const icons = { comments: "note", tickets: "inbox", chat: "chat", terminal: "term" };
-    const labels = { comments: "Comments", tickets: "Tickets", chat: this.#assistant, terminal: "Terminal" };
+    const icons = { comments: "note", tickets: "inbox", figures: "figure", chat: "chat", terminal: "term" };
+    const labels = { comments: "Comments", tickets: "Tickets", figures: "Figures", chat: this.#assistant, terminal: "Terminal" };
     for (const name of PARTS) {
       const top = this.#top(name);
       const press = () => { if (this.#side.shows(name)) this.#side.hide(); else this.#side.show(name, false); };
@@ -120,7 +120,7 @@ export class SmallScreen {
     this.#tabs.get("documents").setAttribute("aria-pressed", String(!sheet));
     if (this.#head && sheet) {
       this.#head.querySelector("b").textContent = sheet === "chat" ? `Chat with ${this.#assistant}` : sheet === "comments" ? "Comments"
-        : sheet === "tickets" ? "Tickets" : "Terminal";
+        : sheet === "tickets" ? "Tickets" : sheet === "figures" ? "Figures" : "Terminal";
     }
   }
 
