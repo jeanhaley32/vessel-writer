@@ -34,13 +34,14 @@ layout will not do. Everything below needs no import.
 
 `nodes` is a list of `("id", "Label", ..options)`. The options, in any order, are a shape
 (`"rect"` the default, `"pill"`, `"diamond"`, `"circle"`, `"ellipse"`, `"hex"`, `"io"`, `"db"`,
-`"house"`, `"chevron"`) and a colour number 1 to 6. Left alone, a diamond is colour 2, a pill or
-circle is 3, a database is 5, everything else 1. A node may also have its place and its size, see
+`"house"`, `"chevron"`, or `"text"` for words with no box) and a colour number 1 to 6. Left alone, a diamond is colour 2, a pill or
+circle is 3, a database is 5, text has the ink of the page, everything else 1. A node may also have its place and its size, see
 "Placing and sizing by hand" below.
 
 `edges` is a list of `("from", "to", "label", ..flags)`. The label is optional. Flags: `"dashed"`,
 `"plain"` (no arrowhead), `"both"` (arrowheads at both ends). With no `edges` the nodes are chained in
-order; `edges: none` draws no arrows.
+order, all but text; `edges: none` draws no arrows. An edge may also say where it leaves and arrives and how it
+looks, see "Arrows from point to point" below.
 
 You need no coordinates. List the nodes in reading order; the layout puts each one a step
 after the nodes that point to it and spreads a fork around its parent. An edge back to a node that
@@ -90,6 +91,45 @@ dictionary with the place of the box, its size, or both. The rest of the chart s
 - Places are between -5000pt and 5000pt and sizes up to 2000pt. Anything else is an error that names the node.
 
 Other keys in the dictionary are let through and draw nothing.
+
+#### Arrows from point to point
+
+An edge takes a dictionary too, for where it takes hold of each box and how it looks:
+
+```typst
+#flow((
+  ("in", "Order", "pill"),
+  ("check", "In stock?", "diamond"),
+  ("pack", "Pack"),
+  ("note", "Weekdays only, before four", "text", (at: (240pt, 60pt), size: (80pt, 20pt))),
+), edges: (
+  ("in", "check"),
+  ("check", "pack", "yes", (colour: 3, width: 1.5pt)),
+  ("check", "in", "no, ask again", (from: "bottom", to: "bottom", line: "dotted", colour: 6)),
+  ("note", "pack", "", "plain", (from: "top", to: "bottom")),
+))
+```
+
+| Key | Is | Left out |
+|---|---|---|
+| `from`, `to` | the point of the box: `"top"`, `"right"`, `"bottom"`, `"left"`, `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`, or `"auto"` | `"auto"`, wherever the arrow meets the box |
+| `heads` | `"end"`, `"start"`, `"both"` or `"none"` | `"end"` |
+| `line` | `"solid"`, `"dashed"` or `"dotted"` | `"solid"` |
+| `colour` | 1 to 6 | the grey of the other arrows |
+| `width` | a length, 0.1pt to 10pt | `0.9pt` |
+
+- A point is on the outline as drawn (the tip of a diamond, the rim of a circle or a database), and goes with the box when
+  it is moved or resized.
+- An arrow leaves a point the way the point faces: straight if the other box is that way, else in square turns round the
+  boxes. One end can have a point and the other `"auto"`.
+- The flags mean what they did: `"dashed"` is `line: "dashed"`, `"plain"` is `heads: "none"`, `"both"` is `heads: "both"`.
+  Where both are given the later one counts. For a flag with no label, give an empty one: `("a", "b", "", "dashed")`.
+
+#### Text beside the chart
+
+A node of shape `"text"` is words with no box, placed, sized and coloured like any other, and arrows can run to it. With a
+`size` the words wrap at its width (or at their longest word). Text that has a place and no arrow is left out of the
+automatic layout altogether.
 
 ### seq
 
@@ -225,7 +265,8 @@ edge in its list (for a chart with no `edges`, of the arrow in the chain):
 | the least size of node i | the same with 200000 + i, about the same middle: what its text needs |
 | the label of edge k | the same with 300000 + k |
 | `(0pt, 0pt)` | the same with 400000: the top left corner of the rectangle |
-| edge k | its line and heads, `stroke-width` 0.9 + (k + 1) millionths |
+| the points of node i | an invisible eight-sided shape, 500000 + i: the points from `"top"` clockwise |
+| edge k | its line and heads, `stroke-width` as asked for + (k + 1) millionths |
 
 One unit of the drawing's `viewBox` is 1pt, so the scale to the page is the drawn width over the `viewBox`'s. Reading them
 is `static/next/flow-picture.js`, and `static/next/flow-model.js` finds the same nodes and edges in the source.

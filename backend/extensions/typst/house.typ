@@ -32,7 +32,7 @@
 // --- flow --------------------------------------------------------------------
 #let _shapes = (
   rect: "rect", pill: "pill", diamond: "diamond", circle: "circle", ellipse: "ellipse", hex: "hexagon",
-  io: "parallelogram", db: "dbcyl", house: "house", chevron: "chevron",
+  io: "parallelogram", db: "dbcyl", house: "house", chevron: "chevron", text: "rect",
 )
 // category colour when the author does not pick one: decisions, terminals and stores stand apart
 #let _shape-kind = (diamond: 2, pill: 3, circle: 3, db: 5)
@@ -51,12 +51,15 @@
 // The marks of an editable drawing. The page's editor (static/next/flow-picture.js) has to know which part of
 // the picture is which box or arrow, and the drawing's text is outlines, so with the input `parts` set each
 // one also carries a number in a stroke attribute that no reader sees: an invisible rectangle whose miter
-// limit is the number for a box, its smallest size, a label and the origin, and a stroke width a few
-// millionths wider for an arrow. A mark takes no room, so the drawing is the same with and without them.
+// limit is the number for a box, its smallest size, a label and the origin, the same eight-sided through the
+// points an arrow can take hold of, and a stroke width a few millionths wider for an arrow. A mark takes no room, so the drawing is the same with and without them.
 #let _parts = "parts" in sys.inputs
-#let _mark(code, w, h, dx: 0pt, dy: 0pt) = box(width: 0pt, height: 0pt, place(top + left, dx: dx, dy: dy,
-  rect(width: w, height: h, fill: none, stroke: (paint: rgb(0, 0, 0, 0), thickness: 1pt, miter-limit: code))))
-#let _mark-of = (node: 100000, least: 200000, label: 300000, origin: 400000)
+#let _mark(code, w, h, dx: 0pt, dy: 0pt, through: none) = {
+  let stroke = (paint: rgb(0, 0, 0, 0), thickness: 1pt, miter-limit: code)
+  box(width: 0pt, height: 0pt, place(top + left, dx: dx, dy: dy,
+    if through == none { rect(width: calc.max(w, 0.01pt), height: calc.max(h, 0.01pt), fill: none, stroke: stroke) } else { polygon(fill: none, stroke: stroke, ..through) }))
+}
+#let _mark-of = (node: 100000, least: 200000, label: 300000, origin: 400000, points: 500000)
 
 // `at` and `size` as two lengths in points, or an error that names the node
 #let _pair(id, key, value, low, high) = {
@@ -75,7 +78,7 @@
   if type(n) != array or n.len() < 2 {
     panic("flow: a node is (\"id\", \"Label\", ...options), got " + repr(n))
   }
-  let spec = (id: n.at(0), label: n.at(1), shape: "rect", kind: none, at: none, size: none, outline: (:))
+  let spec = (id: n.at(0), label: n.at(1), shape: "rect", kind: none, at: none, size: none, outline: (:), wrap: none)
   for o in n.slice(2) {
     if type(o) == int { spec.kind = o }
     else if type(o) == str and o in _shapes { spec.shape = o }
@@ -85,42 +88,84 @@
     }
     else { panic("flow: node \"" + str(spec.id) + "\" has an option I do not know: " + repr(o) + ". Shapes: " + _shapes.keys().join(", ") + "; a colour is an integer 1 to 6") }
   }
-  if spec.kind == none { spec.kind = _shape-kind.at(spec.shape, default: 1) }
+  if spec.kind == none and spec.shape != "text" { spec.kind = _shape-kind.at(spec.shape, default: 1) }
   if spec.at != none { spec.at = _pair(spec.id, "at", spec.at, -5000pt, 5000pt) }
   if spec.size != none { spec.size = _pair(spec.id, "size", spec.size, 0pt, 2000pt) }
   spec
 }
 
-// What fletcher has to be told for a shape to be drawn exactly `size` large, when `least` is what it takes to
-// hold its text. The slanted parts (a skewed side, a point, a roof, a lid) take their usual share of the room
-// there is, and never so much that the text would need more than `size`.
-#let _outline(shape, least, size) = {
+// How far the slanted part of a shape reaches (a skewed side, a point, a roof, a lid) when the shape is drawn
+// `size` large and `least` is what it takes to hold its text: its usual share of the room there is, and never
+// so much that the text would need more than `size`.
+#let _slant(shape, least, size) = {
   let ((w, h), (lw, lh)) = (size, least)
-  if shape == "circle" { return (radius: w / 2) }
-  if shape == "io" {
-    let skew = calc.min(h * calc.tan(20deg), (w - lw) / 1.5 + lh * calc.tan(20deg))
-    return (width: w - 1.5 * skew, height: h, angle: calc.atan(skew / h))
+  if shape == "io" { calc.min(h * calc.tan(20deg), (w - lw) / 1.5 + lh * calc.tan(20deg)) }
+  else if shape == "hex" { calc.min(h * calc.tan(30deg), (w - lw) / 0.8 + lh * calc.tan(30deg)) }
+  else if shape == "house" { calc.min(w / 2 * calc.tan(10deg), h - lh + lw / 2 * calc.tan(10deg)) }
+  else if shape == "chevron" { calc.min(w / 2 * calc.tan(10deg), (h - lh) / 1.6 + lw / 2 * calc.tan(10deg)) }
+  else if shape == "db" { calc.min(w / 2 * calc.sin(8deg), (h - lh) / 1.5 + lw / 2 * calc.sin(8deg)) }
+  else { 0pt }
+}
+
+// What fletcher has to be told for a shape to be drawn exactly `size` large.
+#let _outline(shape, least, size) = {
+  let ((w, h), slant) = (size, _slant(shape, least, size))
+  if shape == "circle" { (radius: w / 2) }
+  else if shape == "io" { (width: w - 1.5 * slant, height: h, angle: calc.atan(slant / h)) }
+  else if shape == "hex" { (width: w - 0.8 * slant, height: h, angle: calc.atan(slant / h)) }
+  else if shape == "house" { (width: w, height: h - slant, angle: calc.atan(slant / (w / 2))) }
+  else if shape == "chevron" { (width: w, height: h - 1.6 * slant, angle: calc.atan(slant / (w / 2))) }
+  else if shape == "db" { (width: w, height: h - 1.5 * slant, tilt: calc.asin(slant / (w / 2))) }
+  else { (width: w, height: h, fit: 0) }
+}
+
+// The points of a box an arrow can take hold of, each with the way it faces, (x, y) with y down the page.
+#let _points = (
+  "top": (0, -1), "top-right": (1, -1), "right": (1, 0), "bottom-right": (1, 1),
+  "bottom": (0, 1), "bottom-left": (-1, 1), "left": (-1, 0), "top-left": (-1, -1),
+)
+
+// Where such a point is on the drawn outline, from the middle of the box: where a line from the middle to that
+// side or corner of the box around the shape meets it.
+#let _touch(shape, least, size, point) = {
+  let ((w, h), slant, (dx, dy)) = (size, _slant(shape, least, size), _points.at(point))
+  let (a, b) = (w / 2, h / 2)
+  let part = 1       // how much of the way to the edge of that box
+  let slide = 0pt
+  let diagonal = dx != 0 and dy != 0
+  let meets(p, q) = {      // the part at which the line crosses the one through p and q
+    let ((x1, y1), (x2, y2)) = (p, q).map(z => z.map(v => v / 1pt))
+    (x1 * y2 - x2 * y1) / (dx * a / 1pt * (y2 - y1) - dy * b / 1pt * (x2 - x1))
   }
-  if shape == "hex" {
-    let point = calc.min(h * calc.tan(30deg), (w - lw) / 0.8 + lh * calc.tan(30deg))
-    return (width: w - 0.8 * point, height: h, angle: calc.atan(point / h))
+  if shape in ("circle", "ellipse") { if diagonal { part = calc.sqrt(0.5) } }
+  else if shape == "diamond" { if diagonal { part = 0.5 } }
+  else if shape in ("rect", "pill") and diagonal {
+    let r = if shape == "pill" { calc.min(a, b) } else { calc.min(4pt, a, b) }
+    // on the arc round the corner: |t (a, b) - (a - r, b - r)| = r
+    let (a, b, r) = (a / 1pt, b / 1pt, r / 1pt)
+    let (p, q, c) = (a * a + b * b, a * (a - r) + b * (b - r), calc.pow(a - r, 2) + calc.pow(b - r, 2) - r * r)
+    part = (q + calc.sqrt(calc.max(q * q - p * c, 0))) / p
+  } else if shape == "io" {
+    if dy == 0 { part = 1 - slant / w }
+    else if dx * dy > 0 { part = meets((dx * a, -dy * b), (dx * (a - slant), dy * b)) }
+  } else if shape == "hex" and diagonal { part = meets((dx * a, 0pt), (dx * (a - slant / 2), dy * b)) }
+  else if shape == "house" and dy < 0 and dx != 0 { part = meets((0pt, -b), (dx * a, slant - b)) }
+  else if shape == "chevron" {
+    if dy < 0 and dx != 0 { part = meets((0pt, -b), (dx * a, slant - b)) } else if dy > 0 and dx == 0 { part = 1 - slant / b }
+  } else if shape == "db" and diagonal and slant > 0pt {
+    // on the rim: (t a / a)^2 + ((t b - (b - lid)) / lid)^2 = 1
+    let (b, l) = (b / 1pt, slant / 1pt)
+    let (p, q, c) = (l * l + b * b, b * (b - l), calc.pow(b - l, 2) - l * l)
+    part = (q + calc.sqrt(calc.max(q * q - p * c, 0))) / p
   }
-  if shape == "house" {
-    let roof = calc.min(w / 2 * calc.tan(10deg), h - lh + lw / 2 * calc.tan(10deg))
-    return (width: w, height: h - roof, angle: calc.atan(roof / (w / 2)))
-  }
-  if shape == "chevron" {
-    let point = calc.min(w / 2 * calc.tan(10deg), (h - lh) / 1.6 + lw / 2 * calc.tan(10deg))
-    return (width: w, height: h - 1.6 * point, angle: calc.atan(point / (w / 2)))
-  }
-  if shape == "db" {
-    let lid = calc.min(w / 2 * calc.sin(8deg), (h - lh) / 1.5 + lw / 2 * calc.sin(8deg))
-    return (width: w, height: h - 1.5 * lid, tilt: calc.asin(lid / (w / 2)))
-  }
-  (width: w, height: h, fit: 0)
+  (dx * a * part, dy * b * part)
 }
 
 #let _fl-node(pos, s, name: none) = {
+  if s.shape == "text" {
+    let words = text(fill: if s.kind == none { theme.ink } else { dia(s.kind) }, if s.wrap == none [#s.label] else { box(width: s.wrap)[#s.label] })
+    return fl.node(pos, words, name: name, shape: "rect", fill: none, stroke: none, inset: 3pt, ..s.outline)
+  }
   let c = dia(s.kind)
   fl.node(
     pos, text(fill: theme.ink, [#s.label]), name: name, shape: _shapes.at(s.shape),
@@ -132,9 +177,33 @@
   if type(e) != array or e.len() < 2 {
     panic("flow: an edge is (\"from\", \"to\", \"label\"), got " + repr(e))
   }
-  let spec = (from: e.at(0), to: e.at(1), label: none, flags: ())
-  if e.len() > 2 { spec.label = e.at(2) }
-  if e.len() > 3 { spec.flags = e.slice(3) }
+  let spec = (from: e.at(0), to: e.at(1), label: none, leave: "auto", arrive: "auto", heads: "end", line: "solid", colour: none, width: 0.9pt)
+  let start = "flow: the arrow from \"" + str(spec.from) + "\" to \"" + str(spec.to) + "\": "
+  let one-of(key, value, names) = if value in names { value } else {
+    panic(start + key + " is one of " + names.map(repr).join(", ") + ", got " + repr(value))
+  }
+  let words = 0
+  for o in e.slice(2) {
+    if type(o) != dictionary {      // the label, then the flags
+      words += 1
+      if words == 1 { spec.label = o }
+      else if o == "dashed" { spec.line = "dashed" }
+      else if o == "plain" { spec.heads = "none" }
+      else if o == "both" and spec.heads != "none" { spec.heads = "both" }
+      continue
+    }
+    for (k, v) in o {      // a key that is not known here is let through, as a node's is
+      if k == "from" { spec.leave = one-of(k, v, _points.keys() + ("auto",)) }
+      else if k == "to" { spec.arrive = one-of(k, v, _points.keys() + ("auto",)) }
+      else if k == "heads" { spec.heads = one-of(k, v, ("end", "start", "both", "none")) }
+      else if k == "line" { spec.line = one-of(k, v, ("solid", "dashed", "dotted")) }
+      else if k == "colour" { spec.colour = if type(v) == int { v } else { panic(start + "colour is a number 1 to 6, got " + repr(v)) } }
+      else if k == "width" {
+        spec.width = if type(v) == length { calc.round(v.to-absolute() / 1pt, digits: 2) * 1pt } else { panic(start + "width is a length, like 1.5pt, got " + repr(v)) }
+        if not (spec.width >= 0.1pt and spec.width <= 10pt) { panic(start + "width must be between 0.1pt and 10pt, got " + repr(v)) }
+      }
+    }
+  }
   spec
 }
 
@@ -196,7 +265,8 @@
 /// "circle", "db", "io", "hex", ...) and/or a colour 1 to 6. edges: ("from", "to", "label", ..flags)
 /// with flags "dashed", "plain" (no arrowhead) or "both". Without edges the nodes are chained in order;
 /// edges: none draws no arrows. A node may also have a dictionary with the place of its centre and the least
-/// size of its box, (at: (120pt, 40pt), size: (90pt, 34pt)), either on its own.
+/// size of its box, (at: (120pt, 40pt), size: (90pt, 34pt)), either on its own, and an edge one with where it
+/// leaves and arrives and how it looks, (from: "right", to: "top", heads: "both", line: "dotted", colour: 3, width: 1.5pt).
 /// dir: "right" (default), "down", "left" or "up". gap: space between nodes, a length or (x, y).
 /// The layout works from the nodes' and labels' measured sizes: a gap between ranks grows to hold the
 /// labels on the edges across it, siblings are spaced by their real size, and an edge that would cross a
@@ -207,7 +277,8 @@
   }
   let nodes = nodes.map(_node)
   let edges = if edges == none { () } else if edges.len() == 0 {
-    range(1, nodes.len()).map(i => i - 1).map(i => (nodes.at(i).id, nodes.at(i + 1).id))
+    let boxed = nodes.filter(s => s.shape != "text")      // words beside a chart are not a step of it
+    range(1, boxed.len()).map(i => (boxed.at(i - 1).id, boxed.at(i).id))
   } else { edges }.map(_edge)
   let n = nodes.len()
   if n == 0 { return if _parts { place(_mark(_mark-of.origin, 1pt, 1pt)) } }
@@ -227,14 +298,22 @@
   }
   let pairs = edges.map(e => (at(e.from), at(e.to)))
   let fwd = pairs.filter(p => p.at(0) < p.at(1))
-  let rank = _ranks(n, fwd)
-  let nr = calc.max(..rank) + 1
+  // words placed by hand with no arrow to them are no part of the layout
+  let aside = range(n).filter(i => nodes.at(i).shape == "text" and nodes.at(i).at != none and pairs.all(p => i not in p))
+  let rank = _ranks(n, fwd).enumerate().map(((i, r)) => if i in aside { -1 } else { r })
+  let nr = calc.max(0, ..rank) + 1
 
   // measured sizes, along the flow (m) and across it (u)
+  for (i, s) in nodes.enumerate() {      // words with a size are set to that width, or to their longest word's
+    if s.shape == "text" and s.size != none {
+      let longest = if type(s.label) == str { calc.max(0pt, ..s.label.split().map(w => measure(text(w)).width)) } else { 20pt }
+      nodes.at(i).wrap = calc.max(s.size.at(0) - 6pt, longest + 0.01pt)
+    }
+  }
   let sizes = ()
   let known = (:)      // nodes alike in shape and text are measured once
   for s in nodes {
-    let key = s.shape + "|" + repr(s.label)
+    let key = s.shape + "|" + repr(s.label) + if s.wrap != none { repr(s.wrap) }
     if key not in known { known.insert(key, measure(_diagram(_fl-node((0, 0), s)))) }
     sizes.push(known.at(key))
   }
@@ -248,6 +327,7 @@
     if s.shape == "circle" { (w, h) = (calc.max(w, h),) * 2 }
     drawn.at(i) = (w, h)
     nodes.at(i).outline = _outline(s.shape, least.at(i), (w, h))
+    if s.shape == "text" and type(s.label) == str { least.at(i).at(0) = calc.max(0pt, ..s.label.split().map(w => measure(text(w)).width)) + 6.01pt }
     if s.at == none { sizes.at(i) = (width: w, height: h) }
   }
   let em = sizes.map(z => (if across { z.width } else { z.height }) + 1pt)
@@ -292,7 +372,7 @@
   }
 
   // positions along the flow: a gap between ranks holds the widest label on the edges across it
-  let rext = range(nr).map(r => calc.max(..range(n).filter(v => rank.at(v) == r).map(v => em.at(v))))
+  let rext = range(nr).map(r => calc.max(0pt, ..range(n).filter(v => rank.at(v) == r).map(v => em.at(v))))
   let band-of(k) = {   // the gap a labelled edge's label sits in, or none
     if lsize.at(k) == none { return none }
     let (ra, rb) = (rank.at(pairs.at(k).at(0)), rank.at(pairs.at(k).at(1)))
@@ -320,7 +400,7 @@
   let blocked(a, b, mpos) = {
     let (p, q) = ((u.at(a), mpos.at(rank.at(a))), (u.at(b), mpos.at(rank.at(b))))
     range(n).any(v => {
-      if v == a or v == b { return false }
+      if v == a or v == b or v in aside { return false }
       let m = mpos.at(rank.at(v))
       _passes(p, q, (u.at(v) - eu.at(v) / 2 - 4pt, u.at(v) + eu.at(v) / 2 + 4pt, m - em.at(v) / 2 - 4pt, m + em.at(v) / 2 + 4pt))
     })
@@ -341,13 +421,14 @@
 
   // Where the boxes end up, (u, m), and how large, (across, along). `at` counts from the point where the
   // automatic layout has the middle of its first step, x to the right and y down the page.
-  let spot = range(n).map(i => (u.at(i), mpos.at(rank.at(i))))
+  let spot = range(n).map(i => (u.at(i), if i in aside { 0pt } else { mpos.at(rank.at(i)) }))
   let ext = range(n).map(i => (eu.at(i), em.at(i)))
+  let unpage(x, y) = if dir == "right" { (y, x) } else if dir == "left" { (y, -x) } else if dir == "down" { (x, y) } else { (x, -y) }
   let placed = range(n).filter(i => nodes.at(i).at != none)
   let moved = placed      // and the automatic ones that had to make way
   for i in placed {
-    let ((x, y), (w, h)) = (nodes.at(i).at, drawn.at(i).map(z => z + 1pt))
-    spot.at(i) = if dir == "right" { (y, x) } else if dir == "left" { (y, -x) } else if dir == "down" { (x, y) } else { (x, -y) }
+    let (w, h) = drawn.at(i).map(z => z + 1pt)
+    spot.at(i) = unpage(..nodes.at(i).at)
     ext.at(i) = if across { (h, w) } else { (w, h) }
   }
   let reach(i, j, z) = (ext.at(i).at(z) + ext.at(j).at(z)) / 2      // how far apart two boxes that touch are
@@ -400,18 +481,100 @@
     }
     none
   }
-  // the centre of a label beside the straight line from a to b, halfway between the two boxes
-  let beside(a, b, tell) = {
-    let (p, q) = (spot.at(a), spot.at(b))
-    let d = range(2).map(z => q.at(z) - p.at(z))
-    let leaves(v) = calc.min(0.5, ..range(2).filter(z => d.at(z) != 0pt).map(z => ext.at(v).at(z) / 2 / calc.abs(d.at(z))))
-    let t = (leaves(a) + 1 - leaves(b)) / 2
-    let (c, m) = range(2).map(z => p.at(z) + d.at(z) * t)
-    if calc.abs(d.at(1)) >= calc.abs(d.at(0)) {
-      (c + (if across { -1 } else { 1 }) * (tell.u / 2 + sep + calc.abs(d.at(0) / d.at(1)) * tell.m / 2), m)
+  // the centre of a label beside the middle of the straight line from p to q
+  let beside(p, q, tell) = {
+    let (dc, dm) = range(2).map(z => q.at(z) - p.at(z))
+    let (c, m) = range(2).map(z => (p.at(z) + q.at(z)) / 2)
+    if calc.abs(dm) >= calc.abs(dc) {
+      (c + (if across { -1 } else { 1 }) * (tell.u / 2 + sep + (if dm == 0pt { 0 } else { calc.abs(dc / dm) }) * tell.m / 2), m)
     } else {
-      (c, m + (if across { 1 } else { -1 }) * (tell.m / 2 + sep + calc.abs(d.at(1) / d.at(0)) * tell.u / 2))
+      (c, m + (if across { 1 } else { -1 }) * (tell.m / 2 + sep + calc.abs(dm / dc) * tell.u / 2))
     }
+  }
+  // where the line from the middle of box v to p leaves the box
+  let rim(v, p) = {
+    let c = spot.at(v)
+    let d = range(2).map(z => p.at(z) - c.at(z))
+    let t = calc.min(0.5, ..range(2).filter(z => d.at(z) != 0pt).map(z => ext.at(v).at(z) / 2 / calc.abs(d.at(z))))
+    range(2).map(z => c.at(z) + d.at(z) * t)
+  }
+
+  // An arrow that takes hold of a point leaves it the way the point faces: straight if the other end lies that
+  // way, else by square turns, the shortest of the ways that miss the boxes. (its corners from end to end, (x, y)
+  // with y down, whether it is one straight line), or none when both ends are in one place.
+  let pointed(k) = edges.at(k).leave != "auto" or edges.at(k).arrive != "auto"
+  let wire(k) = {
+    let (a, b) = pairs.at(k)
+    let twins = range(k).filter(j => pointed(j) and (pairs.at(j) == (a, b) or pairs.at(j) == (b, a))).len()
+    let stub = lane + calc.min(twins, 3) * 12pt      // each at its own distance, so that two do not run along one line
+    let middle(v) = { let (x, y) = page(..spot.at(v)); (x, -y) }
+    let square(v, room) = {
+      let ((x, y), (w, h)) = (middle(v), drawn.at(v))
+      (x - w / 2 - room, x + w / 2 + room, y - h / 2 - room, y + h / 2 + room)
+    }
+    let end(v, point) = {
+      let (x, y) = middle(v)
+      if point == "auto" { return ((x, y), (x, y), none) }
+      let ((tx, ty), (fx, fy)) = (_touch(nodes.at(v).shape, least.at(v), drawn.at(v), point), _points.at(point))
+      let far = stub / calc.sqrt(fx * fx + fy * fy)
+      ((x + tx, y + ty), (x + tx + fx * far, y + ty + fy * far), (fx, fy))
+    }
+    let ((p, p1, face-p), (q, q1, face-q)) = (end(a, edges.at(k).leave), end(b, edges.at(k).arrive))
+    let far(p, q) = calc.sqrt(calc.pow((q.at(0) - p.at(0)) / 1pt, 2) + calc.pow((q.at(1) - p.at(1)) / 1pt, 2))
+    if far(p, q) < 2 { return none }
+    let faces(face, p, q) = face == none or {
+      let dot = (face.at(0) * (q.at(0) - p.at(0)) + face.at(1) * (q.at(1) - p.at(1))) / 1pt
+      dot >= 0.7 * far(p, q) * calc.sqrt(face.at(0) * face.at(0) + face.at(1) * face.at(1))
+    }
+    let others = range(n).filter(v => v != a and v != b).map(v => square(v, 4pt))
+    let hits(pts, boxes) = range(pts.len() - 1).map(j => boxes.filter(r => _passes(pts.at(j), pts.at(j + 1), r)).len()).sum(default: 0)
+    if faces(face-p, p, q) and faces(face-q, q, p) and hits((p, q), others) == 0 { return ((p, q), true) }
+
+    let ((px, py), (qx, qy), ra, rb) = (p1, q1, square(a, 0pt), square(b, 0pt))
+    let round = (ra, rb) + others.filter(r => _passes(p, q, r))
+    let (left, right) = (calc.min(..round.map(r => r.at(0))) - stub, calc.max(..round.map(r => r.at(1))) + stub)
+    let (top, bottom) = (calc.min(..round.map(r => r.at(2))) - stub, calc.max(..round.map(r => r.at(3))) + stub)
+    let (mx, my) = ((px + qx) / 2, (py + qy) / 2)
+    let weigh(turns) = {
+      let pts = ()      // without the corners that are none
+      for z in (p, ..if face-p != none { (p1,) }, ..turns, ..if face-q != none { (q1,) }, q) {
+        if pts.len() > 0 and far(pts.last(), z) < 0.5 { continue }
+        if pts.len() > 1 {
+          let ((x0, y0), (x1, y1)) = pts.slice(-2)
+          let (ax, ay, bx, by) = ((x1 - x0) / 1pt, (y1 - y0) / 1pt, (z.at(0) - x1) / 1pt, (z.at(1) - y1) / 1pt)
+          if calc.abs(ax * by - ay * bx) < 0.5 and ax * bx + ay * by > 0 { let _ = pts.pop() }
+        }
+        pts.push(z)
+      }
+      let cost = 0
+      for j in range(pts.len() - 1) {
+        let (s, e) = (pts.at(j), pts.at(j + 1))
+        cost += far(s, e) + 15
+        if calc.abs(s.at(0) - e.at(0)) > 0.5pt and calc.abs(s.at(1) - e.at(1)) > 0.5pt { cost += 60 }
+        if j > 0 {      // straight back over itself
+          let o = pts.at(j - 1)
+          if ((s.at(0) - o.at(0)) * ((e.at(0) - s.at(0)) / 1pt) + (s.at(1) - o.at(1)) * ((e.at(1) - s.at(1)) / 1pt)) < -0.5pt { cost += 1000 }
+        }
+      }
+      // through its own boxes, but for the way out of one it leaves by itself
+      cost += 1000 * hits(if face-p == none { pts.slice(1) } else { pts }, (square(a, -1pt),))
+      cost += 1000 * hits(if face-q == none { pts.slice(0, -1) } else { pts }, (square(b, -1pt),))
+      (cost, pts)
+    }
+    let few = (
+      (), ((qx, py),), ((px, qy),), ((mx, py), (mx, qy)), ((px, my), (qx, my)),
+      ((left, py), (left, qy)), ((right, py), (right, qy)), ((px, top), (qx, top)), ((px, bottom), (qx, bottom)),
+    )
+    let more = (left, right).map(x => (top, bottom).map(y => (((px, y), (x, y), (x, qy)), ((x, py), (x, y), (qx, y))))).flatten().chunks(6)
+      .map(c => c.chunks(2))      // round two sides, only where nothing shorter is clear
+    let best = none
+    for turns in (few, more) {
+      let ways = turns.map(weigh).sorted(key: w => w.at(0))
+      let clear = ways.find(w => w.at(0) < 1000 and hits(w.at(1), others) == 0)
+      if clear != none { return (clear.at(1), false) }
+      if best == none { best = ways.first().at(1) }
+    }
+    (best, false)
   }
 
   let name(i) = label("n" + str(i))
@@ -424,9 +587,11 @@
   let used = (0, 0)   // channels taken on the left and on the right
   for (k, e) in edges.enumerate() {
     let (a, b) = pairs.at(k)
-    let marks = if "plain" in e.flags { "-" } else if "both" in e.flags { "<->" } else { "->" }
-    let stroke = 0.9pt + theme.ink-soft
-    if "dashed" in e.flags { stroke = (paint: theme.ink-soft, thickness: 0.9pt, dash: "dashed") }
+    let marks = (end: "->", start: "<-", both: "<->", "none": "-").at(e.heads)
+    let paint = if e.colour == none { theme.ink-soft } else { dia(e.colour) }
+    let width = e.width + if _parts { (k + 1) * 0.000001pt } else { 0pt }
+    let stroke = if e.line == "solid" { width + paint } else { (paint: paint, thickness: width, dash: e.line) }
+    let (tail, head, snap) = (name(a), name(b), (auto, auto))
     let (lo, hi) = if rank.at(a) <= rank.at(b) { (a, b) } else { (b, a) }
     let (rl, rh) = (rank.at(lo), rank.at(hi))
     let tell = if lsize.at(k) == none { none } else { lsize.at(k) }
@@ -487,7 +652,30 @@
     // With boxes placed by hand, an arrow of one that moved, one whose way a moved box is in, and one that went
     // round a box that has left, go by where the boxes are: straight, or round what is in between.
     let ends = (spot.at(a), spot.at(b))
-    if placed.len() > 0 and a != b {
+    if pointed(k) and a != b {
+      paths = paths.slice(0, before)
+      (verts, bend, label-at) = ((), 0deg, none)
+      let way = wire(k)
+      if way == none { continue }
+      let (pts, one-line) = way
+      let flat(z) = (z.at(0), -z.at(1))
+      let points(j) = if pairs.at(j) == (a, b) { (edges.at(j).leave, edges.at(j).arrive) } else { (edges.at(j).arrive, edges.at(j).leave) }
+      if one-line and range(edges.len()).any(j => j != k and pairs.at(j) in ((a, b), (b, a)) and (not pointed(j) or j < k and points(j) == points(k))) {
+        bend = 25deg      // beside the arrow that already runs along this line
+      } else {
+        let corners = pts.map(z => unpage(..z))
+        paths.push((a, b, corners))
+        if e.leave == "auto" { corners.first() = rim(a, corners.at(1)) }
+        if e.arrive == "auto" { corners.last() = rim(b, corners.at(-2)) }
+        if tell != none {
+          let long = range(corners.len() - 1).sorted(key: j => -range(2).map(z => calc.abs(corners.at(j).at(z) - corners.at(j + 1).at(z))).sum()).first()
+          label-at = beside(corners.at(long), corners.at(long + 1), tell)
+        }
+      }
+      verts = pts.slice(1, -1).map(flat)
+      if e.leave != "auto" { (tail, snap.at(0)) = (flat(pts.first()), none) }
+      if e.arrive != "auto" { (head, snap.at(1)) = (flat(pts.last()), none) }
+    } else if placed.len() > 0 and a != b {
       let others = range(n).filter(v => v != a and v != b)
       let route = if paths.len() > before { paths.last().at(2) } else { ends }
       let long = kind.at(k) == "wrap" or kind.at(k) == "far" and k not in straight
@@ -495,7 +683,7 @@
         if range(2).all(z => calc.abs(ends.at(0).at(z) - ends.at(1).at(z)) < reach(a, b, z)) { continue }      // one box on the other: no room for an arrow
         paths = paths.slice(0, before)
         (verts, bend, label-at) = ((), 0deg, none)
-        let twins = pairs.slice(0, k).filter(p => p == (a, b) or p == (b, a)).len()
+        let twins = range(k).filter(j => not pointed(j) and pairs.at(j) in ((a, b), (b, a))).len()
         let round = if crosses(ends, others) { way-round(a, b, twins, tell) }
         if round != none {
           let (turns, word) = round
@@ -506,7 +694,7 @@
           bend = 35deg * twins * (if across { -1 } else { 1 })
         } else {
           paths.push((a, b, ends))
-          if tell != none { label-at = beside(a, b, tell) }
+          if tell != none { label-at = beside(rim(a, ends.at(1)), rim(b, ends.at(0)), tell) }
         }
       }
     }
@@ -515,15 +703,12 @@
       body.push(_cetz.draw.content(page(..label-at), words.at(k)))
     }
     let loose = if tell != none and label-at == none { words.at(k) } else { none }
-    if _parts {
-      if type(stroke) == dictionary { stroke.thickness += (k + 1) * 0.000001pt } else { stroke = 0.9pt + (k + 1) * 0.000001pt + theme.ink-soft }
-      if tell != none {
-        let (w, h) = if across { (tell.m, tell.u) } else { (tell.u, tell.m) }
-        if loose != none { loose = _mark(_mark-of.label + k, w, h, dy: -h) + loose }
-        else { body.push(_cetz.draw.content(page(..label-at), _mark(_mark-of.label + k, w, h, dx: -w / 2, dy: -h / 2))) }
-      }
+    if _parts and tell != none {
+      let (w, h) = if across { (tell.m, tell.u) } else { (tell.u, tell.m) }
+      if loose != none { loose = _mark(_mark-of.label + k, w, h, dy: -h) + loose }
+      else { body.push(_cetz.draw.content(page(..label-at), _mark(_mark-of.label + k, w, h, dx: -w / 2, dy: -h / 2))) }
     }
-    body.push(fl.edge(name(a), ..verts, name(b), marks, stroke: stroke, label: loose, label-side: auto,
+    body.push(fl.edge(tail, ..verts, head, marks, snap-to: snap, stroke: stroke, label: loose, label-side: auto,
       corner-radius: 5pt, ..if bend != 0deg { (bend: bend) }))
   }
 
@@ -552,6 +737,8 @@
       for (code, (w, h)) in ((_mark-of.node, drawn.at(i)), (_mark-of.least, least.at(i))) {
         body.push(_cetz.draw.content(page(..spot.at(i)), _mark(code + i, w, h, dx: -w / 2, dy: -h / 2)))
       }
+      let holds = _points.keys().map(p => _touch(nodes.at(i).shape, least.at(i), drawn.at(i), p))
+      body.push(_cetz.draw.content(page(..spot.at(i)), _mark(_mark-of.points + i, 0pt, 0pt, through: holds)))
     }
     let (x, y) = page(..spot.at(0))
     body.push(_cetz.draw.content((x, y), _mark(_mark-of.origin, 1pt, 1pt, dx: -x, dy: y)))

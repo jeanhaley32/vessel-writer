@@ -826,10 +826,50 @@ class EndpointTest(unittest.TestCase):
         self.assertIn("nope", body["detail"])
 
 
+def path_corners(d: str) -> list[tuple[float, float]]:
+    """The corners of a path of straight lines, as Typst writes one."""
+    x = y = 0.0
+    out = []
+    for step, args in re.findall(r"([MmLlHhVv])([^A-Za-z]*)", d):
+        a = [float(v) for v in args.replace(",", " ").split()]
+        dx, dy = (a[0], 0) if step in "Hh" else (0, a[0]) if step in "Vv" else a
+        x, y = (dx, dy) if step == "M" else (x + dx, y + dy)
+        if step not in "Mm" or not out:
+            out.append((x, y))
+        else:
+            out[-1] = (x, y)
+    return out
+
+
+def along_path(d: str) -> list[tuple[float, float]]:
+    """Points all along a path, a tenth of a point or so apart."""
+    out, (x, y) = [], (0.0, 0.0)
+    start = (x, y)
+    for step, args in re.findall(r"([MmLlHhVvCcZz])([^A-Za-z]*)", d):
+        a = [float(v) for v in args.replace(",", " ").split()]
+        if step in "Zz":
+            a, step = [start[0] - x, start[1] - y], "l"
+        if step in "hv":
+            a = [a[0], 0] if step == "h" else [0, a[0]]
+        if step == "M":
+            a = [a[0] - x, a[1] - y]
+        ends = [(x + a[i], y + a[i + 1]) for i in range(0, len(a), 2)]
+        if step in "Mm":
+            (x, y) = start = ends[0]
+            continue
+        p = [(x, y), *ends]
+        for n in range(1001):
+            t = n / 1000
+            weights = [1 - t, t] if len(p) == 2 else [(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3]
+            out.append(tuple(sum(w * q[i] for w, q in zip(weights, p)) for i in (0, 1)))
+        x, y = ends[-1]
+    return out
+
+
 def flow_marks(svg: str) -> dict:
     """What a drawing made with parts carries: {"node": {i: (left, top, width, height)}, "least", "label", "origin",
-    "edge": {k: how many strokes}}, in the drawing's own units."""
-    out = {"node": {}, "least": {}, "label": {}, "origin": {}, "edge": {}}
+    "points": {i: [(x, y) of the eight]}, "edge": {k: how many strokes}}, in the drawing's own units."""
+    out = {"node": {}, "least": {}, "label": {}, "origin": {}, "points": {}, "edge": {}}
     kinds = {1: "node", 2: "least", 3: "label", 4: "origin"}
 
     def times(m, n):
@@ -842,12 +882,15 @@ def flow_marks(svg: str) -> dict:
             m = times(m, tuple(a) if name == "matrix" else (1, 0, 0, 1, a[0], a[1] if len(a) > 1 else 0))
         code = float(el.get("stroke-miterlimit") or 0)
         if code >= 100000:
-            w, h = (float(re.search(rf"{axis} ([-\d.]+)", el.get("d")).group(1)) for axis in "hv")
             kind, i = divmod(round(code), 100000)
-            out[kinds[kind]][i] = (m[4], m[5], w, h)
-        extra = round((float(el.get("stroke-width") or 0) - 0.9) * 1e6)
-        if 0 < extra < 10000:
-            out["edge"][extra - 1] = out["edge"].get(extra - 1, 0) + 1
+            if kind == 5:
+                out["points"][i] = [(m[4] + x, m[5] + y) for x, y in path_corners(el.get("d"))]
+            else:
+                w, h = (float(re.search(rf"{axis} ([-\d.]+)", el.get("d")).group(1)) for axis in "hv")
+                out[kinds[kind]][i] = (m[4], m[5], w, h)
+        extra = float(el.get("stroke-width") or 0) * 1e6 % 10000
+        if round(extra) > 0 and abs(extra - round(extra)) < 0.001:
+            out["edge"][round(extra) - 1] = out["edge"].get(round(extra) - 1, 0) + 1
         for child in el:
             walk(child, m)
 
@@ -863,6 +906,7 @@ def flow_places(svg: str) -> dict:
 
 
 SHAPES = ("rect", "pill", "diamond", "circle", "ellipse", "hex", "io", "db", "house", "chevron")
+POINTS = ("top", "top-right", "right", "bottom-right", "bottom", "bottom-left", "left", "top-left")
 SIDES = ("right", "down", "left", "up")
 
 
@@ -978,6 +1022,113 @@ class FlowPlaceTest(CacheDir):
 
 
 @NEEDS_TYPST
+class FlowArrowTest(CacheDir):
+    """An edge's points and looks, and the text shape."""
+    def pair(self, edges, parts=True, b="(at: (140pt, 90pt))", check="true"):
+        return tf.compile_svg(f'#flow(check: {check}, (("a", "Alpha", (at: (0pt, 0pt))), ("b", "Beta", "diamond", {b})), edges: ({edges},))', "light", parts)
+
+    def strokes(self, svg):
+        """The arrows' strokes, {k: [its line, then its heads]}: each is as wide as asked for and k + 1 millionths."""
+        found = {}
+        for path in svg_paths(svg):
+            extra = float(path.get("stroke-width") or 0) * 1e6 % 10000
+            if round(extra) > 0 and "stroke" in path:
+                found.setdefault(round(extra) - 1, []).append(path)
+        return found
+
+    def test_a_point_is_on_the_outline_of_every_shape(self):
+        for size in ("", ", size: (110pt, 60pt)", ", size: (50pt, 130pt)"):
+            for shape in SHAPES:
+                svg = tf.compile_svg(f'#flow((("a", "Box", "{shape}", 6, (at: (0pt, 0pt){size})),))', "light", True)
+                group = [float(v) for v in re.search(r'<g transform="translate\(([\d.]+) ([\d.]+)\)"><g>', svg).groups()]
+                outline = [(p["x"] + group[0] + x, p["y"] + group[1] + y) for p in svg_paths(svg)
+                           if p.get("stroke") == tf.themes()["light"]["dia-6"] and "Z" in p["d"] for x, y in along_path(p["d"])]
+                marks = flow_marks(svg)
+                x, y, w, h = marks["node"][0]
+                self.assertEqual(len(marks["points"][0]), 8)
+                for name, (px, py) in zip(POINTS, marks["points"][0]):
+                    self.assertLess(min(abs(px - u) + abs(py - v) for u, v in outline), 0.25, f"{shape}{size} {name}")
+                    self.assertEqual((round((px - x - w / 2) / w, 2) > 0, round((py - y - h / 2) / h, 2) > 0), ("right" in name, "bottom" in name), f"{shape} {name}")
+
+    def test_an_arrow_starts_and_ends_at_its_points_and_follows_the_box(self):
+        for b in ("(at: (140pt, 90pt))", "(at: (-60pt, 120pt), size: (120pt, 70pt))"):
+            for leave, arrive in (("right", "top"), ("bottom", "left"), ("top", "top"), ("left", "right"), ("bottom-right", "top-left")):
+                svg = self.pair(f'("a", "b", "", (from: "{leave}", to: "{arrive}", heads: "none"))', b=b)
+                marks, line = flow_marks(svg), self.strokes(svg)[0][0]
+                group = [float(v) for v in re.search(r'<g transform="translate\(([\d.]+) ([\d.]+)\)"><g>', svg).groups()]
+                xs, ys = zip(*[marks["points"][0][POINTS.index(leave)], marks["points"][1][POINTS.index(arrive)]])
+                numbers = [(line["x"] + group[0], line["y"] + group[1])]
+                # the line's own box holds both points, and a straight one is no larger than they are apart
+                self.assertLessEqual(numbers[0][0], min(xs) + 0.01, (b, leave, arrive))
+                self.assertLessEqual(numbers[0][1], min(ys) + 0.01, (b, leave, arrive))
+
+    def test_an_arrow_leaves_away_from_its_box_and_misses_every_box(self):
+        # check refuses an arrow through a third box: every pair of points, with a box halfway
+        for x, y in ((240, 0), (-10, 200), (-200, -90)):
+            for p in POINTS[::2]:
+                rows = ", ".join(f'("a", "b", "", (from: "{p}", to: "{q}"))' for q in POINTS[::2])
+                tf.compile_svg(f'#flow(check: true, (("a", "A", (at: (0pt, 0pt))), ("b", "B", (at: ({x}pt, {y}pt))), '
+                               f'("c", "Between", (at: ({x / 2}pt, {y / 2}pt)))), edges: ({rows}))', "light")
+
+    def test_two_arrows_on_different_points_are_apart(self):
+        svg = self.pair('("a", "b", "", (from: "right", to: "left")), ("b", "a", "", (from: "top", to: "top")), ("a", "b", "", (from: "bottom", to: "bottom")), ("a", "b")')
+        lines = [s[0]["d"] + s[0].get("transform", "") for s in self.strokes(svg).values()]
+        self.assertEqual((len(lines), len(set(lines))), (4, 4))
+
+    def test_how_an_arrow_looks(self):
+        palette = tf.themes()["light"]
+        svg = self.pair('("a", "b", "x", (colour: 3, line: "dotted", width: 1.5pt)), ("a", "b", "", (from: "top", to: "top", line: "dashed")), ("a", "b", "", (from: "bottom", to: "bottom"))')
+        first, second, third = (self.strokes(svg)[k][0] for k in range(3))
+        self.assertEqual((first["stroke"], round(float(first["stroke-width"]), 3)), (palette["dia-3"], 1.5))
+        self.assertEqual([("stroke-dasharray" in p) for p in (first, second, third)], [True, True, False])
+        self.assertNotEqual(first["stroke-dasharray"], second["stroke-dasharray"])
+        self.assertEqual((second["stroke"], round(float(second["stroke-width"]), 3)), (palette["ink-soft"], 0.9))
+        count = {heads: len(self.strokes(self.pair(f'("a", "b", "", (heads: "{heads}"))'))[0]) for heads in ("none", "end", "start", "both")}
+        self.assertEqual((count["none"], count["end"] == count["start"], count["both"] - 1), (1, True, 2 * (count["end"] - 1)))
+
+    def test_the_flags_and_the_keys_mean_the_same(self):
+        for flag, key in (('"dashed"', 'line: "dashed"'), ('"plain"', 'heads: "none"'), ('"both"', 'heads: "both"')):
+            source = '#flow((("a", "A"), ("b", "B")), edges: (("a", "b", "x", {}),))'
+            self.assertEqual(tf.compile_svg(source.format(flag), "light"), tf.compile_svg(source.format(f"({key})"), "light"))
+        plain = '#flow((("a", "A"), ("b", "B")), edges: (("a", "b", "x"{}),))'
+        self.assertEqual(tf.compile_svg(plain.format(""), "light"),
+                         tf.compile_svg(plain.format(', (from: "auto", to: "auto", heads: "end", line: "solid", width: 0.9pt, meaning: "later")'), "light"))
+
+    def test_a_wrong_value_names_the_arrow(self):
+        for value, want in (('from: "middle"', "from is one of"), ("to: 3", "to is one of"), ('heads: "all"', "heads is one of"), ('line: "wavy"', "line is one of"),
+                            ("colour: red", "colour is a number"), ("width: 2", "width is a length"), ("width: 99pt", "between"), ("width: -1pt", "between")):
+            with self.assertRaises(tf.FigureError) as ctx:
+                tf.render(f'#flow((("a", "A"), ("b-9", "B")), edges: (("a", "b-9", "x", ({value})),))', "light")
+            self.assertIn("b-9", ctx.exception.message, value)
+            self.assertIn(want, ctx.exception.message, value)
+
+    def test_text_has_no_box_wraps_at_its_width_and_leaves_the_chart_alone(self):
+        chart = '#flow((("a", "Alpha"), ("b", "Beta"){}))'
+        plain = tf.compile_svg(chart.format(""), "light", True)
+        words = ', ("t", "Several words that go on for a while", "text"{})'
+        noted = tf.compile_svg(chart.format(words.format(", (at: (40pt, 90pt))")), "light", True)
+        for i in (0, 1):
+            for got, want in zip(flow_places(noted)[i], flow_places(plain)[i]):
+                self.assertAlmostEqual(got, want, places=3)
+        self.assertEqual(list(flow_marks(noted)["edge"]), [0], "it is not in the chain")
+        visible = lambda svg: sum(1 for p in svg_paths(svg) if p.get("stroke") not in (None, "#00000000"))
+        self.assertEqual(visible(noted), visible(plain))
+        wide = flow_marks(noted)["node"][2]
+        for given in (90, 60):
+            svg = tf.compile_svg(chart.format(words.format(f", (at: (40pt, 90pt), size: ({given}pt, 10pt))")), "light", True)
+            _, _, w, h = flow_marks(svg)["node"][2]
+            self.assertAlmostEqual(w, given, delta=0.02)
+            self.assertGreater(h, wide[3] + 8)
+        _, _, w, _ = flow_marks(tf.compile_svg(chart.format(words.format(", (size: (2pt, 2pt))")), "light", True))["node"][2]
+        self.assertTrue(20 < w < 60, "the longest word is not cut")
+
+    def test_an_arrow_can_run_to_text(self):
+        svg = tf.compile_svg('#flow((("a", "Alpha"), ("t", "words", "text", 6, (at: (20pt, 70pt)))), edges: (("t", "a", "", (from: "top", to: "bottom")),))', "light", True)
+        self.assertEqual(list(flow_marks(svg)["edge"]), [0])
+        self.assertIn(tf.themes()["light"]["dia-6"], svg)
+
+
+@NEEDS_TYPST
 class FlowPartsTest(CacheDir):
     """The marks a drawing carries when it is asked for with parts."""
     def test_every_box_label_and_arrow_is_marked_once_in_every_direction(self):
@@ -986,6 +1137,7 @@ class FlowPartsTest(CacheDir):
             self.assertEqual(sorted(marks["node"]), list(range(6)), d)
             self.assertEqual(sorted(marks["least"]), list(range(6)), d)
             self.assertEqual(sorted(marks["edge"]), list(range(5)), d)
+            self.assertEqual({i: len(p) for i, p in marks["points"].items()}, {i: 8 for i in range(6)}, d)
             self.assertEqual(sorted(marks["label"]), [0, 2, 4], d)
 
     def test_a_mark_is_where_its_box_is_drawn(self):
@@ -1014,7 +1166,7 @@ class FlowPartsTest(CacheDir):
         plain, _ = tf.render(source, "light")
         marked, cached = tf.render(source, "light", True)
         self.assertFalse(cached)
-        self.assertEqual(flow_marks(plain), {"node": {}, "least": {}, "label": {}, "origin": {}, "edge": {}})
+        self.assertEqual(flow_marks(plain), {"node": {}, "least": {}, "label": {}, "origin": {}, "points": {}, "edge": {}})
         self.assertEqual(len(flow_marks(marked)["node"]), 2)
         self.assertEqual((tf.render(source, "light"), tf.render(source, "light", True)), ((plain, True), (marked, True)))
 
