@@ -29,10 +29,10 @@ class FeaturesTest(unittest.TestCase):
     def test_a_part_switched_off_leaves_the_page_and_its_routes_and_comes_back(self):
         server = self.start()
         self.assertTrue(self.on(server)["lessons"])
-        self.assertIn("lesson-link.js", self.get(server, "/")[1])
+        self.assertIn("lesson-link.js", self.get(server, "/classic")[1])
         status, _, _ = server.request("POST", "/api/features", {"set": {"lessons": False, "workspaces": False}})
         self.assertEqual(status, 200)
-        page = self.get(server, "/")[1]
+        page = self.get(server, "/classic")[1]
         self.assertNotIn("lesson-link.js", page)
         self.assertNotIn("m15-workspaces.js", page)
         self.assertIn('"off": ["lessons", "board", "workspaces"]', page)
