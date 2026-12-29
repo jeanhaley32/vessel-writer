@@ -126,8 +126,11 @@ function lastThree({ date, unfinished }) {
 }
 
 function needs(page, how) {
-  const all = things(page), put = all.filter((t) => t.mark === "tomorrow"), listed = all.filter((t) => t.mark !== "tomorrow");
-  const list = el("ol", "mo-things", ...[...listed, ...put].map(({ item, number, mark, talk }) => {
+  const all = things(page), kept = { done: all.filter((t) => t.mark === "done"), tomorrow: all.filter((t) => t.mark === "tomorrow") };
+  // One that is out of the list stays while its conversation is open, or the assistant points at it.
+  const inSight = (t) => !kept[t.mark] || how.showing.has(t.mark) || how.open.has("needs:" + t.item.id) || how.brought === "needs:" + t.item.id;
+  const listed = all.filter((t) => t.mark !== "tomorrow"), shown = [...listed, ...kept.tomorrow].filter(inSight);
+  const list = el("ol", "mo-things", ...shown.map(({ item, number, mark, talk }) => {
     const done = mark === "done", off = mark === "tomorrow", id = item.id, ref = "needs:" + id;
     how.drawn.add(ref);
     const act = (label, verb, run) => {
@@ -152,7 +155,18 @@ function needs(page, how) {
   }));
   const left = listed.filter((t) => !t.mark && !t.talk?.handled).length;
   return el("section", "mo-panel mo-needs", heading("Needs you", left ? `${left} left` : unless(page, listed.length ? "all done" : "nothing")),
-    list, !listed.length && !put.length && !page.private_hidden && el("p", "mo-quiet", "Nothing needs you."));
+    el("div", "mo-filter", filter(kept.done, "done", "Done", how), filter(kept.tomorrow, "tomorrow", "Tomorrow", how)),
+    list, !shown.length && !page.private_hidden && el("p", "mo-quiet", all.length ? "Nothing left in the list." : "Nothing needs you."));
+}
+
+// Shows or hides those of one kind, and says how many there are, so that none is out of sight unnoticed.
+function filter(some, kind, name, how) {
+  if (!some.length) return null;
+  const fresh = some.filter((t) => t.talk?.messages.some(unseen)).length, on = how.showing.has(kind);
+  const node = button(`${name} ${some.length}${fresh ? `, ${fresh} new` : ""}`, "filter:" + kind, () => how.show(kind, !on), "tool boxed");
+  node.setAttribute("aria-pressed", String(on));
+  node.title = `${on ? "Hide" : "Show"} these`;
+  return node;
 }
 
 // The owner's own links. With `how.editing` each has its controls beside it.

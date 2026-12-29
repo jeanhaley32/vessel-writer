@@ -187,3 +187,6 @@
   .next .mo :is(.mo-talk, .mo-box-talk) { opacity: 1; }
   .next .mo .mo-plain { min-height: 40px; min-width: 40px; }
 }
+.next .mo .mo-filter { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.next .mo .mo-filter:empty { display: none; }
+.next .mo .mo-filter button[aria-pressed="true"] { color: var(--ink); border-color: var(--accent); }

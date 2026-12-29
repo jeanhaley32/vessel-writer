@@ -2,10 +2,11 @@
 // (?morning, ?morning=2026-12-29) and the way back. The document underneath stays open, its session saving what was
 // typed; it is only covered, and made inert so that nothing is typed into it unseen. Loaded only where the part is on.
 import { api } from "./api.js?v=n2";
-import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n18";
+import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n19";
 import { allDone, left, MorningStore, news, talkOf, things, three, unseen } from "./morning-store.js?v=n12";
 
-const STYLE = "static/next/morning.css?v=n17";
+const SHOWING = "vwn.morning.showing";          // which kinds of things out of the list are in sight all the same
+const STYLE = "static/next/morning.css?v=n18";
 const REDRAW_MS = 60000, NOTE_CAP = 2000;      // redrawn for the time: the line at now, and a day that has ended
 const MARKED_MS = 3000, SOON = 20;             // how long a row pointed at stays marked, and tenths of a second it is waited for
 const JUST_SENT_MS = 120000;                   // how long after a message its row is still where the talking is
@@ -19,6 +20,8 @@ export async function setUpMorning(options) {
   return new Morning(options);
 }
 
+function readShowing() { try { return JSON.parse(localStorage.getItem(SHOWING)) ?? []; } catch { return []; } }
+
 class Morning {
   shown = false;
   #main; #root; #page; #button; #count; #dot; #store; #documents; #files; #notice; #assistant; #arrivals; #ask; #choose; #tell; #onShow; #onClose;
@@ -30,6 +33,7 @@ class Morning {
   #refocus = null;      // the control to give the focus back to once the page is drawn again
   #sent = null;         // { ref, at }: the last message sent from a row
   #scroll = null;       // where the page is to be scrolled once it is drawn
+  #showing = new Set(readShowing()); #brought = null;      // and the ref of one the assistant brought into sight
   #editing = false;     // whether the links at the top have their controls
   #marked = null; #unmark = null;      // the ref of the row the assistant points at, for a moment
 
@@ -122,6 +126,8 @@ class Morning {
   async reach({ date, part, row }) {
     const ref = part && `${part}:${row}`, there = () => this.#store.shown?.date === date;
     const found = () => this.#root.querySelector(`[data-row="${CSS.escape(ref)}"]`);
+    this.#brought = ref || null;
+    if (this.shown) this.#draw();
     for (let i = 0; i < SOON && !(there() && (!ref || found())); i++) await new Promise((ok) => setTimeout(ok, 100));
     if (!this.shown || !there()) return "unread";
     if (!ref) return null;
@@ -133,6 +139,13 @@ class Morning {
     const at = node.getBoundingClientRect(), within = this.#root.getBoundingClientRect();
     this.#root.scrollTop += at.top - within.top - Math.max(0, within.height - at.height) / 3;
     return null;
+  }
+
+  #sift(kind, on) {
+    if (on) this.#showing.add(kind); else this.#showing.delete(kind);
+    this.#brought = null;
+    localStorage.setItem(SHOWING, JSON.stringify([...this.#showing]));
+    this.#draw();
   }
 
   #point(ref) {
@@ -255,7 +268,7 @@ class Morning {
       content = date ? [say("There is no morning for that day. ", button("Show the latest", "latest", () => this.show(null, { push: false })))]
         : [el("h1", "", "Morning"), say(`A page of what needs you today, from your calendar, messages, tickets and alerts. ${this.#assistant} fills it in, and has not put anything here yet.`)];
     } else {
-      content = drawMorning(page, { assistant: this.#assistant, today: isoDay(new Date()), open: this.#open, drawn,
+      content = drawMorning(page, { assistant: this.#assistant, today: isoDay(new Date()), open: this.#open, drawn, showing: this.#showing, brought: this.#brought, show: (kind, on) => this.#sift(kind, on),
         mark: (id, mark) => this.#save(this.#store.mark(id, mark)), work: (id) => this.#work(id),
         pick: (id) => this.#pick(id), back: (id) => this.#save(this.#store.three(id, { back: true })), nextThree: () => this.#save(this.#store.nextThree()), putDown: (id) => this.#save(this.#store.three(id, { focus: false })), notNow: (id) => this.#save(this.#store.notNow(id)),
         editing: this.#editing, edit: (on) => { this.#editing = on; this.#draw(); }, askLink: (one) => this.#askLink(one),

@@ -82,6 +82,7 @@ try {
   const errors = [];
   async function context(options) {
     const made = await browser.newContext({ timezoneId: "UTC", locale: "en-US", ...options });
+    await made.addInitScript(() => { if (!localStorage.getItem("vwn.morning.showing")) localStorage.setItem("vwn.morning.showing", '["done","tomorrow"]'); });      // all in sight, unless a test says otherwise
     await made.clock.setFixedTime(new Date(at(TODAY, 8, 50)));
     return made;
   }

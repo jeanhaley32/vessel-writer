@@ -44,6 +44,7 @@ try {
   await send("PUT", "api/doc", { path: "Other.md", content: "Another document.\n" });
   browser = await chromium.launch({ executablePath: chromiumPath });
   const page = await browser.newPage({ viewport: { width: 1440, height: 860 } });
+  await page.addInitScript(() => localStorage.setItem("vwn.morning.showing", '["done","tomorrow"]'));
   page.setDefaultTimeout(8000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -167,6 +168,7 @@ try {
 
   // ---- two tabs: the one in the chat ----
   const other = await browser.newPage({ viewport: { width: 1440, height: 860 } });
+  await other.addInitScript(() => localStorage.setItem("vwn.morning.showing", '["done","tomorrow"]'));
   other.on("pageerror", (e) => errors.push(e.message));
   await other.goto(base + "next?doc=Other.md");
   await other.waitForFunction(() => window.vesselNext?.documents.path === "Other.md");
@@ -444,6 +446,7 @@ try {
   same("and no page is moved, with that said", await why({ path: "Other.md" }), [false, "the owner has Follow switched off"]);
   same("it stays", await where(), before);
   const elsewhere = await browser.newPage({ viewport: { width: 1440, height: 860 } });
+  await elsewhere.addInitScript(() => localStorage.setItem("vwn.morning.showing", '["done","tomorrow"]'));
   await elsewhere.goto(base + "next?doc=Other.md");
   await elsewhere.waitForFunction(() => window.vesselNext?.documents.path === "Other.md");
   await elsewhere.click("#view ui-menu-trigger > button");
@@ -760,6 +763,7 @@ try {
 
   // ---- a phone, where the chat is over the page ----
   const phone = await browser.newPage({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
+  await phone.addInitScript(() => localStorage.setItem("vwn.morning.showing", '["done","tomorrow"]'));
   phone.on("pageerror", (e) => errors.push(e.message));
   await page.close();
   await phone.goto(base + "next?doc=Other.md");
@@ -807,6 +811,7 @@ try {
 
   // ---- an upright tablet, where the chat is beside the page ----
   const tablet = await browser.newPage({ viewport: { width: 820, height: 1100 }, hasTouch: true, isMobile: true });
+  await tablet.addInitScript(() => localStorage.setItem("vwn.morning.showing", '["done","tomorrow"]'));
   tablet.on("pageerror", (e) => errors.push(e.message));
   await tablet.goto(base + "next?doc=Other.md");
   await tablet.waitForFunction(() => window.vesselNext?.documents.path === "Other.md");

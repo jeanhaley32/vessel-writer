@@ -104,6 +104,7 @@ try {
   const errors = [];
   async function context(options = {}) {
     const made = await browser.newContext({ timezoneId: "UTC", locale: "en-US", ...options });
+    await made.addInitScript(() => { if (!localStorage.getItem("vwn.morning.showing")) localStorage.setItem("vwn.morning.showing", '["done","tomorrow"]'); });      // all in sight, unless a test says otherwise
     await made.clock.setFixedTime(new Date(at(TODAY, 8, 50)));
     return made;
   }
@@ -239,6 +240,20 @@ try {
   await page.reload({ waitUntil: "load" });
   await page.waitForSelector(".mo-things li");
   same("both are kept after a reload", [await page.locator(`${thing("disk")}.mo-done`).count(), await page.locator(`${thing("quote")}.mo-off`).count(), await badge(page)], [1, 1, "2"]);
+  // what is out of the list can be left out of sight
+  const inList = () => page.$$eval(".mo-things li", (els) => els.map((e) => e.dataset.id)), filters = () => text(page, ".mo-filter button");
+  const everything = await inList();
+  same("each kind has its button, with how many", await filters(), ["Done 1", "Tomorrow 1"]);
+  await page.click('[data-key="filter:done"]');
+  await page.click('[data-key="filter:tomorrow"]');
+  same("unpressed, only what is open is listed, and the buttons stay", [await inList(), await filters()], [everything.filter((id) => !["disk", "quote"].includes(id)), ["Done 1", "Tomorrow 1"]]);
+  await shot(page, "morning-filtered");
+  await page.reload({ waitUntil: "load" });
+  await page.waitForSelector(".mo-things li");
+  same("it is remembered", (await inList()).length, everything.length - 2);
+  await page.click('[data-key="filter:done"]');
+  await page.click('[data-key="filter:tomorrow"]');
+  same("pressed, they are all back", await inList(), everything);
   await act(page, "quote", "tomorrow");
   await page.waitForSelector(`${thing("quote")}:not(.mo-off)`);
   same("brought back, it has its place and its number", [await badge(page), await text(page, ".mo-things .mo-rank"), (await whats(page))[2]], ["3", ["1", "2", "3", "4"], "Answer the storage quote"]);

@@ -29,6 +29,8 @@ those.
 - **Done** strikes a thing through. **Tomorrow** moves it to the end of the list, greyed and without a number, until
   **Bring back** returns it to its place; and it is on the next morning whether or not the assistant lists it again. Ticks are kept on the server, so they follow the owner between devices, and are set on the
   latest morning only. Done belongs to its day: a thing listed again on a later one is open again.
+- What is done or put off is left out of the list. Above it are **Done** and **Tomorrow** with how many there are of each: pressed,
+  they are listed too. The browser remembers which. One whose conversation is open, or that the assistant points at, stays in sight.
 - **Talk** opens the conversation on one row, under the row: a need, an alert, a meeting (under the timeline, with its
   name), a person waiting or a ticket. Outside the needs the control shows when the row is pointed at or has the focus,
   and always on a touch screen. Enter sends, Shift Enter makes a line, Escape folds it; what is written and not sent is
