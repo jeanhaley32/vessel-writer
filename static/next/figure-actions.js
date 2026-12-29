@@ -1,10 +1,12 @@
 // What is done with figures: a new one, one put into a document, and a ```typst block saved as one. Names are asked for
 // with the page's own dialogs; the figures themselves are figure-store.js's.
 import { codeLanguage } from "../code.js?v=cf1F";
-import { embedOf, figureLabel, FOLDER, SHAPES, typstFences } from "./figure-store.js?v=n1F";
+import { api } from "./api.js?v=n2";
+import { embedOf, figureLabel, FOLDER, fromKit, SHAPES, typstFences } from "./figure-store.js?v=n1K";
 import { change } from "./notes.js?v=n2";
 
 const NEW = "+new";      // no path: a figure's ends in .typ
+const FROM_KIT = "From a kit";
 
 export class FigureActions {
   #store; #documents; #ask; #choose; #notice; #onMade; #held; #send;
@@ -16,15 +18,24 @@ export class FigureActions {
     this.#onMade = onMade; this.#held = held; this.#send = send;
   }
 
-  // Asks for a name and a shape, and makes it: its path, or null. With `open`, it is opened.
+  // Asks for a name and what to start from, and makes it: its path, or null. With `open`, it is opened.
   async create({ open = true } = {}) {
     const name = await this.#name("New figure", "Create");
     if (!name) return null;
-    const shape = await this.#choose({ title: "Start from", choices: Object.keys(SHAPES).map((s) => ({ value: s, label: s })) });
-    if (!shape) return null;
-    const path = await this.#write(name, SHAPES[shape]);
+    const shape = await this.#choose({ title: "Start from", choices: [...Object.keys(SHAPES), FROM_KIT].map((s) => ({ value: s, label: s })) });
+    const source = shape === FROM_KIT ? await this.#blankFromKit() : SHAPES[shape];
+    if (!source) return null;
+    const path = await this.#write(name, source);
     if (path && open) this.#documents.open(path);
     return path;
+  }
+
+  async #blankFromKit() {
+    let kits;
+    try { ({ kits } = await api("GET", "api/typst/kits")); }
+    catch (e) { this.#notice(`The kits could not be read: ${e.message}`); return null; }
+    const kit = await this.#choose({ title: "Which kit", choices: kits.map((k) => ({ value: k, label: k })) });
+    return kit && fromKit(kit);
   }
 
   // For the rendered view's Add: one there is, or a new one. The markdown that draws it, or null.

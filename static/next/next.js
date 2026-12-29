@@ -14,7 +14,7 @@ import { Assistant } from "./assistant.js?v=n1";
 import { clientLog } from "./api.js?v=n2";
 import { asker, chooser } from "./ask.js?v=n3";
 import { Books } from "./book-store.js?v=n1";
-import { BookBar } from "./books.js?v=n2F";
+import { BookBar } from "./books.js?v=n3K";
 import { Arrivals } from "./arrivals.js?v=n1";
 import { ChatPane } from "./chat.js?v=n9F";
 import { CommentMarks } from "./comment-marks.js?v=n6";
@@ -24,11 +24,12 @@ import { CommentPeek } from "./comment-peek.js?v=n4F";
 import { Conversation } from "./conversation.js?v=n3";
 import { Documents } from "./documents.js?v=n6";
 import { download } from "./download.js?v=n1";
-import { FigureActions } from "./figure-actions.js?v=n1F";
-import { FigureEmbeds } from "./figure-embeds.js?v=n1F";
-import { FigureGallery } from "./figure-gallery.js?v=n1F";
-import { Figures, isFigure } from "./figure-store.js?v=n1F";
-import { FigureView } from "./figure-view.js?v=n1F";
+import { FigureActions } from "./figure-actions.js?v=n1K";
+import { FigureEmbeds } from "./figure-embeds.js?v=n1K";
+import { FigureGallery } from "./figure-gallery.js?v=n1K";
+import { KitPalette } from "./figure-kits.js?v=n1K";
+import { Figures, isFigure } from "./figure-store.js?v=n1K";
+import { FigureView } from "./figure-view.js?v=n1K";
 import { paragraphInHand } from "./focus.js?v=n1";
 import { Files, titleOf } from "./files.js?v=n9F";
 import { Journal } from "./journal.js?v=n1";
@@ -36,7 +37,7 @@ import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
 import { noteExtensions } from "./notes.js?v=n2";
 import { Parts } from "./parts.js?v=n2F";
-import { Reading, versionRows } from "./reading.js?v=n14F";
+import { Reading, versionRows } from "./reading.js?v=n15K";
 import { Ruler } from "./ruler.js?v=n3";
 import { SlidingPane } from "./slide.js?v=n6";
 import { SidePane } from "./side.js?v=n7";
@@ -172,6 +173,13 @@ const figureActions = OFF.has("figures") ? null : new FigureActions(figures, { d
   ask: (what) => ask(what), choose: (what) => choose(what), send: solo === "figures" ? (path) => parts.insert(path) : null,
   async onMade(path) { await files.sync(); workspaces.created(path, false)?.catch(() => {}); } });
 if (!figureActions) for (const el of document.querySelectorAll(".needs-figures")) el.remove();
+const kits = figureActions && new KitPalette({ view: figureView, dialog: $("#piece"), notice, open: (path) => documents.open(path), saved: () => files.sync() });
+// what was drawn from a kit is drawn again when the kit changes
+figures.addEventListener("kits", () => {
+  window.vesselTypst?.forget((source) => /\bkit\s*:/.test(source));
+  figureView.redraw();
+  kits?.refresh();
+});
 // the panel a link between documents opens (doclinks.js) is a document on show too
 new MutationObserver((changes, watch) => {
   const body = changes.flatMap((c) => [...c.addedNodes]).find((node) => node.id === "doc-peek")?.querySelector(".doc-peek-body");
@@ -524,4 +532,4 @@ parts.addEventListener("open", (e) => { documents.open(e.detail.path); window.fo
 await Promise.all([files.sync(), Promise.race([workspaces.refresh(), new Promise((ok) => setTimeout(ok, 4000))])]);
 const wanted = [new URLSearchParams(location.search).get("doc"), workspaces.opening(), localStorage.getItem(LAST_KEY)].find((path) => path && files.has(path));
 if (wanted && !solo) documents.open(wanted);
-window.vesselNext = { documents, files, parts, figureView };      // for the browser tests
+window.vesselNext = { documents, files, parts, figureView, kits };      // for the browser tests

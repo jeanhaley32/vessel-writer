@@ -1,7 +1,7 @@
 // The figures pane: every figure as a card with its picture, drawn when it is scrolled into view, a search once there
 // are many, a new one, and putting one into the open document. Names are only ever text.
 import { Picture } from "./figure-draw.js?v=n1F";
-import { figureLabel } from "./figure-store.js?v=n1F";
+import { figureLabel } from "./figure-store.js?v=n1K";
 
 const SEARCH_ABOVE = 8, THUMB_PX = 160;
 

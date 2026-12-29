@@ -2,7 +2,7 @@
 // the same chapters, marks and figures.
 import { api } from "./api.js?v=n2";
 import { pageTitle } from "./book-store.js?v=n1";
-import { figureTarget } from "./figure-store.js?v=n1F";
+import { figureTarget } from "./figure-store.js?v=n1K";
 import { withoutNotes } from "./notes.js?v=n2";
 
 const AT_ONCE = 8;

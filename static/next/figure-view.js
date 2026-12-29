@@ -5,6 +5,8 @@
 //   tools              an empty element under the picture, for a toolbar
 //   source             the source as it now is, "" when no figure is on show
 //   replace(from, to, text)  puts `text` in place of that range of `source`, as one edit to undo; false when it cannot
+//   stage              the element the picture is drawn in
+//   "source" event     another figure is on show, or none, or the source on show is about to be drawn
 //   "drawn" event      { source, figure, svg } for each new picture, a new theme's too: what it was drawn from, the
 //                      .typst-figure element, and the <svg> in its shadow root. `drawn` holds the last of them.
 import { Picture } from "./figure-draw.js?v=n1F";
@@ -24,7 +26,8 @@ export class FigureView extends EventTarget {
     this.#work = work; this.#root = root;
     this.#failure = root.querySelector(".figure-failure");
     this.tools = root.querySelector(".figure-tools");
-    this.#picture = new Picture(root.querySelector(".figure-stage"), {
+    this.stage = root.querySelector(".figure-stage");
+    this.#picture = new Picture(this.stage, {
       viewer: true,
       onDrawn: (figure, source) => {
         if (source === this.#asked) this.#say("", source);
@@ -49,7 +52,8 @@ export class FigureView extends EventTarget {
       this.#asked = this.drawn = null;
       this.#picture.clear();
       this.#say("", "");
-      this.#draw();
+      if (session) this.#draw();
+      else this.dispatchEvent(new Event("source"));
     } else if (session && this.source !== this.#asked) this.changed();
   }
 
@@ -61,6 +65,12 @@ export class FigureView extends EventTarget {
   }
 
   get source() { return this.#session?.view.state.doc.toString() ?? ""; }
+
+  // The same source draws otherwise now (a kit it names has changed).
+  redraw() {
+    this.#asked = null;
+    this.changed();
+  }
 
   replace(from, to, text) {
     const view = this.#session?.view;
@@ -75,6 +85,7 @@ export class FigureView extends EventTarget {
     this.#asked = source;
     this.#failed = false;
     this.#picture.draw(source);
+    this.dispatchEvent(new Event("source"));
   }
 
   // Typst's message, and under it the line it is about.
