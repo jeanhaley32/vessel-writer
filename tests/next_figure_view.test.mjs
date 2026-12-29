@@ -1,6 +1,6 @@
 // Browser test: a figure open as a document is its picture (static/next/figure-view.js), worked on there, with its Typst source
 // shown when it is asked for: the button, what is remembered, an error's way to its line, comments, one undo for both,
-// another person's change while the source is away, the room the picture has, full screen, and a phone.
+// another person's change while the source is away, the room the picture has, and a phone.
 //   node tests/next_figure_view.test.mjs <playwright-core dir> <chromium> [folder for screenshots]
 import { CHART, Host, base, errors, has, openBrowser, report, run, same } from "./flow_browser.mjs";
 
@@ -116,19 +116,6 @@ await run(async (h) => {
   await page.click(".flow-off button");
   same("which shows it", await w.shows(), BOTH);
   await page.click("#source-toggle button");
-
-  // ---- full screen, to read ----
-  await w.go("Way.typ");
-  await page.click("#figure-full");
-  await page.waitForSelector(".diagram-viewer");
-  same("full screen is over the whole page, which stays where it was", await page.evaluate(() => {
-    const over = document.querySelector(".diagram-viewer").getBoundingClientRect(), page = document.querySelector("#panes").getBoundingClientRect();
-    const drawing = document.querySelector(".diagram-viewer-canvas").getBoundingClientRect(), bar = document.querySelector(".diagram-viewer-bar").getBoundingClientRect();
-    return [[over.x, over.y, over.width, over.height], page.height > innerHeight * 0.75, drawing.right <= innerWidth && drawing.left >= 0, bar.top < 60];
-  }), [[0, 0, page.viewportSize().width, page.viewportSize().height], true, true, true]);
-  same("full screen is to read: nothing in it can be taken hold of", [await page.locator(".diagram-viewer .flow-box").count(), await page.locator(".diagram-viewer-canvas").evaluate((el) => !!el.shadowRoot.querySelector("svg"))], [0, true]);
-  await page.keyboard.press("Escape");
-  await page.waitForSelector(".diagram-viewer", { state: "detached" });
 
   // ---- pieces clicked in ----
   await w.go("Shop.typ");

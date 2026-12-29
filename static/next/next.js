@@ -29,7 +29,7 @@ import { FigureEmbeds } from "./figure-embeds.js?v=n4J";
 import { FigureGallery } from "./figure-gallery.js?v=n4J";
 import { KitPalette } from "./figure-kits.js?v=n3P";
 import { Figures, isFigure } from "./figure-store.js?v=n1K";
-import { FigureView } from "./figure-view.js?v=n6P";
+import { FigureView } from "./figure-view.js?v=n7";
 import { FlowEditor } from "./flow-editor.js?v=12P";
 import { paragraphInHand } from "./focus.js?v=n1";
 import { Files, titleOf } from "./files.js?v=n10L";
@@ -213,12 +213,11 @@ function layFigure() {
   const figure = !reading.version && isFigure(documents.active?.path);
   $("#editor").hidden = figure ? !figureView.sourceShown : reading.covering;
   $("#preview-toggle").hidden = isFigure(documents.active?.path);
-  $("#source-toggle").hidden = $("#figure-full").hidden = !figure;
+  $("#source-toggle").hidden = !figure;
   $("#source-toggle").pressed = figureView.sourceShown;
 }
 figureView.addEventListener("layout", layFigure);
 $("#source-toggle").addEventListener("pressedchange", (e) => queueMicrotask(() => { if ((e.detail.value === true) !== figureView.sourceShown) figureView.showSource(e.detail.value === true); }));
-$("#figure-full").onclick = (e) => figureView.fullScreen(e.currentTarget);
 
 // ---- reading: the rendered view and earlier versions ----
 const reading = new Reading({ article: $("#preview"), bar: $("#version-bar"), documents, notice, embeds, figures: figureActions, onChange() {

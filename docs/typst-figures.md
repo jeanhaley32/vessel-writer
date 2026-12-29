@@ -24,8 +24,7 @@ layout will not do. Everything below needs no import.
 
 A document whose name ends in `.typ` is a figure: its text is what would go in a `typst` block. On the next page
 (`/next`) it opens as its picture, which is where it is worked on, and the Figures pane lists them all. **Edit source**
-(Ctrl Shift P) shows its text beside the picture, which follows the typing, and puts it away again; **Full screen** is the
-picture to read and zoom, with nothing in it to change. There is no Preview of a figure, as it would show the same picture.
+(Ctrl Shift P) shows its text beside the picture, which follows the typing, and puts it away again. There is no Preview of a figure, as it would show the same picture.
 A figure that does not compile keeps its last good picture, with Typst's message on it and a button to the line. A markdown
 document draws one with an image whose target is the figure's path from the writer's root:
 

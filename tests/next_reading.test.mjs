@@ -46,6 +46,15 @@ try {
   same("and covers the editor", [await page.locator("#editor").isVisible(), await page.getAttribute("#preview-toggle button", "aria-pressed")], [false, "true"]);
   same("nothing in a document runs", await page.evaluate(() => window.hit), undefined);
   same("a diagram is drawn", await page.waitForSelector("#preview .diagram", { timeout: 15000 }).then(() => true, () => false), true);
+  await page.locator("#preview .diagram svg, #preview .diagram").first().click();
+  await page.waitForSelector(".diagram-viewer");
+  same("a click on it shows it over the whole page, which stays where it was", await page.evaluate(() => {
+    const over = document.querySelector(".diagram-viewer").getBoundingClientRect(), panes = document.querySelector("#panes").getBoundingClientRect();
+    const bar = document.querySelector(".diagram-viewer-bar").getBoundingClientRect();
+    return [[over.x, over.y, over.width, over.height], panes.height > innerHeight * 0.75, bar.top < 60];
+  }), [[0, 0, page.viewportSize().width, page.viewportSize().height], true, true]);
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".diagram-viewer", { state: "detached" });
   await shot("preview");
   await send("PUT", "api/doc", { path: "Page.md", content: PAGE + "\nAdded elsewhere.\n", external: true });
   same("what others write shows up", await page.waitForSelector('#preview p:has-text("Added elsewhere.")', { timeout: 5000 }).then(() => true, () => false), true);
