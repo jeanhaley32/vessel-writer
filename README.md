@@ -1,6 +1,6 @@
 # vessel-writer
 
-A self-hosted markdown writer where you and an AI model work on the same page. It reads along as you write, discusses a passage where it stands, suggests rewordings, and writes into the draft beside you.
+A shared desk for you and an AI model, where you lead. You set the direction and decide what stays. The model reads along, discusses a passage where it stands, suggests rewordings, and drafts beside you when you ask. You host it yourself, and your documents are stored on your own machine.
 
 ![You and the model writing in the same document at the same time](docs/images/together.gif)
 
@@ -85,7 +85,7 @@ Every setting is in [docs/configuration.md](docs/configuration.md).
 
 ## Suggested: set it up with Claude
 
-The writer is at its best with a model beside it. Claude is the only one supported today. It runs as [Claude Code](https://claude.com/claude-code) on your own machine, signed in with your own Anthropic account, and connects through two pieces. You need both:
+The writer is at its best with a model beside it. Claude is the only one supported today. It runs as [Claude Code](https://claude.com/claude-code) on your own machine, signed in with your own Anthropic account. What it reads from your documents is sent to Anthropic. It connects through two pieces, and you need both:
 
 - **[agent-relay](https://github.com/jeanhaley32/agent-relay)** is how the writer reaches Claude. It carries the chat, and it tells Claude when you comment, reply or change the text. Without it Claude never hears from the page. It is a separate program, and needs Tailscale, which is how it knows a message is from you, and a proxy such as nginx in front.
 - **`writer-mcp`** is how Claude reaches the writer: reading documents, answering in threads, proposing changes and writing. It comes with this repository and needs Go 1.25 or later to build.
