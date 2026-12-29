@@ -49,7 +49,7 @@ const BARS = {
     { act: "text", icon: "M3.5 5.5V4h9v1.5M8 4v8.5M6.5 12.5h3", label: "Text", title: "Add text: click where it goes (T)", tool: true },
     { act: "arrow", icon: "M3 13 13 3M7.5 3H13v5.5", label: "Arrow", title: "Draw an arrow from one box to another (A)", tool: true },
     { act: "keys", icon: "M5.8 6a2.2 2.2 0 1 1 3.3 1.9C8.3 8.4 8 8.8 8 9.7M8 12.2v.1", label: "Keys", title: "The keys (?)" },
-    { menu: "dir", label: "Chart", options: DIRECTIONS.map((dir) => [dir, { right: "Runs to the right", down: "Runs down", left: "Runs to the left", up: "Runs up" }[dir]]), more: [["tidy", "Tidy: release all"]] },
+    { menu: "chart", label: "Chart", options: [], more: DIRECTIONS.map((dir) => ["arrange:" + dir, { right: "Arrange again, to the right", down: "Arrange again, down", left: "Arrange again, to the left", up: "Arrange again, up" }[dir]]) },
   ],
 };
 
@@ -96,7 +96,7 @@ export class FlowBar {
     group.addEventListener("valuechange", (e) => act(name, e.detail.value));
     const others = more.map(([value, text]) => { const item = make("ui-menu-item", {}, text); item.setAttribute("value", value); return item; });
     const button = make("button", { type: "button", className: "tool" }, label);
-    const menu = make("ui-menu", {}, make("ui-menu-trigger", {}, button), make("ui-menu-content", {}, group, ...(others.length ? [make("ui-menu-separator"), ...others] : [])));
+    const menu = make("ui-menu", {}, make("ui-menu-trigger", {}, button), make("ui-menu-content", {}, group, ...(others.length ? [...(options.length ? [make("ui-menu-separator")] : []), ...others] : [])));
     menu.dataset.menu = name;
     menu.addEventListener("action", (e) => { if (more.some(([value]) => value === e.detail.value)) act(e.detail.value); });
     return menu;

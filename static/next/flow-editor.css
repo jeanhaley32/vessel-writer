@@ -32,6 +32,9 @@ div.flow-picture { display: flow-root; }      /* the margins that hold the pictu
 .flow-hold .dot { fill: var(--paper); stroke: var(--accent); stroke-width: calc(var(--px) * 1.5); }
 .flow-hold { cursor: crosshair; }
 .flow-hold:hover .dot, .flow-hold.target .dot { fill: var(--accent); }
+.flow-side { cursor: pointer; }
+.flow-side path { fill: none; stroke: var(--accent); stroke-width: calc(var(--px) * 1.7); stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.flow-side:hover path { stroke: var(--paper); }
 .flow-grip .dot { fill: var(--accent); stroke: var(--paper); stroke-width: var(--px); }
 .flow-grip .hit { fill: transparent; }
 

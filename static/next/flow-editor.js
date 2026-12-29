@@ -26,8 +26,8 @@
 //   editor.destroy()
 import * as M from "./flow-model.js?v=3Q";
 import { readPicture } from "./flow-picture.js?v=3J";
-import { FlowBar, FlowDrop, WIDTHS, make } from "./flow-bar.js?v=3Q";
-import { KeyList, commandOf } from "./flow-keys.js?v=2Q";
+import { FlowBar, FlowDrop, WIDTHS, make } from "./flow-bar.js?v=4R";
+import { KeyList, commandOf } from "./flow-keys.js?v=3R";
 import { Scene } from "./flow-scene.js?v=3Q";
 import { FACES, touch } from "./flow-shape.js?v=1E";
 
@@ -82,6 +82,7 @@ export class FlowEditor {
   #scale = 1;         // pixels to a point
   #where = null;      // the picture's place in the window, kept so that a drag has none of the page to measure
   #space = "";        // the size of the place it is shown in
+  #arranged = false;  // whether the next drawing is of a chart laid out anew, which can be anywhere
   #touched = false;   // whether it has been edited here, and keeps the size it is shown at
   #coarse = matchMedia("(pointer: coarse)").matches;
   #chosen = new Set(); #arrow = null;      // ids of boxes, or the name of an arrow
@@ -201,6 +202,7 @@ export class FlowEditor {
     this.#off.hidden = true;
     this.#render();
     if (before) this.#settle(before, svg);
+    if (this.#arranged && source === now.source) { this.#arranged = false; const [id] = this.#scene.boxes.keys(); if (id) this.#reveal(id); }
   }
   // points to the picture's own pixels, before any zoom of the host's
   get #zoom() { return this.#root.offsetWidth / (this.#layer.viewBox.baseVal.width || 1); }
@@ -395,8 +397,9 @@ export class FlowEditor {
     const idle = !this.#gesture?.moved && !this.#mode && !this.#words && !this.#line;
     const holder = this.#line || this.#mode?.kind === "connect" ? null : only ?? null;
     if (idle) {
-      for (const id of new Set([holder, this.#coarse ? null : this.#hover])) if (id && this.#box(id)) marks.push(...this.#holds(id, px));
-      if (only && this.#box(only)) marks.push(...this.#grips(this.#box(only), px));
+      const holds = [...new Set([holder, this.#coarse ? null : this.#hover])].flatMap((id) => (id && this.#box(id) ? this.#holds(id, px) : []));
+      const grips = only && this.#box(only) ? this.#grips(this.#box(only), px) : [];
+      marks.push(...(this.#coarse ? [...grips, ...holds] : [...holds, ...grips]));      // a finger's reach over one another
       const part = this.#arrow !== null && this.#scene.arrows.get(this.#arrow);
       if (part) for (const end of ["from", "to"]) marks.push(this.#dot("flow-grip", part.path.at(end === "from" ? 0 : -1), 5 * px, (this.#coarse ? 20 : 9) * px, { "data-part": "end", "data-end": end }));
     }
@@ -410,12 +413,21 @@ export class FlowEditor {
   #dot(name, [cx, cy], r, reach, data = {}) {
     return draw("g", { class: name, ...data }, draw("circle", { class: "hit", cx, cy, r: reach }), draw("circle", { class: "dot", cx, cy, r }));
   }
-  // Where an arrow can be pulled out of a box: clear of it and of the grips, so that a small box can still be taken hold of
+  // Where an arrow can be pulled out of a box: clear of it and of the grips, so that a small box can still be taken hold of.
+  // Those at its sides are arrows, and a press on one that is no drag adds a joined box there. One handle for both leaves nothing
+  // to mix up, and room: on a small picture a finger's eight would lie over the boxes beside it, so it has the four, and one
+  // that would lie on the next box is halfway to it.
   #holds(id, px) {
-    const box = this.#box(id), off = (this.#coarse ? 44 : 17) * px;
-    return M.POINTS.map((point) => {
-      const [fx, fy] = FACES[point];
-      return this.#dot("flow-hold", [box.x + fx * (box.w / 2 + off), box.y + fy * (box.h / 2 + off)], 4 * px, (this.#coarse ? 20 : 8) * px, { "data-part": "hold", "data-id": id, "data-point": point });
+    const box = this.#box(id), far = (this.#coarse ? 44 : 17) * px, others = [...this.#scene.boxes].filter(([other]) => other !== id).map(([, other]) => other);
+    const room = (fx, fy, r) => Math.min(Infinity, ...others.filter((o) => (fx ? Math.abs(o.y - box.y) < o.h / 2 + r : Math.abs(o.x - box.x) < o.w / 2 + r))
+      .map((o) => (fx ? fx * (o.x - box.x) - (o.w + box.w) / 2 : fy * (o.y - box.y) - (o.h + box.h) / 2)).filter((gap) => gap > 0));
+    return M.POINTS.filter((point) => !this.#coarse || !point.includes("-")).map((point) => {
+      const [fx, fy] = FACES[point], side = !point.includes("-"), r = (this.#coarse ? 11 : 7.5) * px, gap = side ? room(fx, fy, r) : Infinity;
+      const off = gap < far + r ? Math.max(gap / 2, r + 2 * px) : far, x = box.x + fx * (box.w / 2 + off), y = box.y + fy * (box.h / 2 + off);
+      const el = this.#dot("flow-hold" + (side ? " flow-side" : ""), [x, y], side ? r : 4 * px, Math.min(this.#coarse ? 20 * px : 9 * px, Math.max(off, r)), { "data-part": "hold", "data-id": id, "data-point": point });
+      if (side) el.append(draw("path", { d: "M" + [[-0.25, -0.45], [0.3, 0], [-0.25, 0.45]].map(([a, b]) => [x + (fx * a - fy * b) * r, y + (fy * a + fx * b) * r].join(" ")).join("L") }),
+        Object.assign(draw("title"), { textContent: "Click: a joined box on this side. Drag: an arrow from here" }));
+      return el;
     });
   }
   #grips(box, px) {
@@ -454,7 +466,7 @@ export class FlowEditor {
       if (!this.#dock(this.#bars.arrow.el)) this.#beside(this.#bars.arrow.el, part.label ? frameOf([part.label, { x: part.middle[0], y: part.middle[1], w: 0, h: 0 }]) : { x: part.middle[0], y: part.middle[1], w: 0, h: 0 }, this.#coarse ? 30 : 16);
     } else this.#bars.arrow.hide();
     // above the picture the chart's own is there when nothing is chosen, and out of the way when something is
-    if (this.#tools || ((idle && !boxes.length && !part) || (this.#mode && this.#mode.kind !== "connect"))) this.#bars.chart.show({ count: 0, dir: this.#flow.dir, tool: { place: { box: "add" }[this.#mode?.what] ?? this.#mode?.what, pan: "pan", arrow: "arrow", connect: "arrow" }[this.#mode?.kind] ?? "select" }); else this.#bars.chart.hide();
+    if (this.#tools || ((idle && !boxes.length && !part) || (this.#mode && this.#mode.kind !== "connect"))) this.#bars.chart.show({ count: 0, tool: { place: { box: "add" }[this.#mode?.what] ?? this.#mode?.what, pan: "pan", arrow: "arrow", connect: "arrow" }[this.#mode?.kind] ?? "select" }); else this.#bars.chart.hide();
   }
   // What of the window the picture can be seen in: its scroller, or all of it
   #window() {
@@ -529,8 +541,7 @@ export class FlowEditor {
     this.#last = null;
     const ids = [...this.#chosen], i = this.#arrowIndex, id = ids[0];
     if (this.#command(name, value)) return;
-    if (name === "dir") { this.#change((flow) => M.setDirection(flow, value), { soon: true }); return; }
-    if (name === "tidy") { this.#change((flow) => M.release(flow), { soon: true }); return; }
+    if (name.startsWith("arrange:")) { this.#arrange(name.slice(8)); return; }
     if (i >= 0) {
       if (name === "rename") this.#write();
       else if (name === "delete") this.#delete();
@@ -809,7 +820,7 @@ export class FlowEditor {
   }
 
   // A press that was no drag
-  #tap({ kind, id, arrow, start }, e) {
+  #tap({ kind, id, arrow, start, leave }, e) {
     if (kind === "pan") { this.#mark(); return; }
     if (this.#mode?.kind === "place") { this.#putNew(start); return; }
     if (this.#mode?.kind === "arrow") {      // from this box, to the next one that is pressed
@@ -823,6 +834,7 @@ export class FlowEditor {
       if (target) this.#connect(from, target.id, { arrive: target.point }); else this.#mark();
       return;
     }
+    if (kind === "pull" && FACES[leave] && !leave.includes("-")) { this.#grow(id, leave); return; }
     if (kind === "pull" || kind === "size" || kind === "end") { this.#mark(); return; }
     const what = id ?? arrow ?? null, twice = what !== null && this.#last?.what === what && e.timeStamp - this.#last.when < TWICE_MS;
     this.#last = { what, when: e.timeStamp };
@@ -910,6 +922,9 @@ export class FlowEditor {
     this.#change((flow) => [...M.copyNodes(flow, copies), ...this.#pins(flow)]);
     this.#choose(copies.map(({ as }) => as));
   }
+
+  // The layout lays it out, that way: a place given by hand would go on standing, and the direction change nothing.
+  #arrange(dir) { this.#arranged = this.#change((flow) => [...M.release(flow), ...M.setDirection(flow, dir)], { soon: true }); }
 
   // Boxes in line by an edge or their middles, by what they are together. Whole points, and one number for all of them.
   #align(how) {
