@@ -187,6 +187,16 @@ try {
   await h.click("a"); await h.act("after"); await page.waitForSelector(".flow-words", { timeout: 60000 }); await page.keyboard.press("Escape");
   has("in a chain the arrows are written out", await h.source(), 'edges: (("a", "b"), ("b", "c"), ("a", "new-step"),)');
 
+  // the bar keeps off the other boxes where there is room beside them
+  await h.open('#flow(dir: "down", (("a", "One row"), ("b", "Another row"), ("c", "The lowest row")))');
+  for (const id of ["a", "b", "c"]) {
+    await page.keyboard.press("Escape"); await h.click(id);
+    same(`the bar of ${id} covers no box`, await page.evaluate(() => {
+      const bar = document.querySelector(".flow-bar-box").getBoundingClientRect();
+      return [...document.querySelectorAll(".flow-box")].filter((el) => { const r = el.getBoundingClientRect(); return r.left < bar.right && r.right > bar.left && r.top < bar.bottom && r.bottom > bar.top; }).map((el) => el.dataset.id);
+    }), []);
+  }
+
   // ---- an arrow ----
   await h.open(CHART);
   await h.clickArrow("b", "c");

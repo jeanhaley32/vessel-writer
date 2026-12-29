@@ -360,14 +360,19 @@ export class FlowEditor {
     }
     return { left, top, right, bottom };
   }
-  // Above a part of the picture, or below it where that would be out of sight
+  // By a part of the picture, on the side where it is in sight and covers least of the boxes: above, if it is all the same
   #beside(el, box, gap) {
     const zoom = this.#layer.getBoundingClientRect().width / (this.#root.offsetWidth || 1) || 1, [x, y] = this.#onScreen(box), half = box.h / 2 * this.#scale, room = this.#window();
     el.style.maxWidth = Math.max(160, Math.min(640, room.right - room.left - 8)) / zoom + "px";
     const mine = this.#root.getBoundingClientRect(), width = el.offsetWidth * zoom, height = el.offsetHeight * zoom;
-    let top = y - half - gap - height;
-    if (top < room.top + 4) top = Math.max(room.top + 4, Math.min(y + half + gap, room.bottom - height - 4));
-    const left = Math.max(room.left + 4, Math.min(x - width / 2, room.right - width - 4));
+    const across = box.w / 2 * this.#scale, within = (at, low, high, length) => Math.max(low + 4, Math.min(at, high - length - 4));
+    const boxes = [...this.#drawn.boxes.keys()].map((id) => this.#box(id)).filter(Boolean).map((other) => ({ at: this.#onScreen(other), w: other.w * this.#scale, h: other.h * this.#scale }));
+    const own = { at: [x, y], w: 2 * (across + gap) - 2, h: 2 * (half + gap) - 2 };      // with its points and grips, which it must leave free before anything
+    const covers = (left, top, { at, w, h }) => Math.max(0, Math.min(left + width, at[0] + w / 2) - Math.max(left, at[0] - w / 2)) * Math.max(0, Math.min(top + height, at[1] + h / 2) - Math.max(top, at[1] - h / 2));
+    const [{ left, top }] = [[x - width / 2, y - half - gap - height], [x - width / 2, y + half + gap], [x + across + gap, y - height / 2], [x - across - gap - width, y - height / 2]].map(([left, top]) => {
+      left = within(left, room.left, room.right, width); top = within(top, room.top, room.bottom, height);
+      return { left, top, cost: boxes.reduce((sum, other) => sum + covers(left, top, other), 0) + 20 * covers(left, top, own) };
+    }).sort((a, b) => a.cost - b.cost);
     Object.assign(el.style, { left: (left - mine.left) / zoom + "px", top: (top - mine.top) / zoom + "px" });
   }
 
