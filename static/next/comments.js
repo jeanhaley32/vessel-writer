@@ -61,10 +61,10 @@ export class CommentsPane {
   #deciding = new Set();     // proposals whose decision is on its way
 
   // `root` is the pane and `preview` the rendered view; `assistant` is its name; `onShow()` brings the pane into view and
-  // `onCount(n)` is told how many comments are open on the page.
-  constructor(root, { store, marks, reading, documents, preview, assistant, notice, onShow, onCount }) {
+  // `onCount(n)` is told how many comments are open on the page. `onReach()`: the text of a thread that was clicked has to be on show.
+  constructor(root, { store, marks, reading, documents, preview, assistant, notice, onShow, onCount, onReach }) {
     this.#root = root; this.#store = store; this.#marks = marks; this.#reading = reading; this.#documents = documents; this.#preview = preview;
-    this.#options = { assistant, notice, onShow, onCount };
+    this.#options = { assistant, notice, onShow, onCount, onReach };
     store.addEventListener("change", () => this.draw());
     store.addEventListener("renamed", ({ detail }) => this.#renamed(detail));
     root.querySelector(".notes h2").textContent = `${assistant}’s notes`;
@@ -164,7 +164,7 @@ export class CommentsPane {
     reply.onclick = () => this.#reply(id, box);
     resolve.onclick = () => this.#store.resolve(id).catch(() => this.#options.notice("Not resolved: the server could not be reached."));
     card.addEventListener("click", (e) => {
-      if (!e.target.closest("button:not(.quote), textarea") && !getSelection().toString()) this.#reveal(id);
+      if (!e.target.closest("button:not(.quote), textarea") && !getSelection().toString()) { this.#options.onReach?.(); this.#reveal(id); }
     });
     // Resting the mouse on a thread shows where it is in the document. Not at once, or the page would jump as the mouse crosses the list.
     let resting = 0;

@@ -19,7 +19,7 @@ of a text to another, `side.js` the pane beside the document, `workspace-store.j
 their picker, `ask.js` the dialog that asks for a name, `book-store.js`, `books.js` and `book-epub.js` books (which folders
 are one and the order of their pages, the page bar and row menu entries, the EPUB), `journal.js` the Today button,
 `tickets-data.js` and `tickets.js` the beads tracker and its pane, `figure-store.js` which documents are figures (`.typ`) and how one is embedded,
-`figure-draw.js` a figure's picture, `figure-view.js` one open as a document, `figure-embeds.js` those in a rendered view, `figure-actions.js`
+`figure-draw.js` a figure's picture, `figure-view.js` one open as a document (its picture, and its source when asked for), `figure-embeds.js` those in a rendered view, `figure-actions.js`
 making one and putting one in a document, `figure-gallery.js` the Figures pane, `flow-model.js` a flowchart's boxes and arrows as its source
 has them and the small edits that change it, `flow-picture.js` which part of its picture is which of them, `flow-shape.js` and `flow-route.js` its boxes and arrows drawn by the same rules as
 Typst's, `flow-scene.js` what the source says by now shown in the picture before Typst has drawn it, `flow-editor.js` with `flow-bar.js`

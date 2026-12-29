@@ -98,6 +98,7 @@ try {
   await piece("Database").click();
   await soon("another of it has an id of its own", async () => (await unplaced()).split("\n").slice(1, 3),
     ['  ("database", "Database", (kind: "db")),', '  ("database-2", "Database", (kind: "db")),']);
+  if (!await page.locator("#editor").isVisible()) await page.click("#source-toggle button");
   await page.click("#editor .cm-content");
   await page.keyboard.press("Control+z");
   await soon("one undo takes one back", async () => (await text()).includes("database-2"), false);
@@ -132,10 +133,12 @@ try {
   await page.evaluate(() => { window.vesselNext.kits.onPlace = null; });
   await drop("cache");
   await soon("and with none it is added", async () => (await text()).includes('("cache", "Cache", (kind: "cache"))'));
+  if (!await page.locator("#editor").isVisible()) await page.click("#source-toggle button");
   await page.click("#editor .cm-content");
   await page.keyboard.press("Control+z");
   await piece("Person").dragTo(page.locator("#figure-view .figure-stage"));
   await soon("a piece can be dragged onto the picture", async () => (await text()).includes('("person-2", "Person", (kind: "person"))'));
+  if (!await page.locator("#editor").isVisible()) await page.click("#source-toggle button");
   await page.click("#editor .cm-content");
   await page.keyboard.press("Control+z");
 
@@ -247,15 +250,15 @@ try {
   await write("figures/Phone.typ", BLANK);
   await phone.goto(base + "next?doc=figures%2FPhone.typ", { waitUntil: "load" });
   await soon("on a phone the pieces are under the picture", () => labels(phone).then((l) => l.length), 10);
-  await soon("with the drawings of those on show", () => thumbs(phone).then((n) => n >= 4));
+  await soon("with the drawings of those on show", () => thumbs(phone).then((n) => n >= 2));
   same("in one row that is swiped, the page no wider than the screen", await phone.evaluate(() => {
-    const row = document.querySelector(".kit-pieces"), tops = new Set([...row.children].map((el) => el.offsetTop));
-    return [tops.size, row.scrollWidth > row.clientWidth, document.documentElement.scrollWidth <= window.innerWidth, row.children[0].getBoundingClientRect().height >= 44];
+    const row = document.querySelector(".kit-pieces"), strip = document.querySelector(".figure-tools"), tops = new Set([...row.children].map((el) => el.offsetTop));
+    return [tops.size, strip.scrollWidth > strip.clientWidth, document.documentElement.scrollWidth <= window.innerWidth, row.children[0].getBoundingClientRect().height >= 44];
   }), [1, true, true, true]);
   await shot("blank-390", phone);
-  await phone.evaluate(() => { const row = document.querySelector(".kit-pieces"); row.scrollLeft = row.scrollWidth; });
+  await phone.evaluate(async () => { const row = document.querySelector(".figure-tools"); for (let x = 0; x < row.scrollWidth; x += 150) { row.scrollLeft = x; await new Promise((ok) => setTimeout(ok, 120)); } });
   await soon("and the others' as they are swiped to", () => thumbs(phone), 10);
-  await phone.evaluate(() => { document.querySelector(".kit-pieces").scrollLeft = 0; });
+  await phone.evaluate(() => { document.querySelector(".figure-tools").scrollLeft = 0; });
   await piece("Database", phone).tap();
   await soon("a tap adds a piece", async () => (await text(phone)).includes('(kind: "db", at: ('));
   for (const label of ["Person", "App", "Service", "Queue", "Gateway"]) await piece(label, phone).tap();

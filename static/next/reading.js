@@ -55,7 +55,7 @@ export class Reading {
 
   setPreview(on) {
     const was = this.preview;
-    this.preview = on && !!this.#documents.active;
+    this.preview = on && !!this.#documents.active && !isFigure(this.#documents.active.path);
     this.#draw();
     if (was && !this.preview && !this.version) this.#documents.active?.focus();      // back to writing: the caret is where it was
   }
@@ -75,7 +75,7 @@ export class Reading {
     this.#asked++;
     const session = this.#documents.active, changed = session?.path !== this.#last;
     this.#last = session?.path;
-    if (!session || (anew && changed && isFigure(session.path))) this.preview = false;      // a figure opens with its source
+    if (!session || isFigure(session.path)) this.preview = false;      // a figure is its picture (figure-view.js)
     else if (anew && changed && this.#first) this.preview = !!session.content.trim() && !codeLanguage(session.path, session.content);
     this.#draw();
   }

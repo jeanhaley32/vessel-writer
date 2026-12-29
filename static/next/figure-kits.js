@@ -48,7 +48,7 @@ export class KitPalette {
     this.#new = make("button", { type: "button", className: "tool boxed", textContent: "New piece", onclick: () => this.#addPiece() });
     this.#problem = make("p", { className: "kit-problem", role: "status" });
     this.#list = make("div", { className: "kit-pieces", role: "group", ariaLabel: "Pieces to add" });
-    this.#el = make("div", { className: "kit-palette" }, make("div", { className: "kit-head" }, this.#title, this.#edit, this.#new), this.#problem, this.#list);
+    this.#el = make("div", { className: "kit-palette" }, this.#list, make("div", { className: "kit-head" }, this.#title, this.#edit, this.#new), this.#problem);
     view.addEventListener("source", () => this.#show(kitOf(view.source)));
     const stage = view.stage;
     stage.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes(DRAG_TYPE)) e.preventDefault(); });
@@ -159,5 +159,5 @@ export class KitPalette {
 // small enough for its button
 function fit(figure) {
   const svg = figure.querySelector(".typst-figure-view")?.shadowRoot?.querySelector("svg");
-  if (svg) Object.assign(svg.style, { maxWidth: "100%", maxHeight: "36px", width: "auto", height: "auto" });
+  if (svg) Object.assign(svg.style, { maxWidth: "100%", maxHeight: "28px", width: "auto", height: "auto" });
 }

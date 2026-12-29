@@ -1,8 +1,14 @@
-// A figure open as a document: its source in the editor and its picture, side by side where there is room and the
-// picture above where there is not (figure.css), or the picture alone for Preview. The picture follows the typing.
+// A figure open as a document. Its picture has the room, and is where it is worked on; its source is shown beside it, or
+// under it where that is too narrow (figure.css), when it is asked for. The picture follows the source, whoever changes it.
+//
+//   sourceShown, showSource(on, { line, column })   whether the source is there, for the figure on show, as long as this page is
+//                      open; shown, it has the caret, at that place of it if one is given. "layout" event: it was, or was not
+//   wantSource(path)   that figure's source is shown when it is opened
+//   fullScreen(from)   the picture to read and zoom, over the whole page; `from` has the focus again after it
 //
 // For what is built over the picture (a graphical editor):
-//   tools              an empty element under the picture, for a toolbar
+//   tools              an empty element beside the picture, under it where that is narrow (`narrow`), for a toolbar
+//   says               an empty element over the foot of the picture, for a line about it
 //   source             the source as it now is, "" when no figure is on show
 //   replace(from, to, text, { soon })  puts `text` in place of that range of `source`, as one edit to undo; false when it
 //                      cannot. It is drawn when nothing has been done for a while, the editor showing it until then, or `soon`.
@@ -17,10 +23,10 @@ import { historyKeymap } from "../vendor/editor/vessel-editor.bundle.mjs?v=ed2";
 import { Picture } from "./figure-draw.js?v=n4J";
 import { change } from "./notes.js?v=n2";
 
-const REDRAW_AFTER_MS = 600, EDITED_AFTER_MS = 1200, WIDE_PX = 760;
+const REDRAW_AFTER_MS = 600, EDITED_AFTER_MS = 1200, WIDE_PX = 760, NARROW_PX = 600;
 
 export class FigureView extends EventTarget {
-  #work; #root; #failure; #picture;
+  #work; #root; #failure; #picture; #sourced = new Set();
   #session = null; #path = null; #timer = null;
   #asked = null; #failed = false; #busy = false;
   drawn = null;
@@ -32,6 +38,7 @@ export class FigureView extends EventTarget {
     this.#failure = root.querySelector(".figure-failure");
     this.tools = root.querySelector(".figure-tools");
     this.stage = root.querySelector(".figure-stage");
+    this.says = root.querySelector(".figure-says");
     this.#picture = new Picture(this.stage, {
       viewer: true,
       parts: true,
@@ -47,14 +54,42 @@ export class FigureView extends EventTarget {
     });
     root.addEventListener("keydown", (e) => this.#history(e));
     new ResizeObserver(() => { if (work.clientWidth) work.classList.toggle("wide", work.clientWidth >= WIDE_PX); }).observe(work);
+    new ResizeObserver(() => { if (root.clientWidth) root.classList.toggle("narrow", root.clientWidth < NARROW_PX); }).observe(root);
   }
 
-  // The session of the figure on show, or null for none. `alone`: without its source.
-  show(session, { alone = false } = {}) {
+  get narrow() { return this.#root.classList.contains("narrow"); }
+  get sourceShown() { return !!this.#session && this.#sourced.has(this.#session.path); }
+  wantSource(path) { this.#sourced.add(path); }
+  showSource(on, { line = 0, column = 1 } = {}) {
+    if (!this.#session) return;
+    const { path, view } = this.#session, was = this.sourceShown;
+    if (on) this.#sourced.add(path); else this.#sourced.delete(path);
+    if (was !== on) { this.#work.classList.toggle("sourced", on); this.dispatchEvent(new Event("layout")); }
+    if (!on) {      // the caret is the editor's own to keep; what the page has selected would go on being selected, unseen
+      if (view.hasFocus) view.contentDOM.blur();
+      getSelection().removeAllRanges();
+      return;
+    }
+    if (line) {
+      const at = view.state.doc.line(Math.min(line, view.state.doc.lines));
+      view.dispatch({ selection: { anchor: Math.min(at.from + column - 1, at.to) }, scrollIntoView: true });
+    }
+    view.focus();
+  }
+
+  fullScreen(from) {
+    const svg = this.drawn?.svg?.cloneNode(true);
+    if (!svg) return;
+    svg.removeAttribute("style");      // where the editor had it
+    window.vesselDiagrams.openViewer({ svg, sheet: new CSSStyleSheet() }, from);
+  }
+
+  // The session of the figure on show, or null for none.
+  show(session) {
     this.#session = session;
     this.#root.hidden = !session;
     this.#work.classList.toggle("figure", !!session);
-    this.#work.classList.toggle("alone", !!session && alone);
+    this.#work.classList.toggle("sourced", this.sourceShown);
     if (session?.path !== this.#path) {
       clearTimeout(this.#timer);
       this.#path = session?.path ?? null;
@@ -115,12 +150,13 @@ export class FigureView extends EventTarget {
     this.dispatchEvent(new Event("source"));
   }
 
-  // Typst's message, and under it the line it is about.
+  // Typst's message, under it the line it is about, and the way there.
   #say(message, source) {
     this.#failed = !!message;
     this.#failure.hidden = !message;
-    const line = /^line (\d+):/m.exec(message)?.[1], text = line && source.split("\n")[line - 1];
+    const [, line, column] = /^line (\d+):(\d+)/m.exec(message) ?? [], text = line && source.split("\n")[line - 1];
     this.#failure.replaceChildren(...(message ? [Object.assign(document.createElement("p"), { textContent: message })] : []),
-      ...(message && text ? [Object.assign(document.createElement("code"), { textContent: text })] : []));
+      ...(message && text ? [Object.assign(document.createElement("code"), { textContent: text })] : []),
+      ...(message ? [Object.assign(document.createElement("button"), { type: "button", className: "tool boxed", textContent: "Edit source", onclick: () => this.showSource(true, { line: Number(line), column: Number(column) }) })] : []));
   }
 }

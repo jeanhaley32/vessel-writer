@@ -37,8 +37,9 @@ div.flow-picture { display: flow-root; }      /* the margins that hold the pictu
 .flow-bar[hidden], .flow-bar [hidden] { display: none !important; }
 .flow-bar ui-toolbar { display: flex; flex-wrap: wrap; padding: 0; border: 0; background: none; box-shadow: none; }
 .flow-editor > .flow-bar-chart { right: 0; bottom: calc(100% + 4px); }
-:not(.flow-editor) > .flow-bar { position: static; min-width: 0; max-width: 100%; padding: 0; border: 0; box-shadow: none; background: none; }
-:not(.flow-editor) > .flow-bar ui-toolbar { flex-wrap: nowrap; overflow-x: auto; }      /* one line, so that the picture above it keeps its height */
+.figure-tools > .flow-bar { position: static; max-width: 100%; padding: 0; border: 0; box-shadow: none; background: none; }
+.figure-says > .flow-bar { position: static; box-sizing: border-box; width: 100%; max-width: none; }
+.figure-says > .flow-bar ui-toolbar { flex-wrap: nowrap; overflow-x: auto; }      /* one line over the foot of the picture */
 .flow-bar .tool { display: inline-flex; align-items: center; min-height: 28px; padding: var(--s-1) var(--s-2); border: 0; border-radius: var(--r); background: none; color: var(--ink);
   font: inherit; white-space: nowrap; cursor: pointer; }
 .flow-bar .tool:hover, .flow-bar [data-open] > .tool { background: color-mix(in srgb, var(--ink) 8%, transparent); }
@@ -52,8 +53,10 @@ div.flow-picture { display: flow-root; }      /* the margins that hold the pictu
 .flow-editor.coarse :is([data-slot="menu-item"], [data-slot="menu-radio-item"]) { min-height: 40px; }
 
 /* in the figure view (figure-view.js): room round the picture for the points and grips of a box at its edge */
-#figure-view .flow-host { padding: 32px; }
-#figure-view .flow-host:has(.flow-editor.coarse) { padding: 56px; }
-#work.alone :is(.flow-editor, .figure-tools) { display: none; }      /* Preview is for reading: a click there opens the picture full screen */
-.figure-tools > :is(.flow-off, .flow-bar) { margin: 0; }
-.figure-tools:not(:has(> :not([hidden]))) { display: none; }
+#figure-view .flow-host { padding: 40px; }
+#figure-view .flow-host:has(.flow-editor.coarse) { padding: 64px 56px; }
+.figure-stage .flow-picture.held { align-content: start; }      /* its margins say where it is (flow-editor.js) */
+.figure-tools > .flow-bar { order: -1; flex: none; margin: 0; }
+.figure-view:not(.narrow) .figure-tools .flow-bar ui-toolbar { flex-direction: column; align-items: stretch; }
+.figure-view:not(.narrow) .figure-tools .flow-bar .tool { width: 100%; justify-content: center; }
+.figure-says .flow-off { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-2) var(--s-3); margin: 0; }

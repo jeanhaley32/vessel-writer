@@ -270,7 +270,7 @@ await run(async (h) => {
     ['#for i in (1, 2) { flow((("a", "A"), ("b", "B"))) }', "its flowchart is drawn from inside other code"]]) {
     await h.open(source);
     same("a figure it cannot read says so in a sentence, with no overlay", [await page.textContent(".flow-off"), await page.locator(".flow-off").isVisible(), await page.locator(".flow-editor").isVisible()],
-      [`This figure cannot be edited by clicking on it: ${why}. Its source can still be edited as text.`, true, false]);
+      [`This figure is edited in its source: ${why}.`, true, false]);
   }
   await h.open('#let twice(x) = x + x\n#twice(flow((("a", "A"), ("b", "B"))))');
   same("nor one that is drawn twice", [await page.locator(".flow-editor").isVisible(), (await page.textContent(".flow-off")).includes("does not say which box is which")], [false, true]);
@@ -351,12 +351,8 @@ await run(async (h) => {
     await on("another theme's picture too");
     same("with the same box chosen", await w.chosen(), ["a"]);
     await w.shot("next-dark");
-    await page.click("#preview-toggle button");
-    await page.waitForFunction(() => !document.querySelector(".flow-layer").checkVisibility());
-    same("Preview is for reading: no overlay and no buttons", await page.evaluate(() => document.querySelector(".figure-tools").checkVisibility()), false);
-    await page.click("#preview-toggle button");
     await page.evaluate(() => window.vesselNext.documents.open("Time.typ"));
-    await page.waitForFunction(() => document.querySelector(".figure-tools .flow-off")?.checkVisibility(), null, { timeout: 60000 });
+    await page.waitForFunction(() => document.querySelector(".figure-says .flow-off")?.checkVisibility(), null, { timeout: 60000 });
     has("a figure that is no flowchart says so under its picture", await page.textContent(".flow-off"), "there is no flowchart in it");
     await context.close();
   }

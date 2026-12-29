@@ -72,7 +72,7 @@ try {
   const redrawn = async (what, was) => soon(what, async () => { const now = await picture(); return !!now && now !== was; });
   const toPreview = async () => { await page.click("#preview-toggle button"); await page.waitForSelector("#preview:not([hidden])"); };
   const toWriting = async () => { if (await page.getAttribute("#preview-toggle button", "aria-pressed") === "true") await page.click("#preview-toggle button"); };
-  const atEnd = async () => { await page.click("#editor .cm-content"); await page.keyboard.press("Control+End"); };
+  const atEnd = async () => { if (await visible("#source-toggle button") && !await visible("#editor")) await page.click("#source-toggle button"); await page.click("#editor .cm-content"); await page.keyboard.press("Control+End"); };
   const name = async (value) => { await page.waitForSelector("#name input"); await page.fill("#name input", value); await page.click("#name [type=submit]"); };
   const pick = (label) => page.click(`#move .choices button:text-is("${label}")`);
   const card = (label) => page.locator(".figures .f-card", { has: page.locator(`.f-name:text-is("${label}")`) });
@@ -85,6 +85,8 @@ try {
   await pick("Flowchart");
   await soon("it is made in figures/ and opened", () => page.evaluate(() => window.vesselNext.documents.path), "figures/Marsh.typ");
   await soon("and drawn", async () => !!await picture());
+  same("as its picture, the source away", await visible("#editor .cm-content"), false);
+  await page.click("#source-toggle button");      // the rest of this is about the two of them (the view by itself: next_figure_view.test.mjs)
   same("with its source beside the picture", [await visible("#editor .cm-content"), await visible("#figure-view"), await visible("#preview"),
     await page.locator("#editor.code .cm-lineNumbers").count()], [true, true, false, 1]);
   const boxes = () => page.evaluate(() => ["#editor", "#figure-view"].map((s) => document.querySelector(s).getBoundingClientRect()).map((r) => ({ x: r.x, y: r.y })));
@@ -139,9 +141,9 @@ try {
   await page.evaluate((was) => { document.documentElement.dataset.theme = was; }, theme);
   await soon("and back", async () => (await dressed())[0], theme);
 
-  await toPreview().catch(() => {});
-  await soon("Preview is the picture alone", async () => [await visible("#editor"), await visible("#figure-view"), await visible("#preview")], [false, true, false]);
-  await toWriting();
+  await page.click("#source-toggle button");
+  await soon("the source put away, there is the picture alone", async () => [await visible("#editor"), await visible("#figure-view"), await visible("#preview")], [false, true, false]);
+  await page.click("#source-toggle button");
   same("and back to both", [await visible("#editor .cm-content"), await visible("#figure-view")], [true, true]);
 
   // ---- embeds ----
@@ -178,8 +180,7 @@ try {
   same("keeps its place among the embeds", await page.evaluate(() => document.querySelector("#preview").scrollTop), scrolled);
   await page.evaluate(() => { document.querySelector("#preview").scrollTop = 0; });
   await embeds.first().click();
-  await soon("a click opens the figure, with its source", async () => [await page.evaluate(() => window.vesselNext.documents.path), await visible("#editor .cm-content")],
-    ["figures/Small.typ", true]);
+  await soon("a click opens the figure", async () => [await page.evaluate(() => window.vesselNext.documents.path), !!await picture()], ["figures/Small.typ", true]);
 
   // ---- the panel a link opens draws them too ----
   await write("Linking.md", "See [[Embeds]].\n");
@@ -312,6 +313,7 @@ try {
   const phone = await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })).newPage();
   phone.on("pageerror", (e) => errors.push(e.message));
   await phone.goto(base + "next?doc=figures%2FSmall.typ", { waitUntil: "load" });
+  await phone.locator("#source-toggle button").tap();
   await soon("on a phone the picture is above its source", () => phone.evaluate(() => {
     const [e, v] = ["#editor", "#figure-view"].map((s) => document.querySelector(s).getBoundingClientRect());
     return !!document.querySelector('#figure-view .typst-figure[data-state="done"]') && v.y < e.y && v.width > 300;

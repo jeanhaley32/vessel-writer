@@ -10,6 +10,10 @@
 //                               a second or so, unless `soon`: then only Typst knows how the chart looks
 //     busy: (on) => …,          something is being dragged, or no longer: until then, no new drawing
 //     tools,                    where the chart's own buttons go; left out, they are above the picture
+//     dock: () => …,            an element over the foot of the picture for the bar of what is chosen, on a small screen, where
+//                               it would be in the way beside it; null where there is room
+//     says,                     where it is said that a figure cannot be edited here; left out, under the picture
+//     onSource: () => …,        shows the source. With it, there is a button for that where it is said
 //   });
 //   editor.drawn(picture, text) there is a new drawing, of this source (the first one as well). `picture` is the element whose
 //                               child, or whose shadow root's child, is the <svg>, made with `parts`; it can be another each time
@@ -34,6 +38,9 @@ const CLEAR = 5;      // points: a box the layout places gives way to one placed
 const FITTED = { width: "", maxWidth: "", margin: "" };
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const GRIPS = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
+const AHEAD = { right: "right", left: "left", down: "bottom", up: "top" };      // the side a chart runs to
+const GAPS = [44, 28], SIZE = [70, 24];      // points between boxes, along the chart and across it, with room for an arrow's words; a box not drawn yet
+const MARGIN = 28;      // pixels round what is brought into sight
 const NEW = { box: "New step", text: "Some words" };
 
 const draw = (tag, props = {}, ...children) => {
@@ -54,7 +61,7 @@ const inside = (box, [x, y], room = 0) => Math.abs(x - box.x) <= box.w / 2 + roo
 const nameOf = (edges, i) => JSON.stringify([edges[i].from, edges[i].to, edges.slice(0, i).filter((e) => e.from === edges[i].from && e.to === edges[i].to).length]);
 
 export class FlowEditor {
-  #picture = null; #source; #apply; #busy; #tools; #stop = new AbortController(); #resized;
+  #picture = null; #source; #apply; #busy; #tools; #docks; #says; #stop = new AbortController(); #resized;
   #root = make("div", { className: "flow-editor", hidden: true });
   #layer = draw("svg", { class: "flow-layer", tabindex: "0", role: "application", preserveAspectRatio: "none", "aria-label": "Flowchart. Tab goes from box to box, Enter renames, the arrow keys move." });
   #groups = Object.fromEntries(["field", "arrows", "boxes", "marks"].map((name) => [name, draw("g", { class: "flow-" + name + "-group" })]));
@@ -70,6 +77,7 @@ export class FlowEditor {
   #scene = null;      // what is shown in it
   #scale = 1;         // pixels to a point
   #where = null;      // the picture's place in the window, kept so that a drag has none of the page to measure
+  #space = "";        // the size of the place it is shown in
   #touched = false;   // whether it has been edited here, and keeps the size it is shown at
   #coarse = matchMedia("(pointer: coarse)").matches;
   #chosen = new Set(); #arrow = null;      // ids of boxes, or the name of an arrow
@@ -86,13 +94,16 @@ export class FlowEditor {
   #last = null;       // the last press that was no drag, to know a double one
   #nudge = 0;
 
-  constructor({ source, apply, busy = () => {}, tools = null }) {
+  constructor({ source, apply, busy = () => {}, tools = null, dock = () => null, says = null, onSource = null }) {
+    this.#docks = dock; this.#says = says;
+    this.#off.append(make("span"), ...(onSource ? [make("button", { type: "button", className: "tool boxed", textContent: "Edit source", onclick: onSource })] : []));
     this.#source = source; this.#apply = apply; this.#busy = busy; this.#tools = tools;
     this.#bars = { box: new FlowBar("box", "The chosen box", (name, value) => this.#act(name, value)), arrow: new FlowBar("arrow", "The chosen arrow", (name, value) => this.#act(name, value)),
       chart: new FlowBar("chart", "The whole chart", (name, value) => this.#act(name, value)) };
     this.#layer.append(...Object.values(this.#groups));
     this.#root.append(this.#room, this.#layer, this.#bars.box.el, this.#bars.arrow.el, this.#drop.el, this.#said);
-    if (tools) tools.append(this.#bars.chart.el, this.#off); else this.#root.append(this.#bars.chart.el);
+    says?.append(this.#off);
+    if (tools) tools.append(this.#bars.chart.el); else this.#root.append(this.#bars.chart.el);
     this.#root.classList.toggle("coarse", this.#coarse);
     const { signal } = this.#stop;
 
@@ -124,7 +135,7 @@ export class FlowEditor {
     this.#picture = picture;
     picture.after(this.#root);
     picture.classList.add("flow-picture");
-    if (!this.#tools) this.#root.after(this.#off);
+    if (!this.#says) this.#root.after(this.#off);
     const parent = picture.parentElement;
     if (getComputedStyle(parent).position === "static") parent.classList.add("flow-host");
     this.#resized.observe(picture);
@@ -133,7 +144,7 @@ export class FlowEditor {
   }
   #detach() {
     this.#resized.disconnect();
-    this.#picture?.classList.remove("flow-picture");
+    this.#picture?.classList.remove("flow-picture", "held");
     this.#picture?.parentElement?.classList.remove("flow-host");
   }
 
@@ -169,6 +180,7 @@ export class FlowEditor {
     this.#flow = now;
     this.#drawn = { flow, view: seen.view };
     this.#scene = new Scene(svg, seen, flow, nameOf);
+    picture.classList.toggle("held", !!before);
     // edited here, it goes on at the size it had: cut to another size, it would be fitted into its place at another
     Object.assign(svg.style, before ? { width: `${seen.view.w * this.#zoom}px`, maxWidth: "none" } : FITTED);
     this.#resized.observe(svg);
@@ -187,7 +199,7 @@ export class FlowEditor {
     this.#bars.chart.hide();
     this.#drawn = this.#scene = null;
     this.#off.hidden = !reason;
-    this.#off.textContent = reason ? `This figure cannot be edited by clicking on it: ${reason}. Its source can still be edited as text.` : "";
+    this.#off.firstChild.textContent = reason ? `This figure is edited in its source: ${reason}.` : "";
   }
 
   // The picture is cut to what is drawn, so a box that moved out of it would shift where all of it is. It is kept where it was by
@@ -199,19 +211,9 @@ export class FlowEditor {
     const id = ids.find((id) => this.#chosen.has(id)) ?? ids[0];
     if (!id) return;
     let by = off(id);
-    const from = this.#picture.getBoundingClientRect(), room = [this.#where.left - from.left, this.#where.top - from.top], zoom = this.#scale / this.#zoom || 1;
-    const seen = this.#window(), least = [seen.left + 4 - from.left, seen.top + 4 - from.top];      // up to the edge of what can be seen
-    const [left, top] = room.map((length, i) => Math.max(Math.min(0, least[i]), length + by[i]) / zoom);
-    svg.style.margin = `${top}px 0 0 ${left}px`;
-    this.refresh();
+    this.#shift(by);
     by = off(id);
-    for (let el = this.#root.parentElement; el && Math.hypot(...by) > 0.5; el = el.parentElement) {
-      if (!/auto|scroll/.test(getComputedStyle(el).overflow)) continue;
-      el.scrollLeft -= by[0]; el.scrollTop -= by[1];
-      this.#measure();
-      by = off(id);
-      break;
-    }
+    if (Math.hypot(...by) > 0.5) { this.#scroll(by); by = off(id); }
     if (still()) return;
     const ease = { duration: 180, easing: "ease-out" };
     for (const other of ids) {
@@ -222,6 +224,44 @@ export class FlowEditor {
     for (const el of [svg, this.#layer]) this.#glide = el.animate([{ translate: `${by[0]}px ${by[1]}px` }, { translate: "0 0" }], ease);
     this.#glide.onfinish = () => { this.#glide = null; this.refresh(); };
   }
+  // Moves the picture in its place by so many pixels, by the room at its left and top, up to the edge of what can be seen
+  #shift(by) {
+    const svg = this.#svg, from = this.#picture.getBoundingClientRect(), room = [this.#where.left - from.left, this.#where.top - from.top], zoom = this.#scale / this.#zoom || 1;
+    const seen = this.#window(), least = [seen.left + 4 - from.left, seen.top + 4 - from.top];
+    const [left, top] = room.map((length, i) => Math.max(Math.min(0, least[i]), length + by[i]) / zoom);
+    if (!svg.style.width) Object.assign(svg.style, { width: `${this.#drawn.view.w * this.#zoom}px`, maxWidth: "none" });
+    this.#picture.classList.add("held");
+    svg.style.margin = `${top}px 0 0 ${left}px`;
+    this.refresh();
+  }
+  get #scroller() {
+    let el = this.#root.parentElement;
+    while (el && !/auto|scroll/.test(getComputedStyle(el).overflow)) el = el.parentElement;
+    return el;
+  }
+  #scroll(by) {
+    const el = this.#scroller;
+    if (!el) return;
+    el.scrollLeft -= by[0]; el.scrollTop -= by[1];
+    this.#measure();
+  }
+  // Whether a part of the chart could all be in sight, across and down
+  #fits({ w, h }) { const seen = this.#window(); return [w * this.#scale + 2 * MARGIN <= seen.right - seen.left, h * this.#scale + 2 * MARGIN <= seen.bottom - seen.top]; }
+  // Brings a box into sight, with all of the chart where there is room for that: by scrolling, and by moving the picture where there is nothing to scroll to
+  #reveal(id) {
+    const all = frameOf([...this.#scene.boxes.values()]), box = this.#fits(all).every(Boolean) ? all : this.#box(id);
+    const off = () => {
+      const seen = this.#window(), at = this.#onScreen(box), half = [box.w, box.h].map((length) => length / 2 * this.#scale + MARGIN);
+      return [[seen.left, seen.right], [seen.top, seen.bottom]].map(([low, high], i) => (at[i] - half[i] < low ? low - at[i] + half[i] : Math.min(0, high - at[i] - half[i])));
+    };
+    let by = off();
+    if (!by.some(Boolean)) return;
+    this.#scroll(by);
+    by = off();
+    if (by.some((far) => Math.abs(far) > 1)) this.#shift(by);
+    this.#mark();
+  }
+
   #onScreen({ x, y }) { const { view } = this.#drawn; return [this.#where.left + (x - view.x) * this.#scale, this.#where.top + (y - view.y) * this.#scale]; }
   #measure() {
     const { left, top, width } = this.#layer.getBoundingClientRect();
@@ -234,11 +274,16 @@ export class FlowEditor {
     const svg = this.#drawn && this.#svg;
     if (!svg) return;
     if (this.#glide?.playState === "running" && this.#glide.effect.target.isConnected) { this.#mark(); return; }      // measured now, it would be off by the rest of the way
-    if (!this.#root.offsetParent) { Object.assign(svg.style, FITTED); this.#touched = false; }      // put away: shown again, it is fitted as any picture is
-    const root = this.#root.style;
+    if (!this.#root.offsetParent) { Object.assign(svg.style, FITTED); this.#picture.classList.remove("held"); this.#touched = false; }      // put away: shown again, it is fitted as any picture is
+    // in a place of another size, as with the source beside it, it is fitted anew: held where it was it could be out of sight
+    const scroller = this.#scroller, space = scroller && `${scroller.offsetWidth} ${scroller.offsetHeight}`;
+    if (this.#space && space !== this.#space && this.#touched && !this.#gesture) { Object.assign(svg.style, FITTED); this.#picture.classList.remove("held"); this.#touched = false; }
+    this.#space = space;
+    const root = this.#root.style, scrolled = scroller && [scroller.scrollLeft, scroller.scrollTop];
     Object.assign(root, { left: "0px", top: "0px", width: "100px", height: "100px" });
     const mine = this.#root.getBoundingClientRect(), its = svg.getBoundingClientRect(), zoom = mine.width / 100 || 1;      // the host may show both through a transform
     Object.assign(root, { left: (its.left - mine.left) / zoom + "px", top: (its.top - mine.top) / zoom + "px", width: its.width / zoom + "px", height: its.height / zoom + "px" });
+    if (scroller) [scroller.scrollLeft, scroller.scrollTop] = scrolled;      // which had less to scroll for a moment
     this.#measure();
     this.#layer.style.setProperty("--px", 1 / this.#scale);
     const { view } = this.#drawn, boxes = [...this.#scene.boxes.values()], end = (side, length, low, least) => (Math.max(least, ...boxes.map((box) => box[side] + box[length] / 2 - low + 8)) * this.#scale) / zoom + "px";
@@ -372,33 +417,30 @@ export class FlowEditor {
     return draw("path", { class: "flow-live flow-pull", d: `M${from}L${to}M${head[0]}L${to}L${head[1]}` });
   }
 
-  // Beside what is chosen; under the picture where that is too small a place, or a finger's, for a bar not to be in the way
+  // Beside what is chosen, or where the host has a place for it
   #dock(el) {
-    const room = this.#tools && this.#window(), docked = !!room && (this.#coarse || room.right - room.left < 420 || room.bottom - room.top < 180), home = docked ? this.#tools : this.#root;
+    const home = this.#docks() ?? this.#root;
     if (el.parentElement !== home) { home.append(el); el.removeAttribute("style"); }
-    return docked;
+    return home !== this.#root;
   }
   #showBars(idle) {
-    let docked = false;
     for (const bar of Object.values(this.#bars)) bar.el.classList.toggle("coarse", this.#coarse);
     const boxes = [...this.#chosen].map((id) => this.#box(id)).filter(Boolean), nodes = [...this.#chosen].map((id) => M.nodeOf(this.#flow, id)), index = this.#arrowIndex;
     const same = (values) => (new Set(values).size === 1 ? String(values[0]) : null);
     const stays = (bar) => idle || (!bar.el.hidden && !this.#root.contains(bar.el));      // one under the picture is in nobody's way, and its going would move things
     if (stays(this.#bars.box) && boxes.length) {
       this.#bars.box.show({ count: nodes.length, placed: nodes.some(M.isPlaced), shape: same(nodes.map((node) => node.shape)), colour: same(nodes.map((node) => node.colour === null ? "auto" : M.colourOf(node))) });
-      docked = this.#dock(this.#bars.box.el);
-      if (!docked) this.#beside(this.#bars.box.el, frameOf(boxes), (this.#coarse ? 44 + 20 : 17 + 8) + 6);
+      if (!this.#dock(this.#bars.box.el)) this.#beside(this.#bars.box.el, frameOf(boxes), (this.#coarse ? 44 + 20 : 17 + 8) + 6);
     } else this.#bars.box.hide();
     const part = index >= 0 && this.#scene.arrows.get(this.#arrow);
     if (stays(this.#bars.arrow) && part) {
       const edge = this.#flow.edges[index], kinds = this.#flow.kit?.arrows ?? [];
       this.#bars.arrow.offer("kind", kinds.length ? [...kinds.map((arrow) => [arrow.id, arrow.meaning ?? arrow.name]), ["", "None of these"]] : []);
       this.#bars.arrow.show({ count: 1, kind: edge.kind ?? "", heads: edge.heads, line: edge.line, colour: edge.colour === null ? "auto" : String(edge.colour), width: Object.keys(WIDTHS).find((name) => WIDTHS[name] === edge.width) });
-      docked = this.#dock(this.#bars.arrow.el);
-      if (!docked) this.#beside(this.#bars.arrow.el, part.label ? frameOf([part.label, { x: part.middle[0], y: part.middle[1], w: 0, h: 0 }]) : { x: part.middle[0], y: part.middle[1], w: 0, h: 0 }, this.#coarse ? 30 : 16);
+      if (!this.#dock(this.#bars.arrow.el)) this.#beside(this.#bars.arrow.el, part.label ? frameOf([part.label, { x: part.middle[0], y: part.middle[1], w: 0, h: 0 }]) : { x: part.middle[0], y: part.middle[1], w: 0, h: 0 }, this.#coarse ? 30 : 16);
     } else this.#bars.arrow.hide();
-    // the chart's own is out of the way where another has its place
-    if (this.#tools ? !docked : idle && !boxes.length && !part) this.#bars.chart.show({ count: 0, dir: this.#flow.dir }); else this.#bars.chart.hide();
+    // above the picture the chart's own is there when nothing is chosen, and out of the way when something is
+    if (this.#tools || idle && !boxes.length && !part) this.#bars.chart.show({ count: 0, dir: this.#flow.dir }); else this.#bars.chart.hide();
   }
   // What of the window the picture can be seen in: its scroller, or all of it
   #window() {
@@ -408,6 +450,7 @@ export class FlowEditor {
       const at = el.getBoundingClientRect();
       [left, top, right, bottom] = [Math.max(left, at.left), Math.max(top, at.top), Math.min(right, at.left + el.clientWidth), Math.min(bottom, at.top + el.clientHeight)];
     }
+    for (const { el } of [this.#bars.box, this.#bars.arrow]) if (!el.hidden && !this.#root.contains(el)) bottom = Math.min(bottom, el.getBoundingClientRect().top);
     return { left, top, right, bottom };
   }
   // By a part of the picture, on the side where it is in sight and covers least of the boxes: above, if it is all the same
@@ -516,13 +559,14 @@ export class FlowEditor {
   // The next free place along the way the chart runs
   #addAfter(after) {
     const label = NEW.box, id = M.freshId(this.#flow, label), size = { w: 70, h: 24 };
-    const box = this.#box(after), [dx, dy] = FACES[{ right: "right", left: "left", down: "bottom", up: "top" }[this.#flow.dir]];
+    const box = this.#box(after), [dx, dy] = FACES[AHEAD[this.#flow.dir]];
     const spot = { ...size, x: box.x + dx * (box.w / 2 + size.w / 2 + 40), y: box.y + dy * (box.h / 2 + size.h / 2 + 30) }, others = [...this.#scene.boxes.values()];
     const taken = () => others.some((other) => Math.abs(other.x - spot.x) < (other.w + spot.w) / 2 + 8 && Math.abs(other.y - spot.y) < (other.h + spot.h) / 2 + 8);
     for (let i = 0; i < 100 && taken(); i++) { spot.x += Math.abs(dy) * 20; spot.y += Math.abs(dx) * 12; }
     const at = [spot.x, spot.y].map((n) => Math.round(n / GRID) * GRID);
     this.#change((flow) => [...M.addNode(flow, { id, label, at }, { after, edge: this.#kindly({ from: after }) }), ...this.#pins(flow)]);
     this.#choose([id]);
+    this.#reveal(id);
     this.#write();
   }
 
@@ -533,19 +577,21 @@ export class FlowEditor {
   add(node) {
     if (!this.#now()) return null;
     if (!this.#flow.nodes.length) return this.#put([0, 0], node);
-    const { view } = this.#drawn, seen = this.#window(), { left, top } = this.#where, near = 40;
-    const middle = (low, high, from, length) => (Math.max(low, from - near) + Math.min(high, from + length + near)) / 2;      // of what is in view, by the picture
-    const start = this.#at({ clientX: middle(seen.left, seen.right, left, view.w * this.#scale), clientY: middle(seen.top, seen.bottom, top, view.h * this.#scale) });
-    const others = [...this.#scene.boxes.values()], piece = this.#flow.kit?.pieces.find((p) => p.id === node.keys?.kind), [w, h] = node.size ?? piece?.size ?? [90, 44];
-    const free = ([x, y]) => others.every((other) => Math.abs(other.x - x) >= (other.w + w) / 2 + 10 || Math.abs(other.y - y) >= (other.h + h) / 2 + 10);
-    const spots = [start];
-    for (let ring = 1; ring < 40; ring++) for (let i = 0; i < 16; i++) spots.push([start[0] + ring * 24 * Math.cos(i * Math.PI / 8), start[1] + ring * 16 * Math.sin(i * Math.PI / 8)]);
-    return this.#put(spots.find(free) ?? start, node);
+    const piece = this.#flow.kit?.pieces.find((p) => p.id === node.keys?.kind), [w, h] = node.size ?? piece?.size ?? SIZE, others = [...this.#scene.boxes.values()];
+    const last = this.#box([...this.#chosen].at(-1)) ?? others.at(-1), [dx, dy] = FACES[AHEAD[this.#flow.dir]], [along, across] = GAPS;
+    const free = ([x, y]) => others.every((other) => Math.abs(other.x - x) >= (other.w + w) / 2 + 12 || Math.abs(other.y - y) >= (other.h + h) / 2 + 12);
+    // in line with the last one, as long as the chart fits across what is in view, then where another row begins
+    const step = (x, y) => [last.x + x * ((last.w + w) / 2 + (dx ? along : across)), last.y + y * ((last.h + h) / 2 + (dy ? along : across))], all = frameOf(others), first = others[0];
+    const row = dx ? [first.x, all.y + all.h / 2 + across + h / 2] : [all.x + all.w / 2 + across + w / 2, first.y];
+    const fits = ([x, y]) => this.#fits(frameOf([...others, { x, y, w, h }]))[dx ? 0 : 1];
+    const ahead = step(dx, dy);
+    return this.#put([ahead, row].find((spot) => free(spot) && fits(spot)) ?? row, node);
   }
   #put(spot, node, edge = null) {
     const id = node.id ?? M.freshId(this.#flow, node.label), at = node.at ?? spot.map((n) => Math.round(n / GRID) * GRID), free = node.shape === "text" && !edge;      // which the layout leaves out
     this.#change((flow) => [...M.addNode(flow, { ...node, id, at }, { edge: edge && this.#kindly(edge) }), ...(free ? [] : this.#pins(flow))]);
     this.#choose([id]);
+    this.#reveal(id);
     return id;
   }
 

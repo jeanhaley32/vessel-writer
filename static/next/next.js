@@ -19,18 +19,18 @@ import { Arrivals } from "./arrivals.js?v=n1";
 import { ChatPane } from "./chat.js?v=n9F";
 import { CommentMarks } from "./comment-marks.js?v=n7";
 import { CommentStore } from "./comment-store.js?v=n3";
-import { CommentsPane, proposes } from "./comments.js?v=n13";
-import { CommentPeek } from "./comment-peek.js?v=n9";
+import { CommentsPane, proposes } from "./comments.js?v=n15P";
+import { CommentPeek } from "./comment-peek.js?v=n11P";
 import { Conversation } from "./conversation.js?v=n3";
 import { Documents } from "./documents.js?v=n6";
 import { download } from "./download.js?v=n1";
 import { FigureActions } from "./figure-actions.js?v=n1K";
 import { FigureEmbeds } from "./figure-embeds.js?v=n4J";
 import { FigureGallery } from "./figure-gallery.js?v=n4J";
-import { KitPalette } from "./figure-kits.js?v=n2J";
+import { KitPalette } from "./figure-kits.js?v=n3P";
 import { Figures, isFigure } from "./figure-store.js?v=n1K";
-import { FigureView } from "./figure-view.js?v=n4J";
-import { FlowEditor } from "./flow-editor.js?v=6J";
+import { FigureView } from "./figure-view.js?v=n6P";
+import { FlowEditor } from "./flow-editor.js?v=12P";
 import { paragraphInHand } from "./focus.js?v=n1";
 import { Files, titleOf } from "./files.js?v=n10L";
 import { Journal } from "./journal.js?v=n1";
@@ -39,7 +39,7 @@ import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
 import { noteExtensions } from "./notes.js?v=n2";
 import { Parts } from "./parts.js?v=n2F";
-import { Reading, versionRows } from "./reading.js?v=n15K";
+import { Reading, versionRows } from "./reading.js?v=n16P";
 import { Ruler } from "./ruler.js?v=n3";
 import { SlidingPane } from "./slide.js?v=n6";
 import { SidePane } from "./side.js?v=n7";
@@ -172,7 +172,7 @@ const docState = new DocumentState({ saved: $("#save"), slow: $("#still-opening"
 // An embed still draws and a figure still opens where the part is switched off; what makes and lists them goes.
 const figures = new Figures(), figureView = new FigureView($("#work"), $("#figure-view"));
 // a flowchart is edited on its picture as well as in its source
-const flowEditor = new FlowEditor({ tools: figureView.tools, source: () => figureView.source, apply: ({ from, to, insert }, how) => figureView.replace(from, to, insert, how),
+const flowEditor = new FlowEditor({ tools: figureView.tools, dock: () => (figureView.narrow ? figureView.says : null), says: figureView.says, onSource: () => figureView.showSource(true), source: () => figureView.source, apply: ({ from, to, insert }, how) => figureView.replace(from, to, insert, how),
   busy: (on) => { figureView.busy = on; } });
 figureView.addEventListener("change", () => flowEditor.changed());
 figureView.addEventListener("drawn", ({ detail: { source, figure } }) => flowEditor.drawn(figure.querySelector(".typst-figure-view"), source));
@@ -181,7 +181,7 @@ const figureActions = OFF.has("figures") ? null : new FigureActions(figures, { d
   ask: (what) => ask(what), choose: (what) => choose(what), send: solo === "figures" ? (path) => parts.insert(path) : null,
   async onMade(path) { await files.sync(); workspaces.created(path, false)?.catch(() => {}); } });
 if (!figureActions) for (const el of document.querySelectorAll(".needs-figures")) el.remove();
-const kits = figureActions && new KitPalette({ view: figureView, dialog: $("#piece"), notice, open: (path) => documents.open(path), saved: () => files.sync() });
+const kits = figureActions && new KitPalette({ view: figureView, dialog: $("#piece"), notice, open(path) { figureView.wantSource(path); documents.open(path); }, saved: () => files.sync() });
 if (kits) {
   kits.onKit = (kit) => { flowEditor.kit = kit; };
   kits.onPlace = (kind, x, y) => !!flowEditor.addAt(x, y, kits.nodeFor(kind));
@@ -208,12 +208,24 @@ new MutationObserver((changes, watch) => {
   new MutationObserver(() => embeds.draw(body)).observe(body, { childList: true });
 }).observe(document.body, { childList: true });
 
+// A figure's picture is what Preview would show, so there is no Preview of one; its source is what is shown or not.
+function layFigure() {
+  const figure = !reading.version && isFigure(documents.active?.path);
+  $("#editor").hidden = figure ? !figureView.sourceShown : reading.covering;
+  $("#preview-toggle").hidden = isFigure(documents.active?.path);
+  $("#source-toggle").hidden = $("#figure-full").hidden = !figure;
+  $("#source-toggle").pressed = figureView.sourceShown;
+}
+figureView.addEventListener("layout", layFigure);
+$("#source-toggle").addEventListener("pressedchange", (e) => queueMicrotask(() => { if ((e.detail.value === true) !== figureView.sourceShown) figureView.showSource(e.detail.value === true); }));
+$("#figure-full").onclick = (e) => figureView.fullScreen(e.currentTarget);
+
 // ---- reading: the rendered view and earlier versions ----
 const reading = new Reading({ article: $("#preview"), bar: $("#version-bar"), documents, notice, embeds, figures: figureActions, onChange() {
   const figure = !reading.version && isFigure(documents.active?.path);
-  figureView.show(figure ? documents.active : null, { alone: reading.preview });
+  figureView.show(figure ? documents.active : null);
   $("#work").hidden = reading.covering && !figure;
-  $("#editor").hidden = reading.covering;
+  layFigure();
   $("#preview-toggle").pressed = reading.preview;
   $("#notes-toggle").hidden = !reading.notable;
   $("#notes-toggle").pressed = reading.notes;
@@ -290,6 +302,7 @@ const marks = new CommentMarks(commentStore, { onOpen: (id) => comments.open(id)
 const comments = new CommentsPane($(".comments"), {
   store: commentStore, marks, reading, documents, preview: $("#preview"), assistant: CONFIG.assistant || "Assistant", notice,
   onShow: () => side.show("comments"),
+  onReach() { if (isFigure(documents.active?.path)) figureView.showSource(true); },
   onCount(count) {
     const badge = $('.top [data-part="comments"] .count');
     badge.textContent = count; badge.hidden = !count;
@@ -464,7 +477,7 @@ document.addEventListener("keydown", (e) => {
   // Escape leaves an earlier version, when nothing nearer wants the key: an open menu or dialog, a pane that is out, the page alone.
   if (e.key === "Escape" && reading.version && !document.querySelector('[data-slot$="-content"][data-open]')
     && !["full", "slide-out", "slide-right-out"].some((c) => document.body.classList.contains(c))) { e.preventDefault(); reading.back(); return; }
-  if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "p") { e.preventDefault(); reading.setPreview(!reading.preview); }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "p") { e.preventDefault(); if (isFigure(documents.active?.path)) figureView.showSource(!figureView.sourceShown); else reading.setPreview(!reading.preview); }
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") { e.preventDefault(); view.toggle("focus"); }
   if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.code === "KeyF") { e.preventDefault(); view.toggle("full"); }
   if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.code === "KeyN") { e.preventDefault(); files.create("document"); }

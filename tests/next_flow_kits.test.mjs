@@ -150,8 +150,8 @@ await run(async (h) => {
     const touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
     await page.touchscreen.tap(...await w.point("database"));
     same(`390 px, ${colorScheme}: a tap chooses the database`, await w.chosen(), ["database"]);
-    const bars = () => page.evaluate(() => [...document.querySelectorAll(".figure-tools .flow-bar")].filter((el) => el.checkVisibility()).map((el) => el.className.replace(/.*flow-bar-(\w+).*/, "$1"))), stage = () => page.evaluate(() => document.querySelector(".figure-stage").clientHeight);
-    same("its bar is under the picture, not over it", await bars(), ["box"]);
+    const bars = () => page.evaluate(() => [...document.querySelectorAll(".figure-says .flow-bar")].filter((el) => el.checkVisibility()).map((el) => el.className.replace(/.*flow-bar-(\w+).*/, "$1"))), stage = () => page.evaluate(() => document.querySelector(".figure-stage").clientHeight);
+    same("its bar is at the foot of the picture, not beside the box", await bars(), ["box"]);
     const [x, y] = await w.point("database"), height = await stage();
     await touch("touchStart", x, y);
     for (let i = 1; i <= 8; i++) { await touch("touchMove", x + 4 * i, y + 4 * i); await pause(16); }

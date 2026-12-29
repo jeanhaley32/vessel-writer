@@ -23,7 +23,10 @@ layout will not do. Everything below needs no import.
 ## Figures as documents
 
 A document whose name ends in `.typ` is a figure: its text is what would go in a `typst` block. On the next page
-(`/next`) it opens with its picture, which follows the typing, and the Figures pane lists them all. A markdown
+(`/next`) it opens as its picture, which is where it is worked on, and the Figures pane lists them all. **Edit source**
+(Ctrl Shift P) shows its text beside the picture, which follows the typing, and puts it away again; **Full screen** is the
+picture to read and zoom, with nothing in it to change. There is no Preview of a figure, as it would show the same picture.
+A figure that does not compile keeps its last good picture, with Typst's message on it and a button to the line. A markdown
 document draws one with an image whose target is the figure's path from the writer's root:
 
     ![What it shows](figures/marsh.typ)
@@ -38,7 +41,8 @@ rename, drag to move (Alt lets go of the grid), pull an arrow out of one of the 
 for the same without a mouse. Every action is a small edit of the source, written at once, so Ctrl Z takes it back, there is nothing to save, and the
 rest of the text stays as it was written. The picture shows it at once too, and is drawn by Typst when nothing has been done for a
 second or so. Dragging a box gives a place to that box only. Adding, joining or deleting gives every box the place it has, as the
-layout would otherwise put them elsewhere; "Tidy: release all" in the Chart menu gives them all back to it. A chart whose boxes or arrows come from code (a variable, a loop) says so and is edited as text.
+layout would otherwise put them elsewhere; "Tidy: release all" in the Chart menu gives them all back to it. A chart whose boxes or arrows come from code (a variable, a loop), and a figure that is no flowchart, says that it is
+edited in its source.
 
 For what is built over the picture, `static/next/figure-view.js` says what it offers: the source, replacing a range
 of it as one edit, a place for a toolbar and an event for each new drawing. `static/next/figure-kits.js`, the palette of
