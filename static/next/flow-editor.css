@@ -3,6 +3,7 @@
 .flow-host { position: relative; }
 div.flow-picture { display: flow-root; }      /* the margins that hold the picture in its place stay in it */
 .flow-editor { position: absolute; z-index: 1; pointer-events: none; font: var(--fs-2)/1.45 var(--ui-font, system-ui, sans-serif); }
+.flow-room { position: absolute; left: 0; top: 0; visibility: hidden; }
 .flow-layer { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; outline: none; }
 .flow-layer > *, .flow-drop [data-slot="menu-content"] { pointer-events: auto; }
 .flow-layer:focus-visible:not(:has(.chosen)) .flow-field { stroke: var(--accent); stroke-width: calc(var(--px) * 1.5); }
@@ -36,7 +37,8 @@ div.flow-picture { display: flow-root; }      /* the margins that hold the pictu
 .flow-bar[hidden], .flow-bar [hidden] { display: none !important; }
 .flow-bar ui-toolbar { display: flex; flex-wrap: wrap; padding: 0; border: 0; background: none; box-shadow: none; }
 .flow-editor > .flow-bar-chart { right: 0; bottom: calc(100% + 4px); }
-:not(.flow-editor) > .flow-bar { position: static; padding: 0; border: 0; box-shadow: none; background: none; }
+:not(.flow-editor) > .flow-bar { position: static; min-width: 0; max-width: 100%; padding: 0; border: 0; box-shadow: none; background: none; }
+:not(.flow-editor) > .flow-bar ui-toolbar { flex-wrap: nowrap; overflow-x: auto; }      /* one line, so that the picture above it keeps its height */
 .flow-bar .tool { display: inline-flex; align-items: center; min-height: 28px; padding: var(--s-1) var(--s-2); border: 0; border-radius: var(--r); background: none; color: var(--ink);
   font: inherit; white-space: nowrap; cursor: pointer; }
 .flow-bar .tool:hover, .flow-bar [data-open] > .tool { background: color-mix(in srgb, var(--ink) 8%, transparent); }
@@ -45,7 +47,7 @@ div.flow-picture { display: flow-root; }      /* the margins that hold the pictu
   font: var(--fs-3)/1.3 var(--ui-font, system-ui, sans-serif); text-align: center; resize: none; overflow: hidden; pointer-events: auto; field-sizing: content; }
 .flow-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .flow-off { margin: var(--s-2) 0 0; color: var(--ink-soft); font: var(--fs-2)/1.45 var(--ui-font, system-ui, sans-serif); text-align: center; }
-.flow-editor.coarse .flow-bar .tool { min-height: 40px; min-width: 40px; padding-inline: var(--s-3); justify-content: center; }
+.flow-bar.coarse .tool { min-height: 40px; min-width: 40px; padding-inline: var(--s-3); justify-content: center; }
 .flow-editor.coarse .flow-arrow .hit { stroke-width: calc(var(--px) * 40); }
 .flow-editor.coarse :is([data-slot="menu-item"], [data-slot="menu-radio-item"]) { min-height: 40px; }
 

@@ -34,7 +34,8 @@
 <link rel="stylesheet" href="static/next/state.css?v=n1">
 <link rel="stylesheet" href="static/next/notes.css?v=n8">
 <link rel="stylesheet" href="static/next/figure.css?v=n1F">
-<link rel="stylesheet" href="static/next/flow-editor.css?v=2E">
+<link rel="stylesheet" href="static/next/flow-editor.css?v=3J">
+<link rel="stylesheet" href="static/next/figure-kits.css?v=n1K">
 <link rel="stylesheet" href="static/next/small.css?v=s3">
 <script type="module" src="static/vendor/ui-sdk/web.js"></script>
 </head>
@@ -150,6 +151,7 @@
               <ui-popover-trigger><button type="button" class="tool" title="Earlier versions of this document"><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span>History</span></button></ui-popover-trigger>
               <ui-popover-content align="end"><ui-popover-title>Earlier versions</ui-popover-title><div class="versions"></div></ui-popover-content>
             </ui-popover>
+            <button type="button" class="tool" id="download-typst" title="Download as one Typst file that compiles on its own" hidden>.typ</button>
             <a class="tool" id="download" title="Download this document" aria-label="Download this document"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg></a>
           </span>
         </div>
@@ -436,6 +438,28 @@
     </ui-dialog-content>
   </ui-dialog>
 
+  <ui-dialog id="piece">
+    <ui-dialog-backdrop hidden></ui-dialog-backdrop>
+    <ui-dialog-content class="name piece-form" hidden>
+      <form>
+        <ui-dialog-title>New piece</ui-dialog-title>
+        <p class="hint"></p>
+        <label>Name<input type="text" name="piece" required maxlength="60" autocomplete="off"></label>
+        <label>Shape<select name="shape"></select></label>
+        <fieldset><legend>Colour</legend>
+          <label class="swatch" style="--swatch: var(--dia-1)"><input type="radio" name="colour" value="1" aria-label="Colour 1" checked><span></span></label>
+          <label class="swatch" style="--swatch: var(--dia-2)"><input type="radio" name="colour" value="2" aria-label="Colour 2"><span></span></label>
+          <label class="swatch" style="--swatch: var(--dia-3)"><input type="radio" name="colour" value="3" aria-label="Colour 3"><span></span></label>
+          <label class="swatch" style="--swatch: var(--dia-4)"><input type="radio" name="colour" value="4" aria-label="Colour 4"><span></span></label>
+          <label class="swatch" style="--swatch: var(--dia-5)"><input type="radio" name="colour" value="5" aria-label="Colour 5"><span></span></label>
+          <label class="swatch" style="--swatch: var(--dia-6)"><input type="radio" name="colour" value="6" aria-label="Colour 6"><span></span></label>
+        </fieldset>
+        <label>Meaning in the key<input type="text" name="meaning" maxlength="120" autocomplete="off"></label>
+        <div class="row"><ui-dialog-close><button type="button" class="tool boxed">Cancel</button></ui-dialog-close><button type="submit" class="tool boxed primary">Add piece</button></div>
+      </form>
+    </ui-dialog-content>
+  </ui-dialog>
+
   <ui-dialog id="move">
     <ui-dialog-backdrop hidden></ui-dialog-backdrop>
     <ui-dialog-content class="move" hidden>
@@ -545,7 +569,7 @@
   <script src="static/vendor/marked/marked.min.js"></script>
   <script src="static/markdown.js?v=md3"></script>
   <script src="static/diagrams.js?v=slow1"></script>
-  <script src="static/typst-figures.js?v=tf3E"></script>
-  <script type="module" src="static/next/next.js?v=n65E"></script>
+  <script src="static/typst-figures.js?v=tf5J"></script>
+  <script type="module" src="static/next/next.js?v=n67J"></script>
 </body>
 </html>

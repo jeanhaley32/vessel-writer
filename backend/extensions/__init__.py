@@ -72,4 +72,5 @@ from . import workspaces  # noqa: E402,F401
 from . import books  # noqa: E402,F401
 from . import tickets  # noqa: E402,F401
 from . import typst_figures  # noqa: E402,F401
+from . import typst_kit_routes  # noqa: E402,F401
 from . import blueprint  # noqa: E402,F401

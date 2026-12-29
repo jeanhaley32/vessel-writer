@@ -4,6 +4,8 @@
 // stay as they are. A call that is not all plain literals is not guessed at; readFlow says why, and there is no editing it.
 //
 //   const flow = readFlow(source);                 { reason } or { nodes, edges, dir, chained, … }
+//   const flow = readFlow(source, kitNamed);       a box or an arrow of a `kind` is then what its kit has it be, but for what it
+//                                                  says itself. kitNamed(name) gives a kit as GET api/typst/kit does, or null
 //   edit(flow, rename(flow, "a", "Start"))         { from, to, insert }, or null when there is nothing to change
 //
 // Every change is a list of patches, so that several make one edit: edit(flow, place(flow, …), connect(flow, …)).
@@ -13,6 +15,7 @@ export const POINTS = ["top", "top-right", "right", "bottom-right", "bottom", "b
 export const DIRECTIONS = ["right", "down", "left", "up"];
 const SHAPE_COLOUR = { diamond: 2, pill: 3, circle: 3, db: 5, text: null };      // house.typ, _shape-kind
 const EDGE_WIDTH = 0.9;
+const NORMAL = { heads: "end", line: "solid", leave: "auto", arrive: "auto", colour: null, width: EDGE_WIDTH };      // an arrow that says nothing
 const UNITS = { pt: 1, mm: 72 / 25.4, cm: 72 / 2.54, in: 72 };
 
 class Unreadable extends Error {}
@@ -229,7 +232,7 @@ function keysOf(items) {
   return keys;
 }
 
-function readNode(text, { value: list }) {
+function readNode(text, { value: list }, kit) {
   if (list.type !== "array" || list.items.length < 2) refuse("its boxes are not all written out as (\"id\", \"Label\")");
   const [id, label, ...options] = list.items.map((item) => item.value);
   if (id.type !== "string") refuse("a box in it has a name that is not plain text");
@@ -240,6 +243,14 @@ function readNode(text, { value: list }) {
     else if (option.type === "number" && !option.unit && Number.isInteger(option.value)) { node.colour = option.value; node.parts.colour = option; }
     else if (option.type !== "dict" || option.items.some((item) => item.name === undefined)) refuse(`the box “${node.id}” has something in its list that cannot be read here`);
   }
+  const kind = node.keys.kind?.item.value;
+  node.kind = kind?.type === "string" ? kind.value : null;
+  const piece = kit?.pieces.find((p) => p.id === node.kind);
+  // what it is when it does not say: its piece, or a plain box
+  node.base = { shape: piece?.shape ?? "rect", colour: piece?.colour ?? null, size: piece?.size ?? null };
+  node.drawn = !!piece?.drawn && !node.parts.shape;
+  if (!node.parts.shape) node.shape = node.base.shape;
+  if (!node.parts.colour) node.colour = node.base.colour;
   for (const [key, { item }] of Object.entries(node.keys)) {
     if (["id", "label", "shape"].includes(key) || key === "kind" && item.value.type === "number") refuse(`the box “${node.id}” is described in a way that cannot be read here`);
     if (key !== "at" && key !== "size" || item.value.type === "none") continue;
@@ -249,17 +260,22 @@ function readNode(text, { value: list }) {
     if (key === "at") node.placed = true;
     if (lengths.every((length) => length !== null)) node[key] = lengths;      // in em, only the drawing knows
   }
+  node.size ??= node.base.size;
   return node;
 }
 
-function readEdge(text, { value: list }, ids) {
+const lookOf = (arrow) => ({ ...NORMAL, ...(arrow && { heads: arrow.heads, line: arrow.line, colour: arrow.colour ?? null, width: arrow.width ?? EDGE_WIDTH }) });
+const arrowNamed = (kit, kind) => kit?.arrows.find((arrow) => arrow.id === kind);
+
+function readEdge(text, { value: list }, ids, kit) {
   if (list.type !== "array" || list.items.length < 2) refuse("its arrows are not all written out as (\"from\", \"to\")");
   const [from, to, ...options] = list.items.map((item) => item.value);
   if (from.type !== "string" || to.type !== "string") refuse("an arrow in it does not name its boxes in plain text");
   for (const end of [from, to]) if (!ids.has(end.value)) refuse(`an arrow in it names “${end.value}”, which is no box`);
   const about = `the arrow from “${from.value}” to “${to.value}”`;
-  const edge = { from: from.value, to: to.value, label: "", leave: "auto", arrive: "auto", heads: "end", line: "solid", colour: null, width: EDGE_WIDTH,
-    keys: keysOf(list.items), list, parts: { from, to, flags: [] } };
+  const keys = keysOf(list.items), named = keys.kind?.item.value, kind = named?.type === "string" ? named.value : null, base = lookOf(arrowNamed(kit, kind));
+  const edge = { from: from.value, to: to.value, label: "", ...base, kind, base, keys, list, parts: { from, to, flags: [] } };
+  if (base.heads === "none" && options.some((option) => option.type === "string" && option.value === "both")) edge.heads = "end";      // the flag is its own word
   let words = 0;
   for (const option of options) {
     if (option.type === "dict" && option.items.every((item) => item.name !== undefined)) {
@@ -289,10 +305,10 @@ function readEdge(text, { value: list }, ids) {
 // What the arrows are when there is no `edges:`: the boxes in order, but for text (house.typ does the same)
 function chain(nodes) {
   const boxes = nodes.filter((node) => node.shape !== "text");
-  return boxes.slice(1).map((node, i) => ({ from: boxes[i].id, to: node.id, label: "", leave: "auto", arrive: "auto", heads: "end", line: "solid", colour: null, width: EDGE_WIDTH }));
+  return boxes.slice(1).map((node, i) => ({ from: boxes[i].id, to: node.id, label: "", kind: null, ...NORMAL, base: NORMAL }));
 }
 
-export function readFlow(source) {
+export function readFlow(source, kitNamed = () => null) {
   try {
     const scan = new Scanner(source);
     scan.markup(0, false, true);
@@ -313,7 +329,8 @@ export function readFlow(source) {
     if (nodeList.type === "group") refuse("a list with one box in it needs a comma after the box");
     if (nodeList.type !== "array") refuse("its boxes come from somewhere else");
     if (nodeList.items.some((item) => isSpread(source, item))) refuse("some of its boxes come from somewhere else");
-    const nodes = nodeList.items.map((item) => readNode(source, item)), ids = new Set(nodes.map((node) => node.id));
+    const kitName = named.kit?.value.type === "string" ? named.kit.value.value : null, kit = kitName === null ? null : kitNamed(kitName);
+    const nodes = nodeList.items.map((item) => readNode(source, item, kit)), ids = new Set(nodes.map((node) => node.id));
     if (ids.size < nodes.length) refuse(`two of its boxes are both called “${nodes.find((node, i) => nodes.findIndex((other) => other.id === node.id) < i).id}”`);
     let edges = chain(nodes), chained = true;
     const edgeList = named.edges?.value;
@@ -322,11 +339,11 @@ export function readFlow(source) {
     if (edgeList?.items?.some((item) => isSpread(source, item))) refuse("some of its arrows come from somewhere else");
     if (edgeList && (edgeList.type === "none" || edgeList.items.length)) {
       chained = false;
-      edges = (edgeList.items ?? []).map((item) => readEdge(source, item, ids));
+      edges = (edgeList.items ?? []).map((item) => readEdge(source, item, ids, kit));
     }
     const dir = named.dir?.value;
     if (dir && !(dir.type === "string" && DIRECTIONS.includes(dir.value))) refuse("its direction is not one of right, down, left and up");
-    return { source, args, nodeList, edgeList, nodes, edges, chained, dir: dir?.value ?? "right", dirValue: dir };
+    return { source, kitName, kit, args, nodeList, edgeList, nodes, edges, chained, dir: dir?.value ?? "right", dirValue: dir };
   } catch (e) {
     if (!(e instanceof Unreadable)) throw e;
     return { source, reason: e.message };
@@ -355,13 +372,12 @@ function nodeText({ id, label, shape, colour, at: place, size, keys = {} }) {
 }
 
 const FLAGS = { heads: { none: "plain", both: "both" }, line: { dashed: "dashed" } };
-const NORMAL = { heads: "end", line: "solid", leave: "auto", arrive: "auto", colour: null, width: EDGE_WIDTH };
 const EDGE_KEY = { heads: "heads", line: "line", leave: "from", arrive: "to", colour: "colour", width: "width" };
 const edgeValue = (name, value) => (name === "width" ? Math.round(value * 100) / 100 + "pt" : literal(value));
 
-function edgeText(edge) {
-  const parts = [quoted(edge.from), quoted(edge.to)], flags = [], keys = {};
-  for (const [name, normal] of Object.entries(NORMAL)) {
+function edgeText(edge) {      // `edge.base`, if it has one, is what its kind makes of it
+  const parts = [quoted(edge.from), quoted(edge.to)], flags = [], keys = edge.kind ? { kind: quoted(edge.kind) } : {};
+  for (const [name, normal] of Object.entries(edge.base ?? NORMAL)) {
     const value = edge[name] ?? normal, flag = FLAGS[name]?.[value];
     if (value === normal) continue;
     if (flag) flags.push(quoted(flag)); else keys[EDGE_KEY[name]] = edgeValue(name, value);
@@ -413,7 +429,7 @@ function append(list, text) {
 // One more item after the i-th of the list of boxes or arrows, on a line of its own where they are
 function insertAfter(source, list, i, text) {
   const item = list.items[i];
-  if (!item) return [append(list, text)];
+  if (!item) return [append(list, source[list.from + 1] === "\n" ? `\n  ${text}` : text)];
   const line = startOfLine(source, item.from), indent = source.slice(line, item.from);
   const own = line > list.from && blank(indent);
   if (!own) return [item.comma < 0 ? patch(item.to, item.to, `, ${text}`) : patch(item.comma + 1, item.comma + 1, ` ${text},`)];
@@ -507,9 +523,13 @@ function setOption(flow, node, name, text) {
 }
 export function setShape(flow, id, shape) {
   const node = nodeOf(flow, id);
-  return node.shape === shape ? [] : setOption(flow, node, "shape", shape === "rect" ? null : quoted(shape));
+  if (node.shape === shape && !(node.parts.shape && shape === node.base.shape)) return [];
+  return setOption(flow, node, "shape", shape === node.base.shape ? null : quoted(shape));      // its piece's own needs no saying
 }
-export function setColour(flow, id, colour) { return setOption(flow, nodeOf(flow, id), "colour", colour === null ? null : String(colour)); }
+export function setColour(flow, id, colour) {
+  const node = nodeOf(flow, id);
+  return setOption(flow, node, "colour", colour === null || colour === node.base.colour ? null : String(colour));
+}
 
 // Places and sizes, { id: { at: [x, y] | null, size: [w, h] | null } } in points, whole ones. Null takes it away, and
 // what is not named stays.
@@ -562,21 +582,26 @@ export function removeEdges(flow, gone) {
   return removeItems(flow.source, flow.edgeList, gone);
 }
 
-// Changes arrow i: any of from, to, label, leave, arrive, heads, line, colour and width.
+// Changes arrow i: any of from, to, label, leave, arrive, heads, line, colour and width, and `kind`, an arrow of the chart's kit
+// or null, which takes with it what the arrow said of its look.
 export function setEdge(flow, i, change) {
-  const edge = flow.edges[i], { source } = flow;
+  const edge = flow.edges[i], { source } = flow, turned = "kind" in change;
+  const base = turned ? lookOf(arrowNamed(flow.kit, change.kind)) : edge.base;
+  if (turned) { const { heads, line, colour, width } = base; change = { heads, line, colour, width, ...change, base }; }
   if (flow.chained) return writeEdges(flow, flow.edges.map((other, j) => edgeText(j === i ? { ...other, ...change } : other)));
   const { list, parts } = edge, patches = [], keys = {}, flags = [], dropped = new Set();
   for (const end of ["from", "to"]) if (end in change && change[end] !== edge[end]) patches.push(replaced(parts[end], quoted(change[end])));
   for (const name of Object.keys(NORMAL)) {
-    if (!(name in change) || change[name] === edge[name]) continue;
-    const value = change[name], text = value === NORMAL[name] ? null : edgeValue(name, value), key = EDGE_KEY[name], flag = FLAGS[name]?.[value];
+    if (!(name in change) || (change[name] === edge[name] && !turned)) continue;
+    const value = change[name], text = value === base[name] ? null : edgeValue(name, value), key = EDGE_KEY[name], flag = FLAGS[name]?.[value];
     const own = parts.flags.filter((f) => Object.values(FLAGS[name] ?? {}).includes(f.value));
+    if (text === null) { keys[key] = null; own.forEach((f) => dropped.add(f)); continue; }
     if (edge.keys[key] || !FLAGS[name]) { keys[key] = text; own.forEach((f) => dropped.add(f)); continue; }
     if (flag && own.length) { patches.push(replaced(own[0], quoted(flag))); own.slice(1).forEach((f) => dropped.add(f)); continue; }
     own.forEach((f) => dropped.add(f));
     if (flag) flags.push(quoted(flag)); else if (text !== null) keys[key] = text;
   }
+  if (turned && change.kind !== edge.kind) keys.kind = change.kind === null ? null : quoted(change.kind);
   const label = "label" in change && change.label !== edge.label ? change.label : null;
   const kept = parts.flags.length > dropped.size || flags.length > 0;      // a flag needs a label before it
   if (parts.label && (label === "" || label === null && !edge.label && dropped.size) && !kept) dropped.add(parts.label);

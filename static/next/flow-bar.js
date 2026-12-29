@@ -1,6 +1,6 @@
 // The small bar beside what is chosen in a flowchart, and the one for the whole chart: buttons and menus that say what is
 // wanted, `act(name, value)`. What it does to the source is flow-editor.js's.
-import { SHAPES, DIRECTIONS } from "./flow-model.js?v=1E";
+import { SHAPES, DIRECTIONS } from "./flow-model.js?v=2J";
 
 export function make(tag, props = {}, ...children) {
   const el = document.createElement(tag);
@@ -25,6 +25,7 @@ const BARS = {
   ],
   arrow: [
     { act: "rename", label: "Text", title: "The words on the arrow (Enter, or double click)" },
+    { menu: "kind", label: "Kind", options: [], kit: true },
     { menu: "heads", label: "Direction", options: [["end", "Forward"], ["start", "Back"], ["both", "Both ways"], ["none", "No arrowhead"]], more: [["swap", "Swap its ends"]] },
     { menu: "line", label: "Line", options: [["solid", "Solid"], ["dashed", "Dashed"], ["dotted", "Dotted"]] },
     { menu: "width", label: "Thickness", options: [["thin", "Thin"], ["medium", "Medium"], ["thick", "Thick"]] },
@@ -56,14 +57,25 @@ export class FlowBar {
     return make("ui-toolbar-button", {}, button);
   }
 
+  #item(name, value, text) {
+    const item = make("ui-menu-radio-item", {}, make("ui-menu-item-indicator"), text);
+    item.setAttribute("value", value);
+    item.setAttribute("close-on-select", "true");
+    if (name === "colour" && value !== "auto") { item.classList.add("flow-swatch"); item.style.setProperty("--swatch", `var(--dia-${value})`); }
+    return item;
+  }
+
+  // What a menu has to choose from, [[value, text], …], where that depends on the chart
+  offer(name, options) {
+    const entry = this.#entries.find((entry) => entry.menu === name), said = JSON.stringify(options);
+    if (entry.said === said) return;
+    entry.said = said;
+    entry.options = options;
+    entry.el.querySelector("ui-menu-radio-group").replaceChildren(...options.map(([value, text]) => this.#item(name, value, text)));
+  }
+
   #menu({ menu: name, label, options, more = [] }, act) {
-    const group = make("ui-menu-radio-group", {}, ...options.map(([value, text]) => {
-      const item = make("ui-menu-radio-item", {}, make("ui-menu-item-indicator"), text);
-      item.setAttribute("value", value);
-      item.setAttribute("close-on-select", "true");
-      if (name === "colour" && value !== "auto") { item.classList.add("flow-swatch"); item.style.setProperty("--swatch", `var(--dia-${value})`); }
-      return item;
-    }));
+    const group = make("ui-menu-radio-group", {}, ...options.map(([value, text]) => this.#item(name, value, text)));
     group.setAttribute("aria-label", label);
     group.addEventListener("valuechange", (e) => act(name, e.detail.value));
     const others = more.map(([value, text]) => { const item = make("ui-menu-item", {}, text); item.setAttribute("value", value); return item; });
@@ -80,8 +92,8 @@ export class FlowBar {
     // the elements are fetched when the first of them is in the page, and take a value only from then on
     const ready = !!customElements.get("ui-menu");
     if (!ready) { if (!this.#waiting) customElements.whenDefined("ui-menu").then(() => this.show(this.#waiting)); this.#waiting = state; }
-    for (const { el, menu, one, placed } of this.#entries) {
-      el.hidden = !!((one && state.count > 1) || (placed && !state.placed));
+    for (const { el, menu, one, placed, kit, options } of this.#entries) {
+      el.hidden = !!((one && state.count > 1) || (placed && !state.placed) || (kit && !options.length));
       if (menu && ready) el.querySelector("ui-menu-radio-group").value = state[menu] ?? null;
     }
   }

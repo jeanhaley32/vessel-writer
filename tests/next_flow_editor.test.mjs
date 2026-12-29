@@ -135,6 +135,17 @@ await run(async (h) => {
     await h.settled();
     has("with Alt it does not", await h.source(), '("c", "Gamma", (at: (3pt, 185pt)))');
   }
+  {      // a row of other shapes and odd sizes, let go a little off: level all the same
+    await h.open('#flow((("gate", "Is it signed?", "diamond", (at: (34pt, 50pt))), ("orders", "Orders", (at: (188pt, 91pt))), ("queue", "Queue", "chevron", (at: (324pt, 87pt))), ("worker", "Worker", "hex", (at: (412pt, 95pt), size: (61pt, 23pt))), ("post", "Post office", "house", (at: (516pt, 99pt)))), edges: (("gate", "orders"), ("orders", "queue"), ("queue", "worker"), ("worker", "post")))');
+    const k = await h.scale(), from = { orders: 91, queue: 87, worker: 95, post: 99 }, off = { orders: 1.2, queue: -1.4, worker: 2.1, post: -2.3 };
+    for (const id of ["orders", "queue", "worker", "post"]) {
+      await page.keyboard.press("Escape");
+      const [x, y] = await h.point(id);
+      await h.drag([x, y], [x + 0.5, y + (50 - from[id] + off[id]) * k]);
+    }
+    same("boxes lined up by hand have the very same number", [...(await h.source()).matchAll(/at: \(-?\d+pt, (-?\d+)pt\)/g)].map((m) => Number(m[1])), [50, 50, 50, 50, 50]);
+    await h.settled();
+  }
   await h.open(FAR);
   await h.one("a nudge", async () => { await h.click("b"); await page.keyboard.press("ArrowRight"); }, async (source) => { has("a nudge is 4pt", source, '("b", "Beta", (at: (204pt, 0pt)))'); same("a nudge: still chosen", await h.chosen(), ["b"]); });
   await h.one("a small one", async () => { await h.click("b"); await page.keyboard.press("Shift+ArrowUp"); }, async (source) => has("with Shift 1pt", source, '("b", "Beta", (at: (200pt, -1pt)))'));

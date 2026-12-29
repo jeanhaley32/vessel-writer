@@ -161,7 +161,18 @@
   (dx * a * part, dy * b * part)
 }
 
+// A piece's own drawing: a function of the label and the colour, or content with the label under it.
+#let _drawing(s) = {
+  let label = text(fill: theme.ink, [#s.label])
+  if type(s.draw) == function { text(fill: theme.ink, (s.draw)(label, dia(s.kind))) }
+  else if s.label == "" { s.draw }
+  else { box(grid(columns: 1, align: center, row-gutter: 3pt, s.draw, label)) }
+}
+
 #let _fl-node(pos, s, name: none) = {
+  if s.at("draw", default: none) != none {
+    return fl.node(pos, s.at("speck", default: none) + _drawing(s), name: name, shape: "rect", fill: none, stroke: none, inset: 0pt, ..s.outline)
+  }
   if s.shape == "text" {
     let words = text(fill: if s.kind == none { theme.ink } else { dia(s.kind) }, if s.wrap == none [#s.label] else { box(width: s.wrap)[#s.label] })
     return fl.node(pos, words, name: name, shape: "rect", fill: none, stroke: none, inset: 3pt, ..s.outline)
@@ -261,6 +272,203 @@
   t0 < t1
 }
 
+// --- kits --------------------------------------------------------------------
+// A kit is a set of ready-made boxes and arrows that a chart names: flow(kit: "Architecture", ...). Its file is one
+// call of kit() with plain data, which draws the kit as a sheet of its own and carries the data for flow() to read.
+#let _line-styles = ("solid", "dashed", "dotted")
+#let _head-styles = ("end", "start", "both", "none")
+
+#let _entries(kit, key, value) = {
+  if type(value) != array { panic("kit \"" + kit + "\": " + key + " is a list; one " + key.slice(0, -1) + " needs a comma after it") }
+  let seen = ()
+  for entry in value {
+    if type(entry) != dictionary or type(entry.at("id", default: none)) != str or entry.id == "" {
+      panic("kit \"" + kit + "\": each of the " + key + " is (id: \"...\", ...), got " + repr(entry))
+    }
+    if entry.id in seen { panic("kit \"" + kit + "\": two " + key + " are called \"" + entry.id + "\"") }
+    seen.push(entry.id)
+  }
+  value
+}
+
+#let _words(start, entry, key, otherwise) = {
+  let value = entry.at(key, default: otherwise)
+  if value != none and type(value) != str { panic(start + key + " is text in quotes, got " + repr(value)) }
+  value
+}
+#let _colour(start, entry) = {
+  let value = entry.at("colour", default: none)
+  if value != none and type(value) != int { panic(start + "colour is a number 1 to 6, got " + repr(value)) }
+  value
+}
+
+#let _piece(kit, entry) = {
+  let start = "kit \"" + kit + "\": piece \"" + entry.id + "\": "
+  let shape = entry.at("shape", default: "rect")
+  let shapes = _shapes.keys().filter(k => k != "text")
+  if shape not in shapes { panic(start + "shape is one of " + shapes.join(", ") + ", got " + repr(shape)) }
+  let size = entry.at("size", default: none)
+  // its range is checked where a node takes it (_pair), which needs a context this has not
+  if size != none and (type(size) != array or size.len() != 2 or size.any(v => type(v) != length)) {
+    panic(start + "size is two lengths, like (90pt, 34pt), got " + repr(size))
+  }
+  let draw = entry.at("draw", default: none)
+  if draw != none and type(draw) not in (function, content) { panic(start + "draw is content or a function (label, colour) => content") }
+  let name = _words(start, entry, "name", entry.id)
+  (id: entry.id, name: name, meaning: _words(start, entry, "meaning", name), group: _words(start, entry, "group", none),
+    shape: shape, colour: _colour(start, entry), size: size, draw: draw)
+}
+
+#let _arrow(kit, entry) = {
+  let start = "kit \"" + kit + "\": arrow \"" + entry.id + "\": "
+  let one-of(key, names) = {
+    let value = entry.at(key, default: names.first())
+    if value not in names { panic(start + key + " is one of " + names.map(repr).join(", ") + ", got " + repr(value)) }
+    value
+  }
+  let width = entry.at("width", default: none)
+  if width != none and type(width) != length { panic(start + "width is a length, like 1.5pt, got " + repr(width)) }
+  let name = _words(start, entry, "name", entry.id)
+  (id: entry.id, name: name, meaning: _words(start, entry, "meaning", name), line: one-of("line", _line-styles),
+    heads: one-of("heads", _head-styles), colour: _colour(start, entry), width: width)
+}
+
+// a piece drawn small, for the kit's sheet and the key of a chart
+#let _swatch(piece) = {
+  let colour = if piece.colour == none { _shape-kind.at(piece.shape, default: 1) } else { piece.colour }
+  let s = (label: "", shape: piece.shape, kind: colour, draw: piece.draw, wrap: none, outline: (:))
+  if piece.draw != none {
+    context {
+      let drawn = _drawing(s)
+      let size = measure(drawn)
+      let by = calc.min(1, 22pt / calc.max(size.width, 0.1pt), 17pt / calc.max(size.height, 0.1pt))
+      scale(by * 100%, reflow: true, drawn)
+    }
+  } else {
+    let size = (circle: (14pt, 14pt), diamond: (22pt, 15pt), db: (18pt, 17pt)).at(piece.shape, default: (20pt, 13pt))
+    s.outline = _outline(piece.shape, (0pt, 0pt), size)
+    _diagram(_fl-node((0, 0), s))
+  }
+}
+
+#let _arrow-swatch(arrow) = {
+  let paint = if arrow.colour == none { theme.ink-soft } else { dia(arrow.colour) }
+  let width = if arrow.width == none { 0.9pt } else { arrow.width }
+  let head(back) = polygon(fill: paint, stroke: none, ..if back { ((5pt, 0pt), (0pt, 2.5pt), (5pt, 5pt)) } else { ((0pt, 0pt), (5pt, 2.5pt), (0pt, 5pt)) })
+  box(width: 22pt, height: 7pt, {
+    place(left + horizon, line(length: 22pt, stroke: (paint: paint, thickness: width, dash: arrow.line)))
+    if arrow.heads in ("end", "both") { place(right + horizon, head(false)) }
+    if arrow.heads in ("start", "both") { place(left + horizon, head(true)) }
+  })
+}
+
+// the kit on its own: what there is to choose from
+#let _sheet(kit) = {
+  let row(mark, name, meaning) = (align(center + horizon, mark), align(horizon, strong(name)),
+    align(horizon, text(fill: theme.ink-soft, if meaning != name { meaning })))
+  text(fill: theme.heading, weight: "bold", size: 12pt, kit.name)
+  v(2pt)
+  grid(columns: (28pt, auto, auto), column-gutter: 9pt, row-gutter: 8pt,
+    ..kit.pieces.map(p => row(_swatch(p), p.name, p.meaning)).flatten(),
+    ..kit.arrows.map(a => row(_arrow-swatch(a), a.name, a.meaning)).flatten(),
+  )
+}
+
+// lengths as numbers of points, for the page; none where only the drawing would know (em)
+#let _points-of(value) = {
+  if type(value) == array { let all = value.map(_points-of); if none in all { none } else { all } }
+  else if value != none and value.em == 0 { value.abs / 1pt }
+}
+
+/// A kit of flowchart pieces and arrow kinds. pieces: (id:, name:, shape:, colour:, size:, group:, meaning:, draw:),
+/// all but the id optional. arrows: (id:, name:, meaning:, line:, heads:, colour:, width:), likewise.
+#let kit(name: none, pieces: (), arrows: ()) = {
+  if type(name) != str or name == "" { panic("kit: name is the kit's name in quotes") }
+  let data = (name: name, pieces: _entries(name, "pieces", pieces).map(p => _piece(name, p)),
+    arrows: _entries(name, "arrows", arrows).map(a => _arrow(name, a)))
+  // the first is what flow() reads; the second is the same without its drawings, for the page to list
+  [#metadata((vessel-kit: data))]
+  [#metadata((name: name, pieces: data.pieces.map(p => (id: p.id, name: p.name, meaning: p.meaning, group: p.group, shape: p.shape,
+    colour: p.colour, size: _points-of(p.size), drawn: p.draw != none)), arrows: data.arrows.map(a => (id: a.id, name: a.name, meaning: a.meaning, line: a.line,
+    heads: a.heads, colour: a.colour, width: _points-of(a.width))))) <vessel-kit>]
+  _sheet(data)
+}
+
+// The key under a chart: the pieces and arrow kinds it uses and no others, in the kit's order, as wide as the chart
+// but never too narrow to read.
+#let _key(kit, pieces, arrows, width) = {
+  // every mark in a slot of one height, so the words of a line stand level whatever their mark is
+  let entry(mark, meaning) = box(inset: (right: 12pt), grid(columns: (auto, auto), column-gutter: 4pt, rows: 18pt, align: horizon,
+    mark, text(size: 8pt, fill: theme.ink, meaning)))
+  let shown = kit.pieces.filter(p => p.id in pieces).map(p => entry(_swatch(p), p.meaning)) + kit.arrows.filter(a => a.id in arrows).map(a => entry(_arrow-swatch(a), a.meaning))
+  if shown.len() == 0 { return none }
+  block(width: calc.max(width, 240pt), inset: (top: 7pt), stroke: (top: 0.5pt + theme.line), {
+    set par(leading: 0.35em)
+    shown.join([ ])
+  })
+}
+
+// the data a kit's file carries, wherever in it the call stands
+#let _kit-data(c) = {
+  if type(c) != content { none }
+  else if c.func() == metadata and type(c.value) == dictionary and "vessel-kit" in c.value { c.value.vessel-kit }
+  else if c.has("children") { c.children.map(_kit-data).find(found => found != none) }
+  else if c.has("child") { _kit-data(c.child) }
+  else if c.has("body") { _kit-data(c.body) }
+  else { none }
+}
+
+// The kit a chart names, out of those the server (or an exported file) put at hand.
+#let _kit-named(name, kits, known) = {
+  if type(name) != str { panic("flow: kit is a kit's name in quotes, got " + repr(name)) }
+  if name not in kits {
+    // a kit that is there and was not put at hand: its name was not written where the server could read it
+    if name in known or known.len() == 0 { panic("flow: write the kit's name in the call, as kit: \"" + name + "\"") }
+    panic("flow: there is no kit \"" + name + "\". Kits: " + known.join(", "))
+  }
+  let found = _kit-data(kits.at(name))
+  if found == none { panic("flow: the kit \"" + name + "\" has no #kit(...) call") }
+  found
+}
+
+// The string `kind` of a node's or an edge's dictionary, or none. A number there is a node's colour.
+#let _kind-of(entry) = {
+  if type(entry) != array { return none }
+  entry.filter(o => type(o) == dictionary and type(o.at("kind", default: none)) == str).map(o => o.kind).at(-1, default: none)
+}
+
+#let _known(kit, key, id, what) = {
+  let found = kit.at(key).find(entry => entry.id == id)
+  if found == none {
+    panic(what + "the kit \"" + kit.name + "\" has no " + key.slice(0, -1) + " \"" + id + "\". It has: " + kit.at(key).map(entry => entry.id).join(", "))
+  }
+  found
+}
+
+// A node of a chart with a kit: the piece's options go before the node's own, so what the node says wins.
+#let _kit-node(n, kit) = {
+  let id = _kind-of(n)
+  if kit == none or id == none or n.len() < 2 { return _node(n) }
+  let piece = _known(kit, "pieces", id, "flow: node \"" + str(n.at(0)) + "\": ")
+  let said = n.slice(2)
+  let own-shape = said.any(o => type(o) == str and o in _shapes or type(o) == dictionary and "shape" in o)
+  let given = (piece.shape,) + if piece.colour != none { (piece.colour,) } + if piece.size != none { ((size: piece.size),) }
+  let s = _node(n.slice(0, 2) + given + said) + (piece: id, draw: if own-shape { none } else { piece.draw })
+  if s.draw != none { s.shape = "rect" }      // what arrows and a size take it for
+  s
+}
+
+#let _kit-edge(e, kit) = {
+  let id = _kind-of(e)
+  if kit == none or id == none or e.len() < 2 { return _edge(e) }
+  let arrow = _known(kit, "arrows", id, "flow: the arrow from \"" + str(e.at(0)) + "\" to \"" + str(e.at(1)) + "\": ")
+  let look = (line: arrow.line, heads: arrow.heads)
+  if arrow.colour != none { look.insert("colour", arrow.colour) }
+  if arrow.width != none { look.insert("width", arrow.width) }
+  if "both" in e and arrow.heads == "none" { let _ = look.remove("heads") }      // the flag is the edge's own word
+  _edge(e.slice(0, 2) + (look,) + e.slice(2)) + (arrow: id)
+}
+
 /// A flowchart. nodes: ("id", "Label", ..options) with options a shape name ("pill", "diamond",
 /// "circle", "db", "io", "hex", ...) and/or a colour 1 to 6. edges: ("from", "to", "label", ..flags)
 /// with flags "dashed", "plain" (no arrowhead) or "both". Without edges the nodes are chained in order;
@@ -271,17 +479,29 @@
 /// The layout works from the nodes' and labels' measured sizes: a gap between ranks grows to hold the
 /// labels on the edges across it, siblings are spaced by their real size, and an edge that would cross a
 /// node is routed around it. check: true makes a node or label that overlaps another an error.
-#let flow(nodes, edges: (), dir: "right", gap: auto, check: false) = context {
+/// kit: a kit's name; a node or edge with (kind: "id") in its dictionary then looks as that piece or arrow of it.
+/// key: true draws under the chart what its pieces and arrow kinds mean, those it uses only.
+/// kits and known are filled in by whoever compiles the chart: each kit's file, and the names there are.
+#let flow(nodes, edges: (), dir: "right", gap: auto, check: false, kit: none, key: false, kits: (:), known: ()) = context {
   if dir not in ("right", "down", "left", "up") {
     panic("flow: dir is \"right\", \"down\", \"left\" or \"up\", got " + repr(dir))
   }
-  let nodes = nodes.map(_node)
+  if key not in (true, false) { panic("flow: key is true or false, got " + repr(key)) }
+  if key and kit == none { panic("flow: a key needs a kit, as kit: \"Architecture\"") }
+  let chosen = if kit != none { _kit-named(kit, kits, known) }
+  let legend = key
+  let nodes = nodes.map(n => _kit-node(n, chosen))
   let edges = if edges == none { () } else if edges.len() == 0 {
     let boxed = nodes.filter(s => s.shape != "text")      // words beside a chart are not a step of it
     range(1, boxed.len()).map(i => (boxed.at(i - 1).id, boxed.at(i).id))
-  } else { edges }.map(_edge)
+  } else { edges }.map(e => _kit-edge(e, chosen))
   let n = nodes.len()
-  if n == 0 { return if _parts { place(_mark(_mark-of.origin, 1pt, 1pt)) } }
+  if n == 0 {
+    return box(inset: (x: 30pt, y: 22pt), radius: 4pt, stroke: (paint: theme.ink-soft, thickness: 0.6pt, dash: "dashed"), {
+      if _parts { place(center + horizon, _mark(_mark-of.origin, 1pt, 1pt)) }
+      text(size: 9pt, fill: theme.ink-soft)[An empty chart]
+    })
+  }
   let across = dir in ("right", "left")
   let (gx, gy) = if gap == auto { if across { (34pt, 18pt) } else { (18pt, 28pt) } } else if type(gap) == array { gap } else { (gap, gap) }
   let (gap-m, gap-u) = if across { (gx, gy) } else { (gy, gx) }   // along the flow, and across it
@@ -313,7 +533,7 @@
   let sizes = ()
   let known = (:)      // nodes alike in shape and text are measured once
   for s in nodes {
-    let key = s.shape + "|" + repr(s.label) + if s.wrap != none { repr(s.wrap) }
+    let key = s.shape + "|" + repr(s.label) + if s.wrap != none { repr(s.wrap) } + if s.at("draw", default: none) != none { "|" + s.piece + str(s.kind) }
     if key not in known { known.insert(key, measure(_diagram(_fl-node((0, 0), s)))) }
     sizes.push(known.at(key))
   }
@@ -580,7 +800,10 @@
   let name(i) = label("n" + str(i))
   let body = ()
   for (i, s) in nodes.enumerate() {
-    if _parts { s.label = _mark(_mark-of.words + i, 0pt, 0pt) + [#s.label] }
+    if _parts {
+      let speck = _mark(_mark-of.words + i, 0pt, 0pt)
+      if s.at("draw", default: none) == none { s.label = speck + [#s.label] } else { s.insert("speck", place(top + left, speck)) }
+    }
     body.push(_fl-node(page(..spot.at(i)), s, name: name(i)))
   }
 
@@ -599,6 +822,7 @@
     let (rl, rh) = (rank.at(lo), rank.at(hi))
     let tell = if lsize.at(k) == none { none } else { lsize.at(k) }
     let label-at = none           // (u, m) of the label's centre, when it is ours to place
+    let or-at = none              // and on the other side of the arrow, should another label be there
     let bend = 0deg
     let verts = ()
     let before = paths.len()
@@ -626,8 +850,10 @@
           let chord = calc.sqrt(calc.pow((q.at(0) - p.at(0)) / 1pt, 2) + calc.pow((q.at(1) - p.at(1)) / 1pt, 2)) * 1pt
           let side = if dir in ("right", "down") { -1 } else { 1 }
           label-at = (line + side * (reach + chord / 2 * calc.tan(17.5deg)), m)
+          or-at = (line - side * (reach - chord / 2 * calc.tan(17.5deg)), m)
         } else {
           label-at = (line + (if across { -1 } else { 1 }) * reach, m)
+          or-at = (line - (if across { -1 } else { 1 }) * reach, m)
         }
       }
     } else {
@@ -657,7 +883,7 @@
     let ends = (spot.at(a), spot.at(b))
     if pointed(k) and a != b {
       paths = paths.slice(0, before)
-      (verts, bend, label-at) = ((), 0deg, none)
+      (verts, bend, label-at, or-at) = ((), 0deg, none, none)
       let way = wire(k)
       if way == none { continue }
       let (pts, one-line) = way
@@ -685,7 +911,7 @@
       if a in moved or b in moved or crosses(route, moved.filter(v => v != a and v != b)) or long and not crosses(ends, others) {
         if range(2).all(z => calc.abs(ends.at(0).at(z) - ends.at(1).at(z)) < reach(a, b, z)) { continue }      // one box on the other: no room for an arrow
         paths = paths.slice(0, before)
-        (verts, bend, label-at) = ((), 0deg, none)
+        (verts, bend, label-at, or-at) = ((), 0deg, none, none)
         let twins = range(k).filter(j => not pointed(j) and pairs.at(j) in ((a, b), (b, a))).len()
         let round = if crosses(ends, others) { way-round(a, b, twins, tell) }
         if round != none {
@@ -699,6 +925,15 @@
           paths.push((a, b, ends))
           if tell != none { label-at = beside(rim(a, ends.at(1)), rim(b, ends.at(0)), tell) }
         }
+      }
+    }
+    if or-at != none {
+      let on(p, taken) = taken.any(b => calc.abs(b.at(1) - p.at(0)) < (b.at(3) + tell.u) / 2 and calc.abs(b.at(2) - p.at(1)) < (b.at(4) + tell.m) / 2)
+      if on(label-at, boxes.filter(b => not b.at(5))) {
+        // the other side, or else a line's height along the arrow on either
+        let on-by = (label-at, or-at).map(p => (-1, 1).map(way => (p.at(0), p.at(1) + way * (tell.m + 2pt)))).sum()
+        let free = (or-at, ..on-by).find(p => not on(p, boxes))
+        if free != none { label-at = free }
       }
     }
     if _parts and tell != none { words.at(k) = _mark(_mark-of.word + k, 0pt, 0pt) + words.at(k) }
@@ -747,7 +982,11 @@
     let (x, y) = page(..spot.at(0))
     body.push(_cetz.draw.content((x, y), _mark(_mark-of.origin, 1pt, 1pt, dx: -x, dy: y)))
   }
-  _diagram(..body)
+  let chart = _diagram(..body)
+  if not legend { return chart }
+  let used(list, what) = list.map(s => s.at(what, default: none))
+  let under = _key(chosen, used(nodes, "piece"), used(edges, "arrow"), measure(chart).width)
+  if under == none { chart } else { stack(dir: ttb, spacing: 9pt, chart, under) }
 }
 
 // --- seq ---------------------------------------------------------------------

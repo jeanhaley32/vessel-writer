@@ -685,6 +685,17 @@ class FlowLayoutTest(CacheDir):
         for d in ("down", "right"):
             self.draw(f'#flow(check: true, dir: "{d}", {CULL})')
 
+    def test_two_labels_do_not_land_on_each_other(self):
+        chart = ('#flow(dir: "{}", (("you", "You", "circle"), ("page", "The page", "pill"), ("server", "Server"), ("docs", "Documents", "db"), ("relay", "Relay", "hex"), '
+                 '("claude", "Claude", "house")), edges: (("you", "page", "write"), ("page", "server", "edits"), ("server", "docs", "save"), ("page", "relay", "chat", "dashed"), '
+                 '("relay", "claude", "message", "dashed"), ("claude", "server", "suggests")))')
+        for d in ("right", "down", "left", "up"):
+            marks = flow_marks(tf.compile_svg(chart.format(d), "light", True))
+            taken = list(marks["label"].values())
+            for i, (x, y, w, h) in enumerate(taken):
+                for u, v, s, t in taken[i + 1:] + list(marks["node"].values()):
+                    self.assertTrue(x + w <= u + 0.01 or u + s <= x + 0.01 or y + h <= v + 0.01 or v + t <= y + 0.01, f"{d}: label {i}")
+
     def test_check_does_refuse_an_overlap(self):
         for source, want in (
             ('#flow(check: true, gap: (-30pt, 18pt), (("a", "Alpha"), ("b", "Beta")))', "overlaps"),

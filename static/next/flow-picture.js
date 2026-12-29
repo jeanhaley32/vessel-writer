@@ -65,6 +65,9 @@ export function readPicture(svg, { boxes, arrows }) {
   // the group everything is directly in: the nearest that holds every mark
   let main = marks[0].parentElement;
   while (main !== svg && !marks.every((el) => main.contains(el))) main = main.parentElement;
+  if (!boxes) main = svg;      // an empty chart's picture is no part of it, and goes when there is one
+  // lines outside of it are no arrows, whatever their width: a kit's key has some
+  strokes.forEach((lines, k) => { const own = lines.filter((el) => main.contains(el)); if (own.length) strokes[k] = own; else delete strokes[k]; });
   const direct = (el) => { while (el && el.parentElement !== main) el = el.parentElement; return el ?? null; };
   const away = strokes.flat(), from = new DOMMatrix().translate(-origin[0], -origin[1]);
   const frame = (points) => frameOf(points.map((p) => through(from, p)));

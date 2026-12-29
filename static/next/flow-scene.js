@@ -2,7 +2,7 @@
 // in it at once. A box that moved is its drawn group moved; one that was resized, renamed or made is drawn here, by
 // flow-shape.js and flow-route.js, close enough to what Typst will draw that taking its next drawing over is hardly seen.
 // It is told what the chart is, not what changed: whatever is as it was drawn is left, or put back, as it was drawn.
-import { colourOf } from "./flow-model.js?v=1E";
+import { colourOf } from "./flow-model.js?v=2J";
 import { LABEL, LEADING, CAPS, TEXT_ROOM, WORDS, heightOf, leastFor, outline, roomIn, wordsBelow } from "./flow-shape.js?v=1E";
 import { Routes, lengthOf, pointAt, trace } from "./flow-route.js?v=1E";
 
@@ -21,6 +21,7 @@ function widthOf(text, size) {
 }
 
 export class Scene {
+  #blank;      // the picture of an empty chart
   #seen; #flow; #nodes = new Map(); #arrows = new Map(); #under; #over; #stretch;
   #made = new Map();      // what is drawn here: "node:id" or "edge:name" -> { key, el, … }
 
@@ -29,6 +30,7 @@ export class Scene {
     this.svg = svg; this.#seen = seen; this.#flow = flow; this.nameOf = nameOf;
     flow.nodes.forEach((node, i) => this.#nodes.set(node.id, { ...seen.nodes[i], node }));
     flow.edges.forEach((edge, i) => this.#arrows.set(nameOf(flow.edges, i), { drawn: seen.edges[i], edge }));
+    this.#blank = flow.nodes.length ? [] : [...svg.children].filter((el) => el.localName !== "defs");
     const at = `translate(${seen.origin.join(" ")})`, first = seen.nodes.find((node) => node.els.outline.length)?.els.outline[0];
     this.#under = draw("g", { transform: at, class: "live" });
     this.#over = draw("g", { transform: at, class: "live" });
@@ -38,7 +40,7 @@ export class Scene {
     // how much wider or narrower Typst's letters are than the ones here, over all the labels there are
     let theirs = 0, mine = 0;
     for (const { node, least } of this.#nodes.values()) {
-      if (!node.label || node.label.includes("\n") || (node.shape === "text" && node.size)) continue;
+      if (!node.label || node.drawn || node.label.includes("\n") || (node.shape === "text" && node.size)) continue;
       theirs += roomIn(node.shape, least)[0]; mine += widthOf(node.label, WORDS);
     }
     this.#stretch = mine && theirs / mine > 0.7 && theirs / mine < 1.4 ? theirs / mine : 1;
@@ -47,6 +49,7 @@ export class Scene {
   // Takes everything out of a drawing again, for it to be read as it came
   forget(svg) {
     if (svg !== this.svg) return;
+    for (const el of this.#blank) el.style.display = "";
     this.#under.remove(); this.#over.remove();
     for (const { el } of this.#made.values()) el.remove();
     for (const { els } of this.#nodes.values()) for (const el of [...els.outline, els.words]) { this.#move(el, 0, 0); el.style.fill = el.style.stroke = ""; for (const use of el.querySelectorAll("use")) use.style.fill = ""; }
@@ -64,7 +67,7 @@ export class Scene {
   // The lines of a box's words, and the room they take
   #setWords(node) {
     const base = this.#nodes.get(node.id), wraps = node.shape === "text" && !!node.size, lines = node.label.split("\n");
-    if (base && base.node.label === node.label && !wraps && !(base.node.shape === "text" && base.node.size)) {
+    if (base && base.node.label === node.label && !base.node.drawn && !wraps && !(base.node.shape === "text" && base.node.size)) {
       const [w, h] = base.node.shape === "circle" ? [this.#widest(lines, WORDS), heightOf(lines.length, WORDS)] : roomIn(base.node.shape, base.least);
       return { lines, size: [w, h] };
     }
@@ -81,15 +84,16 @@ export class Scene {
 
   // A box of the chart as it now is: its place, size and least size. `held` has it where a drag has it.
   box(node, held) {
-    const base = this.#nodes.get(node.id), like = base?.node, same = base && like.label === node.label && like.shape === node.shape;
+    const shape = node.drawn ? "rect" : node.shape;      // a piece with a drawing of its own is as large as that, and arrows take it for a box
+    const base = this.#nodes.get(node.id), like = base?.node, same = base && like.label === node.label && like.shape === node.shape && like.drawn === node.drawn;
     const wraps = node.shape === "text" && (node.size || like?.size), size = held ? [held.w, held.h] : node.size, shown = wraps && size ? { ...node, size } : node;
     // words that wrap are set here once their width is another; until then they are as they were drawn
     const words = same && (!wraps || (size && like.size && close(Math.max(size[0], base.least[0]), base.w))) ? null : this.#setWords(shown);
-    const least = words ? leastFor(node.shape, words.size) : base.least;
+    const least = words ? leastFor(shape, words.size) : base.least;
     let [w, h] = size ? [Math.max(size[0], least[0]), Math.max(size[1], least[1])] : least;
-    if (node.shape === "circle") w = h = Math.max(w, h);
+    if (shape === "circle") w = h = Math.max(w, h);
     const [x, y] = held ? [held.x, held.y] : node.at ?? (base ? [base.x, base.y] : [0, 0]);
-    return { x, y, w, h, size: [w, h], least, shape: node.shape, sized: !!size, words, placed: !!held || node.placed || !!like?.placed || !base };
+    return { x, y, w, h, size: [w, h], least, shape, sized: !!size, words, placed: !!held || node.placed || !!like?.placed || !base };
   }
 
   #named = null; #names = null;      // the arrows' names in the chart last shown
@@ -101,6 +105,7 @@ export class Scene {
     nodes.forEach((node, i) => this.#showNode(node, boxes[i], used));
     for (const [id, base] of this.#nodes) if (!index.has(id)) { this.#hide([...base.els.outline, base.els.words]); this.#last.delete(id); }
     if (this.#named !== flow) { this.#named = flow; this.#names = new Map(flow.edges.map((edge, i) => [edge, this.nameOf(flow.edges, i)])); }
+    for (const el of this.#blank) el.style.display = nodes.length ? "none" : "";
     const names = this.#names, edges = flow.edges.filter((edge) => index.has(edge.from) && index.has(edge.to));
     const chart = { dir: flow.dir, nodes: boxes, edges: edges.map((edge) => ({ a: index.get(edge.from), b: index.get(edge.to), leave: edge.leave, arrive: edge.arrive, tell: this.#tell(edge, names.get(edge)) })) };
     const routes = new Routes(chart);
@@ -141,7 +146,7 @@ export class Scene {
 
   #showNode(node, box, used) {
     // a drag shows the whole chart again for each frame, and most of it has not changed
-    const key = [box.x, box.y, box.size, box.least, node.shape, node.colour, node.label, box.words?.lines.join("\n")].join("|"), last = this.#last.get(node.id);
+    const key = [box.x, box.y, box.size, box.least, node.shape, node.drawn, node.colour, node.label, box.words?.lines.join("\n")].join("|"), last = this.#last.get(node.id);
     if (last?.key === key) { for (const name of last.names) used.add(name); return; }
     const names = new Set();
     this.#paintNode(node, box, names);
@@ -152,8 +157,9 @@ export class Scene {
 
   #paintNode(node, box, used) {
     const base = this.#nodes.get(node.id), { x, y, shape, least, size, words } = box, colour = colourOf(node), text = shape === "text";
-    const inked = base && colourOf(base.node) === colour && (base.node.shape === "text") === text;
-    const shaped = base && base.node.shape === shape && close(base.w, size[0]) && close(base.h, size[1]) && close(base.least[0], least[0]) && close(base.least[1], least[1]);
+    if (node.drawn && base?.node.drawn && base.node.label === node.label) { this.#move(base.els.words, x - base.x, y - base.y); return; }      // Typst's drawing of it, as it is
+    const old = base && (base.node.drawn ? "rect" : base.node.shape), inked = base && colourOf(base.node) === colour && (base.node.shape === "text") === text;
+    const shaped = base && !base.node.drawn && old === shape && close(base.w, size[0]) && close(base.h, size[1]) && close(base.least[0], least[0]) && close(base.least[1], least[1]);
     if (shaped) base.els.outline.forEach((el, i) => {
       this.#move(el, x - base.x, y - base.y);
       el.style.fill = inked || i ? "" : tint(colour);
@@ -170,7 +176,7 @@ export class Scene {
     }
     // the words as Typst drew them go along for as long as they say the same in the same lines
     const below = wordsBelow(shape, least, size), ink = text && colour ? `var(--dia-${colour})` : "var(--ink)";
-    if (base && base.node.label === node.label && (!words || !(text && node.size) && !(base.node.shape === "text" && base.node.size))) {
+    if (base && base.node.label === node.label && !base.node.drawn && (!words || !(text && node.size) && !(base.node.shape === "text" && base.node.size))) {
       this.#move(base.els.words, x - base.x, y + below - base.y - wordsBelow(base.node.shape, base.least, [base.w, base.h]));
       for (const use of base.els.words.querySelectorAll("use")) use.style.fill = inked ? "" : ink;
     } else {
@@ -197,7 +203,7 @@ export class Scene {
   #showArrow(name, edge, k, routes, chart, used) {
     const base = this.#arrows.get(name), drawn = base?.drawn, was = base?.edge, tell = chart.edges[k].tell;
     const { a, b } = chart.edges[k], from = chart.nodes[a], to = chart.nodes[b], look = { heads: edge.heads, width: edge.width, leave: edge.leave, arrive: edge.arrive, from, to, tell };
-    const still = (box, id) => { const it = this.#nodes.get(id); return it && close(it.x, box.x) && close(it.y, box.y) && close(it.w, box.w) && close(it.h, box.h) && it.node.shape === box.shape; };
+    const still = (box, id) => { const it = this.#nodes.get(id); return it && close(it.x, box.x) && close(it.y, box.y) && close(it.w, box.w) && close(it.h, box.h) && (it.node.drawn ? "rect" : it.node.shape) === box.shape; };
     let line = null, moved = true;
     if (drawn && was.leave === edge.leave && was.arrive === edge.arrive) {
       const full = drawn.full ??= this.#uncut(drawn.way, was), byHand = was.leave !== "auto" || was.arrive !== "auto" || [edge.from, edge.to].some((id) => this.#nodes.get(id)?.node.placed);

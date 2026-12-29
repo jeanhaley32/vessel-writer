@@ -1,0 +1,39 @@
+/* The pieces of a figure's kit (figure-kits.js) and the form for a new one (figure-kit-form.js). */
+/* the pieces take height the picture had: where it is above its source, it gets more of it */
+#work.figure:not(.wide) > .figure-view:has(.kit-palette) { flex-basis: 62%; }
+.kit-palette { display: grid; flex: 1 1 100%; gap: var(--s-2); min-width: 0; }
+.kit-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); font: var(--fs-1) var(--ui); }
+.kit-name { flex: 1; min-width: 0; color: var(--ink-3); overflow-wrap: anywhere; }
+.kit-problem { max-height: 6em; margin: 0; overflow: auto; color: var(--bad); font-size: var(--fs-1); white-space: pre-wrap; overflow-wrap: anywhere; }
+.kit-problem[hidden] { display: none; }
+.kit-pieces { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-1); }
+.kit-pieces:empty { display: none; }
+.kit-piece { display: grid; grid-template-rows: 38px auto; align-content: start; justify-items: center; gap: 2px; width: 74px; padding: var(--s-1);
+  border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); color: var(--ink); font: var(--fs-1)/1.25 var(--ui); cursor: pointer; }
+.kit-piece:hover { border-color: var(--accent); }
+.kit-piece:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.kit-label { display: -webkit-box; max-width: 100%; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; text-align: center; }
+.kit-thumb { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 38px; overflow: hidden; pointer-events: none; }
+.kit-thumb > .figure-layer { width: 100%; }
+.kit-thumb > .figure-layer.waiting { inset: 0; }
+.kit-thumb .typst-figure { margin: 0; }
+.kit-thumb .typst-figure[data-state="pending"] .typst-figure-view { min-height: 0; }
+.kit-thumb .typst-figure[data-state="pending"] .typst-figure-view::before { content: none; }
+.kit-thumb .typst-error { display: none; }
+/* a phone: one row that is swiped, so the picture keeps its height */
+@media (max-width: 600px) {
+  .kit-pieces { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; }
+  .kit-piece { flex: none; }
+}
+
+.piece-form form { display: grid; gap: var(--s-3); }
+.piece-form label { display: grid; gap: var(--s-1); font: var(--fs-2) var(--ui); }
+.piece-form input[type="text"], .piece-form select { padding: var(--s-2) var(--s-3); border: 1px solid var(--rule); border-radius: var(--r);
+  background: var(--surface); color: var(--ink); font: var(--fs-3) var(--ui); }
+.piece-form fieldset { display: flex; flex-wrap: wrap; gap: var(--s-2); margin: 0; padding: 0; border: 0; font: var(--fs-2) var(--ui); }
+.piece-form legend { margin-bottom: var(--s-1); padding: 0; }
+.piece-form .swatch { display: block; position: relative; width: 36px; height: 36px; }
+.piece-form .swatch input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.piece-form .swatch span { display: block; width: 100%; height: 100%; box-sizing: border-box; border: 3px solid var(--bg); border-radius: 50%; background: var(--swatch); }
+.piece-form .swatch input:checked + span { outline: 2px solid var(--ink); }
+.piece-form .swatch input:focus-visible + span { outline: 2px solid var(--accent); }

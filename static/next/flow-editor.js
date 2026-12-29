@@ -15,12 +15,15 @@
 //                               child, or whose shadow root's child, is the <svg>, made with `parts`; it can be another each time
 //   editor.changed()            the source has changed, whoever did it
 //   editor.addAt(x, y, node)    puts a box at a point of the window; what a node can have is at addNode in flow-model.js
+//   editor.add(node)            puts one at a free place near the middle of what is in view. Both give its id, or null
+//   editor.kit = kit            the kit the figure names, as GET api/typst/kit answers it, or null: what its boxes and arrows
+//                               with a `kind` look like, and the kinds there are
 //   editor.refresh()            the picture has another size or place and no resize of it said so (a zoom by transform)
 //   editor.destroy()
-import * as M from "./flow-model.js?v=1E";
-import { readPicture } from "./flow-picture.js?v=2E";
-import { FlowBar, FlowDrop, WIDTHS, make } from "./flow-bar.js?v=1E";
-import { Scene } from "./flow-scene.js?v=1E";
+import * as M from "./flow-model.js?v=2J";
+import { readPicture } from "./flow-picture.js?v=3J";
+import { FlowBar, FlowDrop, WIDTHS, make } from "./flow-bar.js?v=2J";
+import { Scene } from "./flow-scene.js?v=2J";
 import { FACES, touch } from "./flow-shape.js?v=1E";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -57,9 +60,11 @@ export class FlowEditor {
   #groups = Object.fromEntries(["field", "arrows", "boxes", "marks"].map((name) => [name, draw("g", { class: "flow-" + name + "-group" })]));
   #off = make("p", { className: "flow-off", hidden: true });
   #said = make("p", { className: "flow-said", role: "status" });
+  #room = make("div", { className: "flow-room" });      // as far as the chart goes by now, so that all of it can be scrolled to
   #words = null;      // the box over a label while it is being written
   #bars; #drop = new FlowDrop();
 
+  #kit = null;
   #flow = null;       // the source as last read
   #drawn = null;      // { flow, view } of the drawing on show
   #scene = null;      // what is shown in it
@@ -86,7 +91,7 @@ export class FlowEditor {
     this.#bars = { box: new FlowBar("box", "The chosen box", (name, value) => this.#act(name, value)), arrow: new FlowBar("arrow", "The chosen arrow", (name, value) => this.#act(name, value)),
       chart: new FlowBar("chart", "The whole chart", (name, value) => this.#act(name, value)) };
     this.#layer.append(...Object.values(this.#groups));
-    this.#root.append(this.#layer, this.#bars.box.el, this.#bars.arrow.el, this.#drop.el, this.#said);
+    this.#root.append(this.#room, this.#layer, this.#bars.box.el, this.#bars.arrow.el, this.#drop.el, this.#said);
     if (tools) tools.append(this.#bars.chart.el, this.#off); else this.#root.append(this.#bars.chart.el);
     this.#root.classList.toggle("coarse", this.#coarse);
     const { signal } = this.#stop;
@@ -135,17 +140,24 @@ export class FlowEditor {
   destroy() {
     this.#stop.abort();
     this.#detach();
-    for (const el of [this.#root, this.#off, this.#bars.chart.el]) el.remove();
+    for (const el of [this.#root, this.#off, ...Object.values(this.#bars).map((bar) => bar.el)]) el.remove();
   }
 
   get #focused() { return this.#words?.el ?? (this.#inHand ? this.#layer : null); }
   get #svg() { return this.#picture.localName === "svg" ? this.#picture : (this.#picture.shadowRoot ?? this.#picture).querySelector("svg"); }
 
+  #read(source) { return M.readFlow(source, (name) => (this.#kit?.name === name ? this.#kit : null)); }
+  set kit(kit) {
+    if (kit === this.#kit) return;
+    this.#kit = kit;
+    if (this.#drawn && this.#picture.isConnected && this.#svg) this.drawn(this.#picture, this.#drawn.flow.source);      // the same picture, better understood
+  }
+
   // ---- a new drawing ----
   drawn(picture, source = this.#source()) {
     this.#attach(picture);
-    const svg = this.#svg, now = M.readFlow(this.#source());
-    const flow = source === now.source ? now : M.readFlow(source);
+    const svg = this.#svg, now = this.#read(this.#source());
+    const flow = source === now.source ? now : this.#read(source);
     const reason = now.reason ?? flow.reason;
     this.#scene?.forget(svg);
     const seen = svg && !reason ? readPicture(svg, { boxes: flow.nodes.length, arrows: flow.edges.length }) : null;
@@ -229,6 +241,8 @@ export class FlowEditor {
     Object.assign(root, { left: (its.left - mine.left) / zoom + "px", top: (its.top - mine.top) / zoom + "px", width: its.width / zoom + "px", height: its.height / zoom + "px" });
     this.#measure();
     this.#layer.style.setProperty("--px", 1 / this.#scale);
+    const { view } = this.#drawn, boxes = [...this.#scene.boxes.values()], end = (side, length, low, least) => (Math.max(least, ...boxes.map((box) => box[side] + box[length] / 2 - low + 8)) * this.#scale) / zoom + "px";
+    Object.assign(this.#room.style, { width: end("x", "w", view.x, view.w), height: end("y", "h", view.y, view.h) });
     this.#mark();
   }
 
@@ -293,7 +307,7 @@ export class FlowEditor {
     }
     this.#groups.arrows.style.display = "none";
     this.#groups.marks.replaceChildren(...this.#guides.map(([x1, y1, x2, y2]) => draw("line", { class: "flow-guide", x1, y1, x2, y2 })));
-    for (const bar of [this.#bars.box, this.#bars.arrow]) bar.hide();
+    for (const bar of [this.#bars.box, this.#bars.arrow]) if (this.#root.contains(bar.el)) bar.hide();
     if (!this.#tools) this.#bars.chart.hide();
     this.#tell(true);
   }
@@ -358,21 +372,33 @@ export class FlowEditor {
     return draw("path", { class: "flow-live flow-pull", d: `M${from}L${to}M${head[0]}L${to}L${head[1]}` });
   }
 
+  // Beside what is chosen; under the picture where that is too small a place, or a finger's, for a bar not to be in the way
+  #dock(el) {
+    const room = this.#tools && this.#window(), docked = !!room && (this.#coarse || room.right - room.left < 420 || room.bottom - room.top < 180), home = docked ? this.#tools : this.#root;
+    if (el.parentElement !== home) { home.append(el); el.removeAttribute("style"); }
+    return docked;
+  }
   #showBars(idle) {
+    let docked = false;
+    for (const bar of Object.values(this.#bars)) bar.el.classList.toggle("coarse", this.#coarse);
     const boxes = [...this.#chosen].map((id) => this.#box(id)).filter(Boolean), nodes = [...this.#chosen].map((id) => M.nodeOf(this.#flow, id)), index = this.#arrowIndex;
     const same = (values) => (new Set(values).size === 1 ? String(values[0]) : null);
-    if (idle && boxes.length) {
+    const stays = (bar) => idle || (!bar.el.hidden && !this.#root.contains(bar.el));      // one under the picture is in nobody's way, and its going would move things
+    if (stays(this.#bars.box) && boxes.length) {
       this.#bars.box.show({ count: nodes.length, placed: nodes.some(M.isPlaced), shape: same(nodes.map((node) => node.shape)), colour: same(nodes.map((node) => node.colour === null ? "auto" : M.colourOf(node))) });
-      this.#beside(this.#bars.box.el, frameOf(boxes), (this.#coarse ? 44 + 20 : 17 + 8) + 6);
+      docked = this.#dock(this.#bars.box.el);
+      if (!docked) this.#beside(this.#bars.box.el, frameOf(boxes), (this.#coarse ? 44 + 20 : 17 + 8) + 6);
     } else this.#bars.box.hide();
     const part = index >= 0 && this.#scene.arrows.get(this.#arrow);
-    if (idle && part) {
-      const edge = this.#flow.edges[index];
-      this.#bars.arrow.show({ count: 1, heads: edge.heads, line: edge.line, colour: edge.colour === null ? "auto" : String(edge.colour), width: Object.keys(WIDTHS).find((name) => WIDTHS[name] === edge.width) });
-      this.#beside(this.#bars.arrow.el, part.label ? frameOf([part.label, { x: part.middle[0], y: part.middle[1], w: 0, h: 0 }]) : { x: part.middle[0], y: part.middle[1], w: 0, h: 0 }, this.#coarse ? 30 : 16);
+    if (stays(this.#bars.arrow) && part) {
+      const edge = this.#flow.edges[index], kinds = this.#flow.kit?.arrows ?? [];
+      this.#bars.arrow.offer("kind", kinds.length ? [...kinds.map((arrow) => [arrow.id, arrow.meaning ?? arrow.name]), ["", "None of these"]] : []);
+      this.#bars.arrow.show({ count: 1, kind: edge.kind ?? "", heads: edge.heads, line: edge.line, colour: edge.colour === null ? "auto" : String(edge.colour), width: Object.keys(WIDTHS).find((name) => WIDTHS[name] === edge.width) });
+      docked = this.#dock(this.#bars.arrow.el);
+      if (!docked) this.#beside(this.#bars.arrow.el, part.label ? frameOf([part.label, { x: part.middle[0], y: part.middle[1], w: 0, h: 0 }]) : { x: part.middle[0], y: part.middle[1], w: 0, h: 0 }, this.#coarse ? 30 : 16);
     } else this.#bars.arrow.hide();
-    // above the picture the chart's own is there when nothing is chosen, and out of the way when something is
-    if (this.#tools || idle && !boxes.length && !part) this.#bars.chart.show({ count: 0, dir: this.#flow.dir }); else this.#bars.chart.hide();
+    // the chart's own is out of the way where another has its place
+    if (this.#tools ? !docked : idle && !boxes.length && !part) this.#bars.chart.show({ count: 0, dir: this.#flow.dir }); else this.#bars.chart.hide();
   }
   // What of the window the picture can be seen in: its scroller, or all of it
   #window() {
@@ -415,7 +441,7 @@ export class FlowEditor {
     const source = this.#source();
     if (!this.#drawn || !this.#root.isConnected) return false;
     if (this.#flow.source !== source) {
-      const flow = M.readFlow(source);
+      const flow = this.#read(source);
       if (flow.reason) return false;      // half typed, most likely; if it stays so, the next drawing says it
       this.#flow = flow;
       this.#render();
@@ -452,6 +478,7 @@ export class FlowEditor {
       if (name === "rename") this.#write();
       else if (name === "delete") this.#delete();
       else if (name === "swap") this.#setArrow(i, M.swapped(this.#flow.edges[i]));
+      else if (name === "kind") this.#setArrow(i, { kind: value || null });
       else this.#setArrow(i, { [name]: name === "colour" ? (value === "auto" ? null : Number(value)) : name === "width" ? WIDTHS[value] : value });
       return;
     }
@@ -477,9 +504,12 @@ export class FlowEditor {
     this.#layer.focus({ preventScroll: true });
   }
 
+  // A new arrow is of the kit's first kind, where there is a kit, and so is in its key
+  #kindly(look) { const [first] = this.#flow.kit?.arrows ?? []; return first ? { kind: first.id, ...look } : look; }
+
   #connect(from, to, look) {
     const known = this.#flow.edges.findIndex((edge) => edge.from === from && edge.to === to && edge.leave === (look.leave ?? "auto") && edge.arrive === (look.arrive ?? "auto"));
-    if (known < 0) this.#change((flow) => [...M.connect(flow, from, to, look), ...this.#pins(flow)]);
+    if (known < 0) this.#change((flow) => [...M.connect(flow, from, to, this.#kindly(look)), ...this.#pins(flow)]);
     if (this.#flow.edges?.length) this.#choose([], nameOf(this.#flow.edges, known < 0 ? this.#flow.edges.length - 1 : known));
   }
 
@@ -491,7 +521,7 @@ export class FlowEditor {
     const taken = () => others.some((other) => Math.abs(other.x - spot.x) < (other.w + spot.w) / 2 + 8 && Math.abs(other.y - spot.y) < (other.h + spot.h) / 2 + 8);
     for (let i = 0; i < 100 && taken(); i++) { spot.x += Math.abs(dy) * 20; spot.y += Math.abs(dx) * 12; }
     const at = [spot.x, spot.y].map((n) => Math.round(n / GRID) * GRID);
-    this.#change((flow) => [...M.addNode(flow, { id, label, at }, { after, edge: { from: after } }), ...this.#pins(flow)]);
+    this.#change((flow) => [...M.addNode(flow, { id, label, at }, { after, edge: this.#kindly({ from: after }) }), ...this.#pins(flow)]);
     this.#choose([id]);
     this.#write();
   }
@@ -500,9 +530,21 @@ export class FlowEditor {
     if (!this.#now()) return null;
     return this.#put(this.#at({ clientX, clientY }), node, edge);
   }
+  add(node) {
+    if (!this.#now()) return null;
+    if (!this.#flow.nodes.length) return this.#put([0, 0], node);
+    const { view } = this.#drawn, seen = this.#window(), { left, top } = this.#where, near = 40;
+    const middle = (low, high, from, length) => (Math.max(low, from - near) + Math.min(high, from + length + near)) / 2;      // of what is in view, by the picture
+    const start = this.#at({ clientX: middle(seen.left, seen.right, left, view.w * this.#scale), clientY: middle(seen.top, seen.bottom, top, view.h * this.#scale) });
+    const others = [...this.#scene.boxes.values()], piece = this.#flow.kit?.pieces.find((p) => p.id === node.keys?.kind), [w, h] = node.size ?? piece?.size ?? [90, 44];
+    const free = ([x, y]) => others.every((other) => Math.abs(other.x - x) >= (other.w + w) / 2 + 10 || Math.abs(other.y - y) >= (other.h + h) / 2 + 10);
+    const spots = [start];
+    for (let ring = 1; ring < 40; ring++) for (let i = 0; i < 16; i++) spots.push([start[0] + ring * 24 * Math.cos(i * Math.PI / 8), start[1] + ring * 16 * Math.sin(i * Math.PI / 8)]);
+    return this.#put(spots.find(free) ?? start, node);
+  }
   #put(spot, node, edge = null) {
     const id = node.id ?? M.freshId(this.#flow, node.label), at = node.at ?? spot.map((n) => Math.round(n / GRID) * GRID), free = node.shape === "text" && !edge;      // which the layout leaves out
-    this.#change((flow) => [...M.addNode(flow, { ...node, id, at }, { edge }), ...(free ? [] : this.#pins(flow))]);
+    this.#change((flow) => [...M.addNode(flow, { ...node, id, at }, { edge: edge && this.#kindly(edge) }), ...(free ? [] : this.#pins(flow))]);
     this.#choose([id]);
     return id;
   }
@@ -590,17 +632,21 @@ export class FlowEditor {
     this.#line = { from: this.#hold(from, leave, to), to, target };
   }
 
-  // Lines to other boxes' middles and edges, and then to the grid. `mine` is what may meet them on one axis, and where the
+  // Lines to other boxes' middles, then to their edges, and then to the grid: an arrow between two middles that are a point
+  // apart is not level, so a middle in reach wins over an edge however near. `mine` is what may meet them on one axis, and where the
   // grid is measured; the answer is how much to add.
   #snap(axis, mine, grid, others) {
     const side = axis === "x" ? "w" : "h", near = 5 / this.#scale;
-    let best = null;
+    let best = null, level = null;
     for (const other of others) for (const theirs of [other[axis], other[axis] - other[side] / 2, other[axis] + other[side] / 2]) for (const own of mine) {
       const middle = theirs === other[axis];
       if (own.middle !== undefined && own.middle !== middle) continue;
-      if (Math.abs(theirs - own.at) <= near && Math.abs(theirs - own.at) < Math.abs(best ?? Infinity)) best = theirs - own.at;
+      const far = theirs - own.at;
+      if (Math.abs(far) > near) continue;
+      if (own.middle && Math.abs(far) < Math.abs(level ?? Infinity)) level = far;
+      if (Math.abs(far) < Math.abs(best ?? Infinity)) best = far;
     }
-    return best ?? Math.round(grid / GRID) * GRID - grid;
+    return level ?? best ?? Math.round(grid / GRID) * GRID - grid;
   }
   #linesUp(boxes, others) {      // a thin line through each middle or edge two boxes share
     const lines = new Map();

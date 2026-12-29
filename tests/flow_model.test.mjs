@@ -204,6 +204,31 @@ for (const id of ["a", "b", "c", "d"]) for (const make of [(f) => M.removeNodes(
   same("comments and the unknown key outlive any edit", [after.includes("// first"), after.includes('/* the last, (with) "odd" things */'), id === "c" || after.includes('meaning: calls("x", [y])') || id === "d"], [true, true, true]);
 }
 
+// ---- a kit ----
+{
+  const kit = { pieces: [{ id: "db", name: "Database", shape: "db", colour: 5, size: [80, 40], drawn: false }, { id: "sun", name: "Sun", shape: "rect", colour: null, size: null, drawn: true }, { id: "app", name: "App", shape: "pill", colour: 1, size: null, drawn: false }],
+    arrows: [{ id: "request", line: "solid", heads: "end", colour: null, width: null }, { id: "message", line: "dashed", heads: "end", colour: 4, width: 1.5 }, { id: "cable", line: "solid", heads: "none", colour: null, width: 2 }] };
+  const named = (name) => (name === "Mine" ? kit : null), withKit = (source, make) => { const flow = M.readFlow(source, named); if (flow.reason) throw new Error(flow.reason); const e = M.edit(flow, make(flow)); return e ? M.applied(source, e) : source; };
+  const boxes = (inside) => `#flow(kit: "Mine", (${inside}), edges: none)`, look = ({ shape, colour, size, drawn }) => [shape, M.colourOf({ shape, colour }), size, drawn];
+  const all = M.readFlow(boxes('("a", "A", (kind: "db")), ("b", "B", "hex", 2, (kind: "db", size: (90pt, 50pt))), ("c", "C", (kind: "sun")), ("d", "D", "pill", (kind: "sun")), ("e", "E", (kind: "none such")), ("f", "F")'), named);
+  same("a box is what its piece is, but for what it says itself", all.nodes.map(look), [["db", 5, [80, 40], false], ["hex", 2, [90, 50], false], ["rect", 1, null, true], ["pill", 3, null, false], ["rect", 1, null, false], ["rect", 1, null, false]]);
+  same("with no kit at hand it is what it says", look(M.readFlow(boxes('("a", "A", (kind: "db")),')).nodes[0]), ["rect", 1, null, false]);
+  const one = boxes('("a", "A", (kind: "db"))' + ",");
+  same("another shape is said, the piece's own is not", [withKit(one, (f) => M.setShape(f, "a", "rect")), withKit(boxes('("a", "A", "hex", 3, (kind: "db"))' + ","), (f) => [M.setShape(f, "a", "db"), M.setColour(f, "a", 5)]), withKit(one, (f) => M.setColour(f, "a", 5))],
+    [boxes('("a", "A", "rect", (kind: "db"))' + ","), one, one]);
+  same("a place leaves the kind", withKit(one, (f) => M.place(f, { a: { at: [1, 2], size: [90, 50] } })), boxes('("a", "A", (kind: "db", at: (1pt, 2pt), size: (90pt, 50pt)))' + ","));
+  const line = (edges) => `#flow(kit: "Mine", (("a", "A"), ("b", "B")), edges: (${edges},))`, arrow = (text) => { const edge = M.readFlow(line(text), named).edges[0]; return [edge.kind, edge.heads, edge.line, edge.colour, edge.width]; };
+  same("an arrow is what its kind is, but for what it says itself", ['("a", "b", (kind: "message"))', '("a", "b", "x", "plain", (kind: "message", line: "dotted"))', '("a", "b", "", "both", (kind: "cable"))', '("a", "b", (kind: "cable", colour: 2))'].map(arrow),
+    [["message", "end", "dashed", 4, 1.5], ["message", "none", "dotted", 4, 1.5], ["cable", "both", "solid", null, 2], ["cable", "none", "solid", 2, 2]]);
+  same("a new arrow of a kind", withKit(line('("a", "b")'), (f) => M.connect(f, "b", "a", { kind: "request", leave: "top" })), line('("a", "b"), ("b", "a", (kind: "request", from: "top"))'));
+  const turned = (text, change) => withKit(line(text), (f) => M.setEdge(f, 0, change)).slice(line("").indexOf("edges: (") + 8, -3);
+  same("another kind takes its look with it, and nothing else goes", [turned('("a", "b", "x", "dashed", (colour: 3, from: "top", note: 1))', { kind: "request" }), turned('("a", "b", (kind: "message"))', { kind: "cable" }), turned('("a", "b", (kind: "message"))', { kind: null })],
+    ['("a", "b", "x", (from: "top", note: 1, kind: "request"))', '("a", "b", (kind: "cable"))', '("a", "b")']);
+  same("what differs from the kind is said, what is the same again is not", [turned('("a", "b", (kind: "message"))', { line: "solid" }), turned('("a", "b", (kind: "message", line: "solid"))', { line: "dashed" }), turned('("a", "b", (kind: "cable"))', { heads: "end" }), turned('("a", "b", "", "plain", (kind: "message"))', { heads: "end" })],
+    ['("a", "b", (kind: "message", line: "solid"))', '("a", "b", (kind: "message"))', '("a", "b", (kind: "cable", heads: "end"))', '("a", "b", (kind: "message"))']);
+  same("the first box of a list on lines gets one", withKit("#flow(kit: \"Mine\", (\n), edges: (\n))", (f) => M.addNode(f, { label: "A", keys: { kind: "db" } })), '#flow(kit: "Mine", (\n  ("a", "A", (kind: "db")),\n), edges: none)');
+}
+
 for (const { what, got, want } of failures) console.log(`FAIL  ${what}\n      got  ${JSON.stringify(got)}\n      want ${JSON.stringify(want)}`);
 console.log(failures.length ? `${failures.length} of ${checks} checks failed` : `ok    ${checks} checks`);
 process.exit(failures.length ? 1 : 0);

@@ -1,12 +1,16 @@
 // Figures: the documents whose names end in .typ. Which there are comes from the document list and their text from the
 // server; also how a markdown document's embed of one is read and written. No page element here.
 //
-// Events: "changed" when a figure came, went or was written to.
+// Events: "changed" when a figure came, went or was written to; "kits" first when it was a kit (kits/name.typ), which
+// changes how other figures are drawn.
 import { api } from "./api.js?v=n2";
 import { noteSpans } from "./notes.js?v=n2";
 
 export const FOLDER = "figures";      // where a new one is made
 export const isFigure = (path) => /\.typ$/i.test(path || "");
+const isKit = (path) => /^kits\/[^/]+\.typ$/.test(path);
+// A blank flowchart that takes its pieces from a kit.
+export const fromKit = (kit) => `#flow(kit: ${JSON.stringify(kit)}, key: true, edges: none, (\n))\n`;
 export const figureName = (path) => path.slice(path.lastIndexOf("/") + 1).replace(/\.typ$/i, "");
 // What it is called in a list: with its folder, where that is not the usual one.
 export const figureLabel = (path) => (path.startsWith(FOLDER + "/") ? path.slice(FOLDER.length + 1) : path).replace(/\.typ$/i, "");
@@ -88,19 +92,27 @@ export function typstFences(text) {
 export class Figures extends EventTarget {
   #at = new Map();         // path → when it was last written
   #texts = new Map();      // path → { at, text: a promise, read: what it gave }
+  #kits = "";              // which kits there are, and when each was written
   loaded = false;          // the document list has been read
 
   // The documents as the list now has them.
   list(documents) {
     const now = new Map(documents.filter((d) => isFigure(d.path)).map((d) => [d.path, d.updated_at]));
     if (this.loaded && now.size === this.#at.size && [...now].every(([path, at]) => this.#at.get(path) === at)) return;
+    const kits = [...now].filter(([path]) => isKit(path)).map(([path, at]) => path + " " + at).sort().join("\n");
+    const kitsChanged = this.loaded && kits !== this.#kits;
     this.#at = now;
+    this.#kits = kits;
     this.loaded = true;
+    if (kitsChanged) this.dispatchEvent(new Event("kits"));
     this.dispatchEvent(new Event("changed"));
   }
 
-  // When it was last written; undefined when there is no such figure.
-  at(path) { return this.#at.get(path); }
+  // What tells one picture of it from another: when it was last written, and the kits. undefined when there is no such figure.
+  at(path) {
+    const written = this.#at.get(path);
+    return written === undefined ? undefined : written + " " + this.#kits;
+  }
   paths() { return [...this.#at.keys()].sort((a, b) => figureLabel(a).localeCompare(figureLabel(b), undefined, { numeric: true, sensitivity: "base" })); }
 
   source(path) {

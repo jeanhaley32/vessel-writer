@@ -1,7 +1,7 @@
 // The figures a markdown document embeds, ![caption](figures/name.typ), drawn in its rendered view with the caption
 // under the picture. A click opens the figure. Each follows its figure: when that is written to, it is drawn again.
-import { Picture } from "./figure-draw.js?v=n3E";
-import { figureTarget } from "./figure-store.js?v=n1F";
+import { Picture } from "./figure-draw.js?v=n4J";
+import { figureTarget } from "./figure-store.js?v=n1K";
 
 function make(tag, className, text) {
   const el = document.createElement(tag);

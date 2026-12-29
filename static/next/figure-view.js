@@ -9,10 +9,12 @@
 //                      Ctrl Z and Ctrl Y on the picture undo and redo in the source
 //   busy               set while something on the picture is being dragged: no new picture comes in until it no longer is
 //   "change" event     the source has changed, whoever did it
+//   stage              the element the picture is drawn in
+//   "source" event     another figure is on show, or none, or the source on show is about to be drawn
 //   "drawn" event      { source, figure, svg } for each new picture, a new theme's too: what it was drawn from, the
 //                      .typst-figure element, and the <svg> in its shadow root. `drawn` holds the last of them.
 import { historyKeymap } from "../vendor/editor/vessel-editor.bundle.mjs?v=ed2";
-import { Picture } from "./figure-draw.js?v=n3E";
+import { Picture } from "./figure-draw.js?v=n4J";
 import { change } from "./notes.js?v=n2";
 
 const REDRAW_AFTER_MS = 600, EDITED_AFTER_MS = 1200, WIDE_PX = 760;
@@ -29,7 +31,8 @@ export class FigureView extends EventTarget {
     this.#work = work; this.#root = root;
     this.#failure = root.querySelector(".figure-failure");
     this.tools = root.querySelector(".figure-tools");
-    this.#picture = new Picture(root.querySelector(".figure-stage"), {
+    this.stage = root.querySelector(".figure-stage");
+    this.#picture = new Picture(this.stage, {
       viewer: true,
       parts: true,
       // not in the middle of a drag, and not one that is behind the source: the next one is on its way
@@ -58,7 +61,8 @@ export class FigureView extends EventTarget {
       this.#asked = this.drawn = null;
       this.#picture.clear();
       this.#say("", "");
-      this.#draw();
+      if (session) this.#draw();
+      else this.dispatchEvent(new Event("source"));
     } else if (session && this.source !== this.#asked) this.changed();
   }
 
@@ -78,6 +82,12 @@ export class FigureView extends EventTarget {
   }
 
   get source() { return this.#session?.view.state.doc.toString() ?? ""; }
+
+  // The same source draws otherwise now (a kit it names has changed).
+  redraw() {
+    this.#asked = null;
+    this.changed();
+  }
 
   replace(from, to, text, { soon = false } = {}) {
     const view = this.#session?.view;
@@ -102,6 +112,7 @@ export class FigureView extends EventTarget {
     this.#asked = source;
     this.#failed = false;
     this.#picture.draw(source);
+    this.dispatchEvent(new Event("source"));
   }
 
   // Typst's message, and under it the line it is about.

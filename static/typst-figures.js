@@ -9,6 +9,8 @@
 //     under root with a figure and starts drawing it; returns how many it found. viewer: a click opens the
 //     full-screen view. parts: a typst figure is asked for with its boxes and arrows marked, for an editor over it. A blueprint also gets a bar that downloads it as DXF, level JSON or the ASCII map,
 //     and when it has actors, the moving layer and its controls from blueprint-motion.js, loaded then.
+//   vesselTypst.forget(stale)  what was drawn from a source that stale(source) picks is asked for again the next time:
+//     for a change outside the source, such as to a kit it names.
 //
 // A figure is drawn when it comes near the visible part of the page, one at a time. What was drawn is
 // remembered by source and theme, so the reading view, which rebuilds its HTML on every refresh, puts a
@@ -76,8 +78,10 @@
       } catch (e) {
         result = { error: "the figure could not be drawn: the server did not answer" };
       }
-      if (keep) { done.set(key, result); if (done.size > 200) done.delete(done.keys().next().value); }
-      asking.delete(key);
+      if (asking.get(key) === p) {      // not forgotten while it was asked for
+        if (keep) { done.set(key, result); if (done.size > 200) done.delete(done.keys().next().value); }
+        asking.delete(key);
+      }
       return result;
     })();
     asking.set(key, p);
@@ -259,5 +263,9 @@
     return codes.length;
   }
 
-  window.vesselTypst = { renderIn };
+  function forget(stale) {
+    for (const known of [done, asking]) for (const key of [...known.keys()]) if (stale(key.slice(key.indexOf("\0", key.indexOf("\0") + 1) + 1))) known.delete(key);
+  }
+
+  window.vesselTypst = { renderIn, forget };
 })();

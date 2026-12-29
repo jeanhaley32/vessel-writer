@@ -285,7 +285,7 @@ try {
   // ---- the EPUB draws an embedded figure ----
   await write("Book/One.md", "# One\n\n![In the book](figures/Small.typ)\n\n![no](figures/nowhere.typ)\n");
   const epub = await page.evaluate(async () => {
-    const { makeBook } = await import("./static/next/book-epub.js?v=n2F");
+    const { makeBook } = await import("./static/next/book-epub.js?v=n3K");
     const bytes = new Uint8Array(await (await makeBook({ id: "", title: "Book", author: "" }, [{ path: "Book/One.md" }])).arrayBuffer());
     return new TextDecoder().decode(bytes);      // the files are stored as they are
   });
