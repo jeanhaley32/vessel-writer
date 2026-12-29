@@ -166,6 +166,12 @@ same("a chain closes over it", edges(change('#flow((("a","A"),("b","B"),("c","C"
 same("all of them", [nodes(change(LINES, (f) => M.removeNodes(f, ["a", "b", "c"]))), edges(change(LINES, (f) => M.removeNodes(f, ["a", "b", "c"])))], [[], []]);
 same("the last arrow of a box leaves none, not a chain", change('#flow((("a", "A"), ("b", "B"), ("c", "C")), edges: (("a", "b"),))', (f) => M.removeNodes(f, ["a"])), '#flow((("b", "B"), ("c", "C")), edges: none)');
 
+// ---- copies ----
+same("copies are the text over again, with the arrows between them", change(CHART, (f) => M.copyNodes(f, [{ id: "c", as: "c-2", at: [10, 20] }, { id: "d", as: "d-2", at: [30, 40] }])).split("\n").filter((line) => line.includes("-2")),
+  ['  /* the last, (with) "odd" things */ ("d", "Done"), ("c-2", "Two\\nlines \\u{e9}\\\\", 4, "db", (kind: "database", at: (10pt, 20pt), size: (9e1pt, 34pt))), ("d-2", "Done", (at: (30pt, 40pt))),',
+    '  ("c-2", "d-2", none, (from: "right", to: "top-left", heads: "both", line: "dotted", colour: 3, width: 1.5pt, meaning: calls("x", [y]))),']);
+same("in a chain too", [edges(change(ONE, (f) => M.copyNodes(f, [{ id: "a", as: "x", at: [0, 0] }, { id: "b", as: "y", at: [9, 9] }]))), nodes(change(ONE, (f) => M.copyNodes(f, [{ id: "b", as: "y", at: [9, 9] }]))).at(-1)], [[["a", "b", {}], ["x", "y", {}]], ["y", "B", "db", 3, [9, 9], null]]);
+
 // ---- arrows ----
 const TWO = '#flow((("a", "A"), ("b", "B")), edges: (("a", "b"), ("b", "a", "back", "dashed", (note: 1, colour: 2))))';
 const arrow = (i, what) => change(TWO, (f) => M.setEdge(f, i, what)).slice(TWO.indexOf("edges: (") + 8, -2);

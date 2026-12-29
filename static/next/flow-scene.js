@@ -2,7 +2,7 @@
 // in it at once. A box that moved is its drawn group moved; one that was resized, renamed or made is drawn here, by
 // flow-shape.js and flow-route.js, close enough to what Typst will draw that taking its next drawing over is hardly seen.
 // It is told what the chart is, not what changed: whatever is as it was drawn is left, or put back, as it was drawn.
-import { colourOf } from "./flow-model.js?v=2J";
+import { colourOf } from "./flow-model.js?v=3Q";
 import { LABEL, LEADING, CAPS, TEXT_ROOM, WORDS, heightOf, leastFor, outline, roomIn, wordsBelow } from "./flow-shape.js?v=1E";
 import { Routes, lengthOf, pointAt, trace } from "./flow-route.js?v=1E";
 

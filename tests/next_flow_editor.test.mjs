@@ -116,7 +116,7 @@ await run(async (h) => {
     same("a drag is one undo", await h.source(), CHART);
   }
   await page.keyboard.press("Escape");
-  await h.one("a drag that lets nothing snap", async () => { const at = await h.point("d"), k = await h.scale(); await h.drag(at, [at[0] + 33 * k, at[1] + 17 * k], { keys: ["Alt"] }); }, async (source) => has("Alt: whole points, off the grid", source, '"pill", 6, (at: ('));
+  await h.one("a drag that lets nothing snap", async () => { const at = await h.point("d"), k = await h.scale(); await h.drag(at, [at[0] + 33 * k, at[1] + 17 * k], { keys: ["Control"] }); }, async (source) => has("Ctrl: whole points, off the grid", source, '"pill", 6, (at: ('));
   await h.drag(await h.point("c"), [600, 500], { drop: false }); await page.keyboard.press("Escape"); await page.mouse.up();
   same("Escape gives a drag up", await h.source(), CHART);
   report((await parts(page)).every((off) => off < 1.6), "and the box is back", await parts(page), "all < 1.6");
@@ -131,9 +131,9 @@ await run(async (h) => {
     await h.settled();
     has("and the box lines up with it", await h.source(), '("c", "Gamma", (at: (0pt, 180pt)))');
     const off = await h.point("c");
-    await h.drag(off, [off[0] + 3 * k, off[1] + 5 * k], { keys: ["Alt"] });
+    await h.drag(off, [off[0] + 3 * k, off[1] + 5 * k], { keys: ["Control"] });
     await h.settled();
-    has("with Alt it does not", await h.source(), '("c", "Gamma", (at: (3pt, 185pt)))');
+    has("with Ctrl it does not", await h.source(), '("c", "Gamma", (at: (3pt, 185pt)))');
   }
   {      // a row of other shapes and odd sizes, let go a little off: level all the same
     await h.open('#flow((("gate", "Is it signed?", "diamond", (at: (34pt, 50pt))), ("orders", "Orders", (at: (188pt, 91pt))), ("queue", "Queue", "chevron", (at: (324pt, 87pt))), ("worker", "Worker", "hex", (at: (412pt, 95pt), size: (61pt, 23pt))), ("post", "Post office", "house", (at: (516pt, 99pt)))), edges: (("gate", "orders"), ("orders", "queue"), ("queue", "worker"), ("worker", "post")))');

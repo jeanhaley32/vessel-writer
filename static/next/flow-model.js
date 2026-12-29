@@ -564,6 +564,20 @@ export function addNode(flow, node, { after = null, edge = null } = {}) {
   return patches;
 }
 
+// Copies of boxes, [{ id, as, at }], each its own text over again but for its name and place, and of the arrows between them.
+export function copyNodes(flow, copies) {
+  const names = new Map(copies.map(({ id, as }) => [id, as])), { source, nodeList } = flow, item = last(nodeList.items);
+  const anew = (list, ...patches) => { const { from, to, insert } = edit(flow, patches) ?? { from: list.to, to: list.to, insert: "" }; return source.slice(list.from, from) + insert + source.slice(to, list.to); };
+  const texts = copies.map(({ id, as, at }) => { const { list, keys } = nodeOf(flow, id); return anew(list, replaced(list.items[0].value, quoted(as)), setKeys(source, { list, keys }, { at: lengths(at) })); });
+  const line = startOfLine(source, item.from), indent = source.slice(line, item.from), between = line > nodeList.from && blank(indent) ? `,\n${indent}` : ", ";
+  const inner = flow.edges.filter((edge) => names.has(edge.from) && names.has(edge.to)), patches = [insertAfter(source, nodeList, nodeList.items.length - 1, texts.join(between))];
+  const arrows = inner.map((edge) => (flow.chained ? edgeText({ ...edge, from: names.get(edge.from), to: names.get(edge.to) })
+    : anew(edge.list, replaced(edge.parts.from, quoted(names.get(edge.from))), replaced(edge.parts.to, quoted(names.get(edge.to))))));
+  if (flow.chained) patches.push(writeEdges(flow, [...flow.edges.map(edgeText), ...arrows]));
+  else if (arrows.length) patches.push(insertAfter(source, flow.edgeList, flow.edgeList.items.length - 1, arrows.join(", ")));
+  return patches;
+}
+
 export const connect = (flow, from, to, look = {}) => added(flow, edgeText({ ...look, from, to }));
 
 // A chart that relies on its boxes being chained goes on doing so: what was on either side of the box is joined.
