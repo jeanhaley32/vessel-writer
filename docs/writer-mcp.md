@@ -7,7 +7,7 @@ to the writer. Build it with `go build -o bin/writer-mcp ./cmd/writer-mcp` and
 register it with your MCP client. Pass `-base` for the writer's URL and
 `-token-file` (or `WRITER_TOKEN`) when auth is on.
 
-It has forty tools: `doc_read`, `doc_list`, `doc_edit`, `doc_create`,
+It has forty-three tools: `doc_read`, `doc_list`, `doc_edit`, `doc_create`,
 `doc_delete`, `doc_move`,
 `doc_replace`, `doc_restore`, `deleted_list`, `doc_search`, `doc_history`, `doc_version`,
 `folder_create`, `folder_move`, `folder_delete`,
@@ -17,7 +17,11 @@ It has forty tools: `doc_read`, `doc_list`, `doc_edit`, `doc_create`,
 `lesson_start`, `lesson_narrate`, `lesson_say`, `lesson_panels`, `lesson_sheet`,
 `lesson_end`, `lesson_resume`, `lesson_state`, `lesson_recall`, `lesson_look`,
 `lesson_atlas`, `lesson_person` and `lesson_thing` (the last two write what
-people say and what things read; see docs/lessons-people.md).
+people say and what things read; see docs/lessons-people.md), and `morning_put`,
+`morning_get` and `morning_reply` for the [Morning page](morning.md): the first
+sends a whole day's page (its description tells the assistant how to fill one),
+the second reads it with the owner's ticks and notes, private things included,
+and the third answers a note.
 The first four board tools take an optional `board`, `main`
 when omitted. `board_snapshot` runs `tools/board_snapshot.py` (`-python`,
 `-snapshot` flags; `--board` on the script), which needs node,

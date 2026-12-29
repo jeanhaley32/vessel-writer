@@ -18,6 +18,9 @@ was saved), `rebase.js` carrying typing from one copy
 of a text to another, `side.js` the pane beside the document, `workspace-store.js` and `workspaces.js` the workspaces and
 their picker, `ask.js` the dialog that asks for a name, `book-store.js`, `books.js` and `book-epub.js` books (which folders
 are one and the order of their pages, the page bar and row menu entries, the EPUB), `journal.js` the Today button,
+`morning-store.js`, `morning-draw.js` and `morning.js` the Morning page ([morning.md](morning.md): what the server
+holds, how a day is drawn, and the button, the address and the way in and out; the document underneath stays open and
+is made inert. It is loaded only where the part is switched on),
 `tickets-data.js` and `tickets.js` the beads tracker and its pane, `figure-store.js` which documents are figures (`.typ`) and how one is embedded,
 `figure-draw.js` a figure's picture, `figure-view.js` one open as a document (its picture, and its source when asked for), `figure-embeds.js` those in a rendered view, `figure-actions.js`
 making one and putting one in a document, `figure-gallery.js` the Figures pane, `flow-model.js` a flowchart's boxes and arrows as its source
@@ -66,6 +69,8 @@ downloading everything, keyboard shortcut help, diagrams from the chat.
 
 Notes, which the current page has no like of, are in: Ctrl / in the editor, and a Notes switch on Preview. A document whose blocks cannot be matched to
 its lines shows none there. A book's EPUB leaves them out; a markdown download keeps them.
+
+The Morning page is in, which the current page has no like of.
 
 Step 4: books are in (a folder's row menu, the page bar with its contents, the EPUB), the journal's Today button, and phone and
 iPad, but for a way to ask about a passage on iOS, which brings no long press menu.

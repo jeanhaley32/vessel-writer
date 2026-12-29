@@ -316,6 +316,16 @@ What each part does and the rules it follows. The [README](../README.md) is the 
 - **writer-mcp.** A stdio MCP server, so an agent can read documents and work
   with comments through tools instead of hand-written HTTP calls. See below.
 
+## Morning (optional)
+
+One page a day of what needs you, which the assistant fills in from your calendar, mail, messages, tickets and alerts:
+at most five things, each to be marked done, put off until tomorrow or answered with a note; the day's meetings on a
+timeline; the alerts; who is waiting on you; what moved in the tickets. A source that was not read is said to be. One
+button hides what is marked private, on every device, for when the screen is shared. It takes a document's place in
+the writer, and the document stays open underneath. Off until switched on under Features
+([morning.md](morning.md), `backend/extensions/morning.py`, `static/next/morning.js`;
+`tests/test_morning.py`, `tests/next_morning.test.mjs`).
+
 ## Recall (optional)
 
 With a Postgres DSN configured, every new version is chunked, embedded with a

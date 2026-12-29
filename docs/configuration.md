@@ -54,7 +54,7 @@ once. A reverse proxy must pass on the `Host` the browser sent, port included
 | Variable | Default | What it does |
 |---|---|---|
 | `WRITER_ROOT` | `./data/writing` | documents, blobs, index |
-| `WRITER_STATE_DIR` | `./data/state` | comments, listening mode, uploads, the token file, the launcher list |
+| `WRITER_STATE_DIR` | `./data/state` | comments, listening mode, uploads, mornings, the token file, the launcher list |
 | `WRITER_HOST` / `WRITER_PORT` | `127.0.0.1` / `8791` | bind address (`run.sh`) |
 | `WRITER_ALLOWED_HOSTS` | empty | the names this writer answers to; empty answers any (see above) |
 | `WRITER_TOKEN` / `WRITER_TOKEN_FILE` | unset / `<state>/token` | owner token; auth is off without one |
