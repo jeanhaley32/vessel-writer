@@ -1,7 +1,7 @@
 // Draws one morning: what needs the owner, the alerts and who is waiting beside the day's meetings and the tickets.
 // Everything in a morning came through the assistant from mail, chat and tickets, so text is only ever set as text,
 // and a link is followed only when it is http, https, slack, mailto, a document of this writer or a path on its address.
-import { talkOf, things, unseen } from "./morning-store.js?v=n9";
+import { allDone, isDone, talkOf, things, three, unseen } from "./morning-store.js?v=n12";
 
 const DAY_PX = 58, HOUR = 36e5, SHORT = 45 * 6e4, DRAWN_AT_LEAST = 27 * 6e4;      // the last: what a meeting's box covers
 const WEB = /^(https?:|slack:|mailto:)/i, DOC = /^doc:/i, HERE = /^\/(?![/\\])/;      // the last: a path on this address
@@ -119,6 +119,12 @@ function gone(page, how, part, name) {
 // While some are hidden, an empty list is not said to be empty: what is private may be all there is.
 const unless = (page, words) => (page.private_hidden ? "" : words);
 
+// The day before is the morning before, which after a weekend is not yesterday.
+function lastThree({ date, unfinished }) {
+  const days = (noon(date) - noon(unfinished.date)) / 864e5;
+  return `One of ${Math.round(days) === 1 ? "yesterday" : noon(unfinished.date).toLocaleDateString([], { weekday: "long" })}'s three`;
+}
+
 function needs(page, how) {
   const all = things(page), put = all.filter((t) => t.mark === "tomorrow"), listed = all.filter((t) => t.mark !== "tomorrow");
   const list = el("ol", "mo-things", ...[...listed, ...put].map(({ item, number, mark, talk }) => {
@@ -131,12 +137,13 @@ function needs(page, how) {
     };
     const row = el("li", [done && "mo-done", off && "mo-off", talk?.handled && "mo-is-handled"].filter(Boolean).join(" "), el("span", "mo-rank", String(number ?? "")),
       el("div", "mo-body", el("p", "mo-what", link(item.what, item.link, how.openDoc)), el("p", "mo-why", item.why),
-        el("p", "mo-meta", off && el("b", "", "Tomorrow"), item.due && el("span", item.urgent ? "mo-now" : "", item.due),
+        el("p", "mo-meta", off && el("b", "", "Tomorrow"), page.unfinished?.ids.includes(id) && el("b", "", lastThree(page)), item.due && el("span", item.urgent ? "mo-now" : "", item.due),
           el("span", "mo-quiet", sourceOf(page, item.source)?.name ?? item.source_name ?? item.source)),
         line(how, ref, talk),
         thread(how, ref, talk)),
       el("div", "mo-acts", done ? act("Undo", "done", () => how.mark(id, "none")) : !off && act("Done", "done", () => how.mark(id, "done")),
         off ? act("Bring back", "tomorrow", () => how.mark(id, "none")) : !done && act("Tomorrow", "tomorrow", () => how.mark(id, "tomorrow")),
+        !done && !off && page.latest && act("One of today's three", "pick", () => how.pick(id)),
         !done && !off && page.latest && act("Work on this", "work", () => how.work(id)),
         talkButton(how, ref, item.what, "tool boxed")));
     row.dataset.id = id;
@@ -158,28 +165,30 @@ function links(page, how) {
   some && button(how.editing ? "Finished" : "Edit", "link-edit", () => how.edit(!how.editing), "mo-plain"));
 }
 
-// The three places above the list, and what the assistant would put there next.
-function desk(page, how) {
-  if (!page.slots) return null;
-  const some = page.slots.some(Boolean), next = page.suggested;
-  const slot = (held) => {
-    if (!held) return el("li", "mo-free-place mo-quiet", "Free");
-    if (!held.id) return el("li", "mo-quiet", "Private");
-    const ref = "needs:" + held.id, talk = talkOf(page, "needs", held.id), mine = held.turn === "owner";
+// What has to be done before the day ends: three at most, which the owner marks.
+function todaysThree(page, how) {
+  if (!page.three || (!page.latest && !page.three.length)) return null;
+  const mine = new Map(three(page).map((t) => [t.item.id, t]));
+  const card = (need) => {
+    if (!need.id) return el("li", "mo-quiet", "Private");
+    const { id } = need, ref = "needs:" + id, { number, talk } = mine.get(id), done = isDone(page, need), inHand = page.focus === id;
     how.drawn.add(ref);
-    const node = el("li", "", el("p", "mo-what", link(held.what, held.link, how.openDoc)),
-      el("p", "mo-step", el("b", mine ? "mo-yours" : "mo-quiet", mine ? "Your turn" : `${how.assistant}'s turn`), " ",
-        held.next || el("span", "mo-quiet", "No next step yet.")),
+    const node = el("li", [done && "mo-done", inHand ? "mo-in-hand" : page.focus && "mo-aside"].filter(Boolean).join(" "),
+      el("p", "mo-what", el("span", "mo-rank", String(number ?? "")), link(need.what, need.link, how.openDoc)), inHand && el("p", "mo-why", need.why),
+      need.next && !done && el("p", "mo-step", el("b", "", "Next: "), need.next),
       line(how, ref, talk), thread(how, ref, talk),
-      el("div", "mo-acts", button("Done", "slot-done:" + held.id, () => how.slot(held.id, { done: true })),
-        button("Back to the list", "slot-back:" + held.id, () => how.slot(held.id, { back: true })), talkButton(how, ref, held.what, "tool boxed")));
+      el("div", "mo-acts", page.latest && button(done ? "Undo" : "Done", "done:" + id, () => how.mark(id, done ? "none" : "done")),
+        page.latest && !done && (inHand ? button("Put down", "work:" + id, () => how.putDown(id)) : button("Work on this", "work:" + id, () => how.work(id))),
+        page.latest && !done && button("Back to the list", "back:" + id, () => how.back(id)), talkButton(how, ref, need.what, "tool boxed")));
     node.dataset.row = ref;
     return node;
   };
-  return el("section", "mo-panel mo-desk", heading("Working on now", ""),
-    some ? el("ol", "mo-places", ...page.slots.map(slot)) : el("p", "mo-quiet", "Nothing yet. “Work on this” puts a thing from the list here."),
-    next && el("div", "mo-next", el("p", "", `${how.assistant} suggests next: `, el("b", "", next.what), next.why && `. ${next.why}`),
-      el("div", "mo-acts", button("Work on this", "take-next", () => how.work(next.id)), button("Not now", "not-next", () => how.notNext()))));
+  return el("section", "mo-panel mo-three", heading("Today's three", page.three.length ? `${page.three.filter((need) => isDone(page, need)).length} of ${page.three.length} done` : ""),
+    page.three.length ? el("ol", "mo-chosen", ...page.three.map(card)) : el("p", "mo-quiet", "Nothing chosen yet. Which three have to be done today?"),
+    page.latest && allDone(page) && el("div", "mo-suggested", el("p", "", page.three.length === 3 ? "All three done." : "All done."),
+      el("div", "mo-acts", button("Choose the next three", "next-three", () => how.nextThree()))),
+    ...page.suggested.map((one) => el("div", "mo-suggested", el("p", "", `${how.assistant} suggests: `, el("b", "", one.what), one.why && `. ${one.why}`),
+      el("div", "mo-acts", button("One of today's three", "pick-suggested:" + one.id, () => how.pick(one.id)), button("Not now", "not-now:" + one.id, () => how.notNow(one.id))))));
 }
 
 // Meetings that overlap stand side by side.
@@ -318,7 +327,7 @@ function tickets(page, how) {
     ...gone(page, how, "tickets", (i) => i.title));
 }
 
-// The whole page for `page`, as GET /api/morning/{date} says it. `how`: assistant, today, mark(id, mark), work(id), slot(id, change), notNext(), askLink(link), removeLink(id), editing, edit(on), open (the refs
+// The whole page for `page`, as GET /api/morning/{date} says it. `how`: assistant, today, mark(id, mark), pick(id), back(id), work(id), putDown(id), nextThree(), notNow(id), askLink(link), removeLink(id), editing, edit(on), open (the refs
 // of the conversations that are unfolded), toggle(ref), composer(ref, listed), unhandle(ref), drafting(ref), openDoc(path),
 // go(date, ref), hide(on), and drawn, a set this fills with the refs of the rows that are on the page.
 export function drawMorning(page, how) {
@@ -331,7 +340,7 @@ export function drawMorning(page, how) {
   const old = page.latest && date < how.today, days = (noon(how.today) - noon(date)) / 864e5;
   const hide = button(page.hide_private ? "Show private" : "Hide private", "private", () => how.hide(!page.hide_private));
   hide.setAttribute("aria-pressed", String(page.hide_private));
-  const columns = el("div", "mo-pair", el("div", "mo-stack", desk(page, how), needs(page, how), alerts(page, how), waiting(page, how), handed(page, how)),
+  const columns = el("div", "mo-pair", el("div", "mo-stack", todaysThree(page, how), needs(page, how), alerts(page, how), waiting(page, how), handed(page, how)),
     el("div", "mo-stack", calendar(page, how), tickets(page, how)));
   // what was being written about may have left the page with a newer morning; the words are not thrown away. Hidden is not gone.
   const lost = page.hide_private ? [] : [...how.open].filter((ref) => how.drafting(ref) && !how.drawn.has(ref));

@@ -2,10 +2,10 @@
 // (?morning, ?morning=2026-12-29) and the way back. The document underneath stays open, its session saving what was
 // typed; it is only covered, and made inert so that nothing is typed into it unseen. Loaded only where the part is on.
 import { api } from "./api.js?v=n2";
-import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n15";
-import { left, MorningStore, news, talkOf, things, unseen } from "./morning-store.js?v=n9";
+import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n18";
+import { allDone, left, MorningStore, news, talkOf, things, three, unseen } from "./morning-store.js?v=n12";
 
-const STYLE = "static/next/morning.css?v=n14";
+const STYLE = "static/next/morning.css?v=n17";
 const REDRAW_MS = 60000, NOTE_CAP = 2000;      // redrawn for the time: the line at now, and a day that has ended
 const MARKED_MS = 3000, SOON = 20;             // how long a row pointed at stays marked, and tenths of a second it is waited for
 const JUST_SENT_MS = 120000;                   // how long after a message its row is still where the talking is
@@ -257,7 +257,7 @@ class Morning {
     } else {
       content = drawMorning(page, { assistant: this.#assistant, today: isoDay(new Date()), open: this.#open, drawn,
         mark: (id, mark) => this.#save(this.#store.mark(id, mark)), work: (id) => this.#work(id),
-        slot: (id, change) => this.#save(this.#store.slot(id, change)), notNext: () => this.#save(this.#store.suggest(null)),
+        pick: (id) => this.#pick(id), back: (id) => this.#save(this.#store.three(id, { back: true })), nextThree: () => this.#save(this.#store.nextThree()), putDown: (id) => this.#save(this.#store.three(id, { focus: false })), notNow: (id) => this.#save(this.#store.notNow(id)),
         editing: this.#editing, edit: (on) => { this.#editing = on; this.#draw(); }, askLink: (one) => this.#askLink(one),
         removeLink: (id) => this.#save(this.#store.link({ id, remove: true })), toggle: (ref) => this.#toggleTalk(ref), composer: (ref, listed) => this.#composer(ref, listed),
         drafting: (ref) => !!this.#drafts.get(ref)?.trim(), unhandle: (ref) => this.#unhandle(ref), openDoc: (path) => this.#openDoc(path),
@@ -315,20 +315,26 @@ class Morning {
     }
   }
 
-  // Into one of the three places, said to the assistant in the chat, and its document opened where it links to one.
-  // What the row says came from elsewhere, so it goes as a quotation and not as the owner's own words.
-  async #work(id) {
-    const page = this.#store.shown, { item, number } = things(page).find((t) => t.item.id === id) ?? {};
-    if (!item) return;
+  // One of the three to be done today. With three already, one of them goes back to the list, unless all are done.
+  async #pick(id) {
+    const page = this.#store.shown, chosen = page.three;
     let replace;
-    if (page.slots.every(Boolean)) {
-      replace = await this.#choose({ title: "All three places are taken. Which goes back to the list?",
-        choices: page.slots.map((held, i) => ({ value: i + 1, label: held.what ?? "Private" })) });
+    if (chosen.length >= 3 && !allDone(page)) {
+      replace = await this.#choose({ title: "There are three already. Which goes back to the list?",
+        choices: chosen.map((need, i) => ({ value: i + 1, label: need.what ?? "Private" })) });
       if (!replace) return;
     }
-    if (!await this.#save(this.#store.take(id, replace))) return;
+    await this.#save(this.#store.three(id, replace && { replace }));
+  }
+
+  // Said to the assistant in the chat, and its document opened where it links to one. One of the three is then the one in hand. What the row says came from
+  // elsewhere, so it goes as a quotation and not as the owner's own words.
+  #work(id) {
+    const page = this.#store.shown, { item, number } = [...three(page), ...things(page)].find((t) => t.item.id === id) ?? {};
+    if (!item) return;
     this.#tell(`Let's work on this${number ? `: number ${number}` : ""} on the Morning page (id ${id}).`, [item.what, item.link].filter(Boolean).join("\n"))
       .then((went) => { if (!went) this.#notice(`${this.#assistant} was not told: the message did not go out.`); });
+    if (page.three.some((need) => need.id === id)) this.#save(this.#store.three(id, { focus: true }));
     if (/^doc:/i.test(item.link ?? "")) this.#openDoc(item.link.slice(4));
   }
 

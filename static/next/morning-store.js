@@ -19,16 +19,19 @@ export function things(page) {
   return [...page.morning.needs, ...page.carried].map((item) => ({ item, number: own(page.numbers, item.id), mark: own(page.marks, item.id), talk: talkOf(page, "needs", item.id) }));
 }
 
-// What is being worked on, above the list: a place that is free is null, and one with a private thing in it while those are
-// hidden has no id. None on an earlier day.
-export const taken = (page) => (page.slots ?? []).filter((held) => held?.id);
+// Today's three, above the list. One that is private has no id while those are hidden.
+export const three = (page) => (page.three ?? []).filter((need) => need.id)
+  .map((item) => ({ item, number: own(page.numbers, item.id), mark: own(page.marks, item.id), talk: talkOf(page, "needs", item.id) }));
 
-export const left = (page) => things(page).filter((t) => !t.mark && !t.talk?.handled).length;
+export const isDone = (page, need) => (need.id ? own(page.marks, need.id) === "done" : need.done);
+export const allDone = (page) => page.three.length > 0 && page.three.every((need) => isDone(page, need));
+
+export const left = (page) => [...three(page), ...things(page)].filter((t) => !t.mark && !t.talk?.handled).length;
 
 // A row's own words for itself, wherever it is on the page.
 export function wordsOf(page, part, id) {
   const { morning } = page;
-  const rows = { needs: [...morning.needs, ...page.carried, ...taken(page)], calendar: morning.calendar, alerts: morning.alerts.items, waiting: morning.waiting, handed: morning.handed ?? [],
+  const rows = { needs: [...morning.needs, ...page.carried, ...three(page).map((t) => t.item)], calendar: morning.calendar, alerts: morning.alerts.items, waiting: morning.waiting, handed: morning.handed ?? [],
     tickets: [...morning.tickets.changed, ...morning.tickets.stuck] }[part] ?? [];
   const row = [...rows, ...(page.kept[part] ?? [])].find((r) => r.id === id);
   return row?.what ?? row?.name ?? row?.title ?? row?.from ?? "";
@@ -106,9 +109,9 @@ export class MorningStore extends EventTarget {
   }
 
   mark(id, mark) { return this.#post("mark", { id, mark }); }
-  take(id, replace) { return this.#post("take", { id, ...(replace && { replace }) }); }
-  slot(id, change) { return this.#post("slot", { id, ...change }); }
-  suggest(id) { return this.#post("suggest", { id }); }
+  three(id, change = {}) { return this.#post("three", { id, ...change }); }
+  nextThree() { return this.#post("three", { clear: true }); }
+  notNow(id) { return this.#post("suggest", { not_now: id }); }
   link(change) { return this.#post("link", change); }
   say(part, id, text) { return this.#post("note", { part, id, text }); }
   unhandle(part, id) { return this.#post("handled", { part, id, handled: false }); }

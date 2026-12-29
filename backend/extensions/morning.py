@@ -5,7 +5,7 @@ the conversations on its rows (morningtalk.py) and the rows carried over or kept
 morning, so a second one the same day keeps what was done and said.
 
 A thing put off (marked tomorrow) is carried into the next morning when that is put, whether or not the assistant
-lists it again. Ticks go on the latest morning only, so what is carried from a day no longer changes. A row that has
+lists it again, and so is one of the day's three that was not done. Ticks go on the latest morning only, so what is carried from a day no longer changes. A row that has
 a conversation is never taken off its day by a later put of that day: it is kept there.
 
 A morning is private. It stays in this writer's state folder, and what goes out on a stream is only its date.
@@ -47,7 +47,8 @@ MAX_BYTES = 256 * 1024       # one morning as sent
 NEEDS_MAX = 100
 AHEAD_DAYS = 2               # a date further ahead than this is a mistake, and would stay the latest for ever
 TEXT_CAP = 2000              # one message
-STEP_CAP = 500               # the next step of a thing being worked on, and why one is suggested
+THREE = 3                    # what has to be done today: this many at most
+STEP_CAP = 500               # the next step of one of them, and why one is suggested
 MESSAGES_MAX = 100           # messages on one row in one day
 DAY_MESSAGES_MAX = 600       # and on all the rows of a day
 PROBLEMS_SHOWN = 30
@@ -401,20 +402,18 @@ def _neighbours(book: talk.Book, date: str) -> tuple[str | None, str | None]:
     return next((d for d in book.dates if d < date), None), next((d for d in reversed(book.dates) if d > date), None)
 
 
-def _worked_on(date: str, book: talk.Book) -> dict[str, dict]:
-    """The things in the places above the list, by id. They are there on the latest morning only: an earlier one stays
-    as it was. What cannot be read is said by _view."""
-    if book.dates and date < book.dates[0]:
-        return {}
-    try:
-        return desk.items(desk.now())
-    except desk.Damaged:
-        return {}
+def _day_before(date: str, book: talk.Book) -> str | None:
+    return next((d for d in book.dates if d < date and book.day(d)), None)
+
+
+def _unfinished(record: dict) -> set[str]:
+    """Those of the day's three that were not done."""
+    return {one["id"] for one in record.get("three", []) if record["marks"].get(one["id"]) != "done"}
 
 
 def _carried(date: str, morning: dict, book: talk.Book, same_day: dict | None) -> list[dict]:
-    """The needs on the page besides those listed: what the day before put off, what is being worked on, and what a
-    refresh must not take away, which is what was ticked, talked about or sent back to the list."""
+    """The needs on the page besides those listed: what the day before put off or left of its three, and
+    what a refresh must not take away, which is the day's three and what was ticked, talked about or sent back."""
     carried, have = [], {need["id"] for need in morning["needs"]}
 
     def keep(record, wanted):
@@ -425,14 +424,15 @@ def _carried(date: str, morning: dict, book: talk.Book, same_day: dict | None) -
                 carried.append({"source_name": names.get(item["source"], item["source"]), **item})
 
     older, newer = _neighbours(book, date)
-    day_before = next((r for d in book.dates if d < date and (r := book.day(d))), None)
-    if day_before:
-        keep(day_before, lambda i: day_before["marks"].get(i) == "tomorrow")
+    before = _day_before(date, book)
+    if before:
+        record = book.day(before)
+        keep(record, lambda i: record["marks"].get(i) == "tomorrow" or i in _unfinished(record))
     if same_day:
-        keep(same_day, lambda i: i in same_day["marks"] or i in same_day.get("returned", []) or _talked(book, date, "needs", i))
+        stays = {*same_day["marks"], *same_day.get("returned", []), *(one["id"] for one in same_day.get("three", []))}
+        keep(same_day, lambda i: i in stays or _talked(book, date, "needs", i))
     elif newer and older and book.day(older):      # put between two days: it must not part what they share
         keep(book.day(older), lambda i: i in book.rows(newer)["needs"] and _talked(book, older, "needs", i))
-    carried += [item for key, item in _worked_on(date, book).items() if key not in have]
     return carried
 
 
@@ -508,25 +508,27 @@ def _elsewhere(book: talk.Book) -> list[dict]:
 
 def _numbers(date: str, book: talk.Book) -> dict[str, int]:
     """The number of each need, by id: its place among the needs as they were put, so that a tick moves no other. One
-    put off or being worked on keeps its place and has no number until it is back in the list."""
-    marks, taken = book.day(date)["marks"], _worked_on(date, book)
-    return {key: n for n, key in enumerate(book.rows(date)["needs"], 1) if marks.get(key) != "tomorrow" and key not in taken}
+    put off keeps its place and has no number until it is brought back."""
+    marks = book.day(date)["marks"]
+    return {key: n for n, key in enumerate(book.rows(date)["needs"], 1) if marks.get(key) != "tomorrow"}
 
 
-def _now_shown(now: dict, needs: list[dict], marks: dict) -> dict:
-    """What is being worked on, each with its row as the morning has it, and what the assistant suggests next while
-    that is still in the list."""
-    rows = {need["id"]: need for need in needs}
+def _round_done(record: dict) -> bool:
+    """Whether there are some of the three and all of them are done, so that the next may be chosen."""
+    return bool(record.get("three")) and not _unfinished(record)
 
-    def slot(held):
-        item = {**held["item"], **rows.get(held["item"]["id"], {})}
-        private = held["item"].get("private") or item.get("private")
-        return {**item, **({"private": True} if private else {}), "next": held["next"], "turn": held["turn"], "since": held["since"]}
 
-    said, taken = now["suggested"], desk.items(now)
-    need = rows.get(said["id"]) if said and said["id"] not in taken and said["id"] not in marks else None
-    return {"slots": [held and slot(held) for held in now["slots"]],
-            "suggested": need and {**{k: need[k] for k in ("id", "what", "private") if k in need}, "why": said["why"]}}
+def _three_shown(date: str, needs: list[dict], book: talk.Book) -> dict:
+    """The day's three, each with its row and its next step; what the assistant would have among them, while there is
+    a free place on the latest morning; and those of the day before that were not done."""
+    record, rows, before = book.day(date), {need["id"]: need for need in needs}, _day_before(date, book)
+    three = [{**rows[one["id"]], "next": one["next"]} for one in record.get("three", []) if one["id"] in rows]
+    free = date == book.dates[0] and (len(three) < THREE or _round_done(record))
+    said = [one for one in record.get("suggested", []) if one["id"] in rows and one["id"] not in record["marks"]] if free else []
+    left = [key for key in rows if key in _unfinished(book.day(before))] if before else []
+    focus = record.get("focus") if date == book.dates[0] and record.get("focus") in _unfinished(record) else None
+    return {"three": three, "focus": focus, "unfinished": {"date": before, "ids": left} if left else None,
+            "suggested": [{**{k: rows[one["id"]][k] for k in ("id", "what", "private") if k in rows[one["id"]]}, "why": one["why"]} for one in said]}
 
 
 def _view(date: str, book: talk.Book) -> dict:
@@ -547,26 +549,21 @@ def _view(date: str, book: talk.Book) -> dict:
     morning, kept = record["morning"], {}
     for part in talk.PARTS[1:]:
         rows[part], kept[part] = rows[part][:len(talk.sent_rows(morning, part))], rows[part][len(talk.sent_rows(morning, part)):]
-    now, damaged = {}, []
-    if date == book.dates[0]:
-        try:
-            now = _now_shown(desk.now(), rows["needs"], record["marks"])
-        except desk.Damaged:
-            damaged.append("What you are working on")
-    links = []
+    chosen = _three_shown(date, rows["needs"], book)
+    links, damaged = [], []
     try:
         links = desk.links()
     except desk.Damaged:
         damaged.append("The links")
-    taken = {held["id"] for held in now.get("slots", []) if held}
-    listed = lambda needs: [n for n in needs if n["id"] not in taken]
+    above = {need["id"] for need in chosen["three"]}
+    listed = lambda needs: [n for n in needs if n["id"] not in above]
     needs, changed = len(morning["needs"]), len(morning["tickets"]["changed"])
     morning = {**morning, "needs": listed(rows["needs"][:needs]), "calendar": rows["calendar"], "waiting": rows["waiting"],
                "alerts": {**morning["alerts"], "items": rows["alerts"]},
                "tickets": {"changed": rows["tickets"][:changed], "stuck": rows["tickets"][changed:]},
                **({"handed": rows["handed"]} if "handed" in morning else {})}
     return {"date": date, "latest": date == book.dates[0], "dates": book.dates, "morning": morning,
-            "carried": listed(rows["needs"][needs:]), **now, "links": links, "damaged": damaged, "kept": kept, "marks": record["marks"], "numbers": _numbers(date, book), "talk": said_on,
+            "carried": listed(rows["needs"][needs:]), **chosen, "links": links, "damaged": damaged, "kept": kept, "marks": record["marks"], "numbers": _numbers(date, book), "talk": said_on,
             "elsewhere": _elsewhere(book), "unanswered": _unanswered(book), "hide_private": _hiding(),
             "notes": {}}      # for a tab still running the page from before conversations
 
@@ -584,11 +581,13 @@ def _without_private(view: dict) -> dict:
         return kept
 
     needs, carried = open_("needs", morning["needs"]), open_("needs", view["carried"])
-    now = {}
-    if "slots" in view:      # a place that is taken is said to be, and by nothing else
-        shown, suggested = open_("needs", [held for held in view["slots"] if held]), view["suggested"]
-        now = {"slots": [held and (held if held in shown else {"private": True}) for held in view["slots"]],
-               "suggested": None if suggested and suggested.get("private") else suggested}
+    shown, unfinished = open_("needs", view["three"]), view["unfinished"]
+    ids = [key for key in unfinished["ids"] if key in there["needs"]] if unfinished else []
+    chosen = {      # of one that is hidden, only that it is one of the three and whether it is done
+        "three": [need if need in shown else {"private": True, "done": view["marks"].get(need["id"]) == "done"} for need in view["three"]],
+        "suggested": [one for one in view["suggested"] if not one.get("private")],
+        "focus": view["focus"] if view["focus"] in there["needs"] else None,
+        "unfinished": {**unfinished, "ids": ids} if ids else None}
     calendar = [{"title": "Private", "start": e["start"], "end": e["end"], "private": True} if e.get("private") else e
                 for e in morning["calendar"]]      # no id: one made from a title would tell of it
     hidden += sum(bool(e.get("private")) for e in morning["calendar"])
@@ -598,7 +597,7 @@ def _without_private(view: dict) -> dict:
                "alerts": {**morning["alerts"], "items": open_("alerts", morning["alerts"]["items"])},
                "tickets": {key: open_("tickets", rows) for key, rows in morning["tickets"].items()},
                **({"handed": open_("handed", morning["handed"])} if "handed" in morning else {})}
-    return {**view, **now, "morning": morning, "carried": carried, "kept": kept, "unanswered": [], "private_hidden": hidden,
+    return {**view, **chosen, "morning": morning, "carried": carried, "kept": kept, "unanswered": [], "private_hidden": hidden,
             "marks": {i: mark for i, mark in view["marks"].items() if i in there["needs"]},
             "numbers": {i: n for i, n in view["numbers"].items() if i in there["needs"]},
             "talk": {part: shown for part, on in view["talk"].items() if (shown := {i: said for i, said in on.items() if i in there[part]})},
@@ -682,9 +681,18 @@ async def put_morning(date: str, request: Request):
         book = _book()
     record = {"morning": morning, "carried": _carried(date, morning, book, same_day),
               "kept": _kept(date, morning, book, same_day), "marks": same_day["marks"] if same_day else {},
-              "returned": same_day.get("returned", []) if same_day else [],
+              **{key: same_day.get(key, []) if same_day else [] for key in ("returned", "three", "suggested")},
+              "focus": same_day.get("focus") if same_day else None,
               "talk": same_day["talk"] if same_day else {}, "notes": {}}
+    if not book.dates or date >= book.dates[0]:      # from when they were kept apart from the days: back to the list
+        done = {key for key, mark in (book.day(book.dates[0]) or {"marks": {}})["marks"].items() if mark == "done"} if book.dates else set()
+        have = talk.listed(record)["needs"]
+        back = [item for item in desk.earlier() if item["id"] not in done]
+        record["carried"] += [item for item in back if item["id"] not in have]
+        record["returned"] = [*record["returned"], *(item["id"] for item in back)]
     _save(date, record)
+    if not book.dates or date >= book.dates[0]:
+        desk.forget_earlier()
     _prune()
     _changed(date)
     book = _book()
@@ -756,30 +764,26 @@ async def mark(body: dict):
         record["marks"].pop(key, None)
     else:
         record["marks"][key] = wanted
+        if wanted == "tomorrow":
+            _leave(record, key)
+        _put_down(record, key)
     _save(date, record)
     _changed(date)
     return {"ok": True}
 
 
-# ---- what is being worked on ----
-
-def _now() -> dict:
-    try:
-        return desk.now()
-    except desk.Damaged as e:      # changed, it would be written over
-        raise HTTPException(500, f"what is being worked on cannot be read ({e} is damaged), so nothing was changed")
-
+# ---- the day's three ----
 
 def _owner_only(request: Request) -> None:
     if getattr(request.state, "role", None) == "assistant":
         raise HTTPException(403, "only the owner can do this")
 
 
-def _need_today(body: dict, book: talk.Book) -> tuple[str, str]:
+def _need_today(ident, book: talk.Book) -> tuple[str, str]:
     """(the latest morning, the id of a need on it)"""
     if not book.dates:
         raise HTTPException(404, "there is no morning yet")
-    date, _, key = _row({"id": body.get("id"), "date": book.dates[0]}, book)
+    date, _, key = _row({"id": ident, "date": book.dates[0]}, book)
     return date, key
 
 
@@ -791,88 +795,111 @@ def _step(body: dict, key: str) -> str:
     return text.strip()
 
 
-def _give_back(record: dict, item: dict, book: talk.Book, date: str) -> None:
-    """Into the list of the day again, which a refresh of that day does not take it off."""
-    if item["id"] not in book.rows(date)["needs"]:
-        record["carried"].append(item)
-    record["returned"] = [*record.get("returned", []), item["id"]]
+def _put_down(record: dict, key: str) -> None:
+    if record.get("focus") == key:
+        record["focus"] = None
 
 
-@router.post("/api/morning/take")
-async def take(body: dict, request: Request):
-    """The owner starting on a need: {id}, and with all the places taken {id, replace: 1 to 3}, whose thing goes back
-    to the list."""
-    _owner_only(request)
-    book, now, replace = _book(), _now(), body.get("replace")
-    date, key = _need_today(body, book)
-    if key in desk.items(now):
-        raise HTTPException(409, "that is being worked on already")
-    if replace is not None and (type(replace) is not int or not 1 <= replace <= desk.PLACES):
-        raise HTTPException(400, f"replace must be 1 to {desk.PLACES}")
-    if replace is None and None not in now["slots"]:
-        raise HTTPException(409, "all the places are taken: say which goes back to the list")
-    at = now["slots"].index(None) if replace is None else replace - 1
-    record, held = book.day(date), now["slots"][at]
-    if held:
-        _give_back(record, held["item"], book, date)
-    record["marks"].pop(key, None)
-    row = book.rows(date)["needs"][key]
-    names = {s["id"]: s["name"] for s in record["morning"]["sources"]}
-    now["slots"][at] = {"item": {"source_name": names.get(row["source"], row["source"]), **row, "id": key}, "next": "",
-                        "turn": "assistant", "since": time.time()}
-    if (now["suggested"] or {}).get("id") == key:
-        now["suggested"] = None
-    _save(date, record)
-    _write(desk.NOW, now)
-    _changed(date)
-    return {"ok": True, "place": at + 1}
+def _leave(record: dict, key: str) -> None:
+    """Out of the three, into the list, which a refresh of the day does not take it off."""
+    if any(one["id"] == key for one in record.get("three", [])):
+        record["three"] = [one for one in record["three"] if one["id"] != key]
+        record["returned"] = [*record.get("returned", []), key]
+        _put_down(record, key)
 
 
-@router.post("/api/morning/slot")
-async def slot(body: dict, request: Request):
-    """One thing being worked on: {id, next?, turn?: owner | assistant}, {id, done: true}, or from the owner {id, back: true}."""
-    book, now = _book(), _now()
-    at = next((n for n, held in enumerate(now["slots"]) if held and held["item"]["id"] == body.get("id")), None)
-    if at is None:
-        raise HTTPException(404, "nothing with that id is being worked on")
-    if not book.dates:
-        raise HTTPException(404, "there is no morning yet")
-    held, date, turn = now["slots"][at], book.dates[0], body.get("turn")
-    if turn not in (None, *desk.TURNS):
-        raise HTTPException(400, f"turn must be {' or '.join(desk.TURNS)}")
-    if body.get("done") is True or body.get("back") is True:
+@router.post("/api/morning/three")
+async def three(body: dict, request: Request):
+    """The owner marking a need as one of the three to be done today: {id}, and with three already {id, replace: 1 to 3},
+    which of them goes back to the list. Once all are done the next one marked begins anew, as {clear: true} does: the
+    done ones are then in the list. Of one of the three: {id, next} its next step, {id, done: true}, and from the
+    owner {id, back: true} and {id, focus: true}, which makes it the one in hand, or false, which puts it down."""
+    book = _book()
+    if body.get("clear") is True:
+        _owner_only(request)
+        if not book.dates:
+            raise HTTPException(404, "there is no morning yet")
+        _read(book.dates[0])
+        record = book.day(book.dates[0])
+        if not _round_done(record):
+            raise HTTPException(409, "not all of today's three are done")
+        record["three"] = []
+        _save(book.dates[0], record)
+        _changed(book.dates[0])
+        return {"ok": True}
+    date, key = _need_today(body.get("id"), book)
+    record, replace = book.day(date), body.get("replace")
+    chosen = record.setdefault("three", [])
+    one = next((one for one in chosen if one["id"] == key), None)
+    if any(body.get(change) for change in ("back", "done")) or "next" in body or "focus" in body:
+        if one is None:
+            raise HTTPException(404, "that is not one of today's three")
         if body.get("back") is True:
             _owner_only(request)
-        _read(date)
-        record = book.day(date)
-        _give_back(record, held["item"], book, date)
-        if body.get("done") is True:
-            record["marks"][held["item"]["id"]] = "done"
-        now["slots"][at] = None
-        _save(date, record)
+            _leave(record, key)
+        elif body.get("done") is True:
+            record["marks"][key] = "done"
+            _put_down(record, key)
+        elif "focus" in body:
+            _owner_only(request)
+            if body["focus"] is True:
+                if record["marks"].get(key) == "done":
+                    raise HTTPException(409, "that is done")
+                record["focus"] = key
+            else:
+                _put_down(record, key)
+        else:
+            one["next"] = _step(body, "next")
     else:
-        if "next" in body:
-            held["next"] = _step(body, "next")
-        held["turn"] = turn or held["turn"]
-    _write(desk.NOW, now)
+        _owner_only(request)
+        if one:
+            raise HTTPException(409, "that is one of today's three already")
+        if _round_done(record):
+            chosen.clear()
+            replace = None
+        if replace is not None and (type(replace) is not int or not 1 <= replace <= len(chosen)):
+            raise HTTPException(400, "replace must be the place of one of the three, from 1")
+        if replace is None and len(chosen) >= THREE:
+            raise HTTPException(409, "there are three already: say which goes back to the list")
+        new = {"id": key, "next": ""}
+        if replace is None:
+            chosen.append(new)
+        else:
+            old = chosen[replace - 1]["id"]
+            chosen[replace - 1] = new
+            _put_down(record, old)
+            record["returned"] = [*record.get("returned", []), old]
+        record["marks"].pop(key, None)
+        record["suggested"] = [said for said in record.get("suggested", []) if said["id"] != key]
+    _save(date, record)
     _changed(date)
     return {"ok": True}
 
 
 @router.post("/api/morning/suggest")
 async def suggest(body: dict):
-    """What the assistant would work on next, {id, why?}, which the owner may take. {id: null} takes it back."""
-    book, now = _book(), _now()
-    if body.get("id") is None:
-        now["suggested"] = None
+    """Which needs the assistant would have among the three, {ids: [{id, why}]}, instead of what it said before. Only the
+    owner marks one. {not_now: id} is the owner's no to one of them."""
+    book, ids = _book(), body.get("ids")
+    if not book.dates:
+        raise HTTPException(404, "there is no morning yet")
+    date = book.dates[0]
+    _read(date)
+    record = book.day(date)
+    if body.get("not_now"):
+        said = [one for one in record.get("suggested", []) if one["id"] != body["not_now"]]
     else:
-        date, key = _need_today(body, book)
-        if key in desk.items(now) or key in book.day(date)["marks"]:
-            raise HTTPException(409, "that is being worked on, done or put off already")
-        now["suggested"] = {"id": key, "why": _step(body, "why")}
-    _write(desk.NOW, now)
-    if book.dates:
-        _changed(book.dates[0])
+        if not isinstance(ids, list) or len(ids) > THREE or not all(isinstance(one, dict) for one in ids):
+            raise HTTPException(400, f"ids must be a list of at most {THREE}, each {{id, why}}")
+        said = [{"id": _need_today(one.get("id"), book)[1], "why": _step(one, "why")} for one in ids]
+        if len({one["id"] for one in said}) < len(said):
+            raise HTTPException(400, "each can be suggested once")
+        for one in said:
+            if one["id"] in record["marks"] or any(one["id"] == chosen["id"] for chosen in record.get("three", [])):
+                raise HTTPException(409, f"{one['id']} is one of the three, done or put off already")
+    record["suggested"] = said
+    _save(date, record)
+    _changed(date)
     return {"ok": True}
 
 

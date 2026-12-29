@@ -10,11 +10,16 @@ those.
 
 ## What the owner can do
 
-- **Work on this** puts a need in one of the three places above the list, "Working on now", tells the assistant so in
-  the chat, and opens the document when its link is one. It leaves the list, conversation and all, and stays in its
-  place over the days, whatever is put, until **Done**, which ticks it, or **Back to the list**. With the three taken, it is
-  asked which goes back. The assistant keeps the next step and whose turn it is (`morning_slot`), and may suggest what to
-  take up next (`morning_suggest`): that is only shown, with a button, and nothing is started by it.
+- **One of today's three** marks a need as having to be done before the day ends: it moves to "Today's three", above the
+  list, with its number and its conversation. With three there already it asks which goes back. **Done** crosses it off
+  there; **Back to the list** is for one not done. When all are done, **Choose the next three**, or marking another,
+  begins anew with the done ones in the list. They belong to the day: the next morning starts with none, and has
+  those not done in its list, listed again or not, with the words "One of yesterday's three". The assistant may set the
+  next step of one (`morning_three`) and suggest up to three, each with a reason (`morning_suggest`), which are shown
+  while there is a free place. Only the owner marks.
+- **Work on this** tells the assistant so in the chat, and opens the document when the row links to one. It marks nothing,
+  but one of today's three is then the one in hand: drawn larger, the others dimmed, until another is begun, or it is
+  done, sent back or **Put down**.
 - **Add link** puts a link of the owner's own at the top of the page, where it stays from day to day; **Edit** changes or
   removes them. The assistant can too (`morning_link`). One goes to what a row may link to, or to a path on the writer's
   own address, `/some-app/start`; all but documents open in a new tab.
@@ -139,20 +144,18 @@ notes, as before there were conversations, is read with each note and answer as 
 is put aside as `<date>.damaged-<time>` if the day is put again. Whether private things are hidden is in `<state dir>/morning.json`; if that file cannot be read,
 they are hidden.
 
-What is being worked on is in `<state dir>/morning-now.json` and the links in `<state dir>/morning-links.json`, apart
-from the days. When one of them cannot be read the page says so, and nothing is written over it.
+The links are in `<state dir>/morning-links.json`, apart from the days. When it cannot be read the page says so, and nothing is written over it.
 
 ## The routes
 
 | Route | What it does |
 |---|---|
 | `GET /api/morning` | the dates there are, latest first, and `hide_private` |
-| `GET /api/morning/{date}` or `/latest` | one morning, every row with its id, with `marks`, `numbers` (of the needs, by id; one put off or being worked on has none), `talk[part][id]`, `elsewhere` and `unanswered`; private things left out while hidden, unless `?all=1` |
+| `GET /api/morning/{date}` or `/latest` | one morning, every row with its id, with `marks`, `numbers` (of the needs, by id; one put off has none), `talk[part][id]`, `elsewhere` and `unanswered`; private things left out while hidden, unless `?all=1` |
 | `PUT /api/morning/{date}` | check and store a morning; answers with `carried`, `numbers` and `unanswered` |
 | `POST /api/morning/mark` | `{date, id, mark: done \| tomorrow \| none}` |
-| `POST /api/morning/take` | `{id, replace: 1 to 3}`, the owner's Work on this; `replace` only when all places are taken |
-| `POST /api/morning/slot` | `{id, next, turn: owner \| assistant}`, `{id, done: true}`, or the owner's `{id, back: true}` |
-| `POST /api/morning/suggest` | `{id, why}`, the assistant's; `{id: null}` takes it back |
+| `POST /api/morning/three` | the owner's `{id}`, with `replace: 1 to 3` when there are three, `{id, back: true}`, `{id, focus: true \| false}` and, when all are done, `{clear: true}`; `{id, next}` and `{id, done: true}` from either |
+| `POST /api/morning/suggest` | `{ids: [{id, why}]}`, the assistant's, in place of the last; `{not_now: id}`, the owner's |
 | `POST /api/morning/link` | `{name, link}` adds one, `{id, name, link}` changes it, `{id, remove: true}` takes it off |
 | `POST /api/morning/note` | `{date, part, id, text}`, the owner's message |
 | `POST /api/morning/reply` | `{part, id, text, handled, date, note}`, the assistant's; only `id` and `text` are required |
@@ -160,8 +163,9 @@ from the days. When one of them cannot be read the page says so, and nothing is 
 | `POST /api/morning/seen` | `{date, part, id, messages: [ids]}` |
 | `POST /api/morning/private` | `{hide: true \| false}` |
 
-The latest morning also has `slots`, three of a need with `next`, `turn` and `since`, or null for a free one, `suggested`
-(`id`, `what`, `why`, or null). Every day has `links` (`id`, `name`, `link`) and `damaged`, what could not be read. A thing in a slot is not under `needs` or `carried`.
+A day also has `three`, the needs marked for it with `next` (those are not under `needs` or `carried`), `focus` (the id of the one in hand, or null), `suggested` (`id`,
+`what`, `why`), `unfinished` (`date` and `ids`: those of the morning before that were not done, or null), `links` (`id`, `name`,
+`link`) and `damaged`, what could not be read.
 
 Where `part` is left out it means `needs`.
 

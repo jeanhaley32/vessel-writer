@@ -59,17 +59,21 @@
 .mo-off .mo-why { display: none; }
 .mo-is-handled .mo-what { color: var(--ink-3); }
 
-/* ---- what is being worked on ---- */
-.mo-places { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }
-.mo-places li { display: grid; align-content: start; gap: var(--s-1); min-width: 0; padding: var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); background: var(--bg); }
-.next .mo .mo-places .mo-free-place { border-style: dashed; background: none; }
-.mo-places .mo-what { font-size: var(--fs-3); }
+/* ---- today's three ---- */
+.mo-chosen { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }
+.mo-chosen li { display: grid; align-content: start; gap: var(--s-1); min-width: 0; padding: var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); background: var(--bg); }
+.mo-chosen .mo-what { font-size: var(--fs-3); }
+.mo-chosen .mo-in-hand { grid-column: 1 / -1; order: -1; padding: var(--s-4); border: 2px solid var(--accent); background: var(--surface); }
+.mo-chosen .mo-in-hand .mo-what { font-size: var(--fs-5); }
+.mo-aside { opacity: .78; }
+.mo-aside:is(:hover, :focus-within) { opacity: 1; }
+.mo-chosen .mo-rank { display: inline-block; margin-right: var(--s-2); font-size: var(--fs-4); }
 .mo-step { font-size: var(--fs-2); }
-.mo-yours { color: var(--accent); }
-.next .mo .mo-places .mo-acts { grid-column: 1; }
-.mo-desk .mo-acts { flex-wrap: wrap; margin-top: var(--s-1); }
-.mo-next { margin-top: var(--s-3); font-size: var(--fs-2); }
-@container mo-panel (max-width: 620px) { .mo-places { grid-template-columns: minmax(0, 1fr); } .mo-things .mo-acts { grid-column: 2; flex-wrap: wrap; } .mo-things li { grid-template-columns: minmax(28px, max-content) minmax(0, 1fr); } }
+.next .mo .mo-chosen .mo-acts { grid-column: 1; }
+.mo-three .mo-acts { flex-wrap: wrap; margin-top: var(--s-1); }
+.mo-suggested { margin-top: var(--s-3); font-size: var(--fs-2); }
+@container mo-panel (max-width: 620px) { .mo-chosen { grid-template-columns: minmax(0, 1fr); } }
+@container mo-panel (max-width: 900px) { .mo-things .mo-acts { grid-column: 2; flex-wrap: wrap; } .mo-things li { grid-template-columns: minmax(28px, max-content) minmax(0, 1fr); } }
 
 /* ---- the conversation on a row ---- */
 .mo-thread { display: grid; gap: var(--s-2); margin-top: var(--s-2); padding-left: var(--s-3); border-left: 2px solid var(--rule); font-size: var(--fs-2); }
@@ -106,7 +110,7 @@
 /* ---- one column, the calendar second; two where there is room ---- */
 .mo-pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); align-items: start; }
 .mo-stack { display: contents; }
-.mo-desk, .mo-needs { order: 1; }
+.mo-three, .mo-needs { order: 1; }
 .mo-today { order: 2; }
 .mo-alerts { order: 3; }
 .mo-waiting, .mo-handed { order: 4; }

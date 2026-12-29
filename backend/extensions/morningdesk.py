@@ -1,9 +1,5 @@
-"""What is on the Morning page whatever the day (extensions/morning.py): the things being worked on, in
-<state dir>/morning-now.json, and the owner's links, in <state dir>/morning-links.json.
-
-What is being worked on is apart from the days, so that no put of a morning touches it. A thing in one of the three places is also carried
-into each new morning, as one put off is: that is what keeps its conversation, its number and its place in the list
-for when it is sent back.
+"""What is on the Morning page whatever the day (extensions/morning.py): the owner's links, in
+<state dir>/morning-links.json.
 
 A file that is there and cannot be read is said to be damaged. It is never taken for an empty one, and never written over.
 """
@@ -17,11 +13,9 @@ import siteconfig
 
 log = logging.getLogger("vessel-writer.morning")
 
-NOW = siteconfig.STATE_DIR / "morning-now.json"
+EARLIER = siteconfig.STATE_DIR / "morning-now.json"      # what was being worked on, when that was kept apart from the days
 LINKS = siteconfig.STATE_DIR / "morning-links.json"
-PLACES = 3
 LINKS_MAX = 40
-TURNS = ("owner", "assistant")
 
 
 # What a row may link to, and a path on the writer's own address. A second slash or a backslash there would make it
@@ -48,24 +42,25 @@ def _read(path, empty, sound):
     raise Damaged(path.name)
 
 
-def _held(value) -> bool:
-    return value is None or (isinstance(value, dict) and isinstance(value.get("item"), dict) and isinstance(value["item"].get("id"), str)
-                             and isinstance(value["item"].get("what"), str) and value.get("turn") in TURNS and isinstance(value.get("next"), str))
-
-
-def now() -> dict:
-    """{slots: three of {item, next, turn, since} or None, suggested: {id, why} or None}."""
-    return _read(NOW, {"slots": [None] * PLACES, "suggested": None}, lambda v: (
-        isinstance(v, dict) and isinstance(v.get("slots"), list) and len(v["slots"]) == PLACES and all(map(_held, v["slots"]))
-        and (v.get("suggested") is None or (isinstance(v["suggested"], dict) and isinstance(v["suggested"].get("id"), str)))))
-
-
 def links() -> list[dict]:
     """[{id, name, link}], in the order they were added."""
     return _read(LINKS, {"links": []}, lambda v: isinstance(v, dict) and isinstance(v.get("links"), list) and all(
         isinstance(one, dict) and all(isinstance(one.get(k), str) for k in ("id", "name", "link")) for one in v["links"]))["links"]
 
 
-def items(now: dict) -> dict[str, dict]:
-    """The things being worked on, by id."""
-    return {held["item"]["id"]: held["item"] for held in now["slots"] if held}
+def earlier() -> list[dict]:
+    """The things that were being worked on, for the list. One that cannot be read has nothing for it."""
+    try:
+        held = [one["item"] for one in json.loads(EARLIER.read_text(encoding="utf-8"))["slots"] if one]
+        return [item for item in held if all(isinstance(item[key], str) for key in ("id", "what", "why", "source"))]
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        log.warning("%s cannot be read, and is left as it is: %s", EARLIER.name, e)
+        return []
+
+
+def forget_earlier() -> None:
+    """Once they are in the list. A file that could not be read is kept."""
+    if earlier():
+        EARLIER.unlink(missing_ok=True)

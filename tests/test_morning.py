@@ -385,102 +385,153 @@ class MarkTest(Case):
 
 
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
-class WorkingOnTest(Case):
-    """The three places above the list."""
+class ThreeTest(Case):
+    """Today's three: what has to be done before the day ends."""
 
     def do(self, what, expect=200, **body):
         status, out = self.call("POST", f"/api/morning/{what}", body)
         self.assertEqual(status, expect, out)
         return out
 
-    def slots(self, page=None):
-        return [held and held.get("id") for held in (page or self.get())["slots"]]
+    def three(self, page=None):
+        return [need.get("id") for need in (page or self.get())["three"]]
 
-    def test_a_need_is_taken_out_of_the_list_and_sent_back_to_its_number(self):
+    def test_a_need_is_marked_and_sent_back_and_keeps_its_number(self):
         self.put(morning(day(), needs=("disk", "review", "quote")))
-        self.assertEqual(self.do("take", id="review")["place"], 1)
+        self.do("three", id="review")
         page = self.get()
-        self.assertEqual((self.slots(page), self.ids(page), page["numbers"]), (["review", None, None], (["disk", "quote"], []), {"disk": 1, "quote": 3}))
-        self.assertEqual({k: page["slots"][0][k] for k in ("what", "source_name", "next", "turn")},
-                         {"what": "Deal with review", "source_name": "Tickets", "next": "", "turn": "assistant"})
-        self.do("take", id="review", expect=409)
-        self.do("take", id="nothing", expect=404)
-        self.do("slot", id="review", back=True)
-        page = self.get()
-        self.assertEqual((self.slots(page), self.ids(page)[0], page["numbers"]["review"]), ([None] * 3, ["disk", "review", "quote"], 2))
-
-    def test_it_stays_from_day_to_day_with_its_conversation_and_goes_back_to_a_later_list(self):
-        self.put(morning(day(1)))
-        self.do("take", id="review")
-        self.note(day(1), "review", "where were we")
-        self.put(morning(day(1), needs=("disk",)))
-        self.assertEqual(self.slots(), ["review", None, None])
-        self.put(morning(day(), needs=("disk", need("review", "Worded anew"))))
-        page = self.get()
-        self.assertEqual((self.slots(page), self.ids(page), page["slots"][0]["what"]), (["review", None, None], (["disk"], []), "Worded anew"))
+        self.assertEqual((self.three(page), self.ids(page), page["numbers"]), (["review"], (["disk", "quote"], []), {"disk": 1, "review": 2, "quote": 3}))
+        self.assertEqual((page["three"][0]["what"], page["three"][0]["next"]), ("Deal with review", ""))
+        self.do("three", id="review", expect=409)
+        self.do("three", id="nothing", expect=404)
+        self.put(morning(day(), needs=("disk",)))      # a refresh does not take it away, nor once it is sent back
+        self.assertEqual(self.three(), ["review"])
+        self.do("three", id="review", back=True)
         self.put(morning(day(), needs=("disk",)))
-        self.assertEqual(self.said(self.get(), "review"), [("owner", "where were we")])
-        self.do("slot", id="review", back=True)
-        for _ in range(2):      # a refresh of the day does not take it off
-            self.assertEqual(self.ids(self.get()), (["disk"], ["review"]))
-            self.put(morning(day(), needs=("disk",)))
-        self.assertEqual(self.said(self.get(), "review"), [("owner", "where were we")])
+        self.assertEqual((self.three(), self.ids(self.get())), ([], (["disk"], ["review"])))
 
-    def test_done_empties_the_place_and_ticks_the_row(self):
-        self.put(morning(day()))
-        self.do("take", id="disk")
-        self.do("slot", id="disk", done=True)
-        page = self.get()
-        self.assertEqual((self.slots(page), page["marks"], self.ids(page)[0]), ([None] * 3, {"disk": "done"}, ["disk", "review"]))
-
-    def test_with_all_taken_one_has_to_go_back(self):
+    def test_with_three_one_has_to_go_back(self):
         self.put(morning(day(), needs=("a", "b", "c", "d")))
         for ident in "abc":
-            self.do("take", id=ident)
-        self.do("take", id="d", expect=409)
-        self.do("take", id="d", replace=4, expect=400)
-        self.do("take", id="d", replace=2)
-        self.assertEqual((self.slots(), self.ids(self.get())[0]), (["a", "d", "c"], ["b"]))
+            self.do("three", id=ident)
+        self.do("three", id="d", expect=409)
+        self.do("three", id="d", replace=4, expect=400)
+        self.do("three", id="d", replace=2)
+        self.assertEqual((self.three(), self.ids(self.get())[0]), (["a", "d", "c"], ["b"]))
 
-    def test_the_assistant_says_the_next_step_and_only_suggests(self):
+    def test_done_stays_among_them_and_the_next_day_has_only_what_was_not(self):
+        self.put(morning(day(1), needs=("a", "b", "c", "d")))
+        for ident in "abc":
+            self.do("three", id=ident)
+        self.do("three", id="a", done=True)
+        page = self.get()
+        self.assertEqual((self.three(page), page["marks"]), (["a", "b", "c"], {"a": "done"}))
+        out = self.put(morning(day(), needs=("new", "c")))
+        page = self.get()
+        self.assertEqual((out["carried"], self.three(page), self.ids(page)), (["b"], [], (["new", "c"], ["b"])))
+        self.assertEqual(page["unfinished"], {"date": day(1), "ids": ["c", "b"]})
+        before = self.get(day(1))
+        self.assertEqual((self.three(before), before["marks"], before["unfinished"]), (["a", "b", "c"], {"a": "done"}, None))
+
+    def test_one_of_them_at_a_time_is_in_hand(self):
+        self.put(morning(day(), needs=("a", "b", "c", "SECRET")))
+        focus = lambda: self.get()["focus"]
+        for ident in ("a", "b", "SECRET"):
+            self.do("three", id=ident)
+        self.assertIsNone(focus())
+        self.do("three", id="c", focus=True, expect=404)
+        self.do("three", id="a", focus=True)
+        self.do("three", id="b", focus=True)
+        self.put(morning(day(), needs=("a", "b", "c", need("SECRET", private=True))))
+        self.assertEqual(focus(), "b")
+        for end in ({"focus": False}, {"done": True}):
+            self.do("three", id="b", focus=True)
+            self.do("three", id="b", **end)
+            self.assertIsNone(focus(), end)
+        self.do("three", id="b", focus=True, expect=409)
+        self.do("three", id="a", focus=True)
+        self.do("three", id="a", back=True)
+        self.assertIsNone(focus())
+        self.do("three", id="SECRET", focus=True)
+        self.do("private", hide=True)
+        self.assertIsNone(focus())
+
+    def test_once_all_are_done_the_next_can_be_chosen(self):
+        self.put(morning(day(), needs=("a", "b", "c", "d", "e")))
+        for ident in "abc":
+            self.do("three", id=ident)
+        for ident in "ab":
+            self.do("three", id=ident, done=True)
+        self.do("three", clear=True, expect=409)
+        self.do("three", id="c", done=True)
+        self.do("suggest", ids=[{"id": "d", "why": ""}])
+        self.assertEqual(len(self.get()["suggested"]), 1)
+        self.do("three", id="d")
+        page = self.get()
+        self.assertEqual((self.three(page), self.ids(page)[0], page["marks"], page["numbers"]["c"]), (["d"], ["a", "b", "c", "e"], dict.fromkeys("abc", "done"), 3))
+        self.do("three", id="d", done=True)
+        self.do("three", clear=True)
+        self.assertEqual((self.three(), self.ids(self.get())[0]), ([], ["a", "b", "c", "d", "e"]))
+
+    def test_one_put_off_leaves_them(self):
+        self.put(morning(day()))
+        self.do("three", id="disk")
+        self.mark(day(), "disk", "tomorrow")
+        self.assertEqual((self.three(), self.ids(self.get())[0]), ([], ["disk", "review"]))
+
+    def test_the_conversation_goes_with_it(self):
+        self.put(morning(day()))
+        self.note(day(), "review", "where were we")
+        self.do("three", id="review")
+        self.assertEqual(self.said(self.get(), "review"), [("owner", "where were we")])
+
+    def test_the_assistant_sets_the_next_step_and_only_suggests(self):
         server = self.start({}, token="t")
         send = lambda what, body: self.call("POST", f"/api/morning/{what}", body, server=server, headers=TOKEN)[0]
         self.call("PUT", f"/api/morning/{day()}", morning(day()), server=server, headers=TOKEN)
-        self.assertEqual(send("take", {"id": "disk"}), 403)
-        self.assertEqual(send("suggest", {"id": "disk", "why": "It blocks two others."}), 200)
-        page = self.call("GET", "/api/morning/latest", server=server, headers=TOKEN)[1]
-        self.assertEqual((page["slots"], page["suggested"]), ([None] * 3, {"id": "disk", "what": "Deal with disk", "why": "It blocks two others."}))
-        self.put(morning(day()))
-        self.do("take", id="disk")
-        self.do("slot", id="disk", next="Approve the clean-up", turn="owner")
-        self.assertEqual([self.get()["slots"][0][k] for k in ("next", "turn")], ["Approve the clean-up", "owner"])
-        self.do("slot", id="disk", turn="nobody", expect=400)
-        self.do("suggest", id="disk", expect=409)
-        self.do("suggest", id="review")
-        self.do("take", id="review")
-        self.assertIsNone(self.get()["suggested"])
+        self.assertEqual(send("three", {"id": "disk"}), 403)
+        self.put(morning(day(), needs=("a", "b", "c", "d")))
+        said = [{"id": "a", "why": "It blocks two others."}, {"id": "b", "why": ""}, {"id": "c", "why": ""}]
+        self.do("suggest", ids=said)
+        self.assertEqual(self.get()["suggested"][0], {"id": "a", "what": "Deal with a", "why": "It blocks two others."})
+        self.do("suggest", not_now="b")
+        self.do("three", id="a")
+        self.assertEqual([one["id"] for one in self.get()["suggested"]], ["c"])
+        self.do("three", id="a", next="Approve the clean-up")
+        self.assertEqual(self.get()["three"][0]["next"], "Approve the clean-up")
+        for wrong, status in ((said, 409), ([{"id": "b"}] * 2, 400), ([{"id": i} for i in "abcd"], 400), ([{"id": "gone"}], 404), (None, 400)):
+            self.do("suggest", ids=wrong, expect=status)
+        self.do("three", id="b")
+        self.do("three", id="d")
+        self.assertEqual(self.get()["suggested"], [], "there is no free place")
+        self.do("suggest", ids=[])
 
-    def test_a_private_one_is_only_a_place_that_is_taken(self):
+    def test_a_private_one_is_only_one_of_the_three(self):
+        self.put(morning(day(1), needs=("disk", need("SECRET-0", private=True))))
+        self.do("three", id="SECRET-0")
         self.put(morning(day(), needs=("disk", need("SECRET", private=True), need("SECRET-2", private=True))))
-        self.do("take", id="SECRET")
-        self.do("suggest", id="SECRET-2")
+        self.do("three", id="SECRET")
+        self.do("three", id="SECRET", done=True)
+        self.do("suggest", ids=[{"id": "SECRET-2", "why": "SECRET"}])
         self.do("private", hide=True)
-        self.put(morning(day(), needs=("disk", need("SECRET"), need("SECRET-2", private=True))))      # private once, it stays so
         page = self.get()
-        self.assertEqual((page["slots"], page["suggested"]), ([{"private": True}, None, None], None))
+        self.assertEqual((page["three"], page["suggested"], page["unfinished"]), ([{"private": True, "done": True}], [], None))
         self.assertNotIn("SECRET", json.dumps(page))
 
-    def test_a_damaged_file_is_said_and_never_written_over(self):
-        self.put(morning(day()))
+    def test_what_was_being_worked_on_before_there_were_three_goes_back_to_the_list(self):
         file = Path(self.server.tmp) / "state" / "morning-now.json"
-        for broken in ("{", '{"slots": []}'):
-            file.write_text(broken)
-            page = self.get()
-            self.assertEqual((page["damaged"], "slots" in page, self.ids(page)[0]), (["What you are working on"], False, ["disk", "review"]))
-            self.put(morning(day()))
-            self.do("take", id="disk", expect=500)
-            self.do("suggest", id=None, expect=500)
-            self.assertEqual(file.read_text(), broken)
+        held = lambda ident: {"item": {**need(ident), "source_name": "Tickets"}, "next": "", "turn": "assistant", "since": 1.0}
+        self.put(morning(day(1)))
+        file.write_text(json.dumps({"slots": [held("old"), None, held("disk")], "suggested": None}))
+        self.assertEqual((self.three(), self.ids(self.get())[0]), ([], ["disk", "review"]))
+        self.mark(day(1), "disk", "done")
+        for _ in range(2):
+            self.put(morning(day(), needs=("new",)))
+            self.assertEqual((self.three(), self.ids(self.get())), ([], (["new"], ["old"])))
+        self.assertFalse(file.exists())
+        file.write_text("{")      # damaged: no error, and it is left as it is
+        self.put(morning(day(), needs=("new",)))
+        self.assertEqual((self.get()["damaged"], file.read_text()), ([], "{"))
 
 
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")

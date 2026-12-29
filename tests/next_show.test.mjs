@@ -657,52 +657,103 @@ try {
   await page.click("#morning-btn");
   await pause(300);
 
-  // ---- working on now: "Work on this" ----
+  // ---- today's three, and Work on this ----
   const busy = morning(TODAY);
   busy.needs = [["one", "The first thing"], ["two", "Read the note", "doc:Note.md"], ["three", "The third thing"], ["four", "The fourth thing"]]
     .map(([id, what, link]) => ({ id, what, why: "Somebody waits.", source: "tickets", ...(link && { link }) }));
+  fs.rmSync(`${root}/state/mornings/${TODAY}.json`);      // or what was talked about above is kept in it
   await send("PUT", "api/morning/" + TODAY, busy);
   await page.evaluate(() => window.vesselNext.documents.open("Other.md"));
   await page.waitForFunction(() => window.vesselNext.documents.path === "Other.md");
   await openMorning();
   const inList = () => page.$$eval(".mo-things li", (all) => all.map((li) => li.dataset.id));
-  const places = () => page.$$eval(".mo-places li", (all) => all.map((li) => li.dataset.row ?? li.textContent));
+  const chosen = () => page.$$eval(".mo-chosen li", (all) => all.map((li) => li.dataset.row ?? li.textContent));
+  const aside = () => page.locator(".mo-three h2 small").innerText();
+  await page.waitForFunction(() => document.querySelectorAll(".mo-things li").length === 4);
+  same("with none marked it asks which", await page.locator(".mo-three .mo-quiet").innerText(), "Nothing chosen yet. Which three have to be done today?");
   await box.fill("a draft in the chat");
   await key("work:two").click();
   await page.waitForFunction(() => window.vesselNext.documents.path === "Note.md");
   await pause(500);
-  same("it tells the assistant in the chat, the row's words quoted, and the draft there stays", [said.map(({ text, quote }) => [text, quote]), await box.inputValue()],
+  same("Work on this tells the assistant in the chat, the row's words quoted, and the draft there stays", [said.map(({ text, quote }) => [text, quote]), await box.inputValue()],
     [[["Let's work on this: number 2 on the Morning page (id two).", "Read the note\ndoc:Note.md"]], "a draft in the chat"]);
-  same("the document it links to is opened", (await state()).up, false);
+  same("and opens the document it links to", (await state()).up, false);
   await page.goBack();
   await mo.waitFor();
-  await page.waitForSelector(".mo-places");
-  same("Back returns to the page, where the row has moved from the list to a place", [await places(), (await inList()).includes("two"), await page.$$eval(".mo-things .mo-rank", (all) => all.slice(0, 3).map((e) => e.textContent))],
-    [["needs:two", "Free", "Free"], false, ["1", "3", "4"]]);
-  await send("POST", "api/morning/slot", { id: "two", next: "Say whether the end is right", turn: "owner" });
-  await page.waitForSelector(".mo-yours");
-  same("its next step and whose turn it is are said", (await page.locator(".mo-places .mo-step").innerText()).replace(/\s+/g, " "), "Your turn Say whether the end is right");
+  await page.waitForSelector(".mo-things li");
+  same("it marks nothing", [await chosen(), await inList()], [[], ["one", "two", "three", "four"]]);
+  await key("pick:two").click();
+  await page.waitForSelector('.mo-chosen [data-row="needs:two"]');
+  same("marked, the row moves up with its number, and nothing is said in the chat",
+    [await chosen(), await inList(), await page.locator(".mo-chosen .mo-rank").innerText(), await aside(), said.length], [["needs:two"], ["one", "three", "four"], "2", "0 of 1 done", 1]);
+  await send("POST", "api/morning/three", { id: "two", next: "Say whether the end is right" });
+  await page.waitForSelector(".mo-step");
+  same("its next step is said", await page.locator(".mo-chosen .mo-step").innerText(), "Next: Say whether the end is right");
   await key("talk:needs:two").click();
-  same("it can be talked about there", await page.locator('.mo-places [data-key="draft:needs:two"]').count(), 1);
+  same("it can be talked about there", await page.locator('.mo-chosen [data-key="draft:needs:two"]').count(), 1);
   await page.keyboard.press("Escape");
+  await key("work:two").click();
+  await page.waitForFunction(() => document.querySelector("main > .mo").hidden);
+  for (let i = 0; i < 30 && said.length < 2; i++) await pause(100);
+  same("and worked on from there", said[1]?.text, said[0].text);
+  await page.goBack();
+  await mo.waitFor();
+  await page.waitForSelector('.mo-in-hand[data-row="needs:two"]');
+  await key("pick:one").click();
+  await page.waitForSelector('.mo-chosen [data-row="needs:one"]');
+  const inHand = () => page.$$eval(".mo-chosen li", (all) => all.map((li) => (li.matches(".mo-in-hand") ? "in hand" : li.matches(".mo-aside") ? "aside" : "")));
+  same("worked on, it is the one in hand, and the other is dimmed", [await inHand(), await page.locator(".mo-in-hand .mo-why").innerText()], [["in hand", "aside"], "Somebody waits."]);
+  if (shots) await shot("one-in-hand");
   await key("work:one").click();
-  await page.waitForSelector('.mo-places [data-row="needs:one"]');
-  await send("POST", "api/morning/suggest", { id: "three", why: "It is short." });
-  await page.waitForSelector(".mo-next");
-  same("a suggestion is only said", [await page.locator(".mo-next p").innerText(), await places()], ["Helper suggests next: The third thing. It is short.", ["needs:two", "needs:one", "Free"]]);
-  if (shots) await shot("working-on-now");
-  await key("take-next").click();
-  await page.waitForSelector('.mo-places [data-row="needs:three"]');
-  same("until the owner takes it up", await page.locator(".mo-next").count(), 0);
-  await key("work:four").click();
+  await page.waitForSelector('.mo-in-hand[data-row="needs:one"]');
+  same("starting another moves it", await inHand(), ["aside", "in hand"]);
+  await key("work:one").click();
+  await page.waitForSelector(".mo-in-hand", { state: "detached" });
+  same("and Put down ends it, with nothing said", [await inHand(), said.length], [["", ""], 3]);
+  await send("POST", "api/morning/suggest", { ids: [{ id: "three", why: "It is short." }, { id: "four", why: "" }] });
+  await page.waitForSelector(".mo-suggested");
+  same("suggestions are only said, with their reasons", [await page.locator(".mo-suggested p").allInnerTexts(), await chosen()],
+    [["Helper suggests: The third thing. It is short.", "Helper suggests: The fourth thing"], ["needs:two", "needs:one"]]);
+  if (shots) await shot("todays-three");
+  await key("not-now:four").click();
+  await page.waitForFunction(() => document.querySelectorAll(".mo-suggested").length === 1);
+  await key("pick-suggested:three").click();
+  await page.waitForSelector('.mo-chosen [data-row="needs:three"]');
+  same("until the owner marks one", [await chosen(), await page.locator(".mo-suggested").count()], [["needs:two", "needs:one", "needs:three"], 0]);
+  await key("pick:four").click();
   await page.click('#move .choices button:has-text("Read the note")');
-  await page.waitForSelector('.mo-places [data-row="needs:four"]');
-  same("with all three taken, the one chosen goes back to the list", [await places(), (await inList()).includes("two")], [["needs:four", "needs:one", "needs:three"], true]);
-  await key("slot-done:four").click();
-  await page.waitForSelector('.mo-things li.mo-done[data-id="four"]');
-  await key("slot-back:one").click();
+  await page.waitForSelector('.mo-chosen [data-row="needs:four"]');
+  same("with three already, the one chosen goes back to its place in the list", [await chosen(), await inList()], [["needs:four", "needs:one", "needs:three"], ["two"]]);
+  await key("done:four").click();
+  await page.waitForSelector('.mo-chosen li.mo-done[data-row="needs:four"]');
+  same("done, it stays there crossed off, with Undo", [await aside(), await key("done:four").innerText(), await key("back:four").count()], ["1 of 3 done", "Undo", 0]);
+  await key("back:one").click();
   await page.waitForSelector('.mo-things li[data-id="one"]');
-  same("done ticks it and frees the place, and back frees it too", await places(), ["Free", "Free", "needs:three"]);
+  same("one that is not done can go back", [await chosen(), await inList()], [["needs:four", "needs:three"], ["one", "two"]]);
+  await key("done:three").click();
+  await key("next-three").waitFor();
+  same("with all of them done it says so", [await page.locator(".mo-three .mo-suggested p").innerText(), await aside()], ["All done.", "2 of 2 done"]);
+  await key("next-three").click();
+  await page.waitForSelector('.mo-things li.mo-done[data-id="four"]');
+  same("and the next can be chosen, the done ones crossed off in the list with their numbers", [await chosen(), await page.locator('.mo-things li[data-id="four"] .mo-rank').innerText()], [[], "4"]);
+  await key("done:three").click();
+  await page.waitForSelector('.mo-things li[data-id="three"]:not(.mo-done)');
+  await key("done:four").click();
+  await page.waitForSelector('.mo-things li[data-id="four"]:not(.mo-done)');
+  await key("pick:four").click();
+  await page.waitForSelector('.mo-chosen [data-row="needs:four"]');
+  await key("pick:three").click();
+  await page.waitForSelector('.mo-chosen [data-row="needs:three"]');
+  await key("done:four").click();
+  await page.waitForSelector('.mo-chosen li.mo-done[data-row="needs:four"]');
+  const tomorrow = morning(day(-1));
+  await send("PUT", "api/morning/" + day(-1), { ...tomorrow, needs: tomorrow.needs.slice(0, 1) });
+  await page.waitForSelector('.mo-things li[data-id="three"]');
+  same("the next morning starts with none, and says which was left", [await chosen(), await page.locator('.mo-things li[data-id="three"] .mo-meta b').innerText(), await page.locator('.mo-things li[data-id="four"]').count()], [[], "One of yesterday's three", 0]);
+  await key("earlier").click();
+  await page.waitForSelector(".mo-chosen li");
+  same("the day before shows its three as they ended", [await chosen(), await aside(), await page.locator('.mo-three button:not([data-key^="talk:"])').count()], [["needs:four", "needs:three"], "1 of 2 done", 0]);
+  fs.rmSync(`${root}/state/mornings/${day(-1)}.json`);
   await page.click("#morning-btn");
   await box.fill("");
   await send("PUT", "api/morning/" + TODAY, morning(TODAY));
@@ -741,7 +792,7 @@ try {
   await phone.evaluate(() => document.querySelector("#morning-btn").click());
   await tab();
   same("the Morning page is put in front of the chat's sheet", [(await show({ morning: true, row: "three" })).shown, await phone.locator('.mo-shown[data-row="needs:three"]').isVisible(), await sheet(), await phone.locator("#show-back").isVisible()], [true, true, false, true]);
-  same("the places are one under the other, inside the screen", await phone.$$eval(".mo-places li, .mo-places li *, .mo-things .mo-acts *", (all) => [all.length > 3, all.every((e) => e.getBoundingClientRect().right <= innerWidth)]), [true, true]);
+  same("the three are one under the other, inside the screen", await phone.$$eval(".mo-chosen li, .mo-chosen li *, .mo-things .mo-acts *", (all) => [all.length > 3, all.every((e) => e.getBoundingClientRect().right <= innerWidth)]), [true, true]);
   if (shots) { await phone.evaluate(() => { document.querySelector(".mo").scrollTop = 0; }); await phone.screenshot({ path: path.join(shots, "phone-morning.png") }); }
   await phone.click("#show-back");
   await pause(500);

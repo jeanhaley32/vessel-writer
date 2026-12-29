@@ -135,16 +135,19 @@ type morningReplyArgs struct {
 	Note    string `json:"note,omitempty" jsonschema:"not needed: the id of the owner's message being answered"`
 }
 
-type morningSlotArgs struct {
-	ID   string  `json:"id" jsonschema:"the id of a thing under slots"`
-	Next *string `json:"next,omitempty" jsonschema:"its next step, in a sentence, at most 500 characters"`
-	Turn string  `json:"turn,omitempty" jsonschema:"owner or assistant: who the next step is up to"`
-	Done bool    `json:"done,omitempty" jsonschema:"true when the thing is finished: its place is free and it is ticked done"`
+type morningThreeArgs struct {
+	ID   string  `json:"id" jsonschema:"the id of one of the things under three"`
+	Next *string `json:"next,omitempty" jsonschema:"its next step, in a sentence, at most 500 characters; empty takes it off"`
+	Done bool    `json:"done,omitempty" jsonschema:"true when it is finished: it is crossed off"`
+}
+
+type morningSuggestion struct {
+	ID  string `json:"id" jsonschema:"the id of a need in the list"`
+	Why string `json:"why,omitempty" jsonschema:"why it has to be done today, in a sentence"`
 }
 
 type morningSuggestArgs struct {
-	ID  *string `json:"id" jsonschema:"the id of a need in the list; null takes the suggestion back"`
-	Why string  `json:"why,omitempty" jsonschema:"why that one next, in a sentence"`
+	IDs []morningSuggestion `json:"ids" jsonschema:"up to three, in place of those suggested before; empty takes them back"`
 }
 
 type morningLinkArgs struct {
@@ -211,19 +214,22 @@ func morningReply(ctx context.Context, c *Client, in morningReplyArgs) (*mcp.Cal
 	return nil, out, err
 }
 
-func morningSlot(ctx context.Context, c *Client, in morningSlotArgs) (*mcp.CallToolResult, map[string]any, error) {
+func morningThree(ctx context.Context, c *Client, in morningThreeArgs) (*mcp.CallToolResult, map[string]any, error) {
 	if in.ID == "" {
 		return nil, nil, fmt.Errorf("id is required")
 	}
-	if in.Next == nil && in.Turn == "" && !in.Done {
-		return nil, nil, fmt.Errorf("give next, turn or done")
+	if (in.Next == nil) == !in.Done {
+		return nil, nil, fmt.Errorf("give next or done, one of them")
 	}
 	var out map[string]any
-	err := c.do(ctx, "POST", "/api/morning/slot", in, &out)
+	err := c.do(ctx, "POST", "/api/morning/three", in, &out)
 	return nil, out, err
 }
 
 func morningSuggest(ctx context.Context, c *Client, in morningSuggestArgs) (*mcp.CallToolResult, map[string]any, error) {
+	if in.IDs == nil {
+		in.IDs = []morningSuggestion{}
+	}
 	var out map[string]any
 	err := c.do(ctx, "POST", "/api/morning/suggest", in, &out)
 	return nil, out, err
@@ -245,8 +251,8 @@ const morningPutDescription = "Fill in the owner's Morning page for one day. It 
 	"needs: only what takes the owner themself, most important first, as the page numbers them in your order. What " +
 	"breaks or blocks somebody today comes first, then what is due today, then the rest. There is no set number, and none is a " +
 	"fine answer. why says why it is today, not what it is.\n" +
-	"id: the same thing keeps the same id from day to day. A thing the owner put off comes back by itself, and so does what " +
-	"they are working on now (the answer lists both under carried). One they marked done stays off unless it truly needs " +
+	"id: the same thing keeps the same id from day to day. A thing the owner put off comes back by itself, and so does one " +
+	"of yesterday's three that was not done (the answer lists both under carried). One they marked done stays off unless it truly needs " +
 	"them again.\n" +
 	"sources: calendar, email, tickets and alerts must all be listed, and any other place such as slack. One you " +
 	"could not read or did not check is ok false with a note saying why. Never guess what it holds and put nothing " +
@@ -268,7 +274,7 @@ func registerMorningTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Too
 	mcp.AddTool(s, add(&mcp.Tool{
 		Name: "morning_get",
 		Description: "Read the latest Morning page, or one day's: the morning as it was put, every row with its id, what " +
-			"was carried over or kept, the owner's marks (done or tomorrow, by id), the numbers the needs have on the page (by id; one put off or being worked on has none), what they are working on now under slots, the conversations by part and id under " +
+			"was carried over or kept, the owner's marks (done or tomorrow, by id), the numbers the needs have on the page (by id; one put off has none), the three to be done today under three, the one of them they are on under focus, the conversations by part and id under " +
 			"talk, and under unanswered every conversation the owner spoke last in, with part, id, the row's own words and " +
 			"the messages. delivered false means their message never reached you any other way.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in morningGetArgs) (*mcp.CallToolResult, map[string]any, error) {
@@ -276,18 +282,18 @@ func registerMorningTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Too
 	})
 
 	mcp.AddTool(s, add(&mcp.Tool{
-		Name: "morning_slot",
-		Description: "Keep one of the up to three things the owner is working on now up to date (morning_get lists them " +
-			"under slots, with next and turn): its next step, whose turn it is, or that it is done. Set them whenever they " +
-			"change, so the page says how each stands. The owner alone puts things there and sends them back.",
-	}), func(ctx context.Context, _ *mcp.CallToolRequest, in morningSlotArgs) (*mcp.CallToolResult, map[string]any, error) {
-		return morningSlot(ctx, c, in)
+		Name: "morning_three",
+		Description: "Today's three are what the owner has marked as having to be done before the day ends (morning_get lists " +
+			"them under three). Set the next step of one of them when it changes, or say that it is done. The owner alone " +
+			"marks them and sends them back.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in morningThreeArgs) (*mcp.CallToolResult, map[string]any, error) {
+		return morningThree(ctx, c, in)
 	})
 
 	mcp.AddTool(s, add(&mcp.Tool{
 		Name: "morning_suggest",
-		Description: "Suggest which need the owner works on next. It is only shown to them, with a button to take it up: " +
-			"nothing is started by it. A new suggestion replaces the last.",
+		Description: "Suggest which needs should be among today's three, each with a reason. They are shown to the owner " +
+			"while there is a free place, with a button to mark each: nothing is marked by it. What was suggested before is replaced.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in morningSuggestArgs) (*mcp.CallToolResult, map[string]any, error) {
 		return morningSuggest(ctx, c, in)
 	})

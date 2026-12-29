@@ -122,7 +122,7 @@ func TestMorningReplyPosts(t *testing.T) {
 	}
 }
 
-func TestMorningSlotSuggestAndLinkPost(t *testing.T) {
+func TestMorningThreeSuggestAndLinkPost(t *testing.T) {
 	var got string
 	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -130,25 +130,25 @@ func TestMorningSlotSuggestAndLinkPost(t *testing.T) {
 		w.Write([]byte(`{"ok":true}`))
 	})
 	defer srv.Close()
-	ctx, empty, id := context.Background(), "", "disk"
-	morningSlot(ctx, c, morningSlotArgs{ID: "disk", Next: &empty, Turn: "owner"})
-	if got != `/api/morning/slot {"id":"disk","next":"","turn":"owner"}` {
+	ctx, empty := context.Background(), ""
+	morningThree(ctx, c, morningThreeArgs{ID: "disk", Next: &empty})
+	if got != `/api/morning/three {"id":"disk","next":""}` {
 		t.Errorf("sent %s", got)
 	}
-	morningSuggest(ctx, c, morningSuggestArgs{ID: &id, Why: "It blocks two."})
-	if got != `/api/morning/suggest {"id":"disk","why":"It blocks two."}` {
+	morningSuggest(ctx, c, morningSuggestArgs{IDs: []morningSuggestion{{ID: "disk", Why: "It blocks two."}}})
+	if got != `/api/morning/suggest {"ids":[{"id":"disk","why":"It blocks two."}]}` {
 		t.Errorf("sent %s", got)
 	}
 	morningSuggest(ctx, c, morningSuggestArgs{})
-	if got != `/api/morning/suggest {"id":null}` {
+	if got != `/api/morning/suggest {"ids":[]}` {
 		t.Errorf("sent %s", got)
 	}
 	morningLink(ctx, c, morningLinkArgs{Name: "The app", Link: "/some-app/start"})
 	if got != `/api/morning/link {"name":"The app","link":"/some-app/start"}` {
 		t.Errorf("sent %s", got)
 	}
-	if _, _, err := morningSlot(ctx, c, morningSlotArgs{ID: "disk"}); err == nil {
-		t.Error("a slot with nothing to change was sent")
+	if _, _, err := morningThree(ctx, c, morningThreeArgs{ID: "disk"}); err == nil {
+		t.Error("nothing to change was sent")
 	}
 }
 

@@ -96,7 +96,7 @@ func TestTheExpectedToolsAreAllRegistered(t *testing.T) {
 		"lesson_start", "lesson_narrate", "lesson_say", "lesson_panels", "lesson_sheet",
 		"lesson_end", "lesson_resume", "lesson_state", "lesson_recall", "lesson_look", "lesson_atlas",
 		"lesson_person", "lesson_thing",
-		"morning_put", "morning_get", "morning_reply", "morning_slot", "morning_suggest", "morning_link", "doc_show",
+		"morning_put", "morning_get", "morning_reply", "morning_three", "morning_suggest", "morning_link", "doc_show",
 	} {
 		if !got[want] {
 			t.Errorf("tool %q is not registered", want)
