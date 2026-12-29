@@ -70,7 +70,7 @@
    for it, so that nothing moves when it comes. */
 .mo-talkable { position: relative; }
 .next .mo :is(.mo-rows li, .mo-tape).mo-talkable { padding-right: 52px; }
-.next .mo .mo-talk { position: absolute; top: var(--s-1); right: 0; font-size: var(--fs-2); opacity: 0; }
+.next .mo .mo-talk { position: absolute; top: var(--s-1); right: 0; font-size: var(--fs-2); opacity: .6; }
 .mo-talkable:hover > .mo-talk, .mo-talkable:focus-within > .mo-talk, .next .mo .mo-talk[aria-expanded="true"] { opacity: 1; }
 .mo-tape > :is(.mo-line, .mo-thread) { grid-column: 1 / -1; }
 .next .mo .mo-elsewhere { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-2); }

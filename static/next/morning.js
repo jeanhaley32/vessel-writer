@@ -5,7 +5,7 @@ import { api } from "./api.js?v=n2";
 import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n9";
 import { left, MorningStore, news, talkOf, unseen } from "./morning-store.js?v=n3";
 
-const STYLE = "static/next/morning.css?v=n6";
+const STYLE = "static/next/morning.css?v=n8";
 const REDRAW_MS = 60000, NOTE_CAP = 2000;      // redrawn for the time: the line at now, and a day that has ended
 
 const dayIn = (text) => (/^\d{4}-\d{2}-\d{2}$/.test(text) ? text : null);      // it goes into the server's address
