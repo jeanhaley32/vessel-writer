@@ -7,7 +7,7 @@
 //
 //   vesselTypst.renderIn(root, { viewer })  replaces each pre > code.language-typst (or language-blueprint)
 //     under root with a figure and starts drawing it; returns how many it found. viewer: a click opens the
-//     full-screen view. A blueprint also gets a bar that downloads it as DXF, level JSON or the ASCII map,
+//     full-screen view. parts: a typst figure is asked for with its boxes and arrows marked, for an editor over it. A blueprint also gets a bar that downloads it as DXF, level JSON or the ASCII map,
 //     and when it has actors, the moving layer and its controls from blueprint-motion.js, loaded then.
 //
 // A figure is drawn when it comes near the visible part of the page, one at a time. What was drawn is
@@ -56,17 +56,17 @@
   // stopped renderer, or a network failure, is asked again next time.
   const done = new Map();       // kind + theme + source -> { svg } | { error }
   const asking = new Map();     // kind + theme + source -> Promise of the same
-  const keyOf = (kind, source, theme) => kind + "\0" + theme + "\0" + source;
+  const keyOf = (kind, source, theme, parts) => kind + (parts ? "+parts" : "") + "\0" + theme + "\0" + source;
 
-  function ask(kind, source, theme) {
-    const key = keyOf(kind, source, theme);
+  function ask(kind, source, theme, parts) {
+    const key = keyOf(kind, source, theme, parts);
     if (done.has(key)) return Promise.resolve(done.get(key));
     if (asking.has(key)) return asking.get(key);
     const p = (async () => {
       let result, keep = false;
       try {
         const res = await fetch(KINDS[kind].url, { method: "POST", credentials: "same-origin",
-          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source, theme }) });
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify(parts ? { source, theme, parts } : { source, theme }) });
         const body = await res.json().catch(() => ({}));
         if (res.ok && typeof body.svg === "string") { result = { svg: body.svg, motion: body.motion || null }; keep = true; }
         else {
@@ -87,6 +87,7 @@
   // --- a figure on the page ---
   const sources = new WeakMap();    // figure -> its source
   const kinds = new WeakMap();      // figure -> "typst" | "blueprint"
+  const marked = new WeakSet();     // figures drawn with their parts marked
   const drawnOf = new WeakMap();    // figure -> { svg, sheet } for the viewer
   const moving = new WeakMap();     // figure -> undoes its moving layer (blueprint-motion.js)
   const queue = [];
@@ -225,7 +226,7 @@
         const fig = queue.shift();
         const theme = themeName();
         if (!fig.isConnected || (fig.dataset.state !== "pending" && fig.dataset.theme === theme)) continue;
-        show(fig, await ask(kinds.get(fig), sources.get(fig), theme), theme);
+        show(fig, await ask(kinds.get(fig), sources.get(fig), theme, marked.has(fig)), theme);
         if (theme !== themeName()) enqueue(fig);     // the theme changed while it was being drawn
         await new Promise((ok) => setTimeout(ok));   // let input and paint in between drawings
       }
@@ -248,9 +249,10 @@
     for (const code of codes) {
       const source = code.textContent.replace(/\n$/, "");
       const kind = /\blanguage-blueprint\b/.test(code.className) ? "blueprint" : "typst";
-      const fig = figure(kind, source, opts && opts.viewer);
+      const fig = figure(kind, source, opts && opts.viewer), parts = !!(opts && opts.parts) && kind === "typst";
+      if (parts) marked.add(fig);
       code.parentElement.replaceWith(fig);
-      const known = done.get(keyOf(kind, source, theme));
+      const known = done.get(keyOf(kind, source, theme, parts));
       if (known) show(fig, known, theme);    // seen before: no flash of the placeholder
       else watch(fig);
     }

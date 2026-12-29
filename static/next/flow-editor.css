@@ -4,7 +4,7 @@
 .flow-editor { position: absolute; z-index: 1; pointer-events: none; font: var(--fs-2)/1.45 var(--ui-font, system-ui, sans-serif); }
 .flow-layer { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; outline: none; }
 .flow-layer > *, .flow-drop [data-slot="menu-content"] { pointer-events: auto; }
-.flow-layer:focus-visible .flow-field { stroke: var(--accent); stroke-width: calc(var(--px) * 1.5); }
+.flow-layer:focus-visible:not(:has(.chosen)) .flow-field { stroke: var(--accent); stroke-width: calc(var(--px) * 1.5); }
 .flow-field { fill: transparent; stroke: none; }
 .flow-editor[data-mode="place"] .flow-field, .flow-editor[data-mode="place"] .flow-box { cursor: crosshair; }
 .flow-editor[data-mode="connect"] .flow-box { cursor: crosshair; }
@@ -48,3 +48,10 @@
 .flow-editor.coarse .flow-bar .tool { min-height: 40px; min-width: 40px; padding-inline: var(--s-3); justify-content: center; }
 .flow-editor.coarse .flow-arrow .hit { stroke-width: calc(var(--px) * 40); }
 .flow-editor.coarse :is([data-slot="menu-item"], [data-slot="menu-radio-item"]) { min-height: 40px; }
+
+/* in the figure view (figure-view.js): room round the picture for the points and grips of a box at its edge */
+#figure-view .flow-host { padding: 32px; }
+#figure-view .flow-host:has(.flow-editor.coarse) { padding: 56px; }
+#work.alone :is(.flow-editor, .figure-tools) { display: none; }      /* Preview is for reading: a click there opens the picture full screen */
+.figure-tools > :is(.flow-off, .flow-bar) { margin: 0; }
+.figure-tools:not(:has(> :not([hidden]))) { display: none; }

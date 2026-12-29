@@ -45,9 +45,8 @@ const CHAIN = '#flow((("a", "One"), ("b", "Two"), ("c", "Three")))';
 const FAR = '#flow((("a", "Alpha", (at: (0pt, 0pt))), ("b", "Beta", (at: (200pt, 0pt))), ("c", "Gamma", (at: (120pt, 160pt)))), edges: (("a", "b"),))';
 
 // how far each box of the overlay is from the one drawn
-const parts = (page) => page.evaluate(() => {
+const parts = async (page, find = () => document.querySelector("#picture").shadowRoot.querySelector("svg")) => (await page.evaluateHandle(find)).evaluate((svg) => {
   const at = (el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };
-  const svg = document.querySelector("#picture").shadowRoot.querySelector("svg");
   const marks = Object.fromEntries([...svg.querySelectorAll("path")].filter((p) => /^10000\d$/.test(p.getAttribute("stroke-miterlimit"))).map((p) => [p.getAttribute("stroke-miterlimit") - 100000, at(p)]));
   return [...document.querySelectorAll(".flow-box")].map((el, i) => { const [x, y, w, h] = marks[i], [a, b, c, d] = at(el); return Math.max(Math.abs(a + c / 2 - x - w / 2), Math.abs(b + d / 2 - y - h / 2), Math.abs(c - w - 4), Math.abs(d - h - 4)); });
 });
@@ -409,6 +408,58 @@ try {
     await swipe(await t.point("c"), 24, 60);
     await t.settled();
     same("then it can be dragged, and the page stays", [await t.source() === FAR, await t.edits(), await t.page.evaluate(() => scrollY < 10)], [false, 1, true]);      // a few px are the picture's own growth
+  }
+  // ---- in the writer's own figure view ----
+  {
+    const send = (method, url, body) => fetch(base + url, { method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) }).then((r) => r.json());
+    await send("PUT", "api/doc", { path: "Way.typ", content: CHART, external: true });
+    await send("PUT", "api/doc", { path: "Time.typ", content: '#timeline(("1", "a"), ("2", "b"))', external: true });
+    const context = await browser.newContext({ viewport: { width: 1500, height: 900 } }), page = await context.newPage(), w = new Host(page);
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(base + "next", { waitUntil: "load" });
+    await page.waitForFunction(() => window.vesselNext?.documents && window.vesselNext.figureView);
+    await page.setViewportSize({ width: 1500, height: 880 });      // before there is any picture
+    await page.evaluate(() => window.vesselNext.documents.open("Way.typ"));
+    const text = () => page.evaluate(() => window.vesselNext.figureView.source);
+    const drawn = () => page.waitForFunction(() => { const v = window.vesselNext?.figureView; return v?.drawn && v.drawn.source === v.source && document.querySelector(".flow-layer")?.checkVisibility() && !document.querySelector(".flow-ghost, line.flow-live"); }, null, { timeout: 60000 });
+    const on = async (what) => { const offs = await parts(page, () => window.vesselNext.figureView.drawn.svg); report(offs.length > 3 && offs.every((off) => off < 1.6), what, offs, "all < 1.6"); };
+    await drawn();
+    await on("in the figure view the overlay is on the picture");
+    await w.click("c");
+    await page.waitForFunction(() => { const r = document.querySelector(".flow-bar-box"), s = document.querySelector(".figure-stage").getBoundingClientRect(), b = r.getBoundingClientRect(); return r.checkVisibility() && b.left >= s.left && b.right <= s.right && b.top >= s.top && b.bottom <= s.bottom; });
+    same("the bar of a box is inside the view, and the chart's own under the picture", await page.evaluate(() => !!document.querySelector(".figure-tools .flow-bar-chart")?.checkVisibility()), true);
+    await w.shot("next");
+    const from = await w.point("c");
+    await w.drag(from, [from[0] + 40, from[1] - 44]);
+    await page.waitForFunction((was) => window.vesselNext.figureView.source !== was, CHART);
+    await drawn();
+    await page.waitForFunction(() => !document.querySelector(".flow-layer").getAnimations().length);
+    has("a drag changes the document", await text(), '("c", "Carry on", (at: (');
+    await on("and the overlay is on the new picture");
+    same("which is another element, and the box is still chosen, and the keys still go to it", [await w.chosen(), await page.evaluate(() => document.activeElement.classList.contains("flow-layer"))], [["c"], true]);
+    const placed = await text();
+    await page.keyboard.press("ArrowUp"); await page.waitForFunction((was) => window.vesselNext.figureView.source !== was, placed); await drawn();
+    await page.keyboard.press("Control+z"); await page.waitForFunction((was) => window.vesselNext.figureView.source === was, placed); await drawn();
+    await page.keyboard.press("Control+z"); await page.waitForFunction((was) => window.vesselNext.figureView.source === was, CHART);
+    same("Ctrl Z on the picture undoes one step at a time", await text(), CHART);
+    await page.keyboard.press("Control+y"); await page.waitForFunction((was) => window.vesselNext.figureView.source === was, placed); await page.keyboard.press("Control+z"); await drawn();
+    await page.mouse.dblclick(...await w.point("a")); await w.words("In"); await page.waitForFunction((was) => window.vesselNext.figureView.source !== was, CHART);
+    for (let i = 0; i < 60 && !(await send("GET", "api/doc?path=Way.typ")).content.includes('"In"'); i++) await pause(250);
+    has("a new name is saved", (await send("GET", "api/doc?path=Way.typ")).content, '("a", "In", "pill"), // the way in');
+    await drawn();
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    await page.waitForFunction(() => window.vesselNext.figureView.drawn.figure.dataset.theme === "dark"); await drawn();
+    await on("another theme's picture too");
+    same("with the same box chosen", await w.chosen(), ["a"]);
+    await w.shot("next-dark");
+    await page.click("#preview-toggle button");
+    await page.waitForFunction(() => !document.querySelector(".flow-layer").checkVisibility());
+    same("Preview is for reading: no overlay and no buttons", await page.evaluate(() => document.querySelector(".figure-tools").checkVisibility()), false);
+    await page.click("#preview-toggle button");
+    await page.evaluate(() => window.vesselNext.documents.open("Time.typ"));
+    await page.waitForFunction(() => document.querySelector(".figure-tools .flow-off")?.checkVisibility(), null, { timeout: 60000 });
+    has("a figure that is no flowchart says so under its picture", await page.textContent(".flow-off"), "there is no flowchart in it");
+    await context.close();
   }
   same("nothing went wrong in the page", errors, []);
 } catch (e) {

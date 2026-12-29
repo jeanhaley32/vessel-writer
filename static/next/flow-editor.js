@@ -183,8 +183,8 @@ export class FlowEditor {
 
   // Over the picture, to the pixel, whatever the host has around it
   refresh() {
-    const svg = this.#svg;
-    if (!this.#drawn || !svg) return;
+    const svg = this.#drawn && this.#svg;
+    if (!svg) return;
     if (this.#glide?.playState === "running" && this.#glide.effect.target.isConnected) { this.#mark(); return; }      // measured now, it would be off by the rest of the way
     const root = this.#root.style;
     Object.assign(root, { left: "0px", top: "0px", width: "100px", height: "100px" });
@@ -387,7 +387,7 @@ export class FlowEditor {
     if (!this.#drawn || !this.#root.isConnected) return false;
     if (this.#flow.source !== source) {
       const flow = M.readFlow(source);
-      if (flow.reason) { this.#turnOff(flow.reason); return false; }
+      if (flow.reason) return false;      // half typed, most likely; if it stays so, the next drawing says it
       this.#flow = flow;
       this.#render();
     }

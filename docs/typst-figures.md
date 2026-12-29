@@ -33,6 +33,11 @@ The words in brackets are the caption. The figure is drawn again where it is emb
 moving a figure does not rewrite the embeds (no link between documents is rewritten). The page at `/` shows an
 embed as a picture that does not load.
 
+A flowchart there can be edited on its picture: click a box or an arrow for what can be done with it, double click to
+rename, drag to move (Alt lets go of the grid), pull an arrow out of one of the points round a box, Tab and the arrow keys
+for the same without a mouse. Every action is a small edit of the source, so Ctrl Z takes it back and the rest of the text
+stays as it was written. A chart whose boxes or arrows come from code (a variable, a loop) says so and is edited as text.
+
 For what is built over the picture, `static/next/figure-view.js` says what it offers: the source, replacing a range
 of it as one edit, a place for a toolbar and an event for each new drawing.
 
