@@ -415,6 +415,22 @@ try {
   await send("POST", "api/comments/resolve", { path: "Peek.md", id: talked });
   same("a comment resolved meanwhile takes its card with it", await becomes(says, null), null);
 
+  // ---- a line that does not break stays in its box ----
+  const LONG = "a line of code that goes on ".repeat(30);
+  await send("PUT", "api/doc", { path: "Wide.md", content: "# Wide\n\nOne here.\n\nTwo here.\n\nThree here.\n" });
+  for (const [quote, said] of [["One", "```\n" + LONG + "\n```"], ["Two", "- in a list\n\n      " + LONG], ["Three", "| " + "wide | ".repeat(40) + "\n| " + "--- | ".repeat(40)]]) await post("Wide.md", said, { quote });
+  await page.evaluate(() => window.vesselNext.documents.open("Wide.md"));
+  const parts = page.locator(".comments .threads .reply :is(pre, table)");
+  await becomes(() => parts.count(), 3);
+  await page.evaluate(() => document.querySelectorAll(".comments .thread.folded .fold").forEach((fold) => fold.click()));
+  await parts.last().waitFor({ state: "visible" });
+  same("comments with a long line of code or a wide table keep to the pane", await page.evaluate(() => {
+    const scroll = document.querySelector(".comments .scroll"), right = scroll.getBoundingClientRect().right;
+    scroll.scrollLeft = 500;
+    return [scroll.scrollLeft, [...scroll.querySelectorAll(".thread, .message, .reply")].every((el) => el.getBoundingClientRect().right <= right), scroll.querySelector("pre").scrollWidth <= scroll.querySelector("pre").clientWidth];
+  }), [0, true, true]);
+  await shot("long-line");
+
   same("no page errors", errors, []);
 } finally {
   await browser?.close();

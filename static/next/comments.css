@@ -18,8 +18,10 @@
 .top .count { font-weight: 600; color: var(--accent); }
 
 .comments { height: 100%; background: var(--bg); }
-.comments .scroll { height: 100%; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-4); }
+.comments .scroll { height: 100%; overflow: hidden auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-4); }
 .comments .scroll > * { flex: none; }
+/* a grid's column grows with a line that does not break, unless it is told not to */
+.comments :is(.notes, .threads, .messages, .resolved), .proposed-change, .comment-peek { grid-template-columns: minmax(0, 1fr); }
 .comments p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .comments .none { color: var(--ink-3); }
 .comments .show-resolved { display: flex; align-items: center; gap: var(--s-2); color: var(--ink-3); font-size: var(--fs-1); cursor: pointer; }
@@ -56,6 +58,7 @@
 .comments .message :is(p, .reply) { font: var(--fs-3)/1.45 var(--text); }
 .comments .message .reply { min-width: 0; overflow-wrap: anywhere; }
 .comments .message .reply :is(img, .picture) { max-width: 100%; height: auto; }
+:is(.comments .message, .comment-peek) .reply pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .comments textarea { width: 100%; min-height: 2.6em; max-height: 12em; padding: var(--s-2) var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); background: var(--bg);
   color: var(--ink); font: var(--fs-3)/1.45 var(--text); resize: none; field-sizing: content; }
 .comments textarea:focus { border-color: var(--accent); outline: 0; }
