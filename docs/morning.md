@@ -15,6 +15,9 @@ those.
   place over the days, whatever is put, until **Done**, which ticks it, or **Back to the list**. With the three taken, it is
   asked which goes back. The assistant keeps the next step and whose turn it is (`morning_slot`), and may suggest what to
   take up next (`morning_suggest`): that is only shown, with a button, and nothing is started by it.
+- **Add link** puts a link of the owner's own at the top of the page, where it stays from day to day; **Edit** changes or
+  removes them. The assistant can too (`morning_link`). One goes to what a row may link to, or to a path on the writer's
+  own address, `/some-app/start`; all but documents open in a new tab.
 - Each need has a number, the same one the assistant is given, so either can say "number 3". Numbers follow the order
   of the page, with what was carried over last, and are given when the morning is put: marking one does not move the
   others.
@@ -131,8 +134,8 @@ notes, as before there were conversations, is read with each note and answer as 
 is put aside as `<date>.damaged-<time>` if the day is put again. Whether private things are hidden is in `<state dir>/morning.json`; if that file cannot be read,
 they are hidden.
 
-What is being worked on is in `<state dir>/morning-now.json`, apart from the days. When that file cannot be read the page
-says so, and nothing is written over it.
+What is being worked on is in `<state dir>/morning-now.json` and the links in `<state dir>/morning-links.json`, apart
+from the days. When one of them cannot be read the page says so, and nothing is written over it.
 
 ## The routes
 
@@ -145,6 +148,7 @@ says so, and nothing is written over it.
 | `POST /api/morning/take` | `{id, replace: 1 to 3}`, the owner's Work on this; `replace` only when all places are taken |
 | `POST /api/morning/slot` | `{id, next, turn: owner \| assistant}`, `{id, done: true}`, or the owner's `{id, back: true}` |
 | `POST /api/morning/suggest` | `{id, why}`, the assistant's; `{id: null}` takes it back |
+| `POST /api/morning/link` | `{name, link}` adds one, `{id, name, link}` changes it, `{id, remove: true}` takes it off |
 | `POST /api/morning/note` | `{date, part, id, text}`, the owner's message |
 | `POST /api/morning/reply` | `{part, id, text, handled, date, note}`, the assistant's; only `id` and `text` are required |
 | `POST /api/morning/handled` | `{date, part, id, handled: false}`, the owner's Undo |
@@ -152,7 +156,7 @@ says so, and nothing is written over it.
 | `POST /api/morning/private` | `{hide: true \| false}` |
 
 The latest morning also has `slots`, three of a need with `next`, `turn` and `since`, or null for a free one, `suggested`
-(`id`, `what`, `why`, or null), and `damaged`, what could not be read. A thing in a slot is not under `needs` or `carried`.
+(`id`, `what`, `why`, or null). Every day has `links` (`id`, `name`, `link`) and `damaged`, what could not be read. A thing in a slot is not under `needs` or `carried`.
 
 Where `part` is left out it means `needs`.
 

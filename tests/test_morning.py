@@ -484,6 +484,51 @@ class WorkingOnTest(Case):
 
 
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+class LinkTest(Case):
+    """The strip of links at the top."""
+
+    def link(self, expect=200, **body):
+        status, out = self.call("POST", "/api/morning/link", body)
+        self.assertEqual(status, expect, (body, out))
+        return out
+
+    def links(self):
+        return [(one["name"], one["link"]) for one in self.get()["links"]]
+
+    def test_links_are_added_changed_and_removed_and_stay_from_day_to_day(self):
+        self.put(morning(day(1)))
+        self.assertEqual(self.links(), [])
+        first = self.link(name="Alerts", link="https://example.com/a")["id"]
+        self.link(name="An app", link="/some-app/start")
+        self.link(id=first, name="All alerts", link="doc:plans/a plan.md")
+        self.put(morning(day()))
+        self.assertEqual(self.links(), [("All alerts", "doc:plans/a plan.md"), ("An app", "/some-app/start")])
+        self.link(id=first, remove=True)
+        self.assertEqual(self.links(), [("An app", "/some-app/start")])
+        self.link(id=first, name="Gone", link="/a", expect=404)
+
+    def test_only_an_address_that_goes_where_it_says_is_taken(self):
+        self.put(morning(day()))
+        good = ["http://example.com", "HTTPS://example.com/a?b=c#d", "slack://channel?id=1", "mailto:ada@example.com", "doc:Note.md", "/", "/some-app/start?x=1"]
+        for address in good:
+            self.link(name="x", link=address)
+        for address in ("//example.com", "/\\example.com", "\\\\example.com", "/a\\b", "https:\\\\example.com", "/\t/example.com", "/a\nb", "/a\x00", "/a\x7f",
+                        "/a\x85b", "doc:a\x01b", "javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "ftp://example.com", "example.com", "\tjavascript:x", "", None, 3):
+            self.link(name="x", link=address, expect=400)
+        self.link(name=" ", link="/a", expect=400)
+        self.assertEqual([address for _, address in self.links()], good)
+
+    def test_a_damaged_file_is_said_and_never_written_over(self):
+        self.put(morning(day()))
+        file = Path(self.server.tmp) / "state" / "morning-links.json"
+        file.write_text("[")
+        page = self.get()
+        self.assertEqual((page["links"], page["damaged"]), ([], ["The links"]))
+        self.link(name="x", link="/a", expect=500)
+        self.assertEqual(file.read_text(), "[")
+
+
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
 class NoteTest(Case):
     def setUp(self):
         self.sink = _Sink()

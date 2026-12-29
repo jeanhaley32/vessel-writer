@@ -135,6 +135,13 @@ type morningSuggestArgs struct {
 	Why string  `json:"why,omitempty" jsonschema:"why that one next, in a sentence"`
 }
 
+type morningLinkArgs struct {
+	ID     string `json:"id,omitempty" jsonschema:"the id of the link to change or remove, as morning_get gives it; omit to add one"`
+	Name   string `json:"name,omitempty" jsonschema:"what the owner reads, at most 100 characters"`
+	Link   string `json:"link,omitempty" jsonschema:"http, https, slack, mailto, doc:folder/name.md, or a path on the writer's own address such as /some-app/start"`
+	Remove bool   `json:"remove,omitempty" jsonschema:"true, with id, takes it off"`
+}
+
 type morningReplyOut struct {
 	OK   bool   `json:"ok"`
 	ID   string `json:"id"`
@@ -210,6 +217,12 @@ func morningSuggest(ctx context.Context, c *Client, in morningSuggestArgs) (*mcp
 	return nil, out, err
 }
 
+func morningLink(ctx context.Context, c *Client, in morningLinkArgs) (*mcp.CallToolResult, map[string]any, error) {
+	var out map[string]any
+	err := c.do(ctx, "POST", "/api/morning/link", in, &out)
+	return nil, out, err
+}
+
 const morningPutDescription = "Fill in the owner's Morning page for one day. It is one page they read first thing: what " +
 	"needs them, today's meetings, the alerts, who is waiting on them and their tickets. Send the whole morning; " +
 	"sending the same date again replaces it and keeps what the owner ticked and wrote. First call morning_get to " +
@@ -265,6 +278,14 @@ func registerMorningTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Too
 			"nothing is started by it. A new suggestion replaces the last.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in morningSuggestArgs) (*mcp.CallToolResult, map[string]any, error) {
 		return morningSuggest(ctx, c, in)
+	})
+
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name: "morning_link",
+		Description: "Add, change or remove one of the links at the top of the Morning page, which stay from day to day " +
+			"(morning_get lists them under links). They are the owner's: change them only when asked.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in morningLinkArgs) (*mcp.CallToolResult, map[string]any, error) {
+		return morningLink(ctx, c, in)
 	})
 
 	mcp.AddTool(s, add(&mcp.Tool{

@@ -544,6 +544,11 @@ def _view(date: str, book: talk.Book) -> dict:
             now = _now_shown(desk.now(), rows["needs"], record["marks"])
         except desk.Damaged:
             damaged.append("What you are working on")
+    links = []
+    try:
+        links = desk.links()
+    except desk.Damaged:
+        damaged.append("The links")
     taken = {held["id"] for held in now.get("slots", []) if held}
     listed = lambda needs: [n for n in needs if n["id"] not in taken]
     needs, changed = len(morning["needs"]), len(morning["tickets"]["changed"])
@@ -551,7 +556,7 @@ def _view(date: str, book: talk.Book) -> dict:
                "alerts": {**morning["alerts"], "items": rows["alerts"]},
                "tickets": {"changed": rows["tickets"][:changed], "stuck": rows["tickets"][changed:]}}
     return {"date": date, "latest": date == book.dates[0], "dates": book.dates, "morning": morning,
-            "carried": listed(rows["needs"][needs:]), **now, "damaged": damaged, "kept": kept, "marks": record["marks"], "numbers": _numbers(date, book), "talk": said_on,
+            "carried": listed(rows["needs"][needs:]), **now, "links": links, "damaged": damaged, "kept": kept, "marks": record["marks"], "numbers": _numbers(date, book), "talk": said_on,
             "elsewhere": _elsewhere(book), "unanswered": _unanswered(book), "hide_private": _hiding(),
             "notes": {}}      # for a tab still running the page from before conversations
 
@@ -858,6 +863,43 @@ async def suggest(body: dict):
     if book.dates:
         _changed(book.dates[0])
     return {"ok": True}
+
+
+@router.post("/api/morning/link")
+async def link(body: dict):
+    """One of the links at the top: {name, link} adds it, {id, name, link} changes it, {id, remove: true} takes it off."""
+    try:
+        links = desk.links()
+    except desk.Damaged as e:
+        raise HTTPException(500, f"the links cannot be read ({e} is damaged), so nothing was changed")
+    ident, book = body.get("id"), _book()
+    at = next((n for n, one in enumerate(links) if one["id"] == ident), None)
+    if ident is not None and at is None:
+        raise HTTPException(404, "there is no link with that id")
+    if body.get("remove") is True:
+        if at is None:
+            raise HTTPException(400, "id is missing")
+        links.pop(at)
+    else:
+        name, address = (value.strip(" ") if isinstance(value, str) else value for value in (body.get("name"), body.get("link")))
+        for key, wrong in (("name", _text(100)(name)), ("link", _text(2000)(address))):
+            if wrong:
+                raise HTTPException(400, f"{key} {wrong}")
+        if not desk.ADDRESS.fullmatch(address):
+            raise HTTPException(400, "link must start with http:, https:, slack:, mailto:, doc: (a document of this writer) or be a path "
+                                     "here, like /some-app/start")
+        if at is None and len(links) >= desk.LINKS_MAX:
+            raise HTTPException(400, f"there are {desk.LINKS_MAX} links already")
+        one = {"id": ident or uuid.uuid4().hex[:12], "name": name, "link": address}
+        if at is None:
+            links.append(one)
+        else:
+            links[at] = one
+        ident = one["id"]
+    _write(desk.LINKS, {"links": links})
+    if book.dates:
+        _changed(book.dates[0])
+    return {"ok": True, "id": ident}
 
 
 @router.post("/api/morning/handled")

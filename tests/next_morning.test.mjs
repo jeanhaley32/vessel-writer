@@ -186,6 +186,31 @@ try {
   same("with room, the calendar is beside what needs you", [todayAt[0] > needsAt[0], todayAt[1] === needsAt[1]], [true, true]);
   await shot(page, "morning-wide-light");
 
+  // ---- the links at the top ----
+  const strip = () => page.$$eval(".mo-links a", (all) => all.map((a) => [a.textContent, a.getAttribute("href"), a.target]));
+  same("with no links there is only a way to add one", await text(page, ".mo-links > *"), ["Add link"]);
+  const fill = async (name, address) => { await page.locator("#name input").nth(0).fill(name); await page.locator("#name input").nth(1).fill(address); await page.keyboard.press("Enter"); };
+  await page.click('[data-key="link-add"]');
+  await page.locator("#name input").nth(1).waitFor();
+  await fill("The app", "//example.com");
+  await page.waitForSelector("#name .hint:has-text('Not saved')");
+  same("an address that is refused is asked for again, with what was written", await page.locator("#name input").evaluateAll((all) => all.map((i) => i.value)), ["The app", "//example.com"]);
+  await page.locator("#name input").nth(1).waitFor();
+  await fill("The app", "/some-app/start");
+  await page.waitForSelector(".mo-links a");
+  await send("POST", "api/morning/link", { name: "The plan", link: "doc:plans/network change.md" });
+  same("a path here opens in a new tab, and a document in the writer", await until(strip, [["The app", "/some-app/start", "_blank"], ["The plan", "?doc=plans%2Fnetwork%20change.md", ""]]),
+    [["The app", "/some-app/start", "_blank"], ["The plan", "?doc=plans%2Fnetwork%20change.md", ""]]);
+  await shot(page, "morning-links");
+  await page.click('[data-key="link-edit"]');
+  await page.click('[data-key^="link-change:"]');
+  await page.locator("#name input").nth(1).waitFor();
+  await fill("The other app", "/other");
+  await until(async () => (await strip())[0][0], "The other app");
+  await page.locator('[data-key^="link-remove:"]').nth(1).click();
+  same("they can be changed and removed", await until(strip, [["The other app", "/other", "_blank"]]), [["The other app", "/other", "_blank"]]);
+  await page.click('[data-key="link-edit"]');
+
   // ---- done and tomorrow ----
   const second = await open(wide, "next?morning");
   await second.waitForSelector(".mo-things li");

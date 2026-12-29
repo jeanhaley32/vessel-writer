@@ -121,7 +121,7 @@ func TestMorningReplyPosts(t *testing.T) {
 	}
 }
 
-func TestMorningSlotAndSuggestPost(t *testing.T) {
+func TestMorningSlotSuggestAndLinkPost(t *testing.T) {
 	var got string
 	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -140,6 +140,10 @@ func TestMorningSlotAndSuggestPost(t *testing.T) {
 	}
 	morningSuggest(ctx, c, morningSuggestArgs{})
 	if got != `/api/morning/suggest {"id":null}` {
+		t.Errorf("sent %s", got)
+	}
+	morningLink(ctx, c, morningLinkArgs{Name: "The app", Link: "/some-app/start"})
+	if got != `/api/morning/link {"name":"The app","link":"/some-app/start"}` {
 		t.Errorf("sent %s", got)
 	}
 	if _, _, err := morningSlot(ctx, c, morningSlotArgs{ID: "disk"}); err == nil {

@@ -109,6 +109,7 @@ export class MorningStore extends EventTarget {
   take(id, replace) { return this.#post("take", { id, ...(replace && { replace }) }); }
   slot(id, change) { return this.#post("slot", { id, ...change }); }
   suggest(id) { return this.#post("suggest", { id }); }
+  link(change) { return this.#post("link", change); }
   say(part, id, text) { return this.#post("note", { part, id, text }); }
   unhandle(part, id) { return this.#post("handled", { part, id, handled: false }); }
   seen(part, id, messages) { return this.#post("seen", { part, id, messages }); }

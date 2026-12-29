@@ -2,10 +2,10 @@
 // (?morning, ?morning=2026-12-29) and the way back. The document underneath stays open, its session saving what was
 // typed; it is only covered, and made inert so that nothing is typed into it unseen. Loaded only where the part is on.
 import { api } from "./api.js?v=n2";
-import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n13";
-import { left, MorningStore, news, talkOf, things, unseen } from "./morning-store.js?v=n7";
+import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n14";
+import { left, MorningStore, news, talkOf, things, unseen } from "./morning-store.js?v=n8";
 
-const STYLE = "static/next/morning.css?v=n12";
+const STYLE = "static/next/morning.css?v=n13";
 const REDRAW_MS = 60000, NOTE_CAP = 2000;      // redrawn for the time: the line at now, and a day that has ended
 const MARKED_MS = 3000, SOON = 20;             // how long a row pointed at stays marked, and tenths of a second it is waited for
 const JUST_SENT_MS = 120000;                   // how long after a message its row is still where the talking is
@@ -21,7 +21,7 @@ export async function setUpMorning(options) {
 
 class Morning {
   shown = false;
-  #main; #root; #page; #button; #count; #dot; #store; #documents; #files; #notice; #assistant; #arrivals; #choose; #tell; #onShow; #onClose;
+  #main; #root; #page; #button; #count; #dot; #store; #documents; #files; #notice; #assistant; #arrivals; #ask; #choose; #tell; #onShow; #onClose;
   #address = "?morning"; #timer = null;
   // by ref (morning-draw.js): the conversations unfolded, what is written in them, and those a message is leaving
   #open = new Set(); #drafts = new Map(); #sending = new Set();
@@ -30,16 +30,17 @@ class Morning {
   #refocus = null;      // the control to give the focus back to once the page is drawn again
   #sent = null;         // { ref, at }: the last message sent from a row
   #scroll = null;       // where the page is to be scrolled once it is drawn
+  #editing = false;     // whether the links at the top have their controls
   #marked = null; #unmark = null;      // the ref of the row the assistant points at, for a moment
 
   // `bar` is the list's top row. `main` is where a document shows, null in a window that has none (the list's own),
   // where the button asks `elsewhere()`. `stream` is comment-store.js's. `keys` is the list of keyboard shortcuts.
   // `onShow()` clears what is over the page, and `onClose()` puts back what the page says of the document.
-  // `arrivals` says what came while the page is not on show. `choose` asks for one of a list (ask.js), and
+  // `arrivals` says what came while the page is not on show. `ask` asks for a line or two and `choose` for one of a list (ask.js), and
   // `tell(text, quote)` sends a message in the chat and resolves with whether it went.
-  constructor({ bar, main, stream, keys, documents, files, notice, arrivals, assistant, choose, tell, elsewhere, onShow, onClose }) {
+  constructor({ bar, main, stream, keys, documents, files, notice, arrivals, assistant, ask, choose, tell, elsewhere, onShow, onClose }) {
     this.#main = main; this.#documents = documents; this.#files = files; this.#notice = notice; this.#assistant = assistant;
-    this.#arrivals = arrivals; this.#choose = choose; this.#tell = tell; this.#onShow = onShow; this.#onClose = onClose;
+    this.#arrivals = arrivals; this.#ask = ask; this.#choose = choose; this.#tell = tell; this.#onShow = onShow; this.#onClose = onClose;
     this.#count = el("b", "mo-count");
     this.#count.hidden = true;
     this.#dot = el("i", "mo-dot");
@@ -256,7 +257,9 @@ class Morning {
     } else {
       content = drawMorning(page, { assistant: this.#assistant, today: isoDay(new Date()), open: this.#open, drawn,
         mark: (id, mark) => this.#save(this.#store.mark(id, mark)), work: (id) => this.#work(id),
-        slot: (id, change) => this.#save(this.#store.slot(id, change)), notNext: () => this.#save(this.#store.suggest(null)), toggle: (ref) => this.#toggleTalk(ref), composer: (ref, listed) => this.#composer(ref, listed),
+        slot: (id, change) => this.#save(this.#store.slot(id, change)), notNext: () => this.#save(this.#store.suggest(null)),
+        editing: this.#editing, edit: (on) => { this.#editing = on; this.#draw(); }, askLink: (one) => this.#askLink(one),
+        removeLink: (id) => this.#save(this.#store.link({ id, remove: true })), toggle: (ref) => this.#toggleTalk(ref), composer: (ref, listed) => this.#composer(ref, listed),
         drafting: (ref) => !!this.#drafts.get(ref)?.trim(), unhandle: (ref) => this.#unhandle(ref), openDoc: (path) => this.#openDoc(path),
         go: (to, ref) => { if (ref) this.#open.add(ref); this.show(to === page.dates[0] ? null : to, { push: false }); },
         hide: (on) => this.#press(on) });
@@ -297,6 +300,19 @@ class Morning {
   async #save(saving) {
     try { await saving; return true; }
     catch (e) { this.#notice(`Not saved: ${reason(e)}`); this.#store.refresh(); return false; }
+  }
+
+  // Adds a link, or changes `one`. What the server will not take is asked for again, with its reason.
+  async #askLink(one = {}) {
+    let { name = "", link = "" } = one, hint = "A web address, slack: or mailto:, doc: and a document's path, or a path here such as /some-app/start.";
+    for (;;) {
+      const values = await this.#ask({ title: one.id ? "Change the link" : "Add a link", hint, action: one.id ? "Change" : "Add",
+        fields: [{ label: "Name", value: name }, { label: "Address", value: link }] });
+      if (!values) return;
+      [name, link] = values;
+      try { await this.#store.link({ ...(one.id && { id: one.id }), name, link }); return; }
+      catch (e) { hint = `Not saved: ${reason(e)}`; }
+    }
   }
 
   // Into one of the three places, said to the assistant in the chat, and its document opened where it links to one.

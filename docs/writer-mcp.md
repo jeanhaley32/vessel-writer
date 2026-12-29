@@ -18,12 +18,12 @@ It has forty-four tools: `doc_read`, `doc_list`, `doc_edit`, `doc_create`,
 `lesson_end`, `lesson_resume`, `lesson_state`, `lesson_recall`, `lesson_look`,
 `lesson_atlas`, `lesson_person` and `lesson_thing` (the last two write what
 people say and what things read; see docs/lessons-people.md), and `morning_put`,
-`morning_get`, `morning_reply`, `morning_slot` and `morning_suggest` for the [Morning page](morning.md): the first
+`morning_get`, `morning_reply`, `morning_slot`, `morning_suggest` and `morning_link` for the [Morning page](morning.md): the first
 sends a whole day's page (its description tells the assistant how to fill one),
 the second reads it with every row's id, the owner's ticks and the conversations
 on the rows, private things included, and under `unanswered` those the owner
 spoke last in. The third writes on any row, by `part` and `id` (`part` left out
-means `needs`), and with `handled` says the row is dealt with. The last two say how a thing being worked on stands, and suggest the next one.
+means `needs`), and with `handled` says the row is dealt with. The last three say how a thing being worked on stands, suggest the next one, and keep the links at the top.
 `doc_show` points the owner at a document, a section or up to eight passages in it (`path`, `heading`, `quote`,
 `passages` of `quote`, `note`, `before`, `occurrence`; or `clear`). Their page acts on it only while they are in its chat, or in a conversation on a row of the Morning page, which then makes way.
 With `morning` true, and optionally `date` and `row` (a row's id), it is the Morning page that is put in front.

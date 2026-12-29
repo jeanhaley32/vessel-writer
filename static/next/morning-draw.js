@@ -1,10 +1,10 @@
 // Draws one morning: what needs the owner, the alerts and who is waiting beside the day's meetings and the tickets.
 // Everything in a morning came through the assistant from mail, chat and tickets, so text is only ever set as text,
-// and a link is followed only when it is http, https, slack, mailto or a document of this writer.
-import { talkOf, things, unseen } from "./morning-store.js?v=n7";
+// and a link is followed only when it is http, https, slack, mailto, a document of this writer or a path on its address.
+import { talkOf, things, unseen } from "./morning-store.js?v=n8";
 
 const DAY_PX = 58, HOUR = 36e5, SHORT = 45 * 6e4, DRAWN_AT_LEAST = 27 * 6e4;      // the last: what a meeting's box covers
-const WEB = /^(https?:|slack:|mailto:)/i, DOC = /^doc:/i;
+const WEB = /^(https?:|slack:|mailto:)/i, DOC = /^doc:/i, HERE = /^\/(?![/\\])/;      // the last: a path on this address
 const OWN_PANEL = ["calendar", "tickets", "alerts"];      // a source without one of its own feeds the waiting list
 
 export const el = (tag, className = "", ...children) => {
@@ -45,7 +45,7 @@ export function link(text, url, openDoc) {
     };
     return a;
   }
-  if (!WEB.test(url || "")) return el("span", "", text);
+  if (!WEB.test(url || "") && !HERE.test(url || "")) return el("span", "", text);
   const a = el("a", "", text);
   a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
   return a;
@@ -146,6 +146,16 @@ function needs(page, how) {
   const left = listed.filter((t) => !t.mark && !t.talk?.handled).length;
   return el("section", "mo-panel mo-needs", heading("Needs you", left ? `${left} left` : unless(page, listed.length ? "all done" : "nothing")),
     list, !listed.length && !put.length && !page.private_hidden && el("p", "mo-quiet", "Nothing needs you."));
+}
+
+// The owner's own links. With `how.editing` each has its controls beside it.
+function links(page, how) {
+  const some = page.links.length > 0;
+  return el("nav", "mo-links", ...page.links.map((one) => el("span", "", link(one.name, one.link, how.openDoc),
+    how.editing && button("Change", "link-change:" + one.id, () => how.askLink(one), "mo-plain"),
+    how.editing && button("Remove", "link-remove:" + one.id, () => how.removeLink(one.id), "mo-plain"))),
+  button("Add link", "link-add", () => how.askLink(), "mo-plain"),
+  some && button(how.editing ? "Finished" : "Edit", "link-edit", () => how.edit(!how.editing), "mo-plain"));
 }
 
 // The three places above the list, and what the assistant would put there next.
@@ -298,7 +308,7 @@ function tickets(page, how) {
     ...gone(page, how, "tickets", (i) => i.title));
 }
 
-// The whole page for `page`, as GET /api/morning/{date} says it. `how`: assistant, today, mark(id, mark), work(id), slot(id, change), notNext(), open (the refs
+// The whole page for `page`, as GET /api/morning/{date} says it. `how`: assistant, today, mark(id, mark), work(id), slot(id, change), notNext(), askLink(link), removeLink(id), editing, edit(on), open (the refs
 // of the conversations that are unfolded), toggle(ref), composer(ref, listed), unhandle(ref), drafting(ref), openDoc(path),
 // go(date, ref), hide(on), and drawn, a set this fills with the refs of the rows that are on the page.
 export function drawMorning(page, how) {
@@ -320,6 +330,7 @@ export function drawMorning(page, how) {
     el("header", "mo-top", el("div", "", el("h1", "", longDay(date)), el("p", "", morning.summary)),
       el("nav", "mo-days", page.private_hidden > 0 && el("span", "mo-quiet mo-hidden", `${page.private_hidden} private hidden`),
         hide, go("Earlier", at + 1), go("Later", at - 1))),
+    links(page, how),
     old && el("p", "mo-stale", "Today has not been filled in yet. This is ",
       days < 7 ? `${noon(date).toLocaleDateString([], { weekday: "long" })}'s page.` : `the page of ${longDay(date)}.`),
     el("ul", "mo-sources", ...morning.sources.map((s) => el("li", s.ok ? "" : "mo-failed", s.name, " ",
