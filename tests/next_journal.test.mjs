@@ -61,7 +61,7 @@ try {
   await page.click("#today");
   same("Today opens today's page", await open(), TODAY);
   same("made with the day for its heading and an empty task", await stored(TODAY), FRESH);
-  same("and shown in the list", await page.locator(`ui-tree-item[value="f:${TODAY}"]`).isVisible(), true);
+  same("and shown in the list", await page.waitForSelector(`ui-tree-item[value="f:${TODAY}"]`, { timeout: 5000 }).then(() => true, () => false), true);      // the list is read again after the page opens
   await page.waitForSelector("#toast button");
   same("the last page's open tasks are offered", await toast(), "2 unfinished tasks from Thursday, December 31.Bring forward");
   same("nothing has been moved yet", [await stored(LAST), writes], [was, ["journal/2027", TODAY]]);
