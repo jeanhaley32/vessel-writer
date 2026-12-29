@@ -364,7 +364,8 @@
 
 // the kit on its own: what there is to choose from
 #let _sheet(kit) = {
-  let row(mark, name, meaning) = (align(center + horizon, mark), align(horizon, strong(name)), align(horizon, text(fill: theme.ink-soft, meaning)))
+  let row(mark, name, meaning) = (align(center + horizon, mark), align(horizon, strong(name)),
+    align(horizon, text(fill: theme.ink-soft, if meaning != name { meaning })))
   text(fill: theme.heading, weight: "bold", size: 12pt, kit.name)
   v(2pt)
   grid(columns: (28pt, auto, auto), column-gutter: 9pt, row-gutter: 8pt,
@@ -384,6 +385,20 @@
   [#metadata((name: name, pieces: data.pieces.map(p => (id: p.id, name: p.name, meaning: p.meaning, group: p.group, shape: p.shape,
     colour: p.colour, drawn: p.draw != none)), arrows: data.arrows.map(a => (id: a.id, name: a.name, meaning: a.meaning, line: a.line)))) <vessel-kit>]
   _sheet(data)
+}
+
+// The key under a chart: the pieces and arrow kinds it uses and no others, in the kit's order, as wide as the chart
+// but never too narrow to read.
+#let _key(kit, pieces, arrows, width) = {
+  // every mark in a slot of one height, so the words of a line stand level whatever their mark is
+  let entry(mark, meaning) = box(inset: (right: 12pt), grid(columns: (auto, auto), column-gutter: 4pt, rows: 18pt, align: horizon,
+    mark, text(size: 8pt, fill: theme.ink, meaning)))
+  let shown = kit.pieces.filter(p => p.id in pieces).map(p => entry(_swatch(p), p.meaning)) + kit.arrows.filter(a => a.id in arrows).map(a => entry(_arrow-swatch(a), a.meaning))
+  if shown.len() == 0 { return none }
+  block(width: calc.max(width, 240pt), inset: (top: 7pt), stroke: (top: 0.5pt + theme.line), {
+    set par(leading: 0.35em)
+    shown.join([ ])
+  })
 }
 
 // the data a kit's file carries, wherever in it the call stands
@@ -456,12 +471,16 @@
 /// labels on the edges across it, siblings are spaced by their real size, and an edge that would cross a
 /// node is routed around it. check: true makes a node or label that overlaps another an error.
 /// kit: a kit's name; a node or edge with (kind: "id") in its dictionary then looks as that piece or arrow of it.
+/// key: true draws under the chart what its pieces and arrow kinds mean, those it uses only.
 /// kits and known are filled in by whoever compiles the chart: each kit's file, and the names there are.
-#let flow(nodes, edges: (), dir: "right", gap: auto, check: false, kit: none, kits: (:), known: ()) = context {
+#let flow(nodes, edges: (), dir: "right", gap: auto, check: false, kit: none, key: false, kits: (:), known: ()) = context {
   if dir not in ("right", "down", "left", "up") {
     panic("flow: dir is \"right\", \"down\", \"left\" or \"up\", got " + repr(dir))
   }
+  if key not in (true, false) { panic("flow: key is true or false, got " + repr(key)) }
+  if key and kit == none { panic("flow: a key needs a kit, as kit: \"Architecture\"") }
   let chosen = if kit != none { _kit-named(kit, kits, known) }
+  let legend = key
   let nodes = nodes.map(n => _kit-node(n, chosen))
   let edges = if edges == none { () } else if edges.len() == 0 {
     let boxed = nodes.filter(s => s.shape != "text")      // words beside a chart are not a step of it
@@ -935,7 +954,11 @@
     let (x, y) = page(..spot.at(0))
     body.push(_cetz.draw.content((x, y), _mark(_mark-of.origin, 1pt, 1pt, dx: -x, dy: y)))
   }
-  _diagram(..body)
+  let chart = _diagram(..body)
+  if not legend { return chart }
+  let used(list, what) = list.map(s => s.at(what, default: none))
+  let under = _key(chosen, used(nodes, "piece"), used(edges, "arrow"), measure(chart).width)
+  if under == none { chart } else { stack(dir: ttb, spacing: 9pt, chart, under) }
 }
 
 // --- seq ---------------------------------------------------------------------

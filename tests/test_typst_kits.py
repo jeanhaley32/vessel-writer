@@ -15,7 +15,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "backend"))
 sys.path.insert(0, str(REPO / "tests"))
 
-from test_typst_figures import NEEDS_APP, NEEDS_TYPST, CacheDir, flow_places, tf  # noqa: E402
+from test_typst_figures import NEEDS_APP, NEEDS_TYPST, CacheDir, drawing_height, drawing_width, flow_places, tf  # noqa: E402
 from test_auth import TOKEN, Server  # noqa: E402
 
 if tf:
@@ -221,6 +221,66 @@ class FlowKitTest(Documents):
         with self.assertRaises(tf.FigureError) as ctx:
             routes._described("x", "#[#metadata((name: 1)) <vessel-kit>]")
         self.assertEqual(ctx.exception.status, 422)
+
+
+@NEEDS_TYPST
+class KeyTest(Documents):
+    """The drawing's words are outlines, so what a key says is told by drawings that must, or must not, be the same."""
+    NODES = '("a", "A", (kind: "service")), ("b", "B", (kind: "db"))'
+    EDGES = ', edges: (("a", "b", (kind: "message")),)'
+
+    def draw(self, nodes=None, edges=None, key=True, kit="Architecture", parts=False):
+        rest = (self.EDGES if edges is None else edges) + (", key: true" if key else "")
+        return tf.render(chart(self.NODES if nodes is None else nodes, rest, kit), "light", parts)[0]
+
+    def copy(self, change=lambda text: text):
+        self.docs["kits/Copy.typ"] = change(kits.BUILTIN["Architecture"])
+        return self.draw(kit="Copy")
+
+    def test_it_says_what_is_used_and_nothing_else(self):
+        whole = self.copy()
+        self.assertEqual(whole, self.draw())
+        unused = lambda text: "\n".join(line for line in text.split("\n") if not any(f'id: "{i}"' in line for i in ("person", "queue", "cache", "request")))
+        self.assertEqual(self.copy(unused), whole)
+        self.assertEqual(self.copy(lambda text: text.replace("A cache", "Something else")), whole)
+        for used in ('"A service"', '"Stores data"', 'meaning: "Message or event"'):
+            self.assertNotEqual(self.copy(lambda text: text.replace(used, used[:-1] + ', or so"')), whole, used)
+
+    def test_it_is_in_the_kits_order_not_the_charts(self):
+        def swapped(text):
+            lines = text.split("\n")
+            a, b = (next(i for i, line in enumerate(lines) if f'id: "{name}"' in line) for name in ("service", "db"))
+            lines[a], lines[b] = lines[b], lines[a]
+            return "\n".join(lines)
+        self.assertNotEqual(self.copy(swapped), self.copy())
+
+    def test_it_stands_under_the_chart_and_moves_nothing_in_it(self):
+        for direction in ("right", "down"):
+            nodes, edges = self.NODES, self.EDGES + f', dir: "{direction}"'
+            with_key, without = (self.draw(nodes, edges, key, parts=True) for key in (True, False))
+            self.assertEqual(flow_places(with_key), flow_places(without))
+            self.assertGreater(drawing_height(with_key), drawing_height(without) + 20)
+            self.assertGreaterEqual(drawing_width(with_key), drawing_width(without))
+
+    def test_no_key_where_there_is_nothing_to_say(self):
+        plain = '("a", "A"), ("b", "B")'
+        self.assertEqual(self.draw(plain, ""), self.draw(plain, "", key=False))
+        empty = lambda key: tf.render(f'#flow(kit: "Architecture", key: {key}, ())', "light")[0]
+        self.assertEqual(empty("true"), empty("false"))
+
+    def test_a_key_needs_a_kit_and_is_true_or_false(self):
+        for source, words in (('#flow((("a", "A"),), key: true)', "needs a kit"), (chart('("a", "A")', ", key: 1"), "true or false")):
+            status, message = self.refused(source)
+            self.assertEqual(status, 422)
+            self.assertIn(words, message)
+
+    def test_every_kind_of_mark_has_its_place_in_one(self):
+        self.mine()
+        nodes = '("a", "A", (kind: "box")), ("b", "B", (kind: "stamp")), ("c", "C", (kind: "mark"))'
+        edges = ', edges: (("a", "b", (kind: "soft")), ("b", "c", (kind: "bare")))'
+        for theme in tf.themes():
+            source = chart(nodes, edges + ", key: true, check: true", "Mine")
+            self.assertGreater(drawing_height(tf.render(source, theme)[0]), drawing_height(tf.render(source.replace("key: true, ", ""), theme)[0]))
 
 
 @NEEDS_TYPST
