@@ -1,5 +1,5 @@
-"""flow()'s areas (titled frames behind the boxes): where frames stand, what is refused, the automatic
-layout, arrows that join an area, titles and the marks.
+"""flow()'s areas (titled frames behind the boxes) and layers: where frames stand, what is refused, the automatic
+layout, arrows that join an area, titles, what layers hide and in what order, and the marks.
 
     .venv/bin/python -m unittest tests.test_typst_areas
 
@@ -265,6 +265,29 @@ class RefusedTest(Compiles):
                 self.assertIn(word, message, areas)
         self.assertIn('Areas: m', self.refused(f'#flow({nodes}, edges: (("a", "q"),), areas: (("m", "M", ()),))'))
 
+    def test_layers_that_make_no_sense_say_which(self):
+        for source, words in (
+            ('layers: ("A")', ["needs a comma"]),
+            ('layers: ("A", "A")', ['two layers are called "A"']),
+            ('layers: ("A", (hidden: true))', ["a layer is"]),
+            ('layers: (("A", (hidden: 1)),)', ['layer "A"', "hidden is true or false"]),
+        ):
+            message = self.refused(f'#flow((("a", "A"),), {source})')
+            for word in words:
+                self.assertIn(word, message, source)
+        for chart, whose in (
+            ('#flow((("a", "A", (layer: "Z")),), layers: ("B",))', 'node "a"'),
+            ('#flow((("a", "A"), ("b", "B")), edges: (("a", "b", (layer: "Z")),), layers: ("B",))', 'the arrow from "a" to "b"'),
+            ('#flow((("a", "A"),), areas: (("m", "M", (), (layer: "Z")),), layers: ("B",))', 'area "m"'),
+        ):
+            message = self.refused(chart)
+            for word in (whose, 'no layer "Z"', "Layers: B"):
+                self.assertIn(word, message)
+
+    def test_without_layers_a_layer_means_nothing(self):
+        plain = tf.compile_svg('#flow((("a", "A"),))', "light")
+        self.assertEqual(tf.compile_svg('#flow((("a", "A", (layer: "Z")),))', "light"), plain)
+
 
 def random_chart(seed):
     r = random.Random(seed)
@@ -398,6 +421,77 @@ class TitleTest(Compiles):
         self.assertEqual(len(patch), 1)
         self.assertGreater(patch[0], max(lines), "over the arrows")
         self.assertEqual([el for el, _ in walk(tf.compile_svg(self.rows(-21), "light")) if solid(el)], [])
+
+
+@NEEDS_TYPST
+class LayerTest(Compiles):
+    LAYERS = 'layers: ("Today", ("Planned", (hidden: {})))'
+    AUTO = ('#flow(check: true, (("web", "Web"), ("new", "A new cache", (layer: "Planned")), ("api", "API"), ("db", "Store", "db")), '
+            'edges: (("web", "api"), ("api", "new", "warm", (layer: "Planned")), ("api", "db"), ("web", "new")), '
+            'areas: (("m", "Machine", ("web", "api")), ("n", "Later", ("new",), (layer: "Planned"))), {})')
+
+    def test_hidden_things_are_not_drawn_and_move_nothing(self):
+        shown, hidden = (drawn(self.AUTO.format(self.LAYERS.format(on))) for on in ("false", "true"))
+        self.assertEqual((sorted(shown["node"]), sorted(hidden["node"])), ([0, 1, 2, 3], [0, 2, 3]))
+        self.assertEqual((sorted(shown["area"]), sorted(hidden["area"])), ([0, 1], [0]))
+        # its arrow, and the arrow of the first layer that ends on a hidden box
+        self.assertEqual((sorted(shown["arrows"]), sorted(hidden["arrows"])), ([0, 1, 2, 3], [0, 2]))
+        for i in (0, 2, 3):
+            self.near(hidden["node"][i], shown["node"][i])
+        self.near(hidden["area"][0], shown["area"][0])
+
+    def test_an_area_keeps_its_frame_though_what_it_holds_is_hidden(self):
+        chart = '#flow((("a", "A"), ("b", "B", (layer: "Planned"))), areas: (("m", "M", ("a", "b")),), {})'
+        shown, hidden = (drawn(chart.format(self.LAYERS.format(on))) for on in ("false", "true"))
+        self.near(hidden["area"][0], shown["area"][0])
+
+    def test_placed_ones_stand_where_they_did_and_go_round_nothing_unseen(self):
+        chart = ('#flow(check: true, (("a", "A", (at: (0pt, 0pt))), ("wall", "Wall", (at: (100pt, 0pt), layer: "Planned")), ("b", "B", (at: (200pt, 0pt)))), '
+                 'edges: (("a", "b"),), {})')
+        shown, hidden = (drawn(chart.format(self.LAYERS.format(on))) for on in ("false", "true"))
+        for i in (0, 2):
+            self.near(hidden["node"][i], shown["node"][i])
+        self.assertGreater(max(abs(y) for _, y in shown["arrows"][0]), 10, "round it")
+        self.assertLess(max(abs(y) for _, y in hidden["arrows"][0]), 6, "straight, but for its head")
+
+    def test_an_arrow_to_a_hidden_area_is_not_drawn(self):
+        found = drawn(f'#flow((("a", "A"),), edges: (("a", "m"),), areas: (("m", "M", (), (layer: "Planned")),), {self.LAYERS.format("true")})')
+        self.assertEqual((found["arrows"], found["area"]), ({}, {}))
+
+    def test_everything_hidden_says_so(self):
+        source = '#flow((("a", "A"),), layers: (("L", (hidden: true)),))'
+        svg = tf.compile_svg(source, "light", True)
+        self.assertEqual(drawn(source)["node"], {})
+        self.assertGreater(drawing_width(svg), 100)
+
+    def test_locked_draws_the_same(self):
+        chart = '#flow((("a", "A"), ("b", "B")), layers: ({},))'
+        self.assertEqual(tf.compile_svg(chart.format('"L"'), "light"), tf.compile_svg(chart.format('("L", (locked: true))'), "light"))
+
+    def painted(self, source):
+        """The palette numbers of the box outlines and area frames, in the order they are painted."""
+        palette = tf.themes()["light"]
+        of = {palette[f"dia-{n}"]: n for n in range(1, 7)}
+        out = []
+        for el, _ in walk(tf.compile_svg(source, "light")):
+            stroke = el.get("stroke") or ""
+            if stroke in of:
+                out.append(f"box{of[stroke]}")
+            elif len(stroke) == 9 and stroke[:7] in of:
+                out.append(f"area{of[stroke[:7]]}")
+        return out
+
+    def test_a_later_layer_is_in_front_of_all_of_an_earlier_one(self):
+        chart = ('#flow((("a", "A", 1, (layer: "{a}")), ("b", "B", 2, (at: (10pt, 4pt), layer: "{b}"))), edges: none, '
+                 'areas: (("m", "M", ("a",), (colour: 3, layer: "{a}")), ("n", "N", ("b",), (colour: 4, layer: "{b}"))), layers: ("low", "high"))')
+        self.assertEqual(self.painted(chart.format(a="low", b="high")), ["area3", "box1", "area4", "box2"])
+        self.assertEqual(self.painted(chart.format(a="high", b="low")), ["area4", "box2", "area3", "box1"])
+
+    def test_within_a_layer_the_list_is_the_order_and_the_outer_area_is_behind(self):
+        areas = ('("in", "In", ("a",), (colour: 2))', '("out", "Out", ("in",), (colour: 3))', '("x", "X", ("b",), (colour: 4))')
+        chart = '#flow((("a", "A", 1), ("b", "B", 5, (at: (0pt, 0pt)))), edges: none, areas: ({},))'
+        self.assertEqual(self.painted(chart.format(", ".join(areas))), ["area3", "area2", "area4", "box1", "box5"])
+        self.assertEqual(self.painted(chart.format(", ".join(reversed(areas)))), ["area4", "area3", "area2", "box1", "box5"])
 
 
 @NEEDS_TYPST

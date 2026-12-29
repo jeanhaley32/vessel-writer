@@ -80,13 +80,13 @@
   if type(n) != array or n.len() < 2 {
     panic("flow: a node is (\"id\", \"Label\", ...options), got " + repr(n))
   }
-  let spec = (id: n.at(0), label: n.at(1), shape: "rect", kind: none, at: none, size: none, outline: (:), wrap: none)
+  let spec = (id: n.at(0), label: n.at(1), shape: "rect", kind: none, at: none, size: none, layer: none, outline: (:), wrap: none)
   for o in n.slice(2) {
     if type(o) == int { spec.kind = o }
     else if type(o) == str and o in _shapes { spec.shape = o }
     else if type(o) == dictionary {
       // a key that is not known here is let through: a chart may carry more about a node than this draws
-      for (k, v) in o { if k in ("id", "label", "shape", "at", "size") or k == "kind" and type(v) == int { spec.insert(k, v) } }
+      for (k, v) in o { if k in ("id", "label", "shape", "at", "size", "layer") or k == "kind" and type(v) == int { spec.insert(k, v) } }
     }
     else { panic("flow: node \"" + str(spec.id) + "\" has an option I do not know: " + repr(o) + ". Shapes: " + _shapes.keys().join(", ") + "; a colour is an integer 1 to 6") }
   }
@@ -191,7 +191,7 @@
   if type(e) != array or e.len() < 2 {
     panic("flow: an edge is (\"from\", \"to\", \"label\"), got " + repr(e))
   }
-  let spec = (from: e.at(0), to: e.at(1), label: none, leave: "auto", arrive: "auto", heads: "end", line: "solid", colour: none, width: 0.9pt)
+  let spec = (from: e.at(0), to: e.at(1), label: none, leave: "auto", arrive: "auto", heads: "end", line: "solid", colour: none, width: 0.9pt, layer: none)
   let start = "flow: the arrow from \"" + str(spec.from) + "\" to \"" + str(spec.to) + "\": "
   let one-of(key, value, names) = if value in names { value } else {
     panic(start + key + " is one of " + names.map(repr).join(", ") + ", got " + repr(value))
@@ -209,6 +209,7 @@
     for (k, v) in o {      // a key that is not known here is let through, as a node's is
       if k == "from" { spec.leave = one-of(k, v, _points.keys() + ("auto",)) }
       else if k == "to" { spec.arrive = one-of(k, v, _points.keys() + ("auto",)) }
+      else if k == "layer" { spec.layer = v }
       else if k == "heads" { spec.heads = one-of(k, v, ("end", "start", "both", "none")) }
       else if k == "line" { spec.line = one-of(k, v, ("solid", "dashed", "dotted")) }
       else if k == "colour" { spec.colour = if type(v) == int { v } else { panic(start + "colour is a number 1 to 6, got " + repr(v)) } }
@@ -275,8 +276,34 @@
   t0 < t1
 }
 
-// --- areas -------------------------------------------------------------------
+// --- areas and layers --------------------------------------------------------
 #let _area-side = 14pt      // between a frame and what is in it; over the top, the title has the room
+
+#let _layers(value) = {
+  if type(value) != array { panic("flow: layers is a list of names, and one name needs a comma after it") }
+  let layers = value.map(entry => {
+    let (name, options) = if type(entry) == str { (entry, (:)) }
+      else if type(entry) == array and entry.len() == 2 and type(entry.first()) == str and type(entry.last()) == dictionary { entry }
+      else { panic("flow: a layer is \"Name\" or (\"Name\", (hidden: true, locked: true)), got " + repr(entry)) }
+    let flag(key) = {
+      let value = options.at(key, default: false)
+      if type(value) != bool { panic("flow: layer \"" + name + "\": " + key + " is true or false, got " + repr(value)) }
+      value
+    }
+    (name: name, hidden: flag("hidden"), locked: flag("locked"))
+  })
+  let names = layers.map(l => l.name)
+  for (i, name) in names.enumerate() { if names.position(other => other == name) != i { panic("flow: two layers are called \"" + name + "\"") } }
+  layers
+}
+
+// Which layer a thing is in, counted from the back. A chart without layers has one, whatever its things say.
+#let _layer-of(layers, name, whose) = {
+  if layers.len() == 0 or name == none { return 0 }
+  let found = layers.position(l => l.name == name)
+  if found == none { panic("flow: " + whose + ": there is no layer " + repr(name) + ". Layers: " + layers.map(l => l.name).join(", ")) }
+  found
+}
 
 #let _area(entry) = {
   if type(entry) != array or entry.len() < 3 or type(entry.first()) != str {
@@ -287,12 +314,12 @@
   if type(holds) != array or holds.any(h => type(h) != str) {
     panic("flow: " + whose + ": what it holds is a list of ids, and one id needs a comma after it, got " + repr(holds))
   }
-  let spec = (id: id, title: title, holds: holds, colour: none, line: "solid", at: none, size: none)
+  let spec = (id: id, title: title, holds: holds, colour: none, line: "solid", at: none, size: none, layer: none)
   for o in entry.slice(3) {
     if type(o) != dictionary { panic("flow: " + whose + ": its options are a dictionary, like (colour: 2), got " + repr(o)) }
     for (k, v) in o {      // a key that is not known here is let through, as a node's is
       if k == "colour" { spec.colour = if type(v) == int { v } else { panic("flow: " + whose + ": colour is a number 1 to 6, got " + repr(v)) } }
-      else if k in ("at", "size") { spec.insert(k, v) }
+      else if k in ("at", "size", "layer") { spec.insert(k, v) }
     }
   }
   if spec.at != none { spec.at = _pair(whose, "at", spec.at, -5000pt, 5000pt) }
@@ -369,7 +396,7 @@
 }
 
 #let _area-paint(spec) = if spec.colour == none { theme.ink-soft } else { dia(spec.colour) }
-// see-through, so that areas inside one another show how deep they are
+// see-through, so that areas inside one another show how deep they are and nothing under a later layer's is lost
 #let _area-box(spec, width, height, body, radius: _area-radius) = {
   let paint = _area-paint(spec)
   box(width: width, height: height, radius: radius, fill: paint.transparentize(93%),
@@ -588,10 +615,11 @@
 /// kit: a kit's name; a node or edge with (kind: "id") in its dictionary then looks as that piece or arrow of it.
 /// key: true draws under the chart what its pieces and arrow kinds mean, those it uses only.
 /// areas: titled frames behind the boxes, ("id", "Title", ("node or area id", ..), ..options), with options a dictionary
-/// (colour:, at:, size:). One holds what it names and nothing else, and is drawn round it unless it has a
-/// frame of its own. An edge may name an area as it names a node.
+/// (colour:, at:, size:, layer:). One holds what it names and nothing else, and is drawn round it unless it has a
+/// frame of its own. An edge may name an area as it names a node. layers: back to front, "Name" or ("Name",
+/// (hidden: true, locked: true)); a node, edge or area says its own with (layer: "Name"), else it is in the first.
 /// kits and known are filled in by whoever compiles the chart: each kit's file, and the names there are.
-#let flow(nodes, edges: (), dir: "right", gap: auto, check: false, kit: none, key: false, areas: (), kits: (:), known: ()) = context {
+#let flow(nodes, edges: (), dir: "right", gap: auto, check: false, kit: none, key: false, areas: (), layers: (), kits: (:), known: ()) = context {
   if dir not in ("right", "down", "left", "up") {
     panic("flow: dir is \"right\", \"down\", \"left\" or \"up\", got " + repr(dir))
   }
@@ -604,6 +632,7 @@
     let boxed = nodes.filter(s => s.shape != "text")      // words beside a chart are not a step of it
     range(1, boxed.len()).map(i => (boxed.at(i - 1).id, boxed.at(i).id))
   } else { edges }.map(e => _kit-edge(e, chosen))
+  let layers = _layers(layers)
   if type(areas) != array or areas.len() > 0 and type(areas.first()) == str { panic("flow: areas is a list, and one area needs a comma after it") }
   let areas = areas.map(_area)
   let holder = _holders(areas, nodes.map(s => str(s.id)))
@@ -611,7 +640,7 @@
   // an area that holds nothing stands in the layout as a box does, after all the boxes
   let hollow = range(na).filter(j => areas.at(j).holds.len() == 0)
   let nodes = nodes + hollow.map(j => (id: areas.at(j).id, label: "", shape: "rect", kind: 1, at: areas.at(j).at, size: none,
-    outline: (:), wrap: none, hollow: j))
+    layer: none, outline: (:), wrap: none, hollow: j))
   let n = nodes.len()
   let real = range(n - hollow.len())      // the boxes proper
   let placeholder(words) = box(inset: (x: 30pt, y: 22pt), radius: 4pt, stroke: (paint: theme.ink-soft, thickness: 0.6pt, dash: "dashed"), {
@@ -619,6 +648,14 @@
     text(size: 9pt, fill: theme.ink-soft, words)
   })
   if n == 0 and na == 0 { return placeholder[An empty chart] }
+  // hidden things are laid out like the rest, so that hiding a layer moves no box, and are only not drawn
+  let node-layer = real.map(i => _layer-of(layers, nodes.at(i).layer, "node \"" + str(nodes.at(i).id) + "\""))
+  let area-layer = areas.map(a => _layer-of(layers, a.layer, "area \"" + a.id + "\""))
+  let edge-layer = edges.map(e => _layer-of(layers, e.layer, "the arrow from \"" + str(e.from) + "\" to \"" + str(e.to) + "\""))
+  let hidden(layer) = layers.len() > 0 and layers.at(layer).hidden
+  let seen = real.filter(i => not hidden(node-layer.at(i)))
+  let seen-areas = range(na).filter(j => not hidden(area-layer.at(j)))
+  if seen.len() == 0 and seen-areas.len() == 0 { return placeholder[Everything is on a hidden layer] }
   let across = dir in ("right", "left")
   let (gx, gy) = if gap == auto { if across { (34pt, 18pt) } else { (18pt, 28pt) } } else if type(gap) == array { gap } else { (gap, gap) }
   let (gap-m, gap-u) = if across { (gx, gy) } else { (gy, gx) }   // along the flow, and across it
@@ -940,7 +977,7 @@
   let middle(v) = { let (x, y) = page(..spot.at(v)); (x, -y) }      // again: a function keeps the lists as they were
   let shape-of(v) = if v < n { nodes.at(v).shape } else { "area" }
   // the boxes an arrow from a to b has to keep clear of
-  let obstacles(a, b) = real.filter(v => v != a and v != b and v not in leaves(a) and v not in leaves(b))
+  let obstacles(a, b) = seen.filter(v => v != a and v != b and v not in leaves(a) and v not in leaves(b))
   let around(v, room) = {
     let ((a, m), (w, h)) = (spot.at(v), ext.at(v))
     (a - w / 2 - room, a + w / 2 + room, m - h / 2 - room, m + h / 2 + room)
@@ -1095,17 +1132,20 @@
 
   let name(i) = label("n" + str(i))
   let body = ()
-  for i in real {
+  // Back to front: layer by layer, and in each the areas, the arrows and the boxes (fletcher has arrows at -1 and boxes at 0)
+  let on(depth, objects) = if depth == 0 { objects } else { _cetz.draw.on-layer(depth, objects) }
+  for i in seen {
     let s = nodes.at(i)
     if _parts {
       let speck = _mark(_mark-of.words + i, 0pt, 0pt)
       if s.at("draw", default: none) == none { s.label = speck + [#s.label] } else { s.insert("speck", place(top + left, speck)) }
     }
+    if node-layer.at(i) > 0 { s.outline.insert("layer", 10 * node-layer.at(i)) }
     body.push(_fl-node(page(..spot.at(i)), s, name: name(i)))
   }
 
-  let boxes = ()     // (what, u, m, across, along): every node and label as laid out, for check
-  for i in real { boxes.push((str(nodes.at(i).id), ..spot.at(i), ..ext.at(i), true)) }
+  let boxes = ()     // (what, u, m, across, along, a box, drawn): every node and label as laid out, for check
+  for i in real { boxes.push((str(nodes.at(i).id), ..spot.at(i), ..ext.at(i), true, i in seen)) }
   let paths = ()     // (from, to, points (u, m)): the routes of straight and routed edges, for check
   let used = (0, 0)   // channels taken on the left and on the right
   // where arrows and their labels are seen, as `at` counts, for the areas' titles to keep out of
@@ -1116,6 +1156,7 @@
     let (a, b) = pairs.at(k)
     // nor an arrow between an area and what is in it: there is no room for one
     if kind.at(k) == "area" and leaves(a).any(i => i in leaves(b)) { continue }
+    let off = hidden(edge-layer.at(k)) or pairs.at(k).any(v => hidden(if v < n { node-layer.at(v) } else { area-layer.at(v - n) }))
     let marks = (end: "->", start: "<-", both: "<->", "none": "-").at(e.heads)
     let paint = if e.colour == none { theme.ink-soft } else { dia(e.colour) }
     let width = e.width + if _parts { (k + 1) * 0.000001pt } else { 0pt }
@@ -1249,8 +1290,14 @@
         if free != none { label-at = free }
       }
     }
-    if label-at != none { boxes.push((str(e.label), label-at.at(0), label-at.at(1), tell.u, tell.m, false)) }
-    if na > 0 {
+    if label-at != none { boxes.push((str(e.label), label-at.at(0), label-at.at(1), tell.u, tell.m, false, not off)) }
+    // a hidden arrow has had its way and its label's room all the same, so that the others run as they did
+    if off {
+      paths = paths.slice(0, before)
+      continue
+    }
+    let depth = 10 * edge-layer.at(k)
+    if seen-areas.len() > 0 {
       let courses = if bend != 0deg {      // the arc, taken to either side of its chord
         let (p, q) = ran
         let chord = range(2).map(z => q.at(z) - p.at(z))
@@ -1268,7 +1315,7 @@
       }
     }
     if _parts and tell != none { words.at(k) = _mark(_mark-of.word + k, 0pt, 0pt) + words.at(k) }
-    if label-at != none { body.push(_cetz.draw.content(page(..label-at), words.at(k))) }
+    if label-at != none { body.push(on(depth, _cetz.draw.content(page(..label-at), words.at(k)))) }
     let loose = if tell != none and label-at == none { words.at(k) } else { none }
     if _parts and tell != none {
       let (w, h) = if across { (tell.m, tell.u) } else { (tell.u, tell.m) }
@@ -1276,15 +1323,15 @@
       else { body.push(_cetz.draw.content(page(..label-at), _mark(_mark-of.label + k, w, h, dx: -w / 2, dy: -h / 2))) }
     }
     body.push(fl.edge(tail, ..verts, head, marks, snap-to: snap, stroke: stroke, label: loose, label-side: auto,
-      corner-radius: 5pt, ..if bend != 0deg { (bend: bend) }))
+      corner-radius: 5pt, ..if bend != 0deg { (bend: bend) }, ..if depth != 0 { (layer: depth - 1) }))
   }
 
   // Each frame, and its title in the first corner no arrow or box is in: top left, top right, bottom left, bottom right.
   // Where every one is taken it stays top left, over the arrows, on a patch of the area's own tint.
-  let taken = words-at + real.map(i => rect-of(..middle(i), ..drawn.at(i)))
+  let taken = words-at + seen.map(i => rect-of(..middle(i), ..drawn.at(i)))
   let titles-at = (none,) * na      // the middle of each
-  // areas stand behind the arrows, which fletcher has at -1
   for j in order {
+    if j not in seen-areas { continue }
     let (area, title, (l, r, t, b)) = (areas.at(j), titles.at(j), frames.at(j))
     let (w, h) = (title.width, title.height)
     let corners = ((l + 8pt, t + 6pt), (r - 8pt - w, t + 6pt), (l + 8pt, b - 6pt - h), (r - 8pt - w, b - 6pt - h))
@@ -1297,15 +1344,17 @@
     let (x, y) = if free == none { corners.first() } else { free }
     titles-at.at(j) = (x + w / 2, y + h / 2)
     taken.push(room(x, y))
+    let depth = 10 * area-layer.at(j)
     let frame = _area-box(area, r - l, b - t, if _parts { _mark(_mark-of.area-frame + j, 0pt, 0pt) })
-    body.push(_cetz.draw.on-layer(-2, _cetz.draw.content(page(..spot.at(n + j)), frame)))
+    body.push(_cetz.draw.on-layer(depth - 2, _cetz.draw.content(page(..spot.at(n + j)), frame)))
     let words = _area-title(area, if _parts { _mark(_mark-of.area-words + j, 0pt, 0pt) + [#area.title] } else { area.title })
     if free == none { words = box(fill: color.mix((_area-paint(area), 7%), (theme.paper, 93%), space: rgb), outset: 2pt, radius: 2pt, words) }
     let (tx, ty) = titles-at.at(j)
-    body.push(_cetz.draw.on-layer(if free == none { -0.5 } else { -2 }, _cetz.draw.content((tx, -ty), words)))
+    body.push(_cetz.draw.on-layer(depth - if free == none { 0.5 } else { 2 }, _cetz.draw.content((tx, -ty), words)))
   }
 
   if check {
+    let boxes = boxes.filter(b => b.at(6))
     for (i, p) in boxes.enumerate() {
       for q in boxes.slice(i + 1) {
         let overlap = calc.abs(p.at(2) - q.at(2)) < (p.at(4) + q.at(4)) / 2 and calc.abs(p.at(1) - q.at(1)) < (p.at(3) + q.at(3)) / 2
@@ -1327,9 +1376,9 @@
     }
   }
   if check {
-    for j in range(na) {
+    for j in seen-areas {
       let (l, r, t, b) = frames.at(j)
-      for i in real.filter(i => i not in within.at(j)) {
+      for i in seen.filter(i => i not in within.at(j)) {
         let (x0, x1, y0, y1) = rect-of(..middle(i), ..drawn.at(i))
         if x0 < r and x1 > l and y0 < b and y1 > t {
           panic("flow: \"" + str(nodes.at(i).id) + "\" lies in the area \"" + areas.at(j).id + "\", which does not hold it")
@@ -1340,7 +1389,7 @@
   if _parts {
     // an invisible shape at a place as `at` counts it
     let mark-at(x, y, code, w, h, ..rest) = _cetz.draw.content((x, -y), _mark(code, w, h, dx: -w / 2, dy: -h / 2, ..rest))
-    for j in range(na) {
+    for j in seen-areas {
       let title = titles.at(j)
       for (code, (x0, x1, y0, y1)) in ((_mark-of.area, frames.at(j)), (_mark-of.area-least, needs.at(j))) {
         body.push(mark-at((x0 + x1) / 2, (y0 + y1) / 2, code + j, x1 - x0, y1 - y0))
@@ -1349,21 +1398,23 @@
       let holds = _points.keys().map(p => _touch("area", drawn.at(n + j), drawn.at(n + j), p))
       body.push(_cetz.draw.content(page(..spot.at(n + j)), _mark(_mark-of.area-points + j, 0pt, 0pt, through: holds)))
     }
-    for i in real {
+    for i in seen {
       for (code, (w, h)) in ((_mark-of.node, drawn.at(i)), (_mark-of.least, least.at(i))) {
         body.push(_cetz.draw.content(page(..spot.at(i)), _mark(code + i, w, h, dx: -w / 2, dy: -h / 2)))
       }
       let holds = _points.keys().map(p => _touch(nodes.at(i).shape, least.at(i), drawn.at(i), p))
       body.push(_cetz.draw.content(page(..spot.at(i)), _mark(_mark-of.points + i, 0pt, 0pt, through: holds)))
     }
-    // hung on something that is drawn, so that it takes no room of its own
-    let (x, y) = page(..spot.at(if real.len() > 0 { 0 } else { n }))
+    // hung on something that is seen, so that it takes no room of its own
+    let (x, y) = page(..spot.at(if seen.len() > 0 { seen.first() } else { n + seen-areas.first() }))
     body.push(_cetz.draw.content((x, y), _mark(_mark-of.origin, 1pt, 1pt, dx: -x, dy: y)))
   }
   let chart = _diagram(..body)
   if not legend { return chart }
-  let used(list, what) = list.map(s => s.at(what, default: none))
-  let under = _key(chosen, used(nodes, "piece"), used(edges, "arrow"), measure(chart).width)
+  let drawn-edges = range(edges.len()).filter(k => not hidden(edge-layer.at(k))
+    and pairs.at(k).all(v => not hidden(if v < n { node-layer.at(v) } else { area-layer.at(v - n) })))
+  let under = _key(chosen, seen.map(i => nodes.at(i).at("piece", default: none)),
+    drawn-edges.map(k => edges.at(k).at("arrow", default: none)), measure(chart).width)
   if under == none { chart } else { stack(dir: ttb, spacing: 9pt, chart, under) }
 }
 
