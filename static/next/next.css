@@ -234,9 +234,14 @@ body.next.full { grid-template-rows: minmax(0, 1fr); }      /* the bars are gone
 .next .cm-editor.cm-showing .cm-content > .cm-line:not(.cm-shown-line), .next #preview.next-showing > :not(.next-shown-block) { opacity: .38; }
 .next.focus .cm-editor.cm-showing .cm-content > .cm-line.cm-shown-line { opacity: 1; }      /* with their Focus on, what is shown stays bright too */
 .next :is(.cm-shown, mark.next-shown) { color: inherit; background: color-mix(in srgb, var(--agent) 14%, transparent); outline: 1.5px dashed var(--agent); outline-offset: 1px; }
-.next :is(.cm-shown-first, mark.next-shown)[data-shown] { position: relative; }
-.next :is(.cm-shown-first, mark.next-shown)[data-shown]::before { content: attr(data-shown); position: absolute; left: 0; top: 0; transform: translate(-80%, -60%); min-width: 14px; height: 14px; border-radius: 7px;
-  background: var(--agent); color: var(--paper); font: 700 10px/14px var(--ui); text-align: center; text-indent: 0; pointer-events: none; user-select: none; }
-#show-back { flex: none; align-self: center; margin-left: var(--s-2); color: var(--agent); font-size: var(--fs-1); }
+/* a number, a note or both, hung over the start of a passage, taking no room */
+.next .show-anchor { position: relative; text-indent: 0; }
+.next .show-tag { position: absolute; left: -2px; bottom: calc(100% - 3px); z-index: 2; display: flex; gap: 3px; width: max-content; max-width: 18em; height: 14px; white-space: nowrap;
+  font: 10px/14px var(--ui); font-style: normal; letter-spacing: 0; pointer-events: none; user-select: none; }
+.next .show-tag[data-n]::before { content: attr(data-n); flex: none; min-width: 14px; border-radius: 7px; background: var(--agent); color: var(--paper); font-weight: 700; text-align: center; }
+.next .show-tag[data-note]::after { content: attr(data-note); min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; border-radius: 3px; background: var(--surface); color: var(--agent);
+  box-shadow: inset 0 0 0 1px var(--agent); font-weight: 400; }
+.next .show-tag.tight::after { display: none; }
+#show-back { flex: none; align-self: center; gap: 0; margin-left: var(--s-2); color: var(--agent); font-size: var(--fs-1); white-space: pre; }
 #show-back[hidden] { display: none; }
 @media (max-width: 760px) { #show-back span { display: none; } }

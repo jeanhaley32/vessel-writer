@@ -5,7 +5,7 @@
 import { EditorView } from "../vendor/editor/vessel-editor.bundle.mjs?v=ed2";
 import { api } from "./api.js?v=n2";
 import { placeIn } from "./rebase.js?v=n2";
-import { draw, lights, lightsOf, lit, NONE, undraw } from "./show-marks.js?v=n1";
+import { draw, fit, lights, lightsOf, lit, NONE, undraw } from "./show-marks.js?v=n3";
 
 const PAGE = Math.random().toString(36).slice(2);      // this page, among those that answer
 const MOVED_PX = 40;      // a scroll smaller than this has not taken anyone anywhere
@@ -167,7 +167,9 @@ export class Show {
     for (let i = 0; i < 20 && wanted.some((p) => !locate(documents.active.view.state.doc, p)); i++) await new Promise((ok) => setTimeout(ok, 100));
     if (asked !== this.#asked || documents.path !== show.path) { not(asked !== this.#asked ? "replaced" : "opening"); return; }
     this.#light(show);
-    await frame();      // "shown" is said of what is on the screen
+    await frame();      // "shown" is said of what is on the screen, and the notes are fitted to it
+    const scroller = documents.active?.view.scrollDOM;
+    if (scroller) fit(scroller, scroller.getBoundingClientRect().right);
     if (asked !== this.#asked || documents.path !== show.path) { not(asked !== this.#asked ? "replaced" : "opening"); return; }
     if (spot) this.#offer(spot);
     answer(show.id, this.#report(show));
@@ -193,7 +195,7 @@ export class Show {
 
   #light(show) {
     const { view } = this.#documents.active, { doc } = view.state;
-    const passages = show.passages.map((p) => { const at = locate(doc, p); return at && { ...at, n: p.n, note: p.note }; }).filter(Boolean);
+    const passages = show.passages.map((p) => { const at = locate(doc, p); return at && { ...at, n: p.n, label: show.of > 1 ? p.n : 0, note: p.note }; }).filter(Boolean);
     const sections = [];
     if (show.heading && !show.passages.length) sections.push({ from: doc.line(Math.min(show.heading.line, doc.lines)).from, to: doc.line(Math.min(show.heading.to, doc.lines)).to });
     const target = show.target && locate(doc, show.target);
@@ -215,6 +217,7 @@ export class Show {
     undraw(article);
     if (!this.#reading.preview || this.#reading.version || !session || session.path !== this.#here || !this.#lit) return;
     draw(article, session.view.state.doc, lightsOf(session.view.state));
+    fit(article, article.getBoundingClientRect().right);
   }
 
   // ---- the way back ----

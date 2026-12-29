@@ -42,16 +42,16 @@ try {
   const box = page.locator(".chat textarea");
   const chat = async () => { if (!await box.isVisible()) await page.click('.top [data-part="chat"]'); await box.click(); };
   const inChat = () => page.evaluate(() => !!document.activeElement?.closest(".chat"));
-  const numbers = (where) => page.$$eval(`${where} [data-shown]`, (els) => els.map((e) => e.dataset.shown));
+  const numbers = (where) => page.$$eval(`${where} .show-tag[data-n]`, (els) => els.map((e) => e.dataset.n));
   const onScreen = (selector) => page.$eval(selector, (e) => { const r = e.getBoundingClientRect(); return r.top > 0 && r.top < innerHeight / 2; });
-  const passages = [{ quote: "brown** fox" }, { quote: "second item" }, { quote: "no such words" }];
+  const passages = [{ quote: "brown** fox", note: "the animal" }, { quote: "second item", note: "a note far too long to fit anywhere at all on one short line" }, { quote: "no such words" }];
   const show = (body) => send("POST", "api/show", body);      // it answers once the page has said what it did
   const why = async (body) => { const out = await show(body); return [out.shown, out.reason.replace(/ \(\d+ pages? more did not answer\)$/, "")]; };
 
   // ---- not in the chat: nothing happens ----
   await page.click(".cm-content");
   same("with the focus in the document it is said", await why({ path: "Note.md", passages }), [false, "the cursor was in the document, not the chat"]);
-  same("and nothing moves", [await open(), await page.locator("[data-shown]").count()], ["Other.md", 0]);
+  same("and nothing moves", [await open(), await page.locator(".cm-shown, mark.next-shown").count()], ["Other.md", 0]);
 
   // ---- in the chat ----
   await page.keyboard.press("End");
@@ -69,11 +69,13 @@ try {
   await chat();
   const drawn = await show({ path: "Note.md", passages });
   same("the rendered view is said", [drawn.shown, drawn.reason, drawn.lit], [true, "shown in the rendered view", [1, 2]]);
+  same("a passage with a bold word in it is one mark", await page.locator("#preview mark.next-shown").count(), 2);
   same("two numbered in the rendered view", await numbers("#preview"), ["1", "2"]);
   same("and in sight", await onScreen("#preview mark.next-shown"), true);
-  same("the rest is dimmed and theirs is not", await page.$$eval("#preview > *", (els) => [getComputedStyle(els.find((e) => e.tagName === "H1")).opacity, getComputedStyle(els.find((e) => e.querySelector("[data-shown]"))).opacity]), ["0.38", "1"]);
+  same("the rest is dimmed and theirs is not", await page.$$eval("#preview > *", (els) => [getComputedStyle(els.find((e) => e.tagName === "H1")).opacity, getComputedStyle(els.find((e) => e.querySelector("mark.next-shown"))).opacity]), ["0.38", "1"]);
   await shot("rendered-light");
   await page.emulateMedia({ colorScheme: "dark" });
+  await pause(800);      // the page's colours ease from one theme to the other
   await shot("rendered-dark");
   await page.emulateMedia({ colorScheme: "light" });
   await page.click("#preview-toggle button");
@@ -86,7 +88,7 @@ try {
   await page.click(".cm-line >> text=quick");
   same("it stays when the document is clicked", await numbers(".cm-content"), ["1", "2"]);
   await page.keyboard.press("Escape");
-  same("Escape brings the rest back", await page.locator("[data-shown], .cm-showing").count(), 0);
+  same("Escape brings the rest back", await page.locator(".cm-shown, mark.next-shown, .show-tag, .cm-showing").count(), 0);
   await chat();
   await show({ path: "Note.md", heading: "far part" });
   same("a heading leaves its section bright", await page.$$eval(".cm-shown-line", (els) => [els[0].textContent, els.some((e) => e.textContent === "## After")]), ["## Far part", false]);
@@ -158,7 +160,7 @@ try {
   await chat();
   const two = await show({ path: "Note.md", passages });
   same("one of two shows it", [two.shown, two.pages], [true, 2]);
-  same("and the other does nothing", await other.evaluate(() => [window.vesselNext.documents.path, document.querySelectorAll("[data-shown]").length]), ["Other.md", 0]);
+  same("and the other does nothing", await other.evaluate(() => [window.vesselNext.documents.path, document.querySelectorAll(".cm-shown, mark.next-shown").length]), ["Other.md", 0]);
   if (await page.locator("#editor").isHidden()) await page.click("#preview-toggle button");
   await page.click(".cm-content");
   const neither = await show({ path: "Other.md" });
@@ -299,7 +301,7 @@ try {
   await show({ path: "Note.md", heading: "After" });
   await back.click();
   await becomes("it returns the document, view, scroll and caret, from where the first show found them", home, place);
-  same("with nothing lit, and the way back gone", [await page.locator("[data-shown], .cm-showing").count(), await back.isVisible()], [0, false]);
+  same("with nothing lit, and the way back gone", [await page.locator(".cm-shown, mark.next-shown, .show-tag, .cm-showing").count(), await back.isVisible()], [0, false]);
   same("what was typed before is there", (await send("GET", "api/doc?path=Home.md")).content.endsWith("Typed just now."), true);
 
   await chat();
@@ -339,6 +341,26 @@ try {
   await show({ path: "Note.md", passages });
   await back.click();
   await becomes("from the rendered view it returns there", drawnHome, place);
+  await page.click("#preview-toggle button");
+
+  // ---- the note beside the number ----
+  await page.evaluate(() => window.vesselNext.documents.open("Note.md"));
+  await page.waitForFunction(() => window.vesselNext.documents.path === "Note.md");
+  if (await page.locator("#editor").isHidden()) await page.click("#preview-toggle button");
+  // what is drawn, and whether the note can be seen
+  const tags = (where) => page.$$eval(`${where} .show-tag`, (els) => els.map((e) => [e.dataset.n ?? "", e.dataset.note ?? "", e.dataset.note ? getComputedStyle(e, "::after").display !== "none" : false]));
+  for (const [where, view] of [[".cm-content", "editor"], ["#preview", "rendered view"]]) {
+    if (where === "#preview") await page.click("#preview-toggle button");
+    await chat();
+    await show({ path: "Note.md", passages: passages.slice(0, 2) });
+    same(`each note beside its number, in the ${view}`, (await tags(where)).map(([n, note, seen]) => [n, note.slice(0, 10), seen]), [["1", "the animal", true], ["2", "a note far", true]]);
+    same("and none past the right edge", await page.$$eval(`${where} .show-tag`, (els) => els.every((e) => e.getBoundingClientRect().right <= (e.closest(".cm-scroller") ?? e.closest("#preview")).getBoundingClientRect().right)), true);
+    await shot(`notes-${view.split(" ")[0]}`);
+    await show({ path: "Note.md", passages: [{ quote: "second item", note: "alone" }] });
+    same("one alone has its note and no number", await tags(where), [["", "alone", true]]);
+    const one = await show({ path: "Note.md", passages: [{ quote: "second item" }] });
+    same("or nothing over it, and is still reported by its number", [await tags(where), one.lit], [[], [1]]);
+  }
   await page.click("#preview-toggle button");
 
   // ---- the Follow switch ----

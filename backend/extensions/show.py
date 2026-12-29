@@ -297,6 +297,7 @@ def _asked_for(body: dict, path: str, text: str) -> tuple[dict, dict]:
     passages = body.get("passages") or []
     if not isinstance(passages, list) or len(passages) > PASSAGES_MAX:
         raise HTTPException(400, f"passages must be a list of at most {PASSAGES_MAX}")
+    event["of"] = len(passages)      # one alone is drawn without a number
     for n, passage in enumerate(passages, 1):
         where = f"passage {n}: "
         if not isinstance(passage, dict):

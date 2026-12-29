@@ -1,7 +1,7 @@
 // What the assistant is pointing at, as it is drawn (show.js says what and when): in the editor the lines that stay
-// bright while the rest dims, the passages marked and numbered, and the same in the rendered view. It follows its text
-// through anybody's edits, a rewrite of it too, and goes when the text does. None of it is in the text.
-import { Decoration, EditorView, StateEffect, StateField } from "../vendor/editor/vessel-editor.bundle.mjs?v=ed2";
+// bright while the rest dims, the passages marked, numbered and with their notes, and the same in the rendered view. It
+// follows its text through anybody's edits, a rewrite of it too, and goes when the text does. None of it is in the text.
+import { Decoration, EditorView, StateEffect, StateField, WidgetType } from "../vendor/editor/vessel-editor.bundle.mjs?v=ed2";
 
 // ---- following ----
 const TOKENS = /[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu, WORD = /^[\p{L}\p{N}_]/u;
@@ -79,7 +79,27 @@ function follow(span, tr, inclusive) {
 
 // ---- in the editor ----
 const setLights = StateEffect.define();
-export const NONE = { passages: [], sections: [] };      // { from, to, n, note } and { from, to }, as places in the text
+// { from, to, n, label, note } and { from, to }, as places in the text. `n` is the passage's number as it was asked for,
+// `label` the number drawn: 0 for one alone, which needs none.
+export const NONE = { passages: [], sections: [] };
+
+// A number, a note or both, hung over the start of a passage. It takes no room and holds no text of the page's.
+function tag(label, note) {
+  const anchor = document.createElement("span"), el = document.createElement("span");
+  anchor.className = "show-anchor";
+  anchor.contentEditable = "false";
+  el.className = "show-tag";
+  if (label) el.dataset.n = label;
+  if (note) el.dataset.note = note;
+  anchor.append(el);
+  return anchor;
+}
+
+class Tag extends WidgetType {
+  constructor(label, note) { super(); this.label = label; this.note = note; }
+  eq(other) { return other.label === this.label && other.note === this.note; }
+  toDOM() { return tag(this.label, this.note); }
+}
 
 function decorate({ passages, sections }, doc) {
   const ranges = [], lines = new Set();
@@ -87,10 +107,9 @@ function decorate({ passages, sections }, doc) {
     for (let n = doc.lineAt(from).number; n <= doc.lineAt(to).number; n++) lines.add(n);
   }
   for (const n of lines) ranges.push(Decoration.line({ class: "cm-shown-line" }).range(doc.line(n).from));
-  for (const { from, to, n, note } of passages) {
-    const first = doc.sliceString(from, from + 2).codePointAt(0) > 0xffff ? 2 : 1;
+  for (const { from, to, label, note } of passages) {
     ranges.push(Decoration.mark({ class: "cm-shown", attributes: note ? { title: note } : {} }).range(from, to));
-    ranges.push(Decoration.mark({ class: "cm-shown-first", attributes: { "data-shown": String(n) } }).range(from, from + first));
+    if (label || note) ranges.push(Decoration.widget({ widget: new Tag(label, note), side: -1 }).range(from));
   }
   return Decoration.set(ranges, true);
 }
@@ -117,6 +136,19 @@ export const lightsOf = (state) => state.field(field, false) ?? NONE;
 export const lit = ({ passages, sections }) => !!(passages.length || sections.length);
 export const lights = (value) => setLights.of(value);
 
+// Cuts the notes off where there is no more room: at `right`, or at the next one along. Too little leaves the number.
+export function fit(root, right) {
+  const found = [...root.querySelectorAll(".show-tag")];
+  for (const el of found) { el.style.maxWidth = ""; el.classList.remove("tight"); }
+  const boxes = found.map((el) => el.getBoundingClientRect());
+  found.forEach((el, i) => {
+    const box = boxes[i], along = boxes.filter((b) => b.left > box.left && Math.abs(b.top - box.top) < box.height).map((b) => b.left - 4);
+    const room = Math.min(right - 6, ...along) - box.left;
+    if (box.width > room) el.style.maxWidth = Math.max(room, 14) + "px";
+    el.classList.toggle("tight", room < 56);
+  });
+}
+
 // ---- the rendered view ----
 const bare = (text) => text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^[ \t]*(#{1,6}|[-+*>]|\d+\.)[ \t]+/gm, "").replace(/[*_`~|]/g, "").replace(/\s+/g, "");
 const APART = "p, li, ul, ol, table, tbody, thead, tr, td, th, pre, blockquote, h1, h2, h3, h4, h5, h6, div";
@@ -136,7 +168,9 @@ function markWhole([first, from], [last, to]) {
   while (range.startContainer !== common && range.startOffset === 0) range.setStartBefore(range.startContainer);
   const length = (node) => (node.nodeType === Node.TEXT_NODE ? node.length : node.childNodes.length);
   while (range.endContainer !== common && range.endOffset === length(range.endContainer)) range.setEndAfter(range.endContainer);
-  if (range.startContainer !== range.endContainer || range.cloneContents().querySelector(APART)) return false;
+  // both ends in one element: what is between them goes into the mark whole, and the text at the ends is cut
+  const holds = (node) => (node.nodeType === Node.TEXT_NODE ? node.parentNode : node);
+  if (holds(range.startContainer) !== holds(range.endContainer) || range.cloneContents().querySelector(APART)) return false;
   const mark = marked(range.extractContents());
   range.insertNode(mark);
   return mark;
@@ -173,6 +207,7 @@ function markIn(blocks, quote) {
 }
 
 export function undraw(article) {
+  for (const el of article.querySelectorAll(".show-anchor")) el.remove();
   for (const mark of article.querySelectorAll("mark.next-shown")) mark.replaceWith(...mark.childNodes);
   for (const el of article.querySelectorAll(".next-shown-block")) el.classList.remove("next-shown-block");
   article.classList.remove("next-showing");
@@ -188,10 +223,12 @@ export function draw(article, doc, { passages, sections }) {
   for (const span of [...sections, ...passages]) for (const el of over(span)) el.classList.add("next-shown-block");
   // a view whose blocks cannot be matched to their lines is not dimmed
   article.classList.toggle("next-showing", !!article.querySelector(".next-shown-block"));
-  for (const { from, to, n, note } of passages) {
+  for (const { from, to, n, label, note } of passages) {
     const blocks = over({ from, to }), mark = markIn(blocks.length ? blocks : [article], doc.sliceString(from, to));
-    if (!mark) continue;
-    mark.dataset.shown = n;
-    if (note) mark.title = note;
+    if (mark) mark.dataset.shown = n;
+    if (mark && note) mark.title = note;
+    if (!label && !note) continue;
+    if (mark) mark.before(tag(label, note));
+    else blocks[0]?.prepend(tag(label, note));      // the words could not be marked: it goes to their block
   }
 }

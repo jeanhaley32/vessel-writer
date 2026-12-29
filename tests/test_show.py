@@ -273,6 +273,15 @@ class FollowTest(Case):
         self.assertEqual(self.call("POST", "/api/show/follow", {"follow": "no"})[0], 400)
 
 
+class NumberTest(Case):
+    def test_how_many_were_asked_for_is_said_to_the_pages(self):
+        self.put()
+        stream = self.listen()
+        self.show(path="plan.md", passages=[{"quote": "quick"}, {"quote": "not there"}])
+        event = stream.next()
+        self.assertEqual((event["of"], [p["n"] for p in event["passages"]]), (2, [1]))
+
+
 class TokenTest(Case):
     token = "t"
 
