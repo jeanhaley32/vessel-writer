@@ -39,7 +39,7 @@
 .next .mo h3 { margin: var(--s-3) 0 var(--s-1); font: 600 var(--fs-2)/1.4 var(--ui); color: var(--ink-3); }
 
 /* ---- what needs you ---- */
-.mo-things li { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: var(--s-1) var(--s-3); align-items: start; padding: var(--s-3) 0;
+.mo-things li { display: grid; grid-template-columns: minmax(34px, max-content) minmax(0, 1fr) auto; gap: var(--s-1) var(--s-3); align-items: start; padding: var(--s-3) 0;
   border-top: 1px solid var(--rule); }
 .mo-things li:first-child { border-top: 0; padding-top: 0; }
 .mo-rank { font: 500 var(--fs-5)/1 ui-monospace, Menlo, Consolas, monospace; color: var(--accent); }
@@ -65,7 +65,7 @@
 .next .mo .mo-places .mo-acts { grid-column: 1; }
 .mo-desk .mo-acts { flex-wrap: wrap; margin-top: var(--s-1); }
 .mo-next { margin-top: var(--s-3); font-size: var(--fs-2); }
-@container mo-panel (max-width: 620px) { .mo-places { grid-template-columns: minmax(0, 1fr); } .mo-things .mo-acts { grid-column: 2; flex-wrap: wrap; } .mo-things li { grid-template-columns: 28px minmax(0, 1fr); } }
+@container mo-panel (max-width: 620px) { .mo-places { grid-template-columns: minmax(0, 1fr); } .mo-things .mo-acts { grid-column: 2; flex-wrap: wrap; } .mo-things li { grid-template-columns: minmax(28px, max-content) minmax(0, 1fr); } }
 
 /* ---- the conversation on a row ---- */
 .mo-thread { display: grid; gap: var(--s-2); margin-top: var(--s-2); padding-left: var(--s-3); border-left: 2px solid var(--rule); font-size: var(--fs-2); }
@@ -95,7 +95,7 @@
 .mo-row { display: flex; gap: var(--s-2); }
 .mo-orphan { margin-top: var(--s-3); }
 @container mo-panel (max-width: 520px) {
-  .mo-things li { grid-template-columns: 28px minmax(0, 1fr); }
+  .mo-things li { grid-template-columns: minmax(28px, max-content) minmax(0, 1fr); }
   .mo-acts { grid-column: 2; }
 }
 

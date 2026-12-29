@@ -528,6 +528,10 @@ try {
   await page.waitForSelector(`${thing("quote")}.mo-off`);
   same("a thing put off fits there too", await page.evaluate(() => [...document.querySelectorAll(".mo-off *")].every((e) => e.getBoundingClientRect().right <= innerWidth)), true);
   await shot(page, "morning-phone");
+  await put(morning(TODAY, { needs: Array.from({ length: 100 }, (_, i) => ({ id: "many" + i, what: "Thing " + i, why: "One of many.", source: "email" })) }));
+  await page.waitForSelector(thing("many99"));
+  same("a long list is numbered to its end, and no number runs into the words", [await page.locator(`${thing("many99")} .mo-rank`).innerText(),
+    await page.$$eval(".mo-things li", (all) => all.every((li) => li.querySelector(".mo-rank").getBoundingClientRect().right <= li.querySelector(".mo-body").getBoundingClientRect().left && li.getBoundingClientRect().right <= innerWidth))], ["100", true]);
   await page.click('.tabbar [data-tab="documents"]');
   await row(page, "Note.md");
   await page.waitForSelector("main > .mo", { state: "hidden" });

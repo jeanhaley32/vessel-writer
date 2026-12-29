@@ -66,7 +66,7 @@ conversation off it: a row left out is kept, marked "No longer listed".
 |---|---|
 | `date`, `summary`, `generated` | the day; a sentence or two on how it stands (never hidden); when it was made |
 | `sources[]` | `id`, `name`, `ok`; with `ok` true `checked`, with `ok` false `note` saying why. `calendar`, `email`, `tickets` and `alerts` must be listed |
-| `needs[]` | five at most, most important first: `id`, `what`, `why`, `source`; `due`, `urgent`, `link` |
+| `needs[]` | most important first, as many as there are (100 at most): `id`, `what`, `why`, `source`; `due`, `urgent`, `link` |
 | `calendar[]` | that day's meetings: `title`, `start`, `end`; `id`, `prep`, `optional`, `link` |
 | `alerts` | `from`, `to`, `items[]`: `id`, `name`, `severity` (`critical` or `warning`), `note`, `fired` as `[start, end]` pairs with `end` null while it goes on; `week`, `link` |
 | `waiting[]` | `from`, `where`, `asks`, `since`; `id`, `link` |

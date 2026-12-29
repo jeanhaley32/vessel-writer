@@ -194,7 +194,7 @@ class CheckTest(Case):
             (drop("sources", 4, "note"), "note is missing"),
             (set_("sources", 1, "id", "calendar"), "two sources share this id"),
             (drop("sources", 3), "alerts is not listed"),
-            (set_("needs", [need(f"n{i}") for i in range(6)]), "6 things, 5 at most"),
+            (set_("needs", [need(f"n{i}") for i in range(101)]), "101 things, 100 at most"),
             (set_("needs", 1, "id", "disk"), "two things share this id"),
             (set_("needs", 0, "id", "has a space"), "id must be 1 to 64"),
             (drop("needs", 0, "why"), "needs 1 (disk): why is missing"),
@@ -359,6 +359,10 @@ class MarkTest(Case):
         self.mark(day(), "review", "none")
         self.assertEqual(self.get()["numbers"], out["numbers"])
         self.assertEqual(self.put(morning(day(), needs=("quote", "disk")))["numbers"], {"quote": 1, "disk": 2, "old": 3})
+
+    def test_there_may_be_many_needs_all_numbered(self):
+        out = self.put(morning(day(), needs=[f"n{i}" for i in range(1, 101)]))
+        self.assertEqual(out["numbers"], {f"n{i}": i for i in range(1, 101)})
 
     def test_marks_go_on_the_latest_morning_only(self):
         self.put(morning(day(1)))

@@ -99,7 +99,7 @@ type morning struct {
 	Summary   string           `json:"summary" jsonschema:"one or two plain sentences on how the day stands"`
 	Generated string           `json:"generated" jsonschema:"now, ISO 8601 with offset"`
 	Sources   []morningSource  `json:"sources" jsonschema:"every place you looked or should have"`
-	Needs     []morningNeed    `json:"needs" jsonschema:"what needs the owner today, most important first; five at most, and may be empty"`
+	Needs     []morningNeed    `json:"needs" jsonschema:"what needs the owner today, most important first; as many as there are, and may be empty"`
 	Calendar  []morningMeeting `json:"calendar" jsonschema:"that day's meetings only"`
 	Alerts    morningAlerts    `json:"alerts"`
 	Waiting   []morningWaiting `json:"waiting" jsonschema:"people waiting for an answer from the owner"`
@@ -218,10 +218,10 @@ const morningPutDescription = "Fill in the owner's Morning page for one day. It 
 	"the same id. So keep ids the same from day to day, give meetings and people waiting the id their calendar or " +
 	"mailbox has, and list each alert and ticket once.\n" +
 	"needs: only what takes the owner themself, most important first, as the page numbers them in your order. What " +
-	"breaks or blocks somebody today comes first, then what is due today. Five at most, fewer is better, none is a " +
+	"breaks or blocks somebody today comes first, then what is due today, then the rest. There is no set number, and none is a " +
 	"fine answer. why says why it is today, not what it is.\n" +
-	"id: the same thing keeps the same id from day to day. A thing the owner put off comes back by itself, so count " +
-	"it among your five (the answer lists it under carried). One they marked done stays off unless it truly needs " +
+	"id: the same thing keeps the same id from day to day. A thing the owner put off comes back by itself, and so does what " +
+	"they are working on now (the answer lists both under carried). One they marked done stays off unless it truly needs " +
 	"them again.\n" +
 	"sources: calendar, email, tickets and alerts must all be listed, and any other place such as slack. One you " +
 	"could not read or did not check is ok false with a note saying why. Never guess what it holds and put nothing " +
