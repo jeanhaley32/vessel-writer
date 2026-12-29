@@ -34,7 +34,7 @@ async function startServer(ui) {
   const root = join(tmp, "root"), state = join(tmp, "state");
   mkdirSync(root); mkdirSync(state);
   const env = {
-    PATH: process.env.PATH, HOME: tmp, WRITER_ROOT: root, WRITER_STATE_DIR: state, WRITER_PORT: String(port),
+    WRITER_PAGE: "classic", PATH: process.env.PATH, HOME: tmp, WRITER_ROOT: root, WRITER_STATE_DIR: state, WRITER_PORT: String(port),
     WRITER_HOST: "127.0.0.1", WRITER_RELAY_CHAT: "/relaychat", WRITER_OWNER_NAME: "Jean", WRITER_ASSISTANT_NAME: "Rodin", LISTEN_INJECT_URL: "http://127.0.0.1:9/", INGEST_QDRANT_URL: "http://127.0.0.1:9",
   };
   if (ui === "wren") env.WRITER_UI = "wren";

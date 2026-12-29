@@ -46,7 +46,7 @@ const tmp = fs.mkdtempSync(path.join(tmpdir(), "vw-typst-"));
 fs.mkdirSync(path.join(tmp, "root")); fs.mkdirSync(path.join(tmp, "state"));
 const appPort = await freePort();
 const app = spawn(UVICORN, ["app:app", "--app-dir", path.join(REPO, "backend"), "--host", "127.0.0.1", "--port", String(appPort), "--timeout-graceful-shutdown", "1"], {
-  env: { PATH: process.env.PATH, HOME: tmp, WRITER_ROOT: path.join(tmp, "root"), WRITER_STATE_DIR: path.join(tmp, "state"),
+  env: { WRITER_PAGE: "classic", PATH: process.env.PATH, HOME: tmp, WRITER_ROOT: path.join(tmp, "root"), WRITER_STATE_DIR: path.join(tmp, "state"),
     WRITER_HOST: "127.0.0.1", WRITER_TYPST_HOME: TYPST_HOME, WRITER_TYPST_CACHE: path.join(tmp, "cache"),
     LISTEN_INJECT_URL: "http://127.0.0.1:9/", INGEST_QDRANT_URL: "http://127.0.0.1:9" },
   cwd: REPO, stdio: ["ignore", "pipe", "pipe"] });

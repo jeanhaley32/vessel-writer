@@ -478,7 +478,7 @@ async function startApp(ui) {
   const root = path.join(tmp, "root"), state = path.join(tmp, "state");
   fs.mkdirSync(root); fs.mkdirSync(state);
   const env = {
-    PATH: process.env.PATH, HOME: tmp, WRITER_ROOT: root, WRITER_STATE_DIR: state, WRITER_PORT: String(port),
+    WRITER_PAGE: "classic", PATH: process.env.PATH, HOME: tmp, WRITER_ROOT: root, WRITER_STATE_DIR: state, WRITER_PORT: String(port),
     WRITER_HOST: "127.0.0.1", LISTEN_INJECT_URL: "http://127.0.0.1:9/", INGEST_QDRANT_URL: "http://127.0.0.1:9",
     WRITER_RELAY_CHAT: `${BASE}/relaychat`, WRITER_ASSISTANT_NAME: "Rodin",
   };

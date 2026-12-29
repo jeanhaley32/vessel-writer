@@ -69,7 +69,7 @@ async function startApp(ui, guest) {
   const secret = path.join(tmp, "guest.secret");
   fs.writeFileSync(secret, "s".repeat(40) + "\n");
   const env = {
-    PATH: process.env.PATH, HOME: tmp, WRITER_ROOT: root, WRITER_FEATURES_ON: "board", WRITER_STATE_DIR: state, WRITER_PORT: String(port),
+    WRITER_PAGE: "classic", PATH: process.env.PATH, HOME: tmp, WRITER_ROOT: root, WRITER_FEATURES_ON: "board", WRITER_STATE_DIR: state, WRITER_PORT: String(port),
     WRITER_HOST: "127.0.0.1", LISTEN_INJECT_URL: `http://127.0.0.1:${injectPort}/webhook/inject`, INGEST_QDRANT_URL: "http://127.0.0.1:9",
     WRITER_ASSISTANT_NAME: "Rodin", BOARD_TELL_QUIET_S: "1.2", BOARD_TELL_MAX_S: "30",
   };
