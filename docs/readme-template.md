@@ -7,10 +7,11 @@ The README is for someone deciding whether to try this. It has these sections, i
 3. **Diagrams in the text.**
 4. **The writer itself**: one recording, then a list with one line for each feature.
 5. **Run it.**
-6. **Configure it**: at most five settings.
-7. **Set it up with Claude**: the two pieces and the prompt.
-8. **How it is built**: one short paragraph and links into docs.
-9. **License.**
+6. **Security**: private VPN only, and why. Never cut this one.
+7. **Configure it**: at most five settings.
+8. **Set it up with Claude**: the two pieces and the prompt.
+9. **How it is built**: one short paragraph and links into docs.
+10. **License.**
 
 Rules:
 

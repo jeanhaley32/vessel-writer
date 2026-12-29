@@ -69,7 +69,17 @@ Then open http://127.0.0.1:8791. Your documents are kept in `./data`.
 
 Mermaid diagrams work straight away. For Typst, run `python3 tools/typst_seed.py` once. On Linux it also needs `bubblewrap`, because figures are drawn in a sandbox.
 
-Before you reach it from another device, set `WRITER_TOKEN`. Without one there is no login, and the app will only start on this machine.
+To use it from another device, read the next section first.
+
+## Security
+
+**Only ever expose this through a private VPN. Never put it on the public internet.**
+
+It gives access to sensitive things: everything you write and, once the relay is connected, a Claude session that can run commands on your machine.
+
+It was designed for and runs inside [Tailscale](https://tailscale.com), and Tailscale is its authentication layer. The relay asks Tailscale who a message came from and answers only its owner. The writer itself has no login unless you set `WRITER_TOKEN`. That password is a second lock behind the VPN and does not replace it.
+
+Outside that setup there is no authentication to rely on and no guarantee of security.
 
 ## Configure it
 
