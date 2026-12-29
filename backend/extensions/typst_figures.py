@@ -3,7 +3,9 @@
 POST /api/typst/render {source, theme} answers {svg, cached, version}, or {detail} with a status that
 says what went wrong: 400 for a body or theme it cannot use, 413 for a source over the cap, 422 for
 a source that does not compile (detail is Typst's message, trimmed), 503 when the renderer is not
-installed or is busy, 504 when the compile ran past its time.
+installed or is busy, 504 when the compile ran past its time. With {parts: true} the drawing is one for the
+flowchart editor: the flow helper marks each box and arrow in it (house.typ, `_parts`), with numbers in stroke
+attributes the cleaner lets through as it does any other, so nothing is sent beside the SVG.
 
 Typst is a programming language, so the source is treated as hostile. The checks are layered, and
 the strongest is the last:
@@ -197,10 +199,10 @@ _house_digest = hashlib.sha256((PREFIX + HOUSE).encode()).hexdigest()
 SANITIZER = "1"      # bumped when sanitize_svg changes what it lets through
 
 
-def cache_key(source: str, theme: str, version: str = VERSION, lock: str = _lock_digest, house: str = _house_digest) -> str:
+def cache_key(source: str, theme: str, version: str = VERSION, lock: str = _lock_digest, house: str = _house_digest, parts: bool = False) -> str:
     colours = json.dumps(_inputs(theme), sort_keys=True)
-    parts = [source, colours, version, lock, house, SANITIZER]
-    return hashlib.sha256("\0".join(parts).encode()).hexdigest()
+    fields = [source, colours, version, lock, house, SANITIZER] + (["parts"] if parts else [])
+    return hashlib.sha256("\0".join(fields).encode()).hexdigest()
 
 
 # --- the cache -----------------------------------------------------------------------------------
@@ -341,6 +343,8 @@ def _typst_args(typst: str, root: str, packages: str, inputs: dict[str, str]) ->
             "--package-path", packages, "--diagnostic-format", "short", "--format", "svg", "--pages", "1"]
     for key in COLOUR_KEYS:
         args += ["--input", f"{key}={inputs[key]}"]
+    if "parts" in inputs:
+        args += ["--input", "parts=1"]
     return args + ["main.typ", "-"]
 
 
@@ -523,14 +527,14 @@ def _explain(stderr: str) -> str:
 _slots = threading.BoundedSemaphore(PARALLEL)
 
 
-def compile_files(files: dict[str, str], theme: str, explain=None) -> str:
+def compile_files(files: dict[str, str], theme: str, explain=None, parts: bool = False) -> str:
     """The cleaned SVG of main.typ in files (name -> text, the whole sandbox root), drawn now. explain turns
     Typst's stderr into the message of the 422. Raises FigureError. Blueprint figures (blueprint.py) draw
     through this too, with their own files."""
     why = available()
     if why:
         raise FigureError(503, why)
-    inputs = _inputs(theme)
+    inputs = {**_inputs(theme), **({"parts": "1"} if parts else {})}
     if not _slots.acquire(timeout=TIMEOUT):
         raise FigureError(503, "the figure renderer is busy, try again in a moment")
     try:
@@ -545,22 +549,22 @@ def compile_files(files: dict[str, str], theme: str, explain=None) -> str:
     return sanitize_svg(out.decode("utf-8", "replace"))
 
 
-def compile_svg(source: str, theme: str) -> str:
-    """The cleaned SVG for a source, drawn now. Raises FigureError."""
-    return compile_files({"main.typ": PREFIX + source, "house.typ": HOUSE}, theme)
+def compile_svg(source: str, theme: str, parts: bool = False) -> str:
+    """The cleaned SVG for a source, drawn now, with a flowchart's parts marked if asked. Raises FigureError."""
+    return compile_files({"main.typ": PREFIX + source, "house.typ": HOUSE}, theme, parts=parts)
 
 
-def render(source: str, theme: str) -> tuple[str, bool]:
+def render(source: str, theme: str, parts: bool = False) -> tuple[str, bool]:
     """(svg, whether it came from the cache). Raises FigureError."""
     check_source(source)
-    key = cache_key(source, theme)
+    key = cache_key(source, theme, parts=parts)
     svg = cache_get(key)
     if svg is not None:
         return svg, True
     if key in _errors:
         raise FigureError(422, _errors[key])
     try:
-        svg = compile_svg(source, theme)
+        svg = compile_svg(source, theme, parts)
     except FigureError as exc:
         if exc.status == 422:
             _errors[key] = exc.message
@@ -578,6 +582,7 @@ router = APIRouter()
 class RenderBody(BaseModel):
     source: str
     theme: str = "light"
+    parts: bool = False
 
 
 @router.post("/api/typst/render")
@@ -593,7 +598,7 @@ async def render_route(request: Request):
     except (ValueError, TypeError):
         raise HTTPException(400, 'send JSON like {"source": "...", "theme": "light"}')
     try:
-        svg, cached = await run_in_threadpool(render, body.source, body.theme)
+        svg, cached = await run_in_threadpool(render, body.source, body.theme, body.parts)
     except FigureError as exc:
         raise HTTPException(exc.status, exc.message)
     return {"svg": svg, "cached": cached, "version": VERSION}

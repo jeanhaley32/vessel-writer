@@ -4,10 +4,12 @@
 // For what is built over the picture (a graphical editor):
 //   tools              an empty element under the picture, for a toolbar
 //   source             the source as it now is, "" when no figure is on show
-//   replace(from, to, text)  puts `text` in place of that range of `source`, as one edit to undo; false when it cannot
+//   replace(from, to, text)  puts `text` in place of that range of `source`, as one edit to undo, and draws it at once;
+//                      false when it cannot. Ctrl Z and Ctrl Y on the picture undo and redo in the source
 //   "drawn" event      { source, figure, svg } for each new picture, a new theme's too: what it was drawn from, the
 //                      .typst-figure element, and the <svg> in its shadow root. `drawn` holds the last of them.
-import { Picture } from "./figure-draw.js?v=n1F";
+import { historyKeymap } from "../vendor/editor/vessel-editor.bundle.mjs?v=ed2";
+import { Picture } from "./figure-draw.js?v=n2E";
 import { change } from "./notes.js?v=n2";
 
 const REDRAW_AFTER_MS = 600, WIDE_PX = 760;
@@ -26,6 +28,7 @@ export class FigureView extends EventTarget {
     this.tools = root.querySelector(".figure-tools");
     this.#picture = new Picture(root.querySelector(".figure-stage"), {
       viewer: true,
+      parts: true,
       onDrawn: (figure, source) => {
         if (source === this.#asked) this.#say("", source);
         const svg = figure.querySelector(".typst-figure-view")?.shadowRoot?.querySelector("svg");
@@ -34,6 +37,7 @@ export class FigureView extends EventTarget {
       },
       onFailed: (message, source) => this.#say(message, source),
     });
+    root.addEventListener("keydown", (e) => this.#history(e));
     new ResizeObserver(() => { if (work.clientWidth) work.classList.toggle("wide", work.clientWidth >= WIDE_PX); }).observe(work);
   }
 
@@ -66,7 +70,19 @@ export class FigureView extends EventTarget {
     const view = this.#session?.view;
     if (!view || view.dom.inert || !(from >= 0 && from <= to && to <= view.state.doc.length)) return false;
     change(view, { changes: { from, to, insert: text } });
+    clearTimeout(this.#timer);
+    this.#draw();
     return true;
+  }
+
+  // As the editor has them, for keys pressed on the picture
+  #history(e) {
+    const view = this.#session?.view, key = e.key.toLowerCase();
+    if (!view || view.dom.inert || e.altKey || !(e.ctrlKey || e.metaKey) || (key !== "z" && key !== "y")) return;
+    e.preventDefault();
+    historyKeymap[key === "y" || e.shiftKey ? 1 : 0].run(view);
+    clearTimeout(this.#timer);
+    this.#draw();
   }
 
   #draw() {

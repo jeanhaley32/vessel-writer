@@ -19,7 +19,9 @@ their picker, `ask.js` the dialog that asks for a name, `book-store.js`, `books.
 are one and the order of their pages, the page bar and row menu entries, the EPUB), `journal.js` the Today button,
 `tickets-data.js` and `tickets.js` the beads tracker and its pane, `figure-store.js` which documents are figures (`.typ`) and how one is embedded,
 `figure-draw.js` a figure's picture, `figure-view.js` one open as a document, `figure-embeds.js` those in a rendered view, `figure-actions.js`
-making one and putting one in a document, `figure-gallery.js` the Figures pane, `view.js` the View menu, `ruler.js` the width ruler and `focus.js` the paragraph in hand,
+making one and putting one in a document, `figure-gallery.js` the Figures pane, `flow-model.js` a flowchart's boxes and arrows as its source
+has them and the small edits that change it, `flow-picture.js` which part of its picture is which of them, `flow-editor.js` with `flow-bar.js`
+editing it by clicking and dragging on the picture (it takes any host: `tests/pages/flow_host.html` is the smallest), `view.js` the View menu, `ruler.js` the width ruler and `focus.js` the paragraph in hand,
 `small.js` with `small.css` the phone's and the upright tablet's layout (the list as a drawer, the side pane as a sheet under a bar of tabs on a phone). In
 the bottom bar, `assistant.js` and `assistant-status.js` are what the assistant runs on, `listening.js` and
 `listening-switch.js` whether it sees your edits, `activity.js` and `activity-line.js` what it is doing. `next.js` is the wiring.

@@ -33,6 +33,11 @@ The words in brackets are the caption. The figure is drawn again where it is emb
 moving a figure does not rewrite the embeds (no link between documents is rewritten). The page at `/` shows an
 embed as a picture that does not load.
 
+A flowchart there can be edited on its picture: click a box or an arrow for what can be done with it, double click to
+rename, drag to move (Alt lets go of the grid), pull an arrow out of one of the points round a box, Tab and the arrow keys
+for the same without a mouse. Every action is a small edit of the source, so Ctrl Z takes it back and the rest of the text
+stays as it was written. A chart whose boxes or arrows come from code (a variable, a loop) says so and is edited as text.
+
 For what is built over the picture, `static/next/figure-view.js` says what it offers: the source, replacing a range
 of it as one edit, a place for a toolbar and an event for each new drawing.
 
@@ -50,14 +55,16 @@ of it as one edit, a place for a toolbar and an event for each new drawing.
 
 `nodes` is a list of `("id", "Label", ..options)`. The options, in any order, are a shape
 (`"rect"` the default, `"pill"`, `"diamond"`, `"circle"`, `"ellipse"`, `"hex"`, `"io"`, `"db"`,
-`"house"`, `"chevron"`) and a colour number 1 to 6. Left alone, a diamond is colour 2, a pill or
-circle is 3, a database is 5, everything else 1.
+`"house"`, `"chevron"`, or `"text"` for words with no box) and a colour number 1 to 6. Left alone, a diamond is colour 2, a pill or
+circle is 3, a database is 5, text has the ink of the page, everything else 1. A node may also have its place and its size, see
+"Placing and sizing by hand" below.
 
 `edges` is a list of `("from", "to", "label", ..flags)`. The label is optional. Flags: `"dashed"`,
 `"plain"` (no arrowhead), `"both"` (arrowheads at both ends). With no `edges` the nodes are chained in
-order.
+order, all but text; `edges: none` draws no arrows. An edge may also say where it leaves and arrives and how it
+looks, see "Arrows from point to point" below.
 
-You never give coordinates. List the nodes in reading order; the layout puts each one a step
+You need no coordinates. List the nodes in reading order; the layout puts each one a step
 after the nodes that point to it and spreads a fork around its parent. An edge back to a node that
 comes earlier in the list is drawn as a curved loop-back. `dir` is `"right"`, `"down"`, `"left"` or
 `"up"`. Ids are plain strings and an unknown id in an edge is an error that names it.
@@ -73,6 +80,77 @@ The layout works from measured sizes, so long text does not need managing by han
 `gap:` sets the space between nodes (a length, or `(x, y)`); the default is `(34pt, 18pt)` going right or left
 and `(18pt, 28pt)` going down or up. `check: true` turns an overlap (two nodes, a label on a node, an edge
 through a node) into an error that names the culprits, which is useful while a figure is being drawn.
+
+#### Placing and sizing by hand
+
+A figure that the layout has nearly right can be cleaned up by hand: one more item in a node's list, a
+dictionary with the place of the box, its size, or both. The rest of the chart stays automatic.
+
+```typst
+#flow((
+  ("req", "Request", "pill"),
+  ("auth", "Signed in?", "diamond"),
+  ("load", "Load profile", (size: (90pt, 34pt))),
+  ("audit", "Audit log", "db", 5, (at: (100pt, 80pt), size: (90pt, 40pt))),
+), edges: (
+  ("req", "auth"), ("auth", "load", "yes"), ("auth", "audit", "always", "dashed"),
+))
+```
+
+- `at: (x, y)` is where the **middle** of the box goes: x to the right, y down the page, as lengths (`120pt`,
+  `4cm`, negative ones too). The middle, because arrows run from middle to middle: two boxes with the same y are
+  joined by a level arrow whatever their sizes, and a longer label does not push a box off its line.
+- `(0pt, 0pt)` is where the automatic layout has the middle of its first step, so the first box of a chart that is
+  not placed is there. Places are counted from that point only: moving one box shifts no other placed one, and the
+  picture is always cut to what is drawn, so there is no margin to mind and no edge to run over.
+- `size: (width, height)` is the least size of the box as drawn, point to point for a diamond. Text that needs more
+  makes the box grow, about its middle, so a label is never cut. A circle takes the larger of the two.
+- Placing a box moves no automatic one, which are laid out as though it were still in line (its old place stays
+  free), except those it lands on: they go aside to the nearest free place on their step.
+- An arrow to or from a placed box is straight, and goes round when another box is in the way. Two arrows between
+  the same two boxes are drawn apart. Where one box covers the other there is no room for an arrow, and none is drawn.
+- Places are between -5000pt and 5000pt and sizes up to 2000pt. Anything else is an error that names the node.
+
+Other keys in the dictionary are let through and draw nothing.
+
+#### Arrows from point to point
+
+An edge takes a dictionary too, for where it takes hold of each box and how it looks:
+
+```typst
+#flow((
+  ("in", "Order", "pill"),
+  ("check", "In stock?", "diamond"),
+  ("pack", "Pack"),
+  ("note", "Weekdays only, before four", "text", (at: (240pt, 60pt), size: (80pt, 20pt))),
+), edges: (
+  ("in", "check"),
+  ("check", "pack", "yes", (colour: 3, width: 1.5pt)),
+  ("check", "in", "no, ask again", (from: "bottom", to: "bottom", line: "dotted", colour: 6)),
+  ("note", "pack", "", "plain", (from: "top", to: "bottom")),
+))
+```
+
+| Key | Is | Left out |
+|---|---|---|
+| `from`, `to` | the point of the box: `"top"`, `"right"`, `"bottom"`, `"left"`, `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`, or `"auto"` | `"auto"`, wherever the arrow meets the box |
+| `heads` | `"end"`, `"start"`, `"both"` or `"none"` | `"end"` |
+| `line` | `"solid"`, `"dashed"` or `"dotted"` | `"solid"` |
+| `colour` | 1 to 6 | the grey of the other arrows |
+| `width` | a length, 0.1pt to 10pt | `0.9pt` |
+
+- A point is on the outline as drawn (the tip of a diamond, the rim of a circle or a database), and goes with the box when
+  it is moved or resized.
+- An arrow leaves a point the way the point faces: straight if the other box is that way, else in square turns round the
+  boxes. One end can have a point and the other `"auto"`.
+- The flags mean what they did: `"dashed"` is `line: "dashed"`, `"plain"` is `heads: "none"`, `"both"` is `heads: "both"`.
+  Where both are given the later one counts. For a flag with no label, give an empty one: `("a", "b", "", "dashed")`.
+
+#### Text beside the chart
+
+A node of shape `"text"` is words with no box, placed, sized and coloured like any other, and arrows can run to it. With a
+`size` the words wrap at its width (or at their longest word). Text that has a place and no arrow is left out of the
+automatic layout altogether.
 
 ### seq
 
@@ -195,6 +273,24 @@ CeTZ and fletcher are available for drawing by hand. Import them, and take colou
   }
 })
 ```
+
+## For whoever builds an editor on it
+
+`POST /api/typst/render` with `{"source", "theme", "parts": true}` draws a flowchart whose boxes and arrows can be told
+apart. The SVG looks the same, and each part has a number in one of its stroke attributes, the position of the node or
+edge in its list (for a chart with no `edges`, of the arrow in the chain):
+
+| Part | Where the number is |
+|---|---|
+| node i | an invisible rectangle, `stroke-miterlimit="100000"` + i: the box in the units of `at` and `size` |
+| the least size of node i | the same with 200000 + i, about the same middle: what its text needs |
+| the label of edge k | the same with 300000 + k |
+| `(0pt, 0pt)` | the same with 400000: the top left corner of the rectangle |
+| the points of node i | an invisible eight-sided shape, 500000 + i: the points from `"top"` clockwise |
+| edge k | its line and heads, `stroke-width` as asked for + (k + 1) millionths |
+
+One unit of the drawing's `viewBox` is 1pt, so the scale to the page is the drawn width over the `viewBox`'s. Reading them
+is `static/next/flow-picture.js`, and `static/next/flow-model.js` finds the same nodes and edges in the source.
 
 ## For whoever runs it
 

@@ -1,0 +1,54 @@
+<!doctype html>
+<!-- A page that hosts static/next/flow-editor.js, for tests/next_flow_editor.test.mjs only: the source in a box, the picture
+     from the real renderer beside it, and the simplest undo there can be. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/static/vendor/ui-sdk/web.css">
+<link rel="stylesheet" href="/static/tokens.css">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/next/next.css">
+<link rel="stylesheet" href="/static/next/flow-editor.css">
+<style>
+  body.next { display: block; height: auto; min-height: 100vh; overflow: auto; }
+  #stage { width: 900px; max-width: 100%; margin: 140px auto 40px; }
+  #source { box-sizing: border-box; width: 100%; height: 160px; }
+</style>
+<script type="module" src="/static/vendor/ui-sdk/web.js"></script>
+<script src="/static/diagrams.js"></script>
+</head>
+<body class="wren next">
+<div id="stage"><div id="picture"></div></div>
+<textarea id="source" aria-label="Source"></textarea>
+<div style="height: 1200px"></div>
+<script type="module">
+import { FlowEditor } from "/static/next/flow-editor.js";
+const box = document.querySelector("#source"), picture = document.querySelector("#picture"), undone = [];
+const editor = new FlowEditor({
+  source: () => box.value,
+  apply: ({ from, to, insert }) => { undone.push(box.value); host.edits.push({ from, to, insert }); box.value = box.value.slice(0, from) + insert + box.value.slice(to); host.draw(); },
+});
+let asked = 0;
+const host = window.host = {
+  editor, edits: [], drawings: 0, error: null, hold: null,
+  async draw() {
+    const source = box.value, mine = ++asked;
+    const answer = await fetch("/api/typst/render", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source, theme: "light", parts: true }) });
+    const body = await answer.json();
+    await host.hold;
+    if (mine !== asked) return;
+    host.error = answer.ok ? null : body.detail;
+    if (answer.ok) window.vesselDiagrams.mount(picture, window.vesselDiagrams.cleanSvg(body.svg)); else picture.shadowRoot?.replaceChildren();
+    editor.drawn(picture, source);
+    host.drawings++;
+    host.drew = source;
+  },
+  open(source) { undone.length = host.edits.length = 0; box.value = source; return host.draw(); },
+  undo() { if (undone.length) { box.value = undone.pop(); return host.draw(); } },
+};
+box.addEventListener("input", () => host.draw());
+document.addEventListener("keydown", (e) => { if (e.ctrlKey && e.key === "z" && e.target !== box) { e.preventDefault(); host.undo(); } });
+</script>
+</body>
+</html>

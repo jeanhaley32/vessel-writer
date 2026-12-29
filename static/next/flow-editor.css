@@ -1,0 +1,57 @@
+/* The overlay a flowchart is edited through (flow-editor.js). It lies over the picture, in the picture's own units, so
+   everything that has a size on the screen gets it from --px, one pixel in those units. */
+.flow-host { position: relative; }
+.flow-editor { position: absolute; z-index: 1; pointer-events: none; font: var(--fs-2)/1.45 var(--ui-font, system-ui, sans-serif); }
+.flow-layer { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; outline: none; }
+.flow-layer > *, .flow-drop [data-slot="menu-content"] { pointer-events: auto; }
+.flow-layer:focus-visible:not(:has(.chosen)) .flow-field { stroke: var(--accent); stroke-width: calc(var(--px) * 1.5); }
+.flow-field { fill: transparent; stroke: none; }
+.flow-editor[data-mode="place"] .flow-field, .flow-editor[data-mode="place"] .flow-box { cursor: crosshair; }
+.flow-editor[data-mode="connect"] .flow-box { cursor: crosshair; }
+
+.flow-box { fill: transparent; stroke: transparent; stroke-width: calc(var(--px) * 1.5); cursor: move; }
+.flow-box:hover { stroke: color-mix(in srgb, var(--accent) 55%, transparent); }
+.flow-box.chosen { stroke: var(--accent); }
+.flow-box.target { stroke: var(--accent); fill: color-mix(in srgb, var(--accent) 14%, transparent); }
+.flow-arrow { cursor: pointer; }
+.flow-arrow path, .flow-arrow rect { fill: none; stroke: transparent; }
+.flow-arrow .hit { stroke-width: calc(var(--px) * 14); stroke-linecap: round; }
+.flow-arrow rect { fill: transparent; }
+.flow-arrow:hover .line { stroke: color-mix(in srgb, var(--accent) 45%, transparent); stroke-width: 2.4px; }
+.flow-arrow.chosen .line { stroke: var(--accent); stroke-width: 2.4px; }
+
+.flow-ghost { fill: color-mix(in srgb, var(--accent) 10%, transparent); stroke: var(--accent); stroke-width: calc(var(--px) * 1.5); stroke-dasharray: calc(var(--px) * 5) calc(var(--px) * 3); pointer-events: none; }
+.flow-live { fill: none; stroke: var(--accent); stroke-width: calc(var(--px) * 1.5); stroke-dasharray: calc(var(--px) * 5) calc(var(--px) * 3); pointer-events: none; }
+.flow-guide { stroke: var(--accent); stroke-width: var(--px); opacity: .7; pointer-events: none; }
+.flow-band { fill: color-mix(in srgb, var(--accent) 8%, transparent); stroke: var(--accent); stroke-width: var(--px); pointer-events: none; }
+.flow-hold circle { fill: transparent; }
+.flow-hold .dot { fill: var(--paper); stroke: var(--accent); stroke-width: calc(var(--px) * 1.5); }
+.flow-hold { cursor: crosshair; }
+.flow-hold:hover .dot, .flow-hold.target .dot { fill: var(--accent); }
+.flow-grip .dot { fill: var(--accent); stroke: var(--paper); stroke-width: var(--px); }
+.flow-grip .hit { fill: transparent; }
+
+.flow-bar { position: absolute; width: max-content; max-width: 640px; padding: 2px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel);
+  box-shadow: 0 4px 14px var(--shadow); pointer-events: auto; text-align: left; }
+.flow-bar[hidden], .flow-bar [hidden] { display: none !important; }
+.flow-bar ui-toolbar { display: flex; flex-wrap: wrap; padding: 0; border: 0; background: none; box-shadow: none; }
+.flow-editor > .flow-bar-chart { right: 0; bottom: calc(100% + 4px); }
+:not(.flow-editor) > .flow-bar { position: static; padding: 0; border: 0; box-shadow: none; background: none; }
+.flow-bar .tool { display: inline-flex; align-items: center; min-height: 28px; padding: var(--s-1) var(--s-2); border: 0; border-radius: var(--r); background: none; color: var(--ink);
+  font: inherit; white-space: nowrap; cursor: pointer; }
+.flow-bar .tool:hover, .flow-bar [data-open] > .tool { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.flow-swatch::after { content: ""; width: 14px; height: 14px; margin-left: auto; border-radius: 50%; background: var(--swatch); }
+.flow-words { position: absolute; box-sizing: border-box; margin: 0; padding: 2px 4px; border: 1px solid var(--accent); border-radius: var(--r); background: var(--paper); color: var(--ink);
+  font: var(--fs-3)/1.3 var(--ui-font, system-ui, sans-serif); text-align: center; resize: none; overflow: hidden; pointer-events: auto; field-sizing: content; }
+.flow-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.flow-off { margin: var(--s-2) 0 0; color: var(--ink-soft); font: var(--fs-2)/1.45 var(--ui-font, system-ui, sans-serif); text-align: center; }
+.flow-editor.coarse .flow-bar .tool { min-height: 40px; min-width: 40px; padding-inline: var(--s-3); justify-content: center; }
+.flow-editor.coarse .flow-arrow .hit { stroke-width: calc(var(--px) * 40); }
+.flow-editor.coarse :is([data-slot="menu-item"], [data-slot="menu-radio-item"]) { min-height: 40px; }
+
+/* in the figure view (figure-view.js): room round the picture for the points and grips of a box at its edge */
+#figure-view .flow-host { padding: 32px; }
+#figure-view .flow-host:has(.flow-editor.coarse) { padding: 56px; }
+#work.alone :is(.flow-editor, .figure-tools) { display: none; }      /* Preview is for reading: a click there opens the picture full screen */
+.figure-tools > :is(.flow-off, .flow-bar) { margin: 0; }
+.figure-tools:not(:has(> :not([hidden]))) { display: none; }

@@ -6,13 +6,13 @@ export class Picture {
   #shown = null; #waiting = null;      // layers, each holding one figure
 
   // `onDrawn(figure, source)` hears of each new drawing, `onFailed(message, source)` of one that could not be made.
-  // With `viewer`, a click opens the full-screen view.
-  constructor(host, { viewer = false, onDrawn = () => {}, onFailed = () => {} } = {}) {
-    this.#host = host; this.#options = { viewer, onDrawn, onFailed };
+  // With `viewer`, a click opens the full-screen view; with `parts`, the drawing says which box and arrow is which.
+  constructor(host, { viewer = false, parts = false, onDrawn = () => {}, onFailed = () => {} } = {}) {
+    this.#host = host; this.#options = { viewer, parts, onDrawn, onFailed };
   }
 
   draw(source) {
-    const { viewer, onDrawn, onFailed } = this.#options;
+    const { viewer, parts, onDrawn, onFailed } = this.#options;
     this.#waiting?.remove();
     const layer = this.#waiting = document.createElement("div"), pre = document.createElement("pre"), code = document.createElement("code");
     layer.className = this.#shown ? "figure-layer waiting" : "figure-layer";      // waiting: laid over the one on show, unseen
@@ -21,7 +21,7 @@ export class Picture {
     pre.append(code);
     layer.append(pre);
     this.#host.append(layer);      // in the page first: it is drawn when it can be seen
-    window.vesselTypst?.renderIn(layer, { viewer });
+    window.vesselTypst?.renderIn(layer, { viewer, parts });
     const figure = layer.querySelector(".typst-figure");
     const settle = () => {
       const state = figure?.dataset.state;

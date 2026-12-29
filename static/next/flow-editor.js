@@ -1,0 +1,761 @@
+// Editing a flowchart on its picture. An overlay over the drawing knows where each box and arrow is (flow-picture.js) and
+// where each is in the source (flow-model.js); a click, a drag or a key becomes one small edit of the source, which the host
+// applies and draws again. The source is the only state: until the new drawing is there, what the source says already and the
+// drawing does not is shown as a dashed outline, so nothing jumps when it comes.
+//
+//   const editor = new FlowEditor({
+//     source: () => text,       the figure's source as it is now
+//     apply: ({ from, to, insert }) => …,      changes it, as one step of undo; source() has the change when this returns.
+//                               False when it cannot be changed
+//     tools,                    where the chart's own buttons go; left out, they are above the picture
+//   });
+//   editor.drawn(picture, text) there is a new drawing, of this source (the first one as well). `picture` is the element whose
+//                               child, or whose shadow root's child, is the <svg>, made with `parts`; it can be another each time
+//   editor.addAt(x, y, node)    puts a box at a point of the window; what a node can have is at addNode in flow-model.js
+//   editor.refresh()            the picture has another size or place and no resize of it said so (a zoom by transform)
+//   editor.destroy()
+import * as M from "./flow-model.js?v=1E";
+import { readPicture } from "./flow-picture.js?v=1E";
+import { FlowBar, FlowDrop, WIDTHS, make } from "./flow-bar.js?v=1E";
+
+const SVG = "http://www.w3.org/2000/svg";
+const GRID = 4, STEP = 4;      // points
+const START = { mouse: 3, touch: 8 };      // pixels before a press is a drag
+const TWICE_MS = 400;
+const FACES = { top: [0, -1], "top-right": [1, -1], right: [1, 0], "bottom-right": [1, 1], bottom: [0, 1], "bottom-left": [-1, 1], left: [-1, 0], "top-left": [-1, -1] };
+const GRIPS = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
+const NEW = { box: "New step", text: "Some words" };
+
+const draw = (tag, props = {}, ...children) => {
+  const el = document.createElementNS(SVG, tag);
+  for (const [key, value] of Object.entries(props)) if (value !== undefined) el.setAttribute(key, value);
+  el.append(...children);
+  return el;
+};
+const even = (n) => Math.round(n / 2) * 2, evenUp = (n) => Math.ceil(n / 2 - 1e-6) * 2;
+const frameOf = (boxes) => {
+  const left = Math.min(...boxes.map((b) => b.x - b.w / 2)), right = Math.max(...boxes.map((b) => b.x + b.w / 2));
+  const top = Math.min(...boxes.map((b) => b.y - b.h / 2)), bottom = Math.max(...boxes.map((b) => b.y + b.h / 2));
+  return { x: (left + right) / 2, y: (top + bottom) / 2, w: right - left, h: bottom - top };
+};
+const rectOf = (box, room = 0) => ({ x: box.x - box.w / 2 - room, y: box.y - box.h / 2 - room, width: box.w + 2 * room, height: box.h + 2 * room });
+const inside = (box, [x, y], room = 0) => Math.abs(x - box.x) <= box.w / 2 + room && Math.abs(y - box.y) <= box.h / 2 + room;
+// An arrow by its ends and which of those between the two it is, as an index would name another after an edit
+const nameOf = (edges, i) => JSON.stringify([edges[i].from, edges[i].to, edges.slice(0, i).filter((e) => e.from === edges[i].from && e.to === edges[i].to).length]);
+
+export class FlowEditor {
+  #picture = null; #source; #apply; #tools; #stop = new AbortController(); #resized;
+  #root = make("div", { className: "flow-editor", hidden: true });
+  #layer = draw("svg", { class: "flow-layer", tabindex: "0", role: "application", preserveAspectRatio: "none", "aria-label": "Flowchart. Tab goes from box to box, Enter renames, the arrow keys move." });
+  #groups = Object.fromEntries(["field", "arrows", "boxes", "marks"].map((name) => [name, draw("g", { class: "flow-" + name + "-group" })]));
+  #off = make("p", { className: "flow-off", hidden: true });
+  #said = make("p", { className: "flow-said", role: "status" });
+  #words = null;      // the box over a label while it is being written
+  #bars; #drop = new FlowDrop();
+
+  #flow = null;       // the source as last read
+  #drawn = null;      // { flow, view, boxes: id -> its part of the picture, arrows: name -> its part }
+  #scale = 1;         // pixels to a point
+  #coarse = matchMedia("(pointer: coarse)").matches;
+  #chosen = new Set(); #arrow = null;      // ids of boxes, or the name of an arrow
+  #mode = null;       // { kind: "place", what } or { kind: "connect", from, target, to }
+  #gesture = null;
+  #live = new Map();      // boxes where a drag has them: id -> { x, y, w, h }
+  #glide = null;      // the animation that takes up a shift of the picture
+  #held = null;       // where on the screen the box in hand was let go
+  #guides = [];
+  #line = null;       // the arrow being drawn: { from: [x, y], to: [x, y], target: { id, point } | null }
+  #hover = null;
+  #inHand = false;    // the picture had the focus last
+  #last = null;       // the last press that was no drag, to know a double one
+  #nudge = 0;
+  #renameNext = null;      // a new box, renamed as soon as it is drawn
+
+  constructor({ source, apply, tools = null }) {
+    this.#source = source; this.#apply = apply; this.#tools = tools;
+    this.#bars = { box: new FlowBar("box", "The chosen box", (name, value) => this.#act(name, value)), arrow: new FlowBar("arrow", "The chosen arrow", (name, value) => this.#act(name, value)),
+      chart: new FlowBar("chart", "The whole chart", (name, value) => this.#act(name, value)) };
+    this.#layer.append(...Object.values(this.#groups));
+    this.#root.append(this.#layer, this.#bars.box.el, this.#bars.arrow.el, this.#drop.el, this.#said);
+    if (tools) tools.append(this.#bars.chart.el, this.#off); else this.#root.append(this.#bars.chart.el);
+    this.#root.classList.toggle("coarse", this.#coarse);
+    const { signal } = this.#stop;
+
+    const on = (target, type, run, options = {}) => target.addEventListener(type, run, { signal, ...options });
+    on(this.#layer, "pointerdown", (e) => this.#down(e));
+    on(this.#layer, "pointermove", (e) => this.#move(e));
+    on(this.#layer, "pointerup", (e) => this.#up(e));
+    on(this.#layer, "pointercancel", () => this.#cancel());
+    on(this.#layer, "pointerleave", () => { if (this.#hover && !this.#gesture) { this.#hover = null; this.#mark(); } });
+    on(this.#layer, "mousedown", (e) => e.preventDefault());      // which would select the page's text on a drag
+    // a finger scrolls the page as ever, unless it is on something that can be dragged
+    on(this.#layer, "touchstart", (e) => { if (this.#gesture && this.#gesture.kind !== "tap") e.preventDefault(); }, { passive: false });
+    on(this.#layer, "click", (e) => e.stopPropagation());
+    on(document, "focusin", (e) => { this.#inHand = this.#root.contains(e.target); });
+    on(document, "pointerdown", (e) => { if (!this.#root.contains(e.target)) this.#inHand = false; }, { capture: true });
+    on(this.#root, "keydown", (e) => this.#key(e));
+    on(this.#layer, "keyup", (e) => { if (e.key.startsWith("Arrow")) this.#nudged(); });
+    on(this.#layer, "blur", () => this.#nudged());
+    on(window, "resize", () => this.refresh());
+    on(document, "scroll", () => { this.#held = null; if (this.#chosen.size || this.#arrow !== null) this.#mark(); }, { capture: true, passive: true });
+    this.#resized = new ResizeObserver(() => this.refresh());
+  }
+
+  // Beside the picture, in the same scroller. A host may have made a new element for the new picture, and taken the old one
+  // out with the overlay in it, and the focus with that.
+  #attach(picture) {
+    if (this.#picture === picture && this.#root.isConnected) return;
+    this.#detach();
+    this.#picture = picture;
+    picture.after(this.#root);
+    if (!this.#tools) this.#root.after(this.#off);
+    const parent = picture.parentElement;
+    if (getComputedStyle(parent).position === "static") parent.classList.add("flow-host");
+    this.#resized.observe(picture);
+    this.#resized.observe(parent);
+    if (this.#focused && document.activeElement === document.body) this.#focused.focus({ preventScroll: true });
+  }
+  #detach() {
+    this.#resized.disconnect();
+    this.#picture?.parentElement?.classList.remove("flow-host");
+  }
+
+  destroy() {
+    this.#stop.abort();
+    this.#detach();
+    for (const el of [this.#root, this.#off, this.#bars.chart.el]) el.remove();
+  }
+
+  get #focused() { return this.#words?.el ?? (this.#inHand ? this.#layer : null); }
+  get #svg() { return this.#picture.localName === "svg" ? this.#picture : (this.#picture.shadowRoot ?? this.#picture).querySelector("svg"); }
+
+  // ---- a new drawing ----
+  drawn(picture, source = this.#source()) {
+    this.#attach(picture);
+    const svg = this.#svg, now = M.readFlow(this.#source());
+    const flow = source === now.source ? now : M.readFlow(source);
+    const reason = now.reason ?? flow.reason;
+    const seen = svg && !reason ? readPicture(svg, { boxes: flow.nodes.length, arrows: flow.edges.length }) : null;
+    if (!seen) {      // with no svg the host is saying why
+      this.#turnOff(!svg ? null : reason ?? "its picture does not say which box is which");
+      return;
+    }
+    this.#flow = now;
+    this.#drawn = { flow, view: seen.view, boxes: new Map(flow.nodes.map((node, i) => [node.id, { ...seen.nodes[i], node }])),
+      arrows: new Map(flow.edges.map((_, i) => [nameOf(flow.edges, i), seen.edges[i]])) };
+    this.#resized.observe(svg);
+    this.#root.hidden = false;
+    this.#off.hidden = true;
+    this.#render();
+    this.#settle(svg);
+    if (this.#renameNext && this.#drawn.boxes.has(this.#renameNext)) {
+      const id = this.#renameNext;
+      this.#renameNext = null;
+      if (this.#chosen.has(id)) this.#write();
+    }
+  }
+
+  #turnOff(reason) {
+    this.#cancel();
+    this.#words?.close(false);
+    this.#root.hidden = true;
+    this.#bars.chart.hide();
+    this.#drawn = null;
+    this.#off.hidden = !reason;
+    this.#off.textContent = reason ? `This figure cannot be edited by clicking on it: ${reason}. Its source can still be edited as text.` : "";
+  }
+
+  // The picture is cut to what is drawn, so a box that moved out of it can shift where all of it is on the screen. What is
+  // in hand then glides from where it was let go, rather than jumping.
+  #settle(svg) {
+    const held = this.#held, box = held && this.#box(held.id);
+    this.#held = null;
+    if (!box || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const at = this.#onScreen(box), by = [held.at[0] - at[0], held.at[1] - at[1]];
+    if (Math.hypot(...by) < 1.5) return;
+    for (const el of [svg, this.#layer]) this.#glide = el.animate([{ translate: `${by[0]}px ${by[1]}px` }, { translate: "0 0" }], { duration: 180, easing: "ease-out" });
+    this.#glide.onfinish = () => { this.#glide = null; this.refresh(); };
+  }
+  #onScreen({ x, y }) {
+    const at = this.#layer.getBoundingClientRect(), { view } = this.#drawn;
+    return [at.left + (x - view.x) * at.width / view.w, at.top + (y - view.y) * at.height / view.h];
+  }
+
+  // Over the picture, to the pixel, whatever the host has around it
+  refresh() {
+    const svg = this.#drawn && this.#svg;
+    if (!svg) return;
+    if (this.#glide?.playState === "running" && this.#glide.effect.target.isConnected) { this.#mark(); return; }      // measured now, it would be off by the rest of the way
+    const root = this.#root.style;
+    Object.assign(root, { left: "0px", top: "0px", width: "100px", height: "100px" });
+    const mine = this.#root.getBoundingClientRect(), its = svg.getBoundingClientRect(), zoom = mine.width / 100 || 1;      // the host may show both through a transform
+    Object.assign(root, { left: (its.left - mine.left) / zoom + "px", top: (its.top - mine.top) / zoom + "px", width: its.width / zoom + "px", height: its.height / zoom + "px" });
+    this.#scale = its.width / this.#drawn.view.w || 1;
+    this.#layer.style.setProperty("--px", 1 / this.#scale);
+    this.#mark();
+  }
+
+  // ---- what is where ----
+  // A box as the source has it now, in points: where the drawing has it, unless the source says otherwise since
+  #box(id) {
+    const live = this.#live.get(id), part = this.#drawn?.boxes.get(id), node = M.nodeOf(this.#flow, id);
+    if (live) return live;
+    if (!part || !node) return null;
+    let { x, y, w, h } = part;
+    if (node.at) [x, y] = node.at;
+    if (node.size) {
+      [w, h] = node.size.map((length, i) => Math.max(length, part.least[i]));
+      if (node.shape === "circle") w = h = Math.max(w, h);
+    } else if (part.node.size && node.shape !== "text") [w, h] = part.least;
+    return { x, y, w, h };
+  }
+  #isStale(id) {
+    const part = this.#drawn.boxes.get(id), box = this.#box(id);
+    return !!box && ["x", "y", "w", "h"].some((side) => Math.abs(box[side] - part[side]) > 0.3);
+  }
+  // A point of a box, or where a line from its middle to `toward` leaves it
+  #hold(id, point, toward) {
+    const box = this.#box(id), part = this.#drawn.boxes.get(id);
+    if (point !== "auto") {
+      const [x, y] = part.points[M.POINTS.indexOf(point)];
+      return [box.x + x * box.w / part.w, box.y + y * box.h / part.h];
+    }
+    const [dx, dy] = [toward[0] - box.x, toward[1] - box.y], t = Math.min(1, box.w / 2 / Math.abs(dx || 1e-9), box.h / 2 / Math.abs(dy || 1e-9));
+    return [box.x + dx * t, box.y + dy * t];
+  }
+  #middle(id) { const { x, y } = this.#box(id); return [x, y]; }
+  #at(e) {
+    const at = this.#layer.getBoundingClientRect(), { view } = this.#drawn;
+    return [(e.clientX - at.left) * view.w / at.width + view.x, (e.clientY - at.top) * view.h / at.height + view.y];
+  }
+  get #arrowIndex() { return this.#arrow === null ? -1 : this.#flow.edges.findIndex((_, i, edges) => nameOf(edges, i) === this.#arrow); }
+
+  // The box, and its point if one is near, that an arrow let go at `spot` would take hold of
+  #target(spot, not) {
+    let best = null;
+    const near = (this.#coarse ? 24 : 12) / this.#scale;
+    for (const id of this.#drawn.boxes.keys()) {
+      const box = id !== not && this.#box(id);
+      if (!box || !inside(box, spot, near)) continue;
+      for (const point of M.POINTS) {
+        const [x, y] = this.#hold(id, point), far = Math.hypot(x - spot[0], y - spot[1]);
+        if (far <= near && far < (best?.far ?? Infinity)) best = { id, point, far };
+      }
+      // the middle of a small box is near all its points, and means the box
+      if (inside(box, spot) && (!best || Math.hypot((spot[0] - box.x) / box.w, (spot[1] - box.y) / box.h) < 0.25)) best = { id, point: "auto", far: near };
+    }
+    return best;
+  }
+
+  // ---- drawing the overlay ----
+  #render() {
+    const { view, boxes, arrows } = this.#drawn, { flow } = { flow: this.#flow };
+    this.#layer.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.h}`);
+    for (const id of this.#chosen) if (!M.nodeOf(flow, id)) this.#chosen.delete(id);
+    if (this.#arrowIndex < 0) this.#arrow = null;
+    this.#groups.arrows.replaceChildren(...flow.edges.flatMap((_, i) => {
+      const name = nameOf(flow.edges, i), part = arrows.get(name);
+      if (!part) return [];
+      const group = draw("g", { class: "flow-arrow", "data-part": "arrow", "data-arrow": name });
+      for (const { d, matrix: m } of part.lines) {
+        const transform = `matrix(${[m.a, m.b, m.c, m.d, m.e, m.f].join(" ")})`;
+        group.append(draw("path", { class: "line", d, transform }), draw("path", { class: "hit", d, transform }));
+      }
+      if (part.label) group.append(draw("rect", rectOf(part.label, 2)));
+      return [group];
+    }));
+    this.#groups.boxes.replaceChildren(...flow.nodes.filter((node) => boxes.has(node.id)).map((node) => draw("rect", { class: "flow-box", rx: 3, "data-part": "box", "data-id": node.id })));
+    this.refresh();
+  }
+
+  // What changes with the choice, a drag and the pointer
+  #mark() {
+    if (!this.#drawn) return;
+    const { view } = this.#drawn, px = 1 / this.#scale, marks = [], only = this.#chosen.size === 1 && !this.#arrow ? [...this.#chosen][0] : null;
+    const placing = this.#mode?.kind === "place", room = placing || !this.#flow.nodes.length ? 120 * px : 0;
+    this.#root.dataset.mode = this.#mode?.kind ?? "";
+    this.#groups.field.replaceChildren(draw("rect", { class: "flow-field", "data-part": "field", x: view.x - room, y: view.y - room, width: view.w + 2 * room, height: view.h + 2 * room }));
+    for (const el of this.#groups.boxes.children) {
+      const box = this.#box(el.dataset.id);
+      if (!box) { el.remove(); continue; }
+      for (const [key, value] of Object.entries(rectOf(box, 2 * px))) el.setAttribute(key, value);
+      el.classList.toggle("chosen", this.#chosen.has(el.dataset.id));
+      el.classList.toggle("target", (this.#line?.target?.id ?? this.#mode?.target) === el.dataset.id);
+    }
+    for (const el of this.#groups.arrows.children) el.classList.toggle("chosen", el.dataset.arrow === this.#arrow);
+
+    const stale = new Set([...this.#drawn.boxes.keys()].filter((id) => M.nodeOf(this.#flow, id) && this.#isStale(id)));
+    for (const id of stale) marks.push(draw("rect", { class: "flow-ghost", rx: 3, "data-ghost": id, ...rectOf(this.#box(id)) }));
+    this.#flow.edges.forEach((edge, i, edges) => {
+      if (!this.#box(edge.from) || !this.#box(edge.to)) return;
+      if (!stale.has(edge.from) && !stale.has(edge.to) && this.#drawn.arrows.has(nameOf(edges, i))) return;
+      const to = this.#hold(edge.to, edge.arrive, this.#middle(edge.from)), from = this.#hold(edge.from, edge.leave, edge.arrive === "auto" ? this.#middle(edge.to) : to);
+      marks.push(draw("line", { class: "flow-live", x1: from[0], y1: from[1], x2: to[0], y2: to[1] }));
+    });
+    if (this.#line) marks.push(this.#arrowMark(this.#line, px));
+    for (const [x1, y1, x2, y2] of this.#guides) marks.push(draw("line", { class: "flow-guide", x1, y1, x2, y2 }));
+    if (this.#gesture?.band) marks.push(draw("rect", { class: "flow-band", ...rectOf(this.#gesture.band) }));
+
+    const idle = !this.#gesture?.moved && !this.#mode && !this.#words && !this.#line;
+    const holder = this.#line || this.#mode?.kind === "connect" ? null : only ?? null;
+    if (idle) {
+      for (const id of new Set([holder, this.#coarse ? null : this.#hover])) if (id && this.#box(id)) marks.push(...this.#holds(id, px));
+      if (only && this.#box(only)) marks.push(...this.#grips(this.#box(only), px));
+      const part = this.#arrow !== null && this.#drawn.arrows.get(this.#arrow);
+      if (part) for (const end of ["from", "to"]) marks.push(this.#dot("flow-grip", part[end], 5 * px, (this.#coarse ? 20 : 9) * px, { "data-part": "end", "data-end": end }));
+    }
+    const target = this.#line?.target;
+    if (target && this.#box(target.id)) for (const point of M.POINTS) marks.push(this.#dot("flow-hold" + (point === target.point ? " target" : ""), this.#hold(target.id, point), 4 * px, 0));
+    this.#groups.marks.replaceChildren(...marks);
+    this.#showBars(idle);
+  }
+
+  #dot(name, [cx, cy], r, reach, data = {}) {
+    return draw("g", { class: name, ...data }, draw("circle", { class: "hit", cx, cy, r: reach }), draw("circle", { class: "dot", cx, cy, r }));
+  }
+  // Where an arrow can be pulled out of a box: clear of it and of the grips, so that a small box can still be taken hold of
+  #holds(id, px) {
+    const box = this.#box(id), off = (this.#coarse ? 44 : 17) * px;
+    return M.POINTS.map((point) => {
+      const [fx, fy] = FACES[point];
+      return this.#dot("flow-hold", [box.x + fx * (box.w / 2 + off), box.y + fy * (box.h / 2 + off)], 4 * px, (this.#coarse ? 20 : 8) * px, { "data-part": "hold", "data-id": id, "data-point": point });
+    });
+  }
+  #grips(box, px) {
+    return GRIPS.filter(([sx, sy]) => !this.#coarse || (sx && sy)).map(([sx, sy]) => {
+      const off = (this.#coarse ? 14 : 2) * px, r = (this.#coarse ? 6 : 3.5) * px, reach = (this.#coarse ? 20 : 6) * px, x = box.x + sx * (box.w / 2 + off), y = box.y + sy * (box.h / 2 + off);
+      const cursor = sx && sy ? (sx === sy ? "nwse-resize" : "nesw-resize") : sx ? "ew-resize" : "ns-resize";
+      return draw("g", { class: "flow-grip", "data-part": "grip", "data-side": `${sx} ${sy}`, style: `cursor: ${cursor}` },
+        draw("rect", { class: "hit", x: x - reach, y: y - reach, width: 2 * reach, height: 2 * reach }), draw("rect", { class: "dot", x: x - r, y: y - r, width: 2 * r, height: 2 * r }));
+    });
+  }
+  #arrowMark({ from, to }, px) {
+    const angle = Math.atan2(to[1] - from[1], to[0] - from[0]), head = [2.7, -2.7].map((turn) => [to[0] + 9 * px * Math.cos(angle + turn), to[1] + 9 * px * Math.sin(angle + turn)]);
+    return draw("path", { class: "flow-live flow-pull", d: `M${from}L${to}M${head[0]}L${to}L${head[1]}` });
+  }
+
+  #showBars(idle) {
+    const boxes = [...this.#chosen].map((id) => this.#box(id)).filter(Boolean), nodes = [...this.#chosen].map((id) => M.nodeOf(this.#flow, id)), index = this.#arrowIndex;
+    const same = (values) => (new Set(values).size === 1 ? String(values[0]) : null);
+    if (idle && boxes.length) {
+      this.#bars.box.show({ count: nodes.length, placed: nodes.some(M.isPlaced), shape: same(nodes.map((node) => node.shape)), colour: same(nodes.map((node) => node.colour === null ? "auto" : M.colourOf(node))) });
+      this.#beside(this.#bars.box.el, frameOf(boxes), (this.#coarse ? 44 + 20 : 17 + 8) + 6);
+    } else this.#bars.box.hide();
+    const part = index >= 0 && this.#drawn.arrows.get(this.#arrow);
+    if (idle && part) {
+      const edge = this.#flow.edges[index];
+      this.#bars.arrow.show({ count: 1, heads: edge.heads, line: edge.line, colour: edge.colour === null ? "auto" : String(edge.colour), width: Object.keys(WIDTHS).find((name) => WIDTHS[name] === edge.width) });
+      this.#beside(this.#bars.arrow.el, part.label ? frameOf([part.label, { x: part.middle[0], y: part.middle[1], w: 0, h: 0 }]) : { x: part.middle[0], y: part.middle[1], w: 0, h: 0 }, this.#coarse ? 30 : 16);
+    } else this.#bars.arrow.hide();
+    // above the picture the chart's own is there when nothing is chosen, and out of the way when something is
+    if (this.#tools || idle && !boxes.length && !part) this.#bars.chart.show({ count: 0, dir: this.#flow.dir }); else this.#bars.chart.hide();
+  }
+  // What of the window the picture can be seen in: its scroller, or all of it
+  #window() {
+    let [left, top, right, bottom] = [0, 0, document.documentElement.clientWidth, innerHeight];
+    for (let el = this.#root.parentElement; el && el !== document.body; el = el.parentElement) {
+      if (getComputedStyle(el).overflow === "visible") continue;
+      const at = el.getBoundingClientRect();
+      [left, top, right, bottom] = [Math.max(left, at.left), Math.max(top, at.top), Math.min(right, at.left + el.clientWidth), Math.min(bottom, at.top + el.clientHeight)];
+    }
+    return { left, top, right, bottom };
+  }
+  // By a part of the picture, on the side where it is in sight and covers least of the boxes: above, if it is all the same
+  #beside(el, box, gap) {
+    const zoom = this.#layer.getBoundingClientRect().width / (this.#root.offsetWidth || 1) || 1, [x, y] = this.#onScreen(box), half = box.h / 2 * this.#scale, room = this.#window();
+    el.style.maxWidth = Math.max(160, Math.min(640, room.right - room.left - 8)) / zoom + "px";
+    const mine = this.#root.getBoundingClientRect(), width = el.offsetWidth * zoom, height = el.offsetHeight * zoom;
+    const across = box.w / 2 * this.#scale, within = (at, low, high, length) => Math.max(low + 4, Math.min(at, high - length - 4));
+    const boxes = [...this.#drawn.boxes.keys()].map((id) => this.#box(id)).filter(Boolean).map((other) => ({ at: this.#onScreen(other), w: other.w * this.#scale, h: other.h * this.#scale }));
+    const own = { at: [x, y], w: 2 * (across + gap) - 2, h: 2 * (half + gap) - 2 };      // with its points and grips, which it must leave free before anything
+    const covers = (left, top, { at, w, h }) => Math.max(0, Math.min(left + width, at[0] + w / 2) - Math.max(left, at[0] - w / 2)) * Math.max(0, Math.min(top + height, at[1] + h / 2) - Math.max(top, at[1] - h / 2));
+    const [{ left, top }] = [[x - width / 2, y - half - gap - height], [x - width / 2, y + half + gap], [x + across + gap, y - height / 2], [x - across - gap - width, y - height / 2]].map(([left, top]) => {
+      left = within(left, room.left, room.right, width); top = within(top, room.top, room.bottom, height);
+      return { left, top, cost: boxes.reduce((sum, other) => sum + covers(left, top, other), 0) + 20 * covers(left, top, own) };
+    }).sort((a, b) => a.cost - b.cost);
+    Object.assign(el.style, { left: (left - mine.left) / zoom + "px", top: (top - mine.top) / zoom + "px" });
+  }
+
+  // ---- choosing ----
+  #choose(ids, arrow = null) {
+    this.#chosen = new Set(ids);
+    this.#arrow = arrow;
+    const node = this.#chosen.size === 1 ? M.nodeOf(this.#flow, ids[0]) : null, edge = this.#flow.edges[this.#arrowIndex];
+    this.#said.textContent = node ? `${node.label || "A box"}, chosen` : edge ? `The arrow from ${M.nodeOf(this.#flow, edge.from).label} to ${M.nodeOf(this.#flow, edge.to).label}, chosen` : ids.length ? `${ids.length} boxes chosen` : "";
+    this.#mark();
+  }
+
+  // ---- changing the source ----
+  // The source may have been typed in since; what is chosen is known by name, not by place.
+  #now() {
+    const source = this.#source();
+    if (!this.#drawn || !this.#root.isConnected) return false;
+    if (this.#flow.source !== source) {
+      const flow = M.readFlow(source);
+      if (flow.reason) return false;      // half typed, most likely; if it stays so, the next drawing says it
+      this.#flow = flow;
+      this.#render();
+    }
+    return true;
+  }
+  // `make` is given the source as it is now and returns patches (flow-model.js); all of them are one edit.
+  #change(make) {
+    if (!this.#now()) return false;
+    const edit = M.edit(this.#flow, make(this.#flow)), id = [...this.#chosen].find((id) => this.#box(id));
+    if (id && edit) this.#held = { id, at: this.#onScreen(this.#box(id)) };
+    const done = !!edit && this.#apply(edit) !== false;
+    if (!this.#now()) return false;
+    this.#render();
+    return done;
+  }
+  // Boxes the layout still places can shift when something is added to or taken from a chart that is partly placed by hand.
+  // They are placed where they are in the same edit, so the picture stands still.
+  #pins(flow, { not = [], always = false } = {}) {
+    if (!always && !flow.nodes.some((node) => node.placed)) return [];
+    const loose = flow.nodes.filter((node) => !node.placed && !not.includes(node.id) && this.#drawn.boxes.has(node.id));
+    return M.place(flow, Object.fromEntries(loose.map((node) => [node.id, { at: this.#middle(node.id) }])));
+  }
+
+  #act(name, value) {
+    if (!this.#now()) return;
+    const ids = [...this.#chosen], i = this.#arrowIndex, id = ids[0];
+    if (name === "add" || name === "text") { this.#mode = { kind: "place", what: name === "add" ? "box" : "text" }; this.#choose([]); this.#layer.focus({ preventScroll: true }); return; }
+    if (name === "dir") { this.#change((flow) => M.setDirection(flow, value)); return; }
+    if (name === "tidy") { this.#change((flow) => M.release(flow)); return; }
+    if (i >= 0) {
+      if (name === "rename") this.#write();
+      else if (name === "delete") this.#delete();
+      else if (name === "swap") this.#setArrow(i, M.swapped(this.#flow.edges[i]));
+      else this.#setArrow(i, { [name]: name === "colour" ? (value === "auto" ? null : Number(value)) : name === "width" ? WIDTHS[value] : value });
+      return;
+    }
+    if (!id) return;
+    if (name === "rename") this.#write();
+    else if (name === "shape") this.#change((flow) => ids.map((id) => M.setShape(flow, id, value)));
+    else if (name === "colour") this.#change((flow) => ids.map((id) => M.setColour(flow, id, value === "auto" ? null : Number(value))));
+    else if (name === "release") this.#change((flow) => M.release(flow, ids));
+    else if (name === "after") this.#addAfter(id);
+    else if (name === "connect") { this.#mode = { kind: "connect", from: id, target: null }; this.#layer.focus({ preventScroll: true }); this.#mark(); }
+    else if (name === "delete") this.#delete();
+  }
+
+  #setArrow(i, change) {
+    this.#change((flow) => ["from", "to", "leave", "arrive"].some((key) => key in change) ? [...M.setEdge(flow, i, change), ...this.#pins(flow)] : M.setEdge(flow, i, change));
+    if (this.#flow.edges?.[i]) this.#choose([], nameOf(this.#flow.edges, i));
+  }
+
+  #delete() {
+    const ids = [...this.#chosen], i = this.#arrowIndex;
+    if (i >= 0) this.#change((flow) => [...M.removeEdges(flow, [i]), ...this.#pins(flow)]);
+    else if (ids.length) this.#change((flow) => [...M.removeNodes(flow, ids), ...this.#pins(flow, { not: ids })]);
+    this.#layer.focus({ preventScroll: true });
+  }
+
+  #connect(from, to, look) {
+    const known = this.#flow.edges.findIndex((edge) => edge.from === from && edge.to === to && edge.leave === (look.leave ?? "auto") && edge.arrive === (look.arrive ?? "auto"));
+    if (known < 0) this.#change((flow) => [...M.connect(flow, from, to, look), ...this.#pins(flow)]);
+    if (this.#flow.edges?.length) this.#choose([], nameOf(this.#flow.edges, known < 0 ? this.#flow.edges.length - 1 : known));
+  }
+
+  // In a chart that is laid out for its author, the layout finds the place; in one placed by hand it is the next free one along.
+  #addAfter(after) {
+    const label = NEW.box, id = M.freshId(this.#flow, label), node = { id, label };
+    if (this.#flow.nodes.some((node) => node.placed)) {
+      const box = this.#box(after), [dx, dy] = FACES[{ right: "right", left: "left", down: "bottom", up: "top" }[this.#flow.dir]], size = { w: 70, h: 24 };
+      const spot = { ...size, x: box.x + dx * (box.w / 2 + size.w / 2 + 40), y: box.y + dy * (box.h / 2 + size.h / 2 + 30) }, others = [...this.#drawn.boxes.keys()].map((id) => this.#box(id)).filter(Boolean);
+      const taken = () => others.some((other) => Math.abs(other.x - spot.x) < (other.w + spot.w) / 2 + 8 && Math.abs(other.y - spot.y) < (other.h + spot.h) / 2 + 8);
+      for (let i = 0; i < 100 && taken(); i++) { spot.x += Math.abs(dy) * 20; spot.y += Math.abs(dx) * 12; }
+      node.at = [spot.x, spot.y].map((n) => Math.round(n / GRID) * GRID);
+    }
+    this.#change((flow) => [...M.addNode(flow, node, { after, edge: { from: after } }), ...this.#pins(flow)]);
+    this.#renameNext = id;
+    this.#choose([id]);
+  }
+
+  addAt(clientX, clientY, node, edge = null) {
+    if (!this.#now()) return null;
+    return this.#put(this.#at({ clientX, clientY }), node, edge);
+  }
+  #put(spot, node, edge = null) {
+    const id = node.id ?? M.freshId(this.#flow, node.label), at = node.at ?? spot.map((n) => Math.round(n / GRID) * GRID), free = node.shape === "text" && !edge;      // which the layout leaves out
+    this.#change((flow) => [...M.addNode(flow, { ...node, id, at }, { edge }), ...(free ? [] : this.#pins(flow, { always: true }))]);
+    this.#choose([id]);
+    return id;
+  }
+
+  // Puts boxes where a drag or the keys have them: { id: { at, size } }
+  #place(places) {
+    const moved = Object.keys(places).map((id) => M.nodeOf(this.#flow, id));
+    // Placing a box moves no other, but for words with no arrow: those have a place in the layout only until they are given one.
+    const pin = moved.some((node) => node.shape === "text" && !node.placed && !this.#flow.edges.some((edge) => edge.from === node.id || edge.to === node.id));
+    this.#live.clear();
+    this.#change((flow) => [M.place(flow, places), ...(pin ? this.#pins(flow, { not: Object.keys(places), always: true }) : [])]);
+  }
+
+  // ---- the pointer ----
+  #down(e) {
+    if (e.button !== 0 || this.#gesture || !this.#now()) return;
+    const coarse = e.pointerType === "touch";
+    if (coarse !== this.#coarse) { this.#coarse = coarse; this.#root.classList.toggle("coarse", coarse); }
+    const el = e.target.closest("[data-part]"), { part = "field", id, point, side, end, arrow } = el?.dataset ?? {}, start = this.#at(e);
+    const base = { start, from: [e.clientX, e.clientY], pointer: e.pointerId, moved: false, need: START[coarse ? "touch" : "mouse"], id, arrow };
+    this.#nudged();
+    this.#layer.focus({ preventScroll: true });
+    if (this.#mode) this.#gesture = { ...base, kind: "tap" };
+    else if (part === "hold") this.#gesture = { ...base, kind: "pull", leave: point };
+    else if (part === "end") this.#gesture = { ...base, kind: "end", end };
+    else if (part === "grip") { const only = [...this.#chosen][0]; this.#gesture = { ...base, kind: "size", id: only, side: side.split(" ").map(Number), box: this.#box(only) }; }
+    else if (part === "box" && e.shiftKey) { this.#choose(this.#chosen.has(id) ? [...this.#chosen].filter((other) => other !== id) : [...this.#chosen, id]); return; }
+    else if (part === "box" && (!coarse || this.#chosen.has(id))) {
+      if (!this.#chosen.has(id)) this.#choose([id]);
+      this.#gesture = { ...base, kind: "move", boxes: new Map([...this.#chosen].map((id) => [id, this.#box(id)]).filter(([, box]) => box)) };
+    } else if (part === "field" && !coarse) this.#gesture = { ...base, kind: "band", before: e.shiftKey ? [...this.#chosen] : [] };
+    else this.#gesture = { ...base, kind: "tap" };
+    if (this.#gesture.kind !== "tap") this.#layer.setPointerCapture(e.pointerId);
+  }
+
+  #move(e) {
+    if (!this.#drawn) return;
+    const g = this.#gesture, spot = this.#at(e);
+    if (!g) {
+      if (this.#mode?.kind === "connect") { this.#pull(this.#mode.from, "auto", spot); this.#mark(); return; }
+      if (e.pointerType === "touch") return;
+      const over = e.target.closest?.("[data-id]")?.dataset.id ?? null, hovered = this.#hover && this.#box(this.#hover);
+      const hover = over ?? (hovered && inside(hovered, spot, 28 / this.#scale) ? this.#hover : null);
+      if (hover !== this.#hover) { this.#hover = hover; this.#mark(); }
+      return;
+    }
+    if (e.pointerId !== g.pointer || g.kind === "tap") return;
+    if (!g.moved && Math.hypot(e.clientX - g.from[0], e.clientY - g.from[1]) < g.need) return;
+    g.moved = true;
+    const by = [spot[0] - g.start[0], spot[1] - g.start[1]];
+    if (g.kind === "move") this.#drag(g, by, !e.altKey);
+    else if (g.kind === "size") this.#resize(g, by, !e.altKey);
+    else if (g.kind === "pull") this.#pull(g.id, g.leave, spot);
+    else if (g.kind === "end") {
+      const edge = this.#flow.edges[this.#arrowIndex], other = g.end === "from" ? edge.to : edge.from, target = this.#target(spot, other);
+      const free = target ? this.#hold(target.id, target.point, this.#middle(other)) : spot, fixed = this.#hold(other, g.end === "from" ? edge.arrive : edge.leave, free);
+      this.#line = { from: g.end === "from" ? free : fixed, to: g.end === "from" ? fixed : free, target };
+    } else if (g.kind === "band") {
+      g.band = { x: (g.start[0] + spot[0]) / 2, y: (g.start[1] + spot[1]) / 2, w: Math.abs(by[0]), h: Math.abs(by[1]) };
+      const touched = [...this.#drawn.boxes.keys()].filter((id) => { const box = this.#box(id); return box && Math.abs(box.x - g.band.x) < (box.w + g.band.w) / 2 && Math.abs(box.y - g.band.y) < (box.h + g.band.h) / 2; });
+      this.#chosen = new Set([...g.before, ...touched]);
+      this.#arrow = null;
+    }
+    this.#mark();
+  }
+
+  #pull(from, leave, spot) {
+    const target = this.#target(spot, from), to = target ? this.#hold(target.id, target.point, this.#middle(from)) : spot;
+    this.#line = { from: this.#hold(from, leave, to), to, target };
+  }
+
+  // Lines to other boxes' middles and edges, and then to the grid. `mine` is what may meet them on one axis, and where the
+  // grid is measured; the answer is how much to add.
+  #snap(axis, mine, grid, others) {
+    const side = axis === "x" ? "w" : "h", near = 5 / this.#scale;
+    let best = null;
+    for (const other of others) for (const theirs of [other[axis], other[axis] - other[side] / 2, other[axis] + other[side] / 2]) for (const own of mine) {
+      const middle = theirs === other[axis];
+      if (own.middle !== undefined && own.middle !== middle) continue;
+      if (Math.abs(theirs - own.at) <= near && Math.abs(theirs - own.at) < Math.abs(best ?? Infinity)) best = theirs - own.at;
+    }
+    return best ?? Math.round(grid / GRID) * GRID - grid;
+  }
+  #linesUp(boxes, others) {      // a thin line through each middle or edge two boxes share
+    const lines = new Map();
+    for (const box of boxes) for (const other of others) for (const [axis, side, across, length] of [["x", "w", "y", "h"], ["y", "h", "x", "w"]]) {
+      for (const [mine, theirs] of [[box[axis], other[axis]], ...[-1, 1].flatMap((s) => [-1, 1].map((t) => [box[axis] + s * box[side] / 2, other[axis] + t * other[side] / 2]))]) {
+        if (Math.abs(mine - theirs) > 0.55) continue;
+        const [low, high] = [Math.min(box[across] - box[length] / 2, other[across] - other[length] / 2) - 6, Math.max(box[across] + box[length] / 2, other[across] + other[length] / 2) + 6];
+        lines.set(axis + Math.round(theirs), axis === "x" ? [theirs, low, theirs, high] : [low, theirs, high, theirs]);
+      }
+    }
+    return [...lines.values()];
+  }
+  #others(ids) { return [...this.#drawn.boxes.keys()].filter((id) => !ids.has(id)).map((id) => this.#box(id)).filter(Boolean); }
+
+  #drag(g, by, snapping) {
+    const others = this.#others(g.boxes), moved = [...g.boxes.values()].map((box) => ({ ...box, x: box.x + by[0], y: box.y + by[1] })), all = frameOf(moved), first = g.boxes.get(g.id);
+    const delta = { x: by[0], y: by[1] };
+    if (snapping) for (const [axis, side] of [["x", "w"], ["y", "h"]]) {
+      delta[axis] += this.#snap(axis, [{ at: all[axis], middle: true }, { at: all[axis] - all[side] / 2, middle: false }, { at: all[axis] + all[side] / 2, middle: false }], first[axis] + delta[axis], others);
+    }
+    this.#live = new Map([...g.boxes].map(([id, box]) => [id, { ...box, x: Math.round(box.x + delta.x), y: Math.round(box.y + delta.y) }]));
+    this.#guides = snapping ? this.#linesUp([frameOf([...this.#live.values()])], others) : [];
+  }
+
+  // The side across from the one in hand stays. Whole points: with an even size and a whole middle both edges are whole too.
+  #resize(g, by, snapping) {
+    const { box, id, side } = g, node = M.nodeOf(this.#flow, id), { least } = this.#drawn.boxes.get(id), others = this.#others(new Set([id])), next = { ...box };
+    ["x", "y"].forEach((axis, i) => {
+      const length = i ? "h" : "w", s = side[i], floor = node.shape === "text" && i ? 0 : least[i];
+      if (!s) { next[length] = node.size ? Math.max(node.size[i], least[i]) : evenUp(box[length]); next[axis] = Math.round(box[axis]); return; }
+      const fixed = box[axis] - s * box[length] / 2;
+      let edge = box[axis] + s * box[length] / 2 + by[i];
+      if (snapping) edge += this.#snap(axis, [{ at: edge }], edge, others);
+      next[length] = Math.max(evenUp(floor), even(s * (edge - fixed)), 2);
+      next[axis] = Math.round(fixed + s * next[length] / 2);
+    });
+    if (node.shape === "circle") {
+      const length = Math.max(side[0] ? next.w : 0, side[1] ? next.h : 0);
+      next.w = next.h = length;
+      if (side[0]) next.x = Math.round(box.x - side[0] * box.w / 2 + side[0] * length / 2);
+      if (side[1]) next.y = Math.round(box.y - side[1] * box.h / 2 + side[1] * length / 2);
+    }
+    this.#live = new Map([[id, next]]);
+    this.#guides = snapping ? this.#linesUp([next], others) : [];
+  }
+
+  #up(e) {
+    const g = this.#gesture;
+    if (!g || e.pointerId !== g.pointer) return;
+    this.#gesture = null;
+    this.#guides = [];
+    const line = this.#line, live = [...this.#live];
+    if (!g.moved) { this.#line = null; this.#live.clear(); this.#tap(g, e); return; }
+    if (!this.#now()) return;
+    if (g.kind === "move") this.#place(Object.fromEntries(live.map(([id, { x, y }]) => [id, { at: [x, y] }])));
+    else if (g.kind === "size") this.#place(Object.fromEntries(live.map(([id, { x, y, w, h }]) => [id, { at: [x, y], size: [w, h] }])));
+    else if (g.kind === "end") {
+      this.#line = null;
+      if (line.target) this.#setArrow(this.#arrowIndex, g.end === "from" ? { from: line.target.id, leave: line.target.point } : { to: line.target.id, arrive: line.target.point });
+    } else if (g.kind === "pull") {
+      const spot = this.#at(e), look = g.leave === "auto" ? {} : { leave: g.leave };
+      if (line.target) { this.#line = null; this.#connect(g.id, line.target.id, { ...look, arrive: line.target.point }); }
+      else if (inside(this.#box(g.id), spot, 6 / this.#scale)) this.#line = null;      // back where it came from
+      else this.#offer(spot, e, { from: g.id, ...look });
+    } else if (g.kind === "band") this.#choose([...this.#chosen]);
+    this.#mark();
+  }
+
+  async #offer(spot, { clientX, clientY }, edge) {
+    const what = await this.#drop.ask(clientX, clientY);
+    this.#line = null;
+    if (what && this.#now()) this.#renameNext = this.#put(spot, { label: NEW[what], shape: what === "text" ? "text" : undefined }, edge);
+    this.#layer.focus({ preventScroll: true });
+    this.#mark();
+  }
+
+  // A press that was no drag
+  #tap({ kind, id, arrow, start }, e) {
+    if (this.#mode?.kind === "place") {
+      const { what } = this.#mode;
+      this.#mode = null;
+      this.#renameNext = this.#put(start, { label: NEW[what], shape: what === "text" ? "text" : undefined });
+      return;
+    }
+    if (this.#mode?.kind === "connect") {
+      const { from } = this.#mode, target = this.#target(start, from);
+      this.#mode = null;
+      if (target) this.#connect(from, target.id, { arrive: target.point }); else this.#mark();
+      return;
+    }
+    if (kind === "pull" || kind === "size" || kind === "end") { this.#mark(); return; }
+    const what = id ?? arrow ?? null, twice = what !== null && this.#last?.what === what && e.timeStamp - this.#last.when < TWICE_MS;
+    this.#last = { what, when: e.timeStamp };
+    if (id !== undefined) this.#choose([id]); else if (arrow !== undefined) this.#choose([], arrow); else if (kind !== "band" || !e.shiftKey) this.#choose([]);
+    if (twice) { this.#last = null; this.#write(); }
+  }
+
+  #cancel() {
+    this.#gesture = this.#mode = this.#line = null;
+    this.#guides = [];
+    this.#live.clear();
+    this.#mark();
+  }
+
+  // ---- the keyboard ----
+  #key(e) {
+    if (e.ctrlKey || e.metaKey || e.target === this.#words?.el || e.isComposing || !this.#drawn) return;
+    const bar = this.#root.contains(e.target) && e.target !== this.#layer, { key } = e;
+    if (bar && (e.defaultPrevented || !["Delete", "Escape"].includes(key) || e.target.closest("[data-slot='menu-content']"))) return;
+    if (this.#handle(key, e.shiftKey)) { e.preventDefault(); e.stopPropagation(); }
+  }
+  #handle(key, shift) {      // whether it was one of ours
+    if (key === "Escape") {
+      if (this.#gesture || this.#mode || this.#line || this.#live.size) { this.#cancel(); return true; }
+      if (!this.#chosen.size && this.#arrow === null) return false;
+      this.#choose([]);
+      this.#layer.focus({ preventScroll: true });
+      return true;
+    }
+    if (this.#gesture || !this.#now()) return false;
+    if (key === "Tab") {
+      const connecting = this.#mode?.kind === "connect", ids = this.#flow.nodes.map((node) => node.id).filter((id) => this.#drawn.boxes.has(id) && !(connecting && id === this.#mode.from));
+      const at = ids.indexOf(connecting ? this.#mode.target : [...this.#chosen].at(-1)), next = at < 0 ? (shift ? ids.length - 1 : 0) : at + (shift ? -1 : 1);
+      if (!ids[next]) return false;      // past the last box, on to what comes after the picture
+      this.#nudged();
+      if (connecting) { this.#mode.target = ids[next]; this.#pull(this.#mode.from, "auto", this.#middle(ids[next])); this.#said.textContent = `To ${M.nodeOf(this.#flow, ids[next]).label}: Enter`; this.#mark(); } else this.#choose([ids[next]]);
+      return true;
+    }
+    if (key === "Enter" && this.#mode?.kind === "connect") {
+      const { from, target } = this.#mode;
+      this.#mode = this.#line = null;
+      if (target) this.#connect(from, target, {}); else this.#mark();
+      return true;
+    }
+    if (this.#mode) return false;
+    if ((key === "Enter" || key === "F2") && (this.#chosen.size === 1 || this.#arrow !== null)) { this.#nudged(); this.#write(); return true; }
+    if ((key === "Delete" || key === "Backspace") && (this.#chosen.size || this.#arrow !== null)) { this.#nudged(); this.#delete(); return true; }
+    const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[key];
+    if (!way || !this.#chosen.size) return false;
+    const step = shift ? 1 : STEP;
+    for (const id of this.#chosen) {
+      const box = this.#box(id);
+      if (box) this.#live.set(id, { ...box, x: Math.round(box.x) + way[0] * step, y: Math.round(box.y) + way[1] * step });
+    }
+    clearTimeout(this.#nudge);
+    this.#nudge = setTimeout(() => this.#nudged(), 600);
+    this.#mark();
+    return true;
+  }
+  // The keys let go: however long one was held, it is one edit
+  #nudged() {
+    clearTimeout(this.#nudge);
+    if (this.#gesture || !this.#live.size || !this.#now()) return;
+    this.#place(Object.fromEntries([...this.#live].map(([id, { x, y }]) => [id, { at: [x, y] }])));
+  }
+
+  // ---- writing a label where it stands ----
+  #write() {
+    const i = this.#arrowIndex, id = i < 0 ? [...this.#chosen][0] : null;
+    if (this.#words || (i < 0 && !id)) return;
+    const node = id && M.nodeOf(this.#flow, id), was = node ? node.label : this.#flow.edges[i].label, name = this.#arrow, el = make("textarea", { className: "flow-words", value: "", rows: 1, spellcheck: true });
+    el.setAttribute("aria-label", node ? "Name of the box" : "Words on the arrow");
+    el.value = was;
+    let open = true;
+    const close = (keep) => {
+      if (!open) return;
+      open = false;
+      this.#words = null;
+      el.remove();
+      const text = el.value.trim();
+      if (keep && text !== was && (text || node?.shape !== "text")) {      // empty text could not be clicked on again
+        this.#change((flow) => {
+          if (node) return M.nodeOf(flow, id) ? M.rename(flow, id, text) : [];
+          const at = flow.edges.findIndex((_, i, edges) => nameOf(edges, i) === name);
+          return at < 0 ? [] : M.setEdge(flow, at, { label: text });
+        });
+      } else this.#mark();
+    };
+    el.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.isComposing || (e.key !== "Enter" && e.key !== "Escape") || (e.key === "Enter" && e.shiftKey)) return;
+      e.preventDefault();
+      close(e.key === "Enter");
+      this.#layer.focus({ preventScroll: true });
+    });
+    // done when the focus is elsewhere, but not when the host has only put the picture and this with it in a new element
+    el.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== el) close(true); }));
+    const part = node ? this.#box(id) : (() => { const { label, middle } = this.#drawn.arrows.get(name) ?? {}; return label ?? (middle && { x: middle[0], y: middle[1], w: 0, h: 0 }); })();
+    if (!part) return;
+    this.#words = { el, close };
+    this.#root.append(el);
+    const { view } = this.#drawn, zoom = this.#root.offsetWidth / view.w, width = Math.max(part.w * zoom, 120), height = Math.max(part.h * zoom, 28);
+    Object.assign(el.style, { left: (part.x - view.x) * zoom - width / 2 + "px", top: (part.y - view.y) * zoom - height / 2 + "px", width: width + "px", minHeight: height + "px" });
+    this.#mark();
+    el.focus({ preventScroll: true });
+    el.select();
+  }
+}
