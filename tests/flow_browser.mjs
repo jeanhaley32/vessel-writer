@@ -114,11 +114,17 @@ export class Host {
     await this.page.mouse.move(...await this.point(id));
     return this.page.evaluate(([id, point]) => { const r = document.querySelector(`.flow-hold[data-id="${id}"][data-point="${point}"] .dot`).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, [id, point]);
   }
-  act(name) { return this.page.click(`.flow-bar:not([hidden]) [data-act="${name}"]`); }
+  // Presses the button of the menu a thing is in, where that is shut: More, or a menu with two choices in it
+  async #reach(selector) {
+    const shut = await this.page.evaluate((selector) => { const content = document.querySelector(selector)?.closest("ui-menu-content"); return !!content && !content.hasAttribute("data-open"); }, selector);
+    if (shut) await this.page.locator(selector).locator("xpath=ancestor::ui-menu[1]/ui-menu-trigger/button").click();
+  }
+  async act(name) { const button = `.flow-bar:not([hidden]) [data-act="${name}"]`; await this.#reach(button); await this.page.click(button); }
   async pick(bar, menu, value) {
     if (bar === "chart") await this.page.keyboard.press("Escape");      // its bar is there when nothing is chosen
-    await this.page.click(`.flow-bar-${bar} [data-menu="${menu}"] button`);
-    await this.page.click(`.flow-bar-${bar} [data-menu="${menu}"] [value="${value}"]`);
+    const item = `.flow-bar-${bar} [data-menu="${menu}"] [value="${value}"]`;
+    await this.#reach(item);
+    await this.page.click(item);
   }
   async words(text) { await this.page.waitForSelector(".flow-words"); await this.page.keyboard.press("Control+a"); await this.page.keyboard.type(text); await this.page.keyboard.press("Enter"); }
   async undo() { await this.page.locator(".flow-layer").focus(); await this.page.keyboard.press("Control+z"); await this.settled(); }

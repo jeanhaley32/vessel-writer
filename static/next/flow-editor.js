@@ -27,9 +27,9 @@
 //   editor.destroy()
 import * as M from "./flow-model.js?v=6T";
 import { readPicture } from "./flow-picture.js?v=4S";
-import { FlowBar, FlowDrop, WIDTHS, make } from "./flow-bar.js?v=9V";
-import { KeyList, commandOf } from "./flow-keys.js?v=8V";
-import { LayerList } from "./flow-layers.js?v=7V";
+import { FlowBar, FlowDrop, WIDTHS, make } from "./flow-bar.js?v=9VG";
+import { KeyList, commandOf } from "./flow-keys.js?v=8VG";
+import { LayerList } from "./flow-layers.js?v=7VG";
 import { Scene } from "./flow-scene.js?v=8V";
 import { FACES, touch } from "./flow-shape.js?v=3S";
 
@@ -557,10 +557,11 @@ export class FlowEditor {
     const boxes = [...this.#scene.boxes.keys()].map((id) => this.#box(id)).filter(Boolean).map((other) => ({ at: this.#onScreen(other), w: other.w * this.#scale, h: other.h * this.#scale }));
     const own = { at: [x, y], w: 2 * (across + gap) - 2, h: 2 * (half + gap) - 2 };      // with its points and grips, which it must leave free before anything
     const covers = (left, top, { at, w, h }) => Math.max(0, Math.min(left + width, at[0] + w / 2) - Math.max(left, at[0] - w / 2)) * Math.max(0, Math.min(top + height, at[1] + h / 2) - Math.max(top, at[1] - h / 2));
-    const [{ left, top }] = [[x - width / 2, y - half - gap - height], [x - width / 2, y + half + gap], [x + across + gap, y - height / 2], [x - across - gap - width, y - height / 2]].map(([left, top]) => {
+    // a little further off where that leaves a neighbour free, and no further than that
+    const [{ left, top }] = [0, 14, 28].flatMap((more) => [[x - width / 2, y - half - gap - more - height], [x - width / 2, y + half + gap + more], [x + across + gap + more, y - height / 2], [x - across - gap - more - width, y - height / 2]].map(([left, top]) => {
       left = within(left, room.left, room.right, width); top = within(top, room.top, room.bottom, height);
-      return { left, top, cost: boxes.reduce((sum, other) => sum + covers(left, top, other), 0) + 20 * covers(left, top, own) };
-    }).sort((a, b) => a.cost - b.cost);
+      return { left, top, cost: boxes.reduce((sum, other) => sum + covers(left, top, other), 0) + 20 * covers(left, top, own) + more };
+    })).sort((a, b) => a.cost - b.cost);
     Object.assign(el.style, { left: (left - mine.left) / zoom + "px", top: (top - mine.top) / zoom + "px" });
   }
 

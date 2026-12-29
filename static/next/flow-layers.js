@@ -1,6 +1,6 @@
 // The list of a flowchart's layers, the front one at the top: which are seen, which are locked, and which new things go into.
 // It says what is wanted, `act(name, …)`; what that does to the source is flow-editor.js's.
-import { make } from "./flow-bar.js?v=9V";
+import { make } from "./flow-bar.js?v=9VG";
 
 const ICONS = {
   eye: "M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8zM8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6z",

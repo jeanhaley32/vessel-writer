@@ -65,7 +65,30 @@ div.flow-picture { display: flow-root; }      /* the margins that hold the pictu
 .flow-tool svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 .flow-bar .flow-worded { gap: var(--s-1); padding-inline: 4px; font-size: var(--fs-1); }
 .flow-tool[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
-.flow-swatch::after { content: ""; width: 14px; height: 14px; margin-left: auto; border-radius: 50%; background: var(--swatch); }
+/* what is chosen: how it looks, what it is joined to, the rest, each set apart */
+.flow-bar ui-toolbar { align-items: center; }
+.flow-bar ui-toolbar-separator { align-self: stretch; flex: none; width: 1px; margin: var(--s-1) 3px; background: var(--line); }
+.flow-bar :is([data-act="delete"], [data-menu="delete"] > ui-menu-trigger .tool) { color: var(--ink-3); }
+.flow-bar :is([data-act="delete"], [data-menu="delete"] > ui-menu-trigger .tool):is(:hover, :focus-visible, [data-open]) { color: var(--bad); }
+/* a word that opens a list says so, and a colour shows which it is */
+.flow-bar:not(.flow-bar-chart) [data-slot="menu-trigger"]::after { content: ""; margin-left: -2px; border: solid transparent; border-width: 4px 3.5px 0; border-top-color: currentColor; opacity: .55; }
+.flow-coloured > ui-menu-trigger .tool::before { content: ""; box-sizing: border-box; width: 10px; height: 10px; margin-right: -1px; border: 1.5px solid var(--ink-3); border-radius: 50%; }
+.flow-coloured[data-colour="auto"] > ui-menu-trigger .tool::before { border: 0; background: var(--ink-3); }
+.flow-bar-box .flow-coloured[data-colour="auto"] > ui-menu-trigger .tool::before { border: 1.5px solid var(--ink-3); background: none; }      /* a box's usual colour is its shape's */
+.flow-coloured[data-colour="1"] > ui-menu-trigger .tool::before { border: 0; background: var(--dia-1); }
+.flow-coloured[data-colour="2"] > ui-menu-trigger .tool::before { border: 0; background: var(--dia-2); }
+.flow-coloured[data-colour="3"] > ui-menu-trigger .tool::before { border: 0; background: var(--dia-3); }
+.flow-coloured[data-colour="4"] > ui-menu-trigger .tool::before { border: 0; background: var(--dia-4); }
+.flow-coloured[data-colour="5"] > ui-menu-trigger .tool::before { border: 0; background: var(--dia-5); }
+.flow-coloured[data-colour="6"] > ui-menu-trigger .tool::before { border: 0; background: var(--dia-6); }
+/* the six colours side by side: each keeps its name, for a screen reader and under a resting pointer */
+.flow-coloured [data-slot="menu-radio-group"] { display: grid; grid-template-columns: repeat(6, var(--swatch-cell, 30px)); gap: 2px; }
+.flow-coloured [data-slot="menu-radio-item"]:not(.flow-swatch) { grid-column: 1 / -1; }
+.flow-coloured .flow-swatch { justify-content: center; min-height: var(--swatch-cell, 30px); padding: 0; gap: 0; font-size: 0; }
+.flow-swatch [data-slot="menu-item-indicator"] { display: none; }
+.flow-swatch::after { content: ""; width: 16px; height: 16px; border-radius: 50%; background: var(--swatch); }
+.flow-swatch[data-checked]::after { outline: 2px solid var(--ink); outline-offset: 2px; }
+.flow-bar.coarse { --swatch-cell: 40px; }
 .flow-words { position: absolute; box-sizing: border-box; margin: 0; padding: 2px 4px; border: 1px solid var(--accent); border-radius: var(--r); background: var(--paper); color: var(--ink);
   font: var(--fs-3)/1.3 var(--ui-font, system-ui, sans-serif); text-align: center; resize: none; overflow: hidden; pointer-events: auto; field-sizing: content; }
 .flow-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

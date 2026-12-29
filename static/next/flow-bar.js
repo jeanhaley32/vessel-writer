@@ -17,40 +17,58 @@ function drawn(d) {
   return svg;
 }
 
-const LAYER = { menu: "layer", label: "Move to layer", options: [], kit: true };
+export const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl", ALT = MOD === "⌘" ? "⌥" : "Alt";
 const COLOURS = [["1", "Colour 1"], ["2", "Colour 2"], ["3", "Colour 3"], ["4", "Colour 4"], ["5", "Colour 5"], ["6", "Colour 6"]];
 const NAMES = { rect: "Box", pill: "Pill", diamond: "Diamond", circle: "Circle", ellipse: "Ellipse", hex: "Hexagon", io: "Slanted", db: "Database", house: "House", chevron: "Chevron", text: "Only text" };
 export const WIDTHS = { thin: 0.9, medium: 1.5, thick: 2.5 };
 
+// What is rarely wanted is one step further away, under More: `one` is for a single thing, `many` for several, `placed` for
+// what has a place of its own, and a `menu` there is a choice among what the chart has
+const ORDER = [{ act: "front", label: "Bring to front", keys: "]" }, { act: "back", label: "Send to back", keys: "[" }];
+const LAYER = { menu: "layer", label: "Move to layer", options: [], kit: true };
+const RULE = { rule: true };
 const BARS = {
   box: [
     { act: "rename", label: "Rename", title: "Rename (Enter, or double click)", one: true },
     { menu: "shape", label: "Shape", options: SHAPES.map((shape) => [shape, NAMES[shape]]) },
-    { menu: "colour", label: "Colour", options: [["auto", "As its shape has it"], ...COLOURS] },
-    { act: "after", label: "Add after", title: "Add a box after this one", one: true },
+    { menu: "colour", label: "Colour", swatch: true, options: [["auto", "Its usual colour"], ...COLOURS] },
+    RULE,
     { act: "connect", label: "Connect", title: "Draw an arrow from here: click the box it goes to", one: true },
     { act: "area", label: "Boundary", title: "Put a boundary round what is chosen (F)" },
-    LAYER,
-    { act: "release", label: "Release to automatic", title: "Give its place and size back to the layout", placed: true },
+    RULE,
+    { label: "More", title: "More that can be done with it", more: [
+      { act: "after", label: "Add a box after it", one: true },
+      { act: "duplicate", label: "Duplicate", keys: `${MOD} D` },
+      { group: "Line up", many: true, items: [{ act: "align:left", label: "Left edges", keys: `${ALT} A` }, { act: "align:centre", label: "Centres", keys: `${ALT} H` },
+        { act: "align:top", label: "Top edges", keys: `${ALT} W` }, { act: "align:middle", label: "Middles", keys: `${ALT} V` }] },
+      RULE, ...ORDER,
+      { act: "release", label: "Reset place and size", title: "The layout places and sizes it again", placed: true },
+      LAYER,
+    ] },
     { act: "delete", label: "Delete", title: "Delete (Del)" },
   ],
   area: [
     { act: "rename", label: "Rename", title: "Rename (Enter, or double click)", one: true },
+    { menu: "colour", label: "Background", swatch: true, options: [["none", "No background"], ["auto", "Grey"], ...COLOURS] },
     { menu: "kind", label: "Kind", options: [], kit: true },
-    { menu: "colour", label: "Background", options: [["none", "None, only the line"], ["auto", "Grey"], ...COLOURS] },
+    RULE,
     { act: "connect", label: "Connect", title: "Draw an arrow from its border: click what it goes to", one: true },
-    LAYER,
-    { act: "release", label: "Fit to contents", title: "Let it be as large as what is in it", placed: true },
-    { menu: "delete", label: "Delete", options: [], more: [["delete", "Delete, keep what is inside"], ["delete-all", "Delete with contents"]] },
+    RULE,
+    { label: "More", title: "More that can be done with it", more: [
+      { act: "release", label: "Fit to what is in it", title: "Let it be as large as what is in it", placed: true },
+      ...ORDER, LAYER,
+    ] },
+    { menu: "delete", label: "Delete", options: [], items: [["delete", "Only the boundary"], ["delete-all", "The boundary and what is in it"]] },
   ],
   arrow: [
     { act: "rename", label: "Text", title: "The words on the arrow (Enter, or double click)" },
     { menu: "kind", label: "Kind", options: [], kit: true },
-    { menu: "heads", label: "Direction", options: [["end", "Forward"], ["start", "Back"], ["both", "Both ways"], ["none", "No arrowhead"]], more: [["swap", "Swap its ends"]] },
-    { menu: "line", label: "Line", options: [["solid", "Solid"], ["dashed", "Dashed"], ["dotted", "Dotted"]] },
-    { menu: "width", label: "Thickness", options: [["thin", "Thin"], ["medium", "Medium"], ["thick", "Thick"]] },
-    { menu: "colour", label: "Colour", options: [["auto", "Grey"], ...COLOURS] },
-    LAYER,
+    { menu: "heads", label: "Direction", options: [["end", "Forward"], ["start", "Back"], ["both", "Both ways"], ["none", "No arrowhead"]], items: [["swap", "Swap its ends"]] },
+    { menu: "line", label: "Line", options: [["solid", "Solid"], ["dashed", "Dashed"], ["dotted", "Dotted"]],
+      also: [{ menu: "width", label: "Thickness", options: [["thin", "Thin"], ["medium", "Medium"], ["thick", "Thick"]] }] },
+    { menu: "colour", label: "Colour", swatch: true, options: [["auto", "Grey"], ...COLOURS] },
+    RULE,
+    { label: "More", title: "More that can be done with it", more: [...ORDER, LAYER] },
     { act: "delete", label: "Delete", title: "Delete (Del)" },
   ],
   chart: [
@@ -64,19 +82,25 @@ const BARS = {
     { act: "keys", icon: "M5.8 6a2.2 2.2 0 1 1 3.3 1.9C8.3 8.4 8 8.8 8 9.7M8 12.2v.1", label: "Keys", title: "The keys (?)" },
     { act: "area", icon: "M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3M5.5 6.5h5v3h-5z", label: "Boundary", words: "Boundary", title: "A titled frame round some of the boxes: draw it, or choose the boxes first (F)", tool: true },
     { act: "layers", icon: "M8 2.5 14 6 8 9.5 2 6zM2.5 9 8 12.2 13.5 9", label: "Layers", words: "Layers", title: "The layers of the chart: hide, show and lock parts of it", tool: true },
-    { menu: "chart", label: "Chart", options: [], more: DIRECTIONS.map((dir) => ["arrange:" + dir, { right: "Arrange again, to the right", down: "Arrange again, down", left: "Arrange again, to the left", up: "Arrange again, up" }[dir]]) },
+    { menu: "chart", label: "Chart", options: [], items: DIRECTIONS.map((dir) => ["arrange:" + dir, { right: "Arrange again, to the right", down: "Arrange again, down", left: "Arrange again, to the left", up: "Arrange again, up" }[dir]]) },
   ],
 };
 
 export class FlowBar {
-  #entries; #waiting = null;
+  #entries = []; #groups = new Map(); #waiting = null;
   constructor(kind, label, act) {
     this.el = make("div", { className: `flow-bar flow-bar-${kind}`, hidden: true });
-    this.#entries = BARS[kind].map((entry) => ({ ...entry, el: entry.menu ? this.#menu(entry, act) : this.#button(entry, act) }));
-    const bar = make("ui-toolbar", {}, ...this.#entries.map((entry) => entry.el));
+    const bar = make("ui-toolbar", {}, ...BARS[kind].map((entry) => this.#part(entry, act)));
     bar.setAttribute("aria-label", label);
     this.el.append(bar);
     for (const type of ["pointerdown", "dblclick"]) this.el.addEventListener(type, (e) => e.stopPropagation());      // not a press on the picture
+  }
+
+  #part(entry, act) {
+    if (entry.rule) return make("ui-toolbar-separator");
+    const el = entry.more ? this.#more(entry, act) : entry.menu ? this.#menu(entry, act) : this.#button(entry, act);
+    this.#entries.push({ ...entry, el });
+    return el;
   }
 
   #button({ act: name, label, words, title, icon, tool }, act) {
@@ -93,28 +117,65 @@ export class FlowBar {
     const item = make("ui-menu-radio-item", {}, make("ui-menu-item-indicator"), text);
     item.setAttribute("value", value);
     item.setAttribute("close-on-select", "true");
-    if (name === "colour" && /^\d$/.test(value)) { item.classList.add("flow-swatch"); item.style.setProperty("--swatch", `var(--dia-${value})`); }
+    if (name === "colour" && /^\d$/.test(value)) { item.classList.add("flow-swatch"); item.title = text; item.style.setProperty("--swatch", `var(--dia-${value})`); }
     return item;
+  }
+  // One of several to choose, with its name over it where it is not alone in its menu
+  #choice({ menu: name, label, options, kit }, act, named) {
+    const group = make("ui-menu-radio-group", {}, ...options.map(([value, text]) => this.#item(name, value, text)));
+    group.setAttribute("aria-label", label);
+    group.dataset.menu = name;
+    group.addEventListener("valuechange", (e) => act(name, e.detail.value));
+    const el = named ? make("ui-menu-group", {}, make("ui-menu-group-label", {}, label), group) : group;
+    this.#groups.set(name, { group, el, kit, options });
+    return el;
+  }
+  // Something to do, in a menu: with the key that does the same
+  #doing({ act: name, label, title = "", keys }) {
+    const item = make("ui-menu-item", { title }, label, ...(keys ? [make("ui-menu-shortcut", {}, keys)] : []));
+    item.setAttribute("value", name);
+    item.dataset.act = name;
+    return item;
+  }
+  #opened(label, title, content, act) {
+    const button = make("button", { type: "button", className: "tool", ...(title && { title }) }, label);
+    const menu = make("ui-menu", {}, make("ui-menu-trigger", {}, button), content);
+    menu.addEventListener("action", (e) => { const name = String(e.detail.value); if (content.querySelector(`[data-act="${CSS.escape(name)}"]`)) act(...(name.startsWith("align:") ? name.split(":") : [name])); });
+    return menu;
   }
 
   // What a menu has to choose from, [[value, text], …], where that depends on the chart
   offer(name, options) {
-    const entry = this.#entries.find((entry) => entry.menu === name), said = JSON.stringify(options);
-    if (entry.said === said) return;
-    entry.said = said;
-    entry.options = options;
-    entry.el.querySelector("ui-menu-radio-group").replaceChildren(...options.map(([value, text]) => this.#item(name, value, text)));
+    const known = this.#groups.get(name), said = JSON.stringify(options);
+    if (known.said === said) return;
+    known.said = said;
+    known.options = options;
+    known.group.replaceChildren(...options.map(([value, text]) => this.#item(name, value, text)));
   }
 
-  #menu({ menu: name, label, options, more = [] }, act) {
-    const group = make("ui-menu-radio-group", {}, ...options.map(([value, text]) => this.#item(name, value, text)));
-    group.setAttribute("aria-label", label);
-    group.addEventListener("valuechange", (e) => act(name, e.detail.value));
-    const others = more.map(([value, text]) => { const item = make("ui-menu-item", {}, text); item.setAttribute("value", value); return item; });
-    const button = make("button", { type: "button", className: "tool" }, label);
-    const menu = make("ui-menu", {}, make("ui-menu-trigger", {}, button), make("ui-menu-content", {}, group, ...(others.length ? [...(options.length ? [make("ui-menu-separator")] : []), ...others] : [])));
+  #menu(entry, act) {
+    const { menu: name, label, title, items = [], also = [], swatch } = entry;
+    const others = items.map(([value, text]) => this.#doing({ act: value, label: text }));
+    const content = make("ui-menu-content", {}, this.#choice(entry, act, also.length > 0), ...also.flatMap((more) => [make("ui-menu-separator"), this.#choice(more, act, true)]),
+      ...(others.length ? [...(entry.options.length ? [make("ui-menu-separator")] : []), ...others] : []));
+    const menu = this.#opened(label, title, content, act);
     menu.dataset.menu = name;
-    menu.addEventListener("action", (e) => { if (more.some(([value]) => value === e.detail.value)) act(e.detail.value); });
+    if (swatch) menu.classList.add("flow-coloured");
+    return menu;
+  }
+
+  #more({ label, title, more }, act) {
+    const rows = [];      // what comes and goes with the choice: { el, one, many, placed, kit }
+    const part = (entry) => {
+      if (entry.rule) return make("ui-menu-separator");
+      if (entry.menu) { const el = make("div", { className: "flow-more-part" }, make("ui-menu-separator"), this.#choice(entry, act, true)); rows.push({ ...entry, el, name: entry.menu }); return el; }
+      const el = entry.group ? make("ui-menu-group", {}, make("ui-menu-group-label", {}, entry.group), ...entry.items.map((item) => this.#doing(item))) : this.#doing(entry);
+      rows.push({ ...entry, el });
+      return el;
+    };
+    const menu = this.#opened(label, title, make("ui-menu-content", {}, ...more.map(part)), act);
+    menu.classList.add("flow-more");
+    menu.rows = rows;
     return menu;
   }
 
@@ -124,11 +185,15 @@ export class FlowBar {
     // the elements are fetched when the first of them is in the page, and take a value only from then on
     const ready = !!customElements.get("ui-menu");
     if (!ready) { if (!this.#waiting) customElements.whenDefined("ui-menu").then(() => this.show(this.#waiting)); this.#waiting = state; }
-    for (const { el, act, tool, menu, one, placed, kit, options } of this.#entries) {
-      el.hidden = !!((one && state.count > 1) || (placed && !state.placed) || (kit && !options.length));
+    const out = ({ one, many, placed }) => !!((one && state.count > 1) || (many && state.count < 2) || (placed && !state.placed));
+    for (const entry of this.#entries) {
+      const { el, act, tool, menu, swatch } = entry;
+      el.hidden = out(entry) || !!(menu && entry.kit && !this.#groups.get(menu).options.length);
       if (tool) el.firstElementChild.setAttribute("aria-pressed", String(state.tool === act || !!state[act]));
-      if (menu && ready) el.querySelector("ui-menu-radio-group").value = state[menu] ?? null;
+      if (swatch) el.dataset.colour = state[menu] ?? "";
+      for (const row of el.rows ?? []) row.el.hidden = out(row) || !!(row.kit && !this.#groups.get(row.name).options.length);
     }
+    if (ready) for (const [name, { group }] of this.#groups) group.value = state[name] ?? null;
   }
   hide() { this.el.hidden = true; }
 }
