@@ -16,4 +16,9 @@
     (id: "request", name: "Request", line: "solid", meaning: "Request"),
     (id: "message", name: "Message or event", line: "dashed", meaning: "Message or event"),
   ),
+  areas: (
+    (id: "host", name: "Machine or host", meaning: "A machine or host"),
+    (id: "network", name: "Network", line: "dotted", colour: 4, meaning: "A network"),
+    (id: "external", name: "Outside our control", line: "dashed", colour: 2, meaning: "Outside our control"),
+  ),
 )

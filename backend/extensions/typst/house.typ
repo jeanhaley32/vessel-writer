@@ -314,12 +314,12 @@
   if type(holds) != array or holds.any(h => type(h) != str) {
     panic("flow: " + whose + ": what it holds is a list of ids, and one id needs a comma after it, got " + repr(holds))
   }
-  let spec = (id: id, title: title, holds: holds, colour: none, line: "solid", at: none, size: none, layer: none)
+  let spec = (id: id, title: title, holds: holds, colour: none, line: "solid", at: none, size: none, layer: none, kind: none)
   for o in entry.slice(3) {
     if type(o) != dictionary { panic("flow: " + whose + ": its options are a dictionary, like (colour: 2), got " + repr(o)) }
     for (k, v) in o {      // a key that is not known here is let through, as a node's is
       if k == "colour" { spec.colour = if type(v) == int { v } else { panic("flow: " + whose + ": colour is a number 1 to 6, got " + repr(v)) } }
-      else if k in ("at", "size", "layer") { spec.insert(k, v) }
+      else if k in ("at", "size", "layer") or k == "kind" and type(v) == str { spec.insert(k, v) }
     }
   }
   if spec.at != none { spec.at = _pair(whose, "at", spec.at, -5000pt, 5000pt) }
@@ -465,6 +465,14 @@
     heads: one-of("heads", _head-styles), colour: _colour(start, entry), width: width)
 }
 
+#let _area-kind(kit, entry) = {
+  let start = "kit \"" + kit + "\": area \"" + entry.id + "\": "
+  let line = entry.at("line", default: "solid")
+  if line not in _line-styles { panic(start + "line is one of " + _line-styles.map(repr).join(", ") + ", got " + repr(line)) }
+  let name = _words(start, entry, "name", entry.id)
+  (id: entry.id, name: name, meaning: _words(start, entry, "meaning", name), line: line, colour: _colour(start, entry))
+}
+
 // a piece drawn small, for the kit's sheet and the key of a chart
 #let _swatch(piece) = {
   let colour = if piece.colour == none { _shape-kind.at(piece.shape, default: 1) } else { piece.colour }
@@ -494,6 +502,8 @@
   })
 }
 
+#let _area-kind-swatch(kind) = _area-box(kind, 22pt, 15pt, none, radius: 3pt)
+
 // the kit on its own: what there is to choose from
 #let _sheet(kit) = {
   let row(mark, name, meaning) = (align(center + horizon, mark), align(horizon, strong(name)),
@@ -502,6 +512,7 @@
   v(2pt)
   grid(columns: (28pt, auto, auto), column-gutter: 9pt, row-gutter: 8pt,
     ..kit.pieces.map(p => row(_swatch(p), p.name, p.meaning)).flatten(),
+    ..kit.areas.map(a => row(_area-kind-swatch(a), a.name, a.meaning)).flatten(),
     ..kit.arrows.map(a => row(_arrow-swatch(a), a.name, a.meaning)).flatten(),
   )
 }
@@ -512,28 +523,29 @@
   else if value != none and value.em == 0 { value.abs / 1pt }
 }
 
-/// A kit of flowchart pieces and arrow kinds. pieces: (id:, name:, shape:, colour:, size:, group:, meaning:, draw:),
-/// all but the id optional. arrows: (id:, name:, meaning:, line:, heads:, colour:, width:), likewise.
-#let kit(name: none, pieces: (), arrows: ()) = {
+/// A kit of flowchart pieces, arrow kinds and area kinds. pieces: (id:, name:, shape:, colour:, size:, group:, meaning:, draw:),
+/// all but the id optional. arrows: (id:, name:, meaning:, line:, heads:, colour:, width:), likewise, and so
+/// areas: (id:, name:, meaning:, line:, colour:).
+#let kit(name: none, pieces: (), arrows: (), areas: ()) = {
   if type(name) != str or name == "" { panic("kit: name is the kit's name in quotes") }
   let data = (name: name, pieces: _entries(name, "pieces", pieces).map(p => _piece(name, p)),
-    arrows: _entries(name, "arrows", arrows).map(a => _arrow(name, a)))
+    arrows: _entries(name, "arrows", arrows).map(a => _arrow(name, a)), areas: _entries(name, "areas", areas).map(a => _area-kind(name, a)))
   // the first is what flow() reads; the second is the same without its drawings, for the page to list
   [#metadata((vessel-kit: data))]
   [#metadata((name: name, pieces: data.pieces.map(p => (id: p.id, name: p.name, meaning: p.meaning, group: p.group, shape: p.shape,
     colour: p.colour, size: _points-of(p.size), drawn: p.draw != none)), arrows: data.arrows.map(a => (id: a.id, name: a.name, meaning: a.meaning, line: a.line,
-    heads: a.heads, colour: a.colour, width: _points-of(a.width))))) <vessel-kit>]
+    heads: a.heads, colour: a.colour, width: _points-of(a.width))), areas: data.areas)) <vessel-kit>]
   _sheet(data)
 }
 
 // The key under a chart: the pieces and arrow kinds it uses and no others, in the kit's order, as wide as the chart
 // but never too narrow to read.
-#let _key(kit, pieces, arrows, width) = {
+#let _key(kit, pieces, areas, arrows, width) = {
   // every mark in a slot of one height, so the words of a line stand level whatever their mark is
   let entry(mark, meaning) = box(inset: (right: 12pt), grid(columns: (auto, auto), column-gutter: 4pt, rows: 18pt, align: horizon,
     mark, text(size: 8pt, fill: theme.ink, meaning)))
   let of(list, used, swatch) = list.filter(e => e.id in used).map(e => entry(swatch(e), e.meaning))
-  let shown = of(kit.pieces, pieces, _swatch) + of(kit.arrows, arrows, _arrow-swatch)
+  let shown = of(kit.pieces, pieces, _swatch) + of(kit.areas, areas, _area-kind-swatch) + of(kit.arrows, arrows, _arrow-swatch)
   if shown.len() == 0 { return none }
   block(width: calc.max(width, 240pt), inset: (top: 7pt), stroke: (top: 0.5pt + theme.line), {
     set par(leading: 0.35em)
@@ -602,6 +614,13 @@
   _edge(e.slice(0, 2) + (look,) + e.slice(2)) + (arrow: id)
 }
 
+// An area of a chart with a kit: what it says itself wins over its kind.
+#let _kit-area(area, kit) = {
+  if kit == none or area.kind == none { return area + (kind: none) }
+  let kind = _known(kit, "areas", area.kind, "flow: area \"" + area.id + "\": ")
+  area + (line: kind.line, colour: if area.colour == none { kind.colour } else { area.colour })
+}
+
 /// A flowchart. nodes: ("id", "Label", ..options) with options a shape name ("pill", "diamond",
 /// "circle", "db", "io", "hex", ...) and/or a colour 1 to 6. edges: ("from", "to", "label", ..flags)
 /// with flags "dashed", "plain" (no arrowhead) or "both". Without edges the nodes are chained in order;
@@ -615,7 +634,7 @@
 /// kit: a kit's name; a node or edge with (kind: "id") in its dictionary then looks as that piece or arrow of it.
 /// key: true draws under the chart what its pieces and arrow kinds mean, those it uses only.
 /// areas: titled frames behind the boxes, ("id", "Title", ("node or area id", ..), ..options), with options a dictionary
-/// (colour:, at:, size:, layer:). One holds what it names and nothing else, and is drawn round it unless it has a
+/// (colour:, at:, size:, layer:, kind:). One holds what it names and nothing else, and is drawn round it unless it has a
 /// frame of its own. An edge may name an area as it names a node. layers: back to front, "Name" or ("Name",
 /// (hidden: true, locked: true)); a node, edge or area says its own with (layer: "Name"), else it is in the first.
 /// kits and known are filled in by whoever compiles the chart: each kit's file, and the names there are.
@@ -634,7 +653,7 @@
   } else { edges }.map(e => _kit-edge(e, chosen))
   let layers = _layers(layers)
   if type(areas) != array or areas.len() > 0 and type(areas.first()) == str { panic("flow: areas is a list, and one area needs a comma after it") }
-  let areas = areas.map(_area)
+  let areas = areas.map(a => _kit-area(_area(a), chosen))
   let holder = _holders(areas, nodes.map(s => str(s.id)))
   let na = areas.len()
   // an area that holds nothing stands in the layout as a box does, after all the boxes
@@ -1413,7 +1432,7 @@
   if not legend { return chart }
   let drawn-edges = range(edges.len()).filter(k => not hidden(edge-layer.at(k))
     and pairs.at(k).all(v => not hidden(if v < n { node-layer.at(v) } else { area-layer.at(v - n) })))
-  let under = _key(chosen, seen.map(i => nodes.at(i).at("piece", default: none)),
+  let under = _key(chosen, seen.map(i => nodes.at(i).at("piece", default: none)), seen-areas.map(j => areas.at(j).kind),
     drawn-edges.map(k => edges.at(k).at("arrow", default: none)), measure(chart).width)
   if under == none { chart } else { stack(dir: ttb, spacing: 9pt, chart, under) }
 }

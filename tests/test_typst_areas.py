@@ -1,5 +1,5 @@
 """flow()'s areas (titled frames behind the boxes) and layers: where frames stand, what is refused, the automatic
-layout, arrows that join an area, titles, what layers hide and in what order, and the marks.
+layout, arrows that join an area, titles, what layers hide and in what order, the marks and the kit's area kinds.
 
     .venv/bin/python -m unittest tests.test_typst_areas
 
@@ -17,6 +17,12 @@ sys.path.insert(0, str(REPO / "backend"))
 sys.path.insert(0, str(REPO / "tests"))
 
 from test_typst_figures import NEEDS_TYPST, CacheDir, along_path, drawing_height, drawing_width, path_corners, tf  # noqa: E402
+from test_typst_kits import Documents, compiled_alone  # noqa: E402
+
+if tf:
+    from extensions import typst_kit_routes as routes
+    from extensions import typst_kits as kits
+    from extensions import typst_standalone
 
 SIDES = ("right", "down", "left", "up")
 SIDE, TOP = 14, 14      # between a frame and its members at the sides, and over the title's own height at the top
@@ -397,8 +403,22 @@ def corner(found, j):
     return ("top" if y0 - top < bottom - y1 else "bottom") + "-" + ("left" if x0 - left < right - x1 else "right")
 
 
+BANK = ('#flow(kit: "Architecture", key: true, check: true, (("me", "Customer", (kind: "person")), ("app", "Shop", (kind: "app")), '
+        '("api", "Orders", (kind: "service")), ("db", "Store", (kind: "db")), ("q", "Jobs", (kind: "queue")), ("bank", "Card payments", (kind: "outside"))), '
+        'edges: (("me", "app", (kind: "request")), ("app", "api", (kind: "request")), ("api", "db", (kind: "request")), ("api", "q", (kind: "message")), ("api", "bank", "charge", (kind: "request"))), '
+        'areas: (("net", "Private network", ("box",), (kind: "network")), ("box", "Server one", ("api", "db", "q"), (kind: "host")), ("them", "The bank", ("bank",), (kind: "external"))))')
+
+
 @NEEDS_TYPST
 class TitleTest(Compiles):
+    def test_a_title_gets_out_of_an_arrows_way(self):
+        found = drawn(BANK)
+        self.assertEqual([corner(found, j) for j in range(3)], ["top-left", "top-left", "top-right"])
+        self.assertFalse(any(crossed(found, j) for j in range(3)))
+        for d in SIDES:
+            found = drawn(BANK.replace("#flow(", f'#flow(dir: "{d}", '))
+            self.assertFalse(any(crossed(found, j) for j in range(3)), d)
+
     # a box that is placed, and two arrows of others run through its frame: along the top row of it, along the bottom one
     def rows(self, *rows):
         nodes = "".join(f', ("l{k}", "L", (at: (-160pt, {y}pt))), ("r{k}", "R", (at: (160pt, {y}pt)))' for k, y in enumerate(rows))
@@ -512,10 +532,81 @@ class AreaMarksTest(Compiles):
             self.assertEqual(sorted(found[key]), [0, 1, 2], key)
         self.assertEqual({len(p) for p in found["points"].values()}, {8})
 
+    def test_the_cleaner_has_nothing_new_to_let_through(self):
+        marked = tf.compile_svg(BANK, "light", True, tf.kit_files(BANK))
+        self.assertEqual(tf.sanitize_svg(marked), marked)
+        self.assertEqual(tf.SANITIZER, "1")
+
     def test_every_theme_draws_them(self):
         for theme in tf.themes():
             tf.render(self.CHART, theme)
 
+
+AREAS = """#kit(name: "Mine", pieces: ((id: "box", colour: 1),), areas: (
+  (id: "soft", line: "dashed", colour: 6, meaning: "A soft one"),
+  (id: "bare", name: "Bare"),
+))
+"""
+
+
+@NEEDS_TYPST
+class AreaKindTest(Documents):
+    def chart(self, options, key=""):
+        return f'#flow(kit: "Mine", (("a", "A"), ("b", "B")), areas: (("m", "M", ("a",){options}),){key})'
+
+    def draw(self, options, key=""):
+        self.docs["kits/Mine.typ"] = AREAS
+        return tf.render(self.chart(options, key), "light")[0]
+
+    def test_a_kind_gives_the_look_and_what_the_area_says_wins(self):
+        self.assertEqual(self.draw(", (kind: \"bare\")"), self.draw(""))
+        self.assertEqual(self.draw(", (kind: \"soft\", colour: 2)"), self.draw(", (colour: 2, kind: \"soft\")"))
+        self.assertNotEqual(self.draw(", (kind: \"soft\")"), self.draw(", (colour: 6)"), "the line is dashed")
+        self.assertNotEqual(self.draw(", (kind: \"soft\", colour: 2)"), self.draw(", (kind: \"soft\")"))
+
+    def test_an_unknown_kind_is_named_with_what_there_is(self):
+        self.docs["kits/Mine.typ"] = AREAS
+        status, message = self.refused(self.chart(', (kind: "zz")'))
+        self.assertEqual(status, 422)
+        for word in ('area "m"', 'no area "zz"', "soft, bare"):
+            self.assertIn(word, message)
+
+    def test_the_key_says_what_areas_are_seen(self):
+        plain, keyed = self.draw(""), self.draw("", ", key: true")
+        self.assertEqual(plain, keyed, "nothing of a kind to say")
+        self.assertGreater(drawing_height(self.draw(', (kind: "soft")', ", key: true")), drawing_height(plain) + 20)
+        hidden = self.draw(', (kind: "soft", layer: "L")', ', key: true, layers: ("B", ("L", (hidden: true)))')
+        self.assertEqual(drawing_height(hidden), drawing_height(self.draw(', (layer: "L")', ', layers: ("B", ("L", (hidden: true)))')))
+
+    def test_a_key_lists_only_the_pieces_that_are_seen(self):
+        self.docs["kits/Mine.typ"] = AREAS
+        chart = '#flow(kit: "Mine", key: true, (("a", "A", (kind: "box", layer: "L")), ("b", "B")), layers: ("B", ("L", (hidden: {}))))'
+        shown, hidden = (drawing_height(tf.render(chart.format(on), "light")[0]) for on in ("false", "true"))
+        self.assertGreater(shown, hidden + 20)
+
+    def test_the_architecture_kit_has_its_areas_and_means_them(self):
+        found = routes._described("Architecture", kits.text("Architecture"))
+        self.assertEqual([(a["id"], a["meaning"]) for a in found["areas"]],
+                         [("host", "A machine or host"), ("network", "A network"), ("external", "Outside our control")])
+        self.assertEqual(routes._described("x", '#kit(name: "x")')["areas"], [])
+
+    def test_a_broken_area_kind_says_which(self):
+        for text, words in (
+            ('#kit(name: "Mine", areas: ((id: "a", line: "wavy"),))', ['area "a"', "line is one of"]),
+            ('#kit(name: "Mine", areas: ((id: "a"), (id: "a")))', ["two areas"]),
+            ('#kit(name: "Mine", areas: (id: "a"))', ["one area needs a comma"]),
+        ):
+            self.docs["kits/Mine.typ"] = text
+            status, message = self.refused(self.chart(""))
+            self.assertEqual(status, 422, text)
+            for word in words:
+                self.assertIn(word, message)
+
+    def test_the_sheet_and_the_file_on_its_own(self):
+        self.docs["kits/Mine.typ"] = AREAS
+        self.assertGreater(drawing_height(tf.render(AREAS, "light")[0]), 40)
+        for source in (self.chart(', (kind: "soft")', ', key: true, edges: (("b", "m"),), layers: ("L",)'), BANK, THREE.format(dir="down")):
+            self.assertEqual(compiled_alone(typst_standalone.standalone(source)), tf.render(source, "light")[0], source)
 
 
 if __name__ == "__main__":
