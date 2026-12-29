@@ -331,11 +331,11 @@ class FollowTest(TalkCase):
         # listed again, it is the row it was, once
         self.put(value)
         page = self.get()
-        self.assertEqual(page["kept"], {"calendar": [], "alerts": [], "waiting": [], "tickets": []})
+        self.assertEqual(page["kept"], {"calendar": [], "alerts": [], "waiting": [], "tickets": [], "handed": []})
         self.assertEqual([self.idents(page, "alerts"), self.idents(page, "tickets")], [["a1"], ["T-1", "T-2"]])
         # and on the next day what it does not list stays behind
         self.put(full(day(-1), needs=()))
-        self.assertEqual(self.get()["kept"], {"calendar": [], "alerts": [], "waiting": [], "tickets": []})
+        self.assertEqual(self.get()["kept"], {"calendar": [], "alerts": [], "waiting": [], "tickets": [], "handed": []})
 
     def test_a_row_dropped_the_same_day_keeps_what_was_said_the_day_before(self):
         rows = self.everywhere(full(day(1)))

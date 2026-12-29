@@ -109,7 +109,7 @@
 .mo-desk, .mo-needs { order: 1; }
 .mo-today { order: 2; }
 .mo-alerts { order: 3; }
-.mo-waiting { order: 4; }
+.mo-waiting, .mo-handed { order: 4; }
 .mo-tickets { order: 5; }
 @container mo (min-width: 760px) {
   .mo-pair { grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); }

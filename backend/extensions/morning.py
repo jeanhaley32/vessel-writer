@@ -207,7 +207,7 @@ def check(sent, date: str) -> tuple[dict, list[str]]:
     if not isinstance(sent, dict):
         return {}, ["the morning must be a JSON object"]
     morning = c.record("the morning", sent, {"date": _text(10), "summary": _text(1000), "generated": _time},
-                       parts=("sources", "needs", "calendar", "alerts", "waiting", "tickets"))
+                       parts=("sources", "needs", "calendar", "alerts", "waiting", "tickets", "handed"))
     day = _day(date)
     if morning.get("date") not in (None, date):
         c.no(f"date is {morning['date']}, and this is being put as the morning of {date}")
@@ -292,6 +292,15 @@ def check(sent, date: str) -> tuple[dict, list[str]]:
                           {"id": _row_id, "link": _link, "private": _flag})
         _once(c, where, person, waiting_ids, "two people waiting share this id; give each its own")
         morning["waiting"].append(person)
+
+    if sent.get("handed") is not None:
+        morning["handed"], handed_ids = [], set()
+        for n, value in enumerate(c.items("", sent, "handed", 60), 1):
+            where = _named("handed", n, value, "who", "what")
+            thing = c.record(where, value, {"who": _text(200), "what": _text(1000), "since": _time},
+                             {"id": _row_id, "expected": _text(100), "link": _link, "private": _flag})
+            _once(c, where, thing, handed_ids, "two of these share this id; give each its own")
+            morning["handed"].append(thing)
 
     tickets = sent.get("tickets")
     c.record("tickets", tickets, {}, parts=("changed", "stuck"))
@@ -554,7 +563,8 @@ def _view(date: str, book: talk.Book) -> dict:
     needs, changed = len(morning["needs"]), len(morning["tickets"]["changed"])
     morning = {**morning, "needs": listed(rows["needs"][:needs]), "calendar": rows["calendar"], "waiting": rows["waiting"],
                "alerts": {**morning["alerts"], "items": rows["alerts"]},
-               "tickets": {"changed": rows["tickets"][:changed], "stuck": rows["tickets"][changed:]}}
+               "tickets": {"changed": rows["tickets"][:changed], "stuck": rows["tickets"][changed:]},
+               **({"handed": rows["handed"]} if "handed" in morning else {})}
     return {"date": date, "latest": date == book.dates[0], "dates": book.dates, "morning": morning,
             "carried": listed(rows["needs"][needs:]), **now, "links": links, "damaged": damaged, "kept": kept, "marks": record["marks"], "numbers": _numbers(date, book), "talk": said_on,
             "elsewhere": _elsewhere(book), "unanswered": _unanswered(book), "hide_private": _hiding(),
@@ -586,7 +596,8 @@ def _without_private(view: dict) -> dict:
     kept = {part: open_(part, rows) for part, rows in view["kept"].items()}
     morning = {**morning, "needs": needs, "calendar": calendar, "waiting": open_("waiting", morning["waiting"]),
                "alerts": {**morning["alerts"], "items": open_("alerts", morning["alerts"]["items"])},
-               "tickets": {key: open_("tickets", rows) for key, rows in morning["tickets"].items()}}
+               "tickets": {key: open_("tickets", rows) for key, rows in morning["tickets"].items()},
+               **({"handed": open_("handed", morning["handed"])} if "handed" in morning else {})}
     return {**view, **now, "morning": morning, "carried": carried, "kept": kept, "unanswered": [], "private_hidden": hidden,
             "marks": {i: mark for i, mark in view["marks"].items() if i in there["needs"]},
             "numbers": {i: n for i, n in view["numbers"].items() if i in there["needs"]},

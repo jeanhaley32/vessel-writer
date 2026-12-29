@@ -484,6 +484,30 @@ class WorkingOnTest(Case):
 
 
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+class HandedTest(Case):
+    """Waiting on others."""
+
+    def test_it_may_be_left_out_and_is_stored_talked_about_and_hidden_like_the_rest(self):
+        self.put(morning(day(1)))
+        self.assertNotIn("handed", self.get()["morning"])
+        value = morning(day())
+        value["handed"] = [{"who": "Bo Sample", "what": "The signed form", "since": f"{day(1)}T09:00:00Z", "expected": "Thursday", "link": "https://example.com/f"},
+                           {"id": "h2", "who": "SECRET person", "what": "SECRET thing", "since": f"{day(1)}T09:00:00Z", "private": True}]
+        self.put(value)
+        rows = self.get()["morning"]["handed"]
+        self.assertEqual([{k: v for k, v in row.items() if k != "id" or v == "h2"} for row in rows], value["handed"])
+        ident = rows[0]["id"]
+        self.assertEqual(self.call("POST", "/api/morning/note", {"date": day(), "part": "handed", "id": ident, "text": "nudge them"})[0], 200)
+        page = self.get()
+        self.assertEqual((self.said(page, ident, "handed"), page["unanswered"][0]["what"]), ([("owner", "nudge them")], "Bo Sample: The signed form"))
+        self.call("POST", "/api/morning/private", {"hide": True})
+        self.assertNotIn("SECRET", json.dumps(self.get()))
+        value["handed"] = [{"who": "Bo Sample", "since": "yesterday"}]
+        self.assertEqual(self.put(value, expect=422)["problems"],
+                         ["handed 1 (Bo Sample): what is missing", "handed 1 (Bo Sample): since must be a time with its zone, like 2026-12-29T09:30:00-05:00"])
+
+
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
 class LinkTest(Case):
     """The strip of links at the top."""
 

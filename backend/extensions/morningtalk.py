@@ -15,9 +15,9 @@ from datetime import datetime, timezone
 
 from . import comments
 
-PARTS = ("needs", "calendar", "alerts", "waiting", "tickets")
+PARTS = ("needs", "calendar", "alerts", "waiting", "tickets", "handed")
 KINDS = {"needs": "thing that needs them", "calendar": "meeting", "alerts": "alert", "waiting": "person waiting",
-         "tickets": "ticket"}
+         "tickets": "ticket", "handed": "thing somebody else has"}
 EARLIER = 6      # messages before the newest that go to the assistant with it
 
 
@@ -29,12 +29,15 @@ def _plain(text) -> str:
 
 def _derived(part: str, row: dict) -> str:
     """An address for a row that was given none. A meeting is its title and the clock time it starts, so that one
-    held every day keeps its conversation; a person waiting is who, where and the moment they asked."""
+    held every day keeps its conversation; a person waiting is who, where and the moment they asked,
+    and a thing somebody else has is who and what."""
     if part == "calendar":
         same = [_plain(row["title"]), row["start"][11:16]]
     elif part == "waiting":
         since = datetime.fromisoformat(row["since"].replace("Z", "+00:00")).astimezone(timezone.utc)
         same = [_plain(row["from"]), _plain(row["where"]), since.strftime("%Y-%m-%dT%H:%M")]
+    elif part == "handed":
+        same = [_plain(row["who"]), _plain(row["what"])]
     else:
         same = [_plain(row.get("id", ""))]
     return "~" + hashlib.sha256("\x1f".join(same).encode()).hexdigest()[:12]
@@ -54,7 +57,7 @@ def sent_rows(morning: dict, part: str) -> list[dict]:
         return morning["alerts"]["items"]
     if part == "tickets":
         return [*morning["tickets"]["changed"], *morning["tickets"]["stuck"]]
-    return morning[part]
+    return morning.get(part, [])      # a morning need not have "handed"
 
 
 def listed(record: dict) -> dict[str, dict[str, dict]]:
@@ -187,6 +190,8 @@ def title(part: str, row: dict) -> str:
     """A row's own words for itself, in one piece."""
     if part == "waiting":
         return f"{row.get('from', '')}: {row.get('asks', '')}" if row else ""
+    if part == "handed":
+        return f"{row.get('who', '')}: {row.get('what', '')}" if row else ""
     return row.get({"needs": "what", "alerts": "name"}.get(part, "title"), "")
 
 
@@ -199,6 +204,8 @@ def _about(part: str, row: dict) -> list[str]:
                            [f"Severity {row['severity']}. " + ("It is still going on."
                                                                if any(f[1] is None for f in row["fired"]) else "It has cleared.")]),
         "waiting": lambda: ([f"{row['from']} asks: {row['asks']}", row["where"], f"since {row['since']}"], []),
+        "handed": lambda: ([f"{row['who']} has: {row['what']}", f"since {row['since']}",
+                            f"expected {row['expected']}" if row.get("expected") else ""], []),
         "tickets": lambda: ([f"{row['id']} {row['title']}", row.get("change") or row.get("why", "")],
                             [f"Stuck for {row['days']} days."] if "days" in row else []),
     }[part]()

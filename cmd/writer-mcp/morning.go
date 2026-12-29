@@ -70,6 +70,17 @@ type morningWaiting struct {
 	Private bool `json:"private,omitempty"`
 }
 
+type morningHanded struct {
+	ID       string `json:"id,omitempty" jsonschema:"stable from day to day; with it a conversation follows however this is worded"`
+	Who      string `json:"who" jsonschema:"who has it"`
+	What     string `json:"what" jsonschema:"what the owner waits for from them, in a sentence"`
+	Since    string `json:"since" jsonschema:"when it was handed to them or asked of them"`
+	Expected string `json:"expected,omitempty" jsonschema:"when it is expected, in words, e.g. Thursday"`
+	Link     string `json:"link,omitempty"`
+
+	Private bool `json:"private,omitempty"`
+}
+
 type morningChanged struct {
 	ID     string `json:"id" jsonschema:"the ticket's id; a ticket is listed once, here or under stuck"`
 	Title  string `json:"title"`
@@ -103,6 +114,7 @@ type morning struct {
 	Calendar  []morningMeeting `json:"calendar" jsonschema:"that day's meetings only"`
 	Alerts    morningAlerts    `json:"alerts"`
 	Waiting   []morningWaiting `json:"waiting" jsonschema:"people waiting for an answer from the owner"`
+	Handed    []morningHanded  `json:"handed,omitempty" jsonschema:"the reverse of waiting: what the owner waits for from others; leave out when there is nothing"`
 	Tickets   morningTickets   `json:"tickets"`
 }
 
@@ -115,7 +127,7 @@ type morningGetArgs struct {
 }
 
 type morningReplyArgs struct {
-	Part    string `json:"part,omitempty" jsonschema:"needs (the default), calendar, alerts, waiting or tickets"`
+	Part    string `json:"part,omitempty" jsonschema:"needs (the default), calendar, alerts, waiting, tickets or handed"`
 	ID      string `json:"id" jsonschema:"the row's id, as morning_get gives it"`
 	Text    string `json:"text" jsonschema:"your message, plain text, at most 2000 characters"`
 	Handled bool   `json:"handled,omitempty" jsonschema:"true when the row is dealt with: the page shows Handled, and the owner can take it off"`
@@ -180,7 +192,7 @@ func morningGet(ctx context.Context, c *Client, in morningGetArgs) (*mcp.CallToo
 	return nil, out, err
 }
 
-var morningParts = map[string]bool{"": true, "needs": true, "calendar": true, "alerts": true, "waiting": true, "tickets": true}
+var morningParts = map[string]bool{"": true, "needs": true, "calendar": true, "alerts": true, "waiting": true, "tickets": true, "handed": true}
 
 func morningReply(ctx context.Context, c *Client, in morningReplyArgs) (*mcp.CallToolResult, morningReplyOut, error) {
 	if in.Date != "" {
@@ -189,7 +201,7 @@ func morningReply(ctx context.Context, c *Client, in morningReplyArgs) (*mcp.Cal
 		}
 	}
 	if !morningParts[in.Part] {
-		return nil, morningReplyOut{}, fmt.Errorf("part must be needs, calendar, alerts, waiting or tickets, got %q", in.Part)
+		return nil, morningReplyOut{}, fmt.Errorf("part must be needs, calendar, alerts, waiting, tickets or handed, got %q", in.Part)
 	}
 	if in.ID == "" || in.Text == "" {
 		return nil, morningReplyOut{}, fmt.Errorf("id and text are required")
@@ -224,7 +236,7 @@ func morningLink(ctx context.Context, c *Client, in morningLinkArgs) (*mcp.CallT
 }
 
 const morningPutDescription = "Fill in the owner's Morning page for one day. It is one page they read first thing: what " +
-	"needs them, today's meetings, the alerts, who is waiting on them and their tickets. Send the whole morning; " +
+	"needs them, today's meetings, the alerts, who is waiting on them, what they wait for from others and their tickets. Send the whole morning; " +
 	"sending the same date again replaces it and keeps what the owner ticked and wrote. First call morning_get to " +
 	"see what they marked done or put off and which conversations wait for you.\n" +
 	"Every row has a conversation the owner can write in, and it follows the row to the next morning that lists " +
@@ -239,7 +251,7 @@ const morningPutDescription = "Fill in the owner's Morning page for one day. It 
 	"sources: calendar, email, tickets and alerts must all be listed, and any other place such as slack. One you " +
 	"could not read or did not check is ok false with a note saying why. Never guess what it holds and put nothing " +
 	"from it on the page; the page tells the owner it was not checked.\n" +
-	"private: mark a thing, meeting, alert, person waiting or ticket true when it should not show while the owner " +
+	"private: mark a thing, meeting, alert, person waiting, thing handed to others or ticket true when it should not show while the owner " +
 	"shares their screen, such as health, money, hiring or anything personal. They hide these with one button. " +
 	"summary cannot be hidden, so keep private matters out of it.\n" +
 	"Times are ISO 8601 with offset. Text is plain: no markdown or HTML. Put in no secrets: no passwords, keys, " +

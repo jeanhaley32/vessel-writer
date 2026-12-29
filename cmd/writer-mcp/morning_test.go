@@ -18,6 +18,7 @@ const sentMorning = `{"date":"2026-12-29","summary":"Quiet.","generated":"2026-1
 "calendar":[{"id":"event-1","title":"Stand-up","start":"2026-12-29T09:30:00Z","end":"2026-12-29T09:45:00Z","prep":"Say so.","optional":true,"link":"https://example.com/c","private":true}],
 "alerts":{"from":"2026-12-28T08:00:00Z","to":"2026-12-29T08:00:00Z","items":[{"id":"a","name":"Disk","severity":"critical","fired":[["2026-12-29T03:00:00Z",null]],"note":"Rising.","week":2,"link":"https://example.com/a","private":true}]},
 "waiting":[{"id":"message-1","from":"Ada","where":"email","asks":"The date?","since":"2026-12-28T15:00:00Z","link":"mailto:ada@example.com","private":true}],
+"handed":[{"id":"form","who":"Bo","what":"The form.","since":"2026-12-28T09:00:00Z","expected":"Thursday","link":"https://example.com/f","private":true}],
 "tickets":{"changed":[{"id":"T-1","title":"Move","change":"In review.","link":"slack://channel","private":true}],"stuck":[{"id":"T-2","title":"Secrets","days":9,"why":"Access.","link":"https://example.com/t","private":true}]}}`
 
 // What the model sends reaches the writer unchanged: a field the types left out would vanish on the way, and the

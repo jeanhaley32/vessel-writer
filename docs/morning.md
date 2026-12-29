@@ -49,12 +49,13 @@ row and the Morning button until the owner has had the conversation unfolded on 
 morning is not on show it is also said at the foot of the page. With `handled: true` the row shows **Handled**, a need
 no longer counts as left, and **Undo** takes it off. Like Done it belongs to its day.
 
-A row is addressed by its part (`needs`, `calendar`, `alerts`, `waiting`, `tickets`) and an id:
+A row is addressed by its part (`needs`, `calendar`, `alerts`, `waiting`, `tickets`, `handed`) and an id:
 
 - needs, alerts and tickets have one. No two rows of a part may share it, and a ticket is listed once, under changed or
   under stuck.
-- meetings and people waiting may be given one, which is best: the calendar's or the mailbox's own. Without it one is
-  made from the meeting's title and the clock time it starts, or from who is waiting, where and since when. A meeting
+- meetings, people waiting and things handed to others may be given one, which is best: the calendar's or the mailbox's
+  own. Without it one is made from the meeting's title and the clock time it starts, from who is waiting, where and since
+  when, or from who has what. A meeting
   that is renamed or moved is then a new row. Two identical rows get different ids.
 
 A conversation follows its row: the next morning that lists the same part and id shows it. A row that is not listed
@@ -73,9 +74,10 @@ conversation off it: a row left out is kept, marked "No longer listed".
 | `calendar[]` | that day's meetings: `title`, `start`, `end`; `id`, `prep`, `optional`, `link` |
 | `alerts` | `from`, `to`, `items[]`: `id`, `name`, `severity` (`critical` or `warning`), `note`, `fired` as `[start, end]` pairs with `end` null while it goes on; `week`, `link` |
 | `waiting[]` | `from`, `where`, `asks`, `since`; `id`, `link` |
+| `handed[]` | "Waiting on others", what the owner waits for: `who`, `what`, `since`; `id`, `expected` (in words), `link`. May be left out, and shows only when there is something |
 | `tickets` | `changed[]`: `id`, `title`, `change`; `stuck[]`: `id`, `title`, `why`, `days`; both may have `link` |
 
-Every need, meeting, alert, person waiting and ticket may carry `"private": true`. Times are ISO 8601 with their zone.
+Every need, meeting, alert, person waiting, thing handed to others and ticket may carry `"private": true`. Times are ISO 8601 with their zone.
 A link is `http`, `https`, `slack`, `mailto`, or `doc:folder/name.md` for a document of this writer. A `need`'s `id`
 stays the same from day to day, which is how one put off is not listed twice.
 
@@ -117,6 +119,9 @@ Everything here is invented.
   },
   "waiting": [
     {"from": "Ada Example", "where": "email", "asks": "Is the 14th still right?", "since": "2026-01-14T15:20:00+00:00"}
+  ],
+  "handed": [
+    {"who": "Bo Sample", "what": "The signed form.", "since": "2026-01-13T10:00:00+00:00", "expected": "Friday"}
   ],
   "tickets": {
     "changed": [{"id": "T-12", "title": "Shorten the deploy", "change": "Merged last night.", "link": "doc:plans/deploy.md"}],

@@ -2,10 +2,10 @@
 // (?morning, ?morning=2026-12-29) and the way back. The document underneath stays open, its session saving what was
 // typed; it is only covered, and made inert so that nothing is typed into it unseen. Loaded only where the part is on.
 import { api } from "./api.js?v=n2";
-import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n14";
-import { left, MorningStore, news, talkOf, things, unseen } from "./morning-store.js?v=n8";
+import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n15";
+import { left, MorningStore, news, talkOf, things, unseen } from "./morning-store.js?v=n9";
 
-const STYLE = "static/next/morning.css?v=n13";
+const STYLE = "static/next/morning.css?v=n14";
 const REDRAW_MS = 60000, NOTE_CAP = 2000;      // redrawn for the time: the line at now, and a day that has ended
 const MARKED_MS = 3000, SOON = 20;             // how long a row pointed at stays marked, and tenths of a second it is waited for
 const JUST_SENT_MS = 120000;                   // how long after a message its row is still where the talking is

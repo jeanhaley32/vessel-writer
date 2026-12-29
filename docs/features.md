@@ -330,7 +330,7 @@ What each part does and the rules it follows. The [README](../README.md) is the 
 
 One page a day of what needs you, which the assistant fills in from your calendar, mail, messages, tickets and alerts:
 a numbered list, each thing to be worked on now, marked done or put off until tomorrow; the day's meetings on a
-timeline; the alerts; who is waiting on you; what moved in the tickets. Every row can be talked about with the
+timeline; the alerts; who is waiting on you, and what you wait for from others; what moved in the tickets. Every row can be talked about with the
 assistant, which can also write first and say a row is handled. A source that was not read is said to be. One
 button hides what is marked private, on every device, for when the screen is shared. It takes a document's place in
 the writer, and the document stays open underneath. Off until switched on under Features

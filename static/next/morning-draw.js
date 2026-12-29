@@ -1,7 +1,7 @@
 // Draws one morning: what needs the owner, the alerts and who is waiting beside the day's meetings and the tickets.
 // Everything in a morning came through the assistant from mail, chat and tickets, so text is only ever set as text,
 // and a link is followed only when it is http, https, slack, mailto, a document of this writer or a path on its address.
-import { talkOf, things, unseen } from "./morning-store.js?v=n8";
+import { talkOf, things, unseen } from "./morning-store.js?v=n9";
 
 const DAY_PX = 58, HOUR = 36e5, SHORT = 45 * 6e4, DRAWN_AT_LEAST = 27 * 6e4;      // the last: what a meeting's box covers
 const WEB = /^(https?:|slack:|mailto:)/i, DOC = /^doc:/i, HERE = /^\/(?![/\\])/;      // the last: a path on this address
@@ -298,6 +298,16 @@ function waiting(page, how) {
       (i) => [i.asks, " ", el("span", "", `(${i.where})`)]), ...gone(page, how, "waiting", (i) => i.from));
 }
 
+// The other way round: what others have to do for the owner. Nothing is said where there is nothing.
+function handed(page, how) {
+  const list = [...(page.morning.handed ?? [])].sort((a, b) => Date.parse(a.since) - Date.parse(b.since)), left = gone(page, how, "handed", (i) => i.who);
+  if (!list.length && !left.length) return null;
+  return el("section", "mo-panel mo-handed", heading("Waiting on others", list.length ? "oldest first" : "nothing"),
+    rows(page, how, "handed", list, (i) => i.who,
+      (i) => [el("b", "", link(i.who, i.link, how.openDoc)), el("span", "mo-num mo-quiet", long(Date.parse(page.morning.generated) - Date.parse(i.since)))],
+      (i) => [i.what, i.expected && " ", i.expected && el("span", "", `(expected ${i.expected})`)].filter(Boolean)), ...left);
+}
+
 function tickets(page, how) {
   const { changed, stuck } = page.morning.tickets, title = (i) => el("b", "", link(i.title, i.link, how.openDoc));
   return panel(page, "tickets", "Tickets", changed.length || stuck.length ? `${changed.length} changed, ${stuck.length} stuck` : unless(page, "0 changed, 0 stuck"), "tickets",
@@ -321,7 +331,7 @@ export function drawMorning(page, how) {
   const old = page.latest && date < how.today, days = (noon(how.today) - noon(date)) / 864e5;
   const hide = button(page.hide_private ? "Show private" : "Hide private", "private", () => how.hide(!page.hide_private));
   hide.setAttribute("aria-pressed", String(page.hide_private));
-  const columns = el("div", "mo-pair", el("div", "mo-stack", desk(page, how), needs(page, how), alerts(page, how), waiting(page, how)),
+  const columns = el("div", "mo-pair", el("div", "mo-stack", desk(page, how), needs(page, how), alerts(page, how), waiting(page, how), handed(page, how)),
     el("div", "mo-stack", calendar(page, how), tickets(page, how)));
   // what was being written about may have left the page with a newer morning; the words are not thrown away. Hidden is not gone.
   const lost = page.hide_private ? [] : [...how.open].filter((ref) => how.drafting(ref) && !how.drawn.has(ref));

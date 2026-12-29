@@ -186,6 +186,18 @@ try {
   same("with room, the calendar is beside what needs you", [todayAt[0] > needsAt[0], todayAt[1] === needsAt[1]], [true, true]);
   await shot(page, "morning-wide-light");
 
+  // ---- waiting on others ----
+  same("with nobody else's things there is no word of them", await page.locator(".mo-handed").count(), 0);
+  await put(morning(TODAY, { handed: [{ id: "form", who: "Cy Sample", what: "The signed form.", since: at(YESTERDAY, 9), expected: "Thursday", link: "https://example.com/form" },
+    { who: "Di Example", what: "A date for the move.", since: at(YESTERDAY, 8) }] }));
+  await page.waitForSelector(".mo-handed");
+  same("who has what, since when, and when it is expected", await text(page, ".mo-handed .mo-rows li"), ["Di Example 1 d 0 h A date for the move. Talk", "Cy Sample 23 h The signed form. (expected Thursday) Talk"]);
+  await page.click('[data-key="talk:handed:form"]');
+  same("with the same way to talk", await page.locator('.mo-handed [data-key="draft:handed:form"]').count(), 1);
+  await page.click('[data-key="close:handed:form"]');
+  await put(morning(TODAY));
+  await page.waitForSelector(".mo-handed", { state: "detached" });
+
   // ---- the links at the top ----
   const strip = () => page.$$eval(".mo-links a", (all) => all.map((a) => [a.textContent, a.getAttribute("href"), a.target]));
   same("with no links there is only a way to add one", await text(page, ".mo-links > *"), ["Add link"]);
@@ -532,7 +544,7 @@ try {
   await page.waitForSelector(".mo-meet");
   same("nor between the meetings that are known", await page.locator(".mo-free").count(), 0);
   await page.close();
-  await put(morning(TODAY));
+  await put(morning(TODAY, { handed: [{ who: "Cy Sample", what: "The signed form for the move.", since: at(YESTERDAY, 9), expected: "Thursday" }] }));
 
   // ---- a narrow pane, and a phone ----
   const narrow = await context({ viewport: { width: 1100, height: 800 } });
