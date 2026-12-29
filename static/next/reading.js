@@ -53,11 +53,13 @@ export class Reading {
     this.#draw();
   }
 
-  setPreview(on) {
+  get writing() { return this.preview && this.#notes.busy; }      // a note's box that a switch would take away
+
+  setPreview(on, focus = true) {
     const was = this.preview;
     this.preview = on && !!this.#documents.active && !isFigure(this.#documents.active.path);
     this.#draw();
-    if (was && !this.preview && !this.version) this.#documents.active?.focus();      // back to writing: the caret is where it was
+    if (focus && was && !this.preview && !this.version) this.#documents.active?.focus();      // back to writing: the caret is where it was
   }
 
   // The document's text changed, here or elsewhere.

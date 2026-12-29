@@ -51,6 +51,7 @@ from extensions import hidden
 from extensions import linkmoves
 from extensions import comments
 from extensions import board as boards
+from extensions import show
 from extensions import typst_kits
 from extensions import typst_standalone
 
@@ -734,6 +735,15 @@ def _live_text(path: str) -> str | None:
 
 
 linkmoves.bind(vfs, _live_text, _rewrite_links)
+
+
+def _shown_document(path: str) -> tuple[str, str] | None:
+    path = _norm(_named(path))
+    text = _live_text(path)
+    return None if text is None else (path, text)
+
+
+show.bind(_shown_document)
 
 
 def _edit(path: str, session: dict | None, ops: list[EditOp], detach_comments: bool = False):

@@ -32,9 +32,11 @@ export class Documents {
 
   get path() { return this.opening ? null : this.active?.path ?? null; }
 
-  open(path) {
+  // `quietly`: the keyboard stays where it is. `unless()` is asked at the last moment before the document on show is let
+  // go, and true keeps it; it takes typing meanwhile.
+  open(path, how = {}) {
     const { active } = this;
-    if (active?.path !== path) return this.#switch(path);
+    if (active?.path !== path) return this.#switch(path, how);
     this.#options.onChosen?.();
     if (this.opening) this.#stay();      // back to the one that is still here
     else if (active.over) this.#reopen(active);
@@ -42,18 +44,20 @@ export class Documents {
   }
 
   // ---- to another document ----
-  async #switch(path) {
+  async #switch(path, { quietly = false, unless = null }) {
     const leaving = this.active, ticket = this.#navigation.begin();
     const focused = leaving?.view.hasFocus;
     this.opening = path;
-    leaving?.hold(true);
+    if (!unless) leaving?.hold(true);
     this.#options.onOpening(path);
     try {
       const [loaded, settled] = await Promise.all([this.#load(path, ticket.signal), leaving ? leaving.settle() : true]);
       if (!ticket.isLatest()) return;
       if (!settled || (leaving?.unsaved && !await leaving.settle())) throw new Error(`“${leaving.path}” could not be saved, so it stays open.`);
       if (!ticket.isLatest()) return;
-      this.#show(loaded).focus();
+      if (unless?.()) { this.#stay(); return; }
+      const shown = this.#show(loaded);
+      if (!quietly) shown.focus();
       this.#options.onOpened(path);
     } catch (e) {
       if (wasAborted(e) || !ticket.isLatest()) return;

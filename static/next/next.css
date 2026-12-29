@@ -229,3 +229,11 @@ body.next.full { grid-template-rows: minmax(0, 1fr); }      /* the bars are gone
 
 @media (max-width: 640px) { #save-now, #connection:not([data-state="offline"]), #connection span:last-child { display: none; } #connection { margin-right: 0; } }
 @media (max-width: 760px) { .top .wordmark, .top #classic, .top .tool span, ui-dialog-shortcut { display: none; } }
+
+/* ---- what the assistant is showing (show.js): the rest of the text is dimmed as Focus dims it, and its passages are numbered ---- */
+.next .cm-editor.cm-showing .cm-content > .cm-line:not(.cm-shown-line), .next #preview.next-showing > :not(.next-shown-block) { opacity: .38; }
+.next.focus .cm-editor.cm-showing .cm-content > .cm-line.cm-shown-line { opacity: 1; }      /* with their Focus on, what is shown stays bright too */
+.next :is(.cm-shown, mark.next-shown) { color: inherit; background: color-mix(in srgb, var(--agent) 14%, transparent); outline: 1.5px dashed var(--agent); outline-offset: 1px; }
+.next :is(.cm-shown-first, mark.next-shown)[data-shown] { position: relative; }
+.next :is(.cm-shown-first, mark.next-shown)[data-shown]::before { content: attr(data-shown); position: absolute; left: 0; top: 0; transform: translate(-80%, -60%); min-width: 14px; height: 14px; border-radius: 7px;
+  background: var(--agent); color: var(--paper); font: 700 10px/14px var(--ui); text-align: center; text-indent: 0; pointer-events: none; user-select: none; }
