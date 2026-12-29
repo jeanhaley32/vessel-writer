@@ -27,10 +27,10 @@ import { download } from "./download.js?v=n1";
 import { FigureActions } from "./figure-actions.js?v=n1K";
 import { FigureEmbeds } from "./figure-embeds.js?v=n4J";
 import { FigureGallery } from "./figure-gallery.js?v=n4J";
-import { KitPalette } from "./figure-kits.js?v=n4QX";
+import { KitPalette } from "./figure-kits.js?v=n8";
 import { Figures, isFigure } from "./figure-store.js?v=n1K";
 import { FigureView } from "./figure-view.js?v=n7";
-import { FlowEditor } from "./flow-editor.js?v=18R";
+import { FlowEditor } from "./flow-editor.js?v=24T";
 import { paragraphInHand } from "./focus.js?v=n1";
 import { Files, titleOf } from "./files.js?v=n10L";
 import { Journal } from "./journal.js?v=n1";
@@ -174,7 +174,9 @@ const docState = new DocumentState({ saved: $("#save"), slow: $("#still-opening"
 const figures = new Figures(), figureView = new FigureView($("#work"), $("#figure-view"));
 sizeRail(figureView.tools, $("#figure-view"));
 // a flowchart is edited on its picture as well as in its source
-const flowEditor = new FlowEditor({ tools: figureView.tools, dock: () => (figureView.narrow ? figureView.says : null), says: figureView.says, onSource: () => figureView.showSource(true), source: () => figureView.source, apply: ({ from, to, insert }, how) => figureView.replace(from, to, insert, how),
+const flowEditor = new FlowEditor({ tools: figureView.tools, dock: () => (figureView.narrow ? figureView.says : null), says: figureView.says,
+  panel: () => (!figureView.narrow && figureView.tools.clientWidth >= 220 ? figureView.tools : $("#figure-view")),      // in the strip of tools where that is wide enough
+  onSource: () => figureView.showSource(true), source: () => figureView.source, apply: ({ from, to, insert }, how) => figureView.replace(from, to, insert, how),
   busy: (on) => { figureView.busy = on; } });
 figureView.addEventListener("change", () => flowEditor.changed());
 figureView.addEventListener("drawn", ({ detail: { source, figure } }) => flowEditor.drawn(figure.querySelector(".typst-figure-view"), source));

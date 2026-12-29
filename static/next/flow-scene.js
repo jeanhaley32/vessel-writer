@@ -2,9 +2,9 @@
 // in it at once. A box that moved is its drawn group moved; one that was resized, renamed or made is drawn here, by
 // flow-shape.js and flow-route.js, close enough to what Typst will draw that taking its next drawing over is hardly seen.
 // It is told what the chart is, not what changed: whatever is as it was drawn is left, or put back, as it was drawn.
-import { colourOf } from "./flow-model.js?v=3Q";
-import { LABEL, LEADING, CAPS, TEXT_ROOM, WORDS, heightOf, leastFor, outline, roomIn, wordsBelow } from "./flow-shape.js?v=1E";
-import { Routes, lengthOf, pointAt, trace } from "./flow-route.js?v=1E";
+import { colourOf, heldBy, hiddenOf, holderOf, layerOf } from "./flow-model.js?v=6T";
+import { LABEL, LEADING, CAPS, TEXT_ROOM, WORDS, frameFor, heightOf, heldIn, leastFor, outline, roomIn, titleSpot, wordsBelow } from "./flow-shape.js?v=3S";
+import { Routes, lengthOf, passes, pointAt, trace } from "./flow-route.js?v=3S";
 
 const SVG = "http://www.w3.org/2000/svg";
 const FONT = '"Libertinus Serif", "Linux Libertine O", "Linux Libertine", "Crimson Text", Cambria, Georgia, serif';      // Typst's own comes first, if the reader has it
@@ -20,22 +20,25 @@ function widthOf(text, size) {
   return pen.measureText(text).width * size / 100;
 }
 
+const byHandOf = (edge, areas) => edge.leave !== "auto" || edge.arrive !== "auto" || areas.has(edge.from) || areas.has(edge.to);
+
 export class Scene {
   #blank;      // the picture of an empty chart
-  #seen; #flow; #nodes = new Map(); #arrows = new Map(); #under; #over; #stretch;
-  #made = new Map();      // what is drawn here: "node:id" or "edge:name" -> { key, el, … }
+  #seen; #flow; #nodes = new Map(); #arrows = new Map(); #areas = new Map(); #stretch; #bold;
+  #made = new Map();      // what is drawn here: "box:id", "words:id", "frame:id", "title:id", "arrow:name" or "word:name" -> { key, el, wrap }
+  #children;      // of the drawing's main group, in the order they came
+  #sorted; #loose = false;      // the order they are in by now, and whether something made here is not in its place in it
 
   // `seen` is readPicture's reading of the drawing, `flow` the chart it was drawn from, and `nameOf(edges, i)` an arrow's name.
   constructor(svg, seen, flow, nameOf) {
     this.svg = svg; this.#seen = seen; this.#flow = flow; this.nameOf = nameOf;
-    flow.nodes.forEach((node, i) => this.#nodes.set(node.id, { ...seen.nodes[i], node }));
+    // what is in a hidden layer is not in the drawing, and as good as new when it is shown
+    flow.nodes.forEach((node, i) => seen.nodes[i] && this.#nodes.set(node.id, { ...seen.nodes[i], node }));
     flow.edges.forEach((edge, i) => this.#arrows.set(nameOf(flow.edges, i), { drawn: seen.edges[i], edge }));
-    this.#blank = flow.nodes.length ? [] : [...svg.children].filter((el) => el.localName !== "defs");
-    const at = `translate(${seen.origin.join(" ")})`, first = seen.nodes.find((node) => node.els.outline.length)?.els.outline[0];
-    this.#under = draw("g", { transform: at, class: "live" });
-    this.#over = draw("g", { transform: at, class: "live" });
-    seen.main.insertBefore(this.#under, first ?? null);      // arrows end under the boxes
-    seen.main.append(this.#over);
+    flow.areas.forEach((area, i) => seen.areas[i] && this.#areas.set(area.id, { ...seen.areas[i], area }));
+    this.#blank = this.#nodes.size || this.#areas.size ? [] : [...svg.children].filter((el) => el.localName !== "defs");
+    this.#children = [...seen.main.children];
+    this.#sorted = this.#order(flow).join("\n");
     svg.style.overflow = "visible";      // nothing is cut off where the old drawing ended
     // how much wider or narrower Typst's letters are than the ones here, over all the labels there are
     let theirs = 0, mine = 0;
@@ -44,25 +47,34 @@ export class Scene {
       theirs += roomIn(node.shape, least)[0]; mine += widthOf(node.label, WORDS);
     }
     this.#stretch = mine && theirs / mine > 0.7 && theirs / mine < 1.4 ? theirs / mine : 1;
+    // and its bold ones, than its plain ones: the reader's font has a bold of its own, if any
+    const titles = [...this.#areas.values()].filter(({ area }) => area.title && !area.title.includes("\n")), sum = (of) => titles.reduce((all, one) => all + of(one), 0);
+    this.#bold = titles.length ? sum(({ title }) => title.w) / sum(({ area }) => widthOf(area.title, LABEL) * this.#stretch) : 1.025;
+    if (flow.areas.length) {      // which corner each title is in, by the same reckoning that will move it
+      this.show(flow);
+      for (const [id, base] of this.#areas) base.corner = this.areas.get(id).corner;
+      this.#last.clear();
+    }
   }
 
   // Takes everything out of a drawing again, for it to be read as it came
   forget(svg) {
     if (svg !== this.svg) return;
     for (const el of this.#blank) el.style.display = "";
-    this.#under.remove(); this.#over.remove();
-    for (const { el } of this.#made.values()) el.remove();
+    for (const { wrap } of this.#made.values()) wrap.remove();
+    this.#seen.main.append(...this.#children);
+    for (const { els } of this.#areas.values()) { this.#move(els.frame, 0, 0); this.#move(els.words, 0, 0); }
     for (const { els } of this.#nodes.values()) for (const el of [...els.outline, els.words]) { this.#move(el, 0, 0); el.style.fill = el.style.stroke = ""; for (const use of el.querySelectorAll("use")) use.style.fill = ""; }
     for (const { drawn } of this.#arrows.values()) if (drawn) for (const el of [...drawn.els.strokes, drawn.els.words]) this.#move(el, 0, 0);
   }
 
   // Lets a box come from elsewhere
   glide(id, frames, how) {
-    const base = this.#nodes.get(id);
-    for (const el of [...base?.els.outline ?? [], base?.els.words, this.#made.get("box:" + id)?.el, this.#made.get("words:" + id)?.el]) el?.animate(frames, how);
+    const base = this.#nodes.get(id) ?? this.#areas.get(id);
+    for (const el of [...base?.els.outline ?? [], base?.els.frame, base?.els.words, ...["box:", "words:", "frame:", "title:"].map((what) => this.#made.get(what + id)?.el)]) el?.animate(frames, how);
   }
 
-  #measure(text, size) { return widthOf(text, size) * this.#stretch; }
+  #measure(text, size, weight = 400) { return widthOf(text, size) * this.#stretch * (weight > 400 ? this.#bold : 1); }
 
   // The lines of a box's words, and the room they take
   #setWords(node) {
@@ -80,7 +92,7 @@ export class Scene {
     }
     return { lines: out, size: [longest + TEXT_ROOM, heightOf(out.length, WORDS)] };
   }
-  #widest(lines, size) { return Math.max(0, ...lines.map((line) => this.#measure(line, size))); }
+  #widest(lines, size, weight) { return Math.max(0, ...lines.map((line) => this.#measure(line, size, weight))); }
 
   // A box of the chart as it now is: its place, size and least size. `held` has it where a drag has it.
   box(node, held) {
@@ -97,25 +109,131 @@ export class Scene {
   }
 
   #named = null; #names = null;      // the arrows' names in the chart last shown
-  // Shows the chart `flow`, with the boxes of `held` (id -> { x, y, w, h }) where a drag has them.
+  // Shows the chart `flow`, with the boxes of `held` (id -> { x, y, w, h }) where a drag has them, and the areas in it with the
+  // `at` and `size` it has for them.
   show(flow, held = new Map()) {
+    const hidden = hiddenOf(flow), shown = (list, gone) => new Set(list.filter((_, i) => !gone.has(i)));
+    const [seenNodes, seenAreas, seenEdges] = [shown(flow.nodes, hidden.nodes), shown(flow.areas, hidden.areas), shown(flow.edges, hidden.edges)];
     // a box written in the source with no place yet waits for the layout, and its arrows with it
-    const nodes = flow.nodes.filter((node) => this.#nodes.has(node.id) || node.at || held.has(node.id));
-    const used = new Set(), index = new Map(nodes.map((node, i) => [node.id, i])), boxes = nodes.map((node) => this.box(node, held.get(node.id)));
+    const known = flow.nodes.filter((node) => this.#nodes.has(node.id) || node.at || held.has(node.id));
+    this.all = new Map(known.map((node) => [node.id, this.box(node, held.get(node.id))]));
+    const nodes = known.filter((node) => seenNodes.has(node)), boxes = nodes.map((node) => this.all.get(node.id));
+    const used = new Set(), index = new Map(nodes.map((node, i) => [node.id, i]));
     nodes.forEach((node, i) => this.#showNode(node, boxes[i], used));
     for (const [id, base] of this.#nodes) if (!index.has(id)) { this.#hide([...base.els.outline, base.els.words]); this.#last.delete(id); }
-    if (this.#named !== flow) { this.#named = flow; this.#names = new Map(flow.edges.map((edge, i) => [edge, this.nameOf(flow.edges, i)])); }
-    for (const el of this.#blank) el.style.display = nodes.length ? "none" : "";
-    const names = this.#names, edges = flow.edges.filter((edge) => index.has(edge.from) && index.has(edge.to));
-    const chart = { dir: flow.dir, nodes: boxes, edges: edges.map((edge) => ({ a: index.get(edge.from), b: index.get(edge.to), leave: edge.leave, arrive: edge.arrive, tell: this.#tell(edge, names.get(edge)) })) };
+    const frames = this.#frames(flow, held), areas = flow.areas.filter((area) => seenAreas.has(area));
+    areas.forEach((area, i) => index.set(area.id, nodes.length + i));
+    for (const el of this.#blank) el.style.display = nodes.length || areas.length ? "none" : "";
+    const names = this.#namesOf(flow), edges = flow.edges.filter((edge) => seenEdges.has(edge) && index.has(edge.from) && index.has(edge.to));
+    const frameNodes = areas.map((area) => { const { x, y, w, h } = frames.get(area.id); return { x, y, size: [w, h], w, h, least: [w, h], shape: "area", sized: true, placed: true, holds: new Set(heldBy(flow, area.id).map((id) => index.get(id)).filter((i) => i !== undefined)) }; });
+    const chart = { dir: flow.dir, nodes: [...boxes, ...frameNodes], edges: edges.map((edge) => ({ a: index.get(edge.from), b: index.get(edge.to), leave: edge.leave, arrive: edge.arrive, tell: this.#tell(edge, names.get(edge)) })) };
     const routes = new Routes(chart);
     this.arrows = new Map(edges.map((edge, i) => [names.get(edge), this.#showArrow(names.get(edge), edge, i, routes, chart, used)]));
     for (const [name, { drawn }] of this.#arrows) if (drawn && !this.arrows.has(name)) this.#hide([...drawn.els.strokes, drawn.els.words]);
-    for (const [name, { el }] of this.#made) if (!used.has(name)) { el.remove(); this.#made.delete(name); }
-    for (const id of this.#last.keys()) if (!index.has(id)) this.#last.delete(id);
     this.boxes = new Map(nodes.map((node, i) => [node.id, boxes[i]]));
+    this.areas = this.#showAreas(flow, areas, frames, used);
+    for (const [name, { wrap }] of this.#made) if (!used.has(name)) { wrap.remove(); this.#made.delete(name); }
+    for (const id of this.#last.keys()) if (!index.has(id)) this.#last.delete(id);
+    this.#sort(flow);
     return this;
   }
+
+  // ---- areas ----
+  #outerFirst(flow, up = null) { return flow.areas.filter((area) => holderOf(flow, area.id) === up).flatMap((area) => [area, ...this.#outerFirst(flow, area)]); }
+  #titleOf(area) {
+    const base = this.#areas.get(area.id), lines = area.title.split("\n");
+    if (base && base.area.title === area.title) return [base.title.w, base.title.h];
+    return area.title ? [this.#widest(lines, LABEL, 600), heightOf(lines.length, LABEL)] : [0, 0];
+  }
+  // The frame of every area, hidden or not, from what it holds outwards: { x, y, w, h, need, title: its size }
+  #frames(flow, held) {
+    const frames = new Map();
+    const frame = (area) => {
+      if (frames.has(area.id)) return frames.get(area.id);
+      const base = this.#areas.get(area.id), title = this.#titleOf(area), mine = held.get(area.id) ?? area;
+      const inner = area.holds.map((id) => { const other = flow.areas.find((one) => one.id === id); return other ? frame(other) : this.all.get(id); });
+      // something hidden that has no place of its own is where the drawing left room for it
+      if (inner.includes(undefined) && base) inner.push(heldIn(base.least, [base.title.w, base.title.h]));
+      const out = { ...frameFor(inner.filter(Boolean), title, mine, base && [base.x, base.y]), title };
+      frames.set(area.id, out);
+      return out;
+    };
+    flow.areas.forEach(frame);
+    return frames;
+  }
+  // Those that are seen: { x, y, w, h, need, shape, least, title: { x, y, w, h }, corner }
+  #showAreas(flow, areas, frames, used) {
+    const out = new Map(), taken = [...this.boxes.values()].map((box) => [box.x - box.w / 2, box.x + box.w / 2, box.y - box.h / 2, box.y + box.h / 2]), lines = [];
+    if (!areas.length && !this.#areas.size) return out;
+    for (const part of this.arrows.values()) {
+      if (!part) continue;
+      lines.push(part.course);
+      if (part.label) taken.push([part.label.x - part.label.w / 2, part.label.x + part.label.w / 2, part.label.y - part.label.h / 2, part.label.y + part.label.h / 2]);
+    }
+    const free = (room) => !lines.some((line) => line.some((p, i) => i > 0 && passes(line[i - 1], p, room))) && !taken.some(([l, r, t, b]) => room[1] > l && room[0] < r && room[3] > t && room[2] < b);
+    for (const area of this.#outerFirst(flow).filter((one) => areas.includes(one))) {
+      const { title: [w, h], ...frame } = frames.get(area.id), { corner, at, room } = titleSpot(frame, [w, h], free), base = this.#areas.get(area.id);
+      taken.push(room);
+      this.#paintArea(area, frame, { at, w, h, corner }, base, used);
+      out.set(area.id, { ...frame, shape: "area", least: [frame.w, frame.h], title: { x: at[0], y: at[1], w, h }, corner });
+    }
+    for (const [id, { els }] of this.#areas) if (!out.has(id)) this.#hide([els.frame, els.words]);
+    return out;
+  }
+  #paintArea(area, { x, y, w, h }, title, base, used) {
+    const paint = area.colour === null ? "var(--ink-soft)" : `var(--dia-${((area.colour - 1) % 6 + 6) % 6 + 1})`;
+    const inked = base && base.area.colour === area.colour && base.area.line === area.line && base.area.filled === area.filled, tint = area.colour === null ? 9 : 16;      // per cent, house.typ's
+    if (inked && close(base.w, w) && close(base.h, h)) this.#move(base.els.frame, x - base.x, y - base.y);
+    else {
+      if (base) this.#hide([base.els.frame]);
+      const [el, fresh] = this.#own("frame:" + area.id, [w, h, paint, area.line, area.filled].join(), used, base?.els.frame);
+      el.setAttribute("transform", `translate(${x} ${y})`);
+      if (fresh) {
+        const rect = draw("rect", { x: -w / 2, y: -h / 2, width: w, height: h, rx: 7 });
+        rect.style.cssText = `fill: ${area.filled ? paint : "none"}; fill-opacity: ${tint / 100}; stroke: ${paint}; stroke-opacity: .8; stroke-width: .7` + (DASHES[area.line] ? `; stroke-dasharray: ${DASHES[area.line](0.7)}` : "");
+        el.replaceChildren(rect);
+      }
+    }
+    if (inked && base.area.title === area.title && (base.corner === undefined || base.corner === title.corner || title.corner >= 0)) {
+      const was = base.corner === undefined ? title.at : titleSpot(base, [title.w, title.h], (() => { let i = 0; return () => i++ === Math.max(0, base.corner); })()).at;
+      this.#move(base.els.words, title.at[0] - was[0], title.at[1] - was[1]);
+      return;
+    }
+    if (base) this.#hide([base.els.words]);
+    if (!title.w) return;
+    this.#write("title:" + area.id, area.title.split("\n"), LABEL, ...title.at, paint, used, 600, title.corner < 0 ? { size: [title.w, title.h], fill: area.filled ? `color-mix(in srgb, ${paint} ${tint}%, var(--paper))` : "var(--paper)" } : null);
+  }
+
+  // ---- back to front ----
+  // Layer by layer, and in each the areas, the outer first, the arrows and the boxes, as house.typ paints them
+  #order(flow) {
+    const names = this.#namesOf(flow), parts = (flow.layers.length ? flow.layers : [null]).map(() => [[], [], []]);
+    for (const area of this.#outerFirst(flow)) parts[layerOf(flow, area)][0].push("area:" + area.id);
+    for (const edge of flow.edges) parts[layerOf(flow, edge)][1].push("edge:" + names.get(edge));
+    for (const node of flow.nodes) parts[layerOf(flow, node)][2].push("node:" + node.id);
+    return parts.flat(2);
+  }
+  #namesOf(flow) {
+    if (this.#named !== flow) { this.#named = flow; this.#names = new Map(flow.edges.map((edge, i) => [edge, this.nameOf(flow.edges, i)])); }
+    return this.#names;
+  }
+  #direct(el) { while (el && el.parentElement !== this.#seen.main) el = el.parentElement; return el; }
+  #sort(flow) {
+    if (this.#ordered === flow && !this.#loose) return;
+    this.#ordered = flow;
+    const order = this.#order(flow), said = order.join("\n");
+    if (said === this.#sorted && !this.#loose) return;
+    this.#sorted = said;
+    this.#loose = false;
+    const made = (...names) => names.map((name) => this.#made.get(name)?.wrap), parts = {
+      area: (id) => { const els = this.#areas.get(id)?.els; return [...made("frame:" + id), els?.frame, ...made("title:" + id), els?.words]; },
+      edge: (name) => { const els = this.#arrows.get(name)?.drawn?.els; return [...made("arrow:" + name), ...els?.strokes ?? [], ...made("word:" + name), els?.words]; },
+      node: (id) => { const els = this.#nodes.get(id)?.els; return [...made("box:" + id), ...els?.outline ?? [], ...made("words:" + id), els?.words]; },
+    };
+    const els = order.flatMap((name) => { const at = name.indexOf(":"); return parts[name.slice(0, at)](name.slice(at + 1)); });
+    this.#seen.main.append(...new Set(els.map((el) => this.#direct(el)).filter(Boolean)));
+  }
+  #ordered = null;
 
   #tell(edge, name) {
     if (!edge.label) return null;
@@ -134,11 +252,18 @@ export class Scene {
     if (el.getAttribute("transform") !== to) { if (to === null) el.removeAttribute("transform"); else el.setAttribute("transform", to); }
   }
   #hide(els) { for (const el of els) if (el) el.style.display = "none"; }
-  // An element made here, and whether it has to be drawn again because `key` is another. In the layer, or right before `before`.
-  #own(name, key, used, layer, before = null) {
+  // An element made here, and whether it has to be drawn again because `key` is another. It is where the drawn one it stands for
+  // is, `instead`; where there is none it waits to be put in order.
+  #own(name, key, used, instead = null) {
     used.add(name);
     let own = this.#made.get(name);
-    if (!own) { own = { key: null, el: draw("g") }; layer.insertBefore(own.el, before); this.#made.set(name, own); }
+    if (!own) {
+      own = { key: null, el: draw("g"), wrap: draw("g", { transform: `translate(${this.#seen.origin.join(" ")})`, class: "live" }) };
+      own.wrap.append(own.el);
+      this.#seen.main.insertBefore(own.wrap, this.#direct(instead) ?? null);
+      this.#loose ||= !instead;
+      this.#made.set(name, own);
+    }
     const fresh = own.key !== key;
     own.key = key;
     return [own.el, fresh];
@@ -168,9 +293,8 @@ export class Scene {
     else {
       if (base) this.#hide(base.els.outline);
       if (!text) {      // in the place of the drawn one, under its words
-        const line = outline(shape, least, size), [ox, oy] = base ? this.#seen.origin : [0, 0];
-        const [el, fresh] = this.#own("box:" + node.id, [line.d, line.ring, colour].join(), used, base ? this.#seen.main : this.#over, base?.els.words);
-        el.setAttribute("transform", `translate(${ox + x} ${oy + y})`);
+        const line = outline(shape, least, size), [el, fresh] = this.#own("box:" + node.id, [line.d, line.ring, colour].join(), used, base?.els.words);
+        el.setAttribute("transform", `translate(${x} ${y})`);
         if (fresh) el.replaceChildren(...[line.d, line.ring].filter(Boolean).map((d, i) => { const path = draw("path", { d }); path.style.cssText = `fill: ${i ? "none" : tint(colour)}; stroke: var(--dia-${colour}); stroke-width: 1`; return path; }));
       }
     }
@@ -185,28 +309,34 @@ export class Scene {
     }
   }
 
-  #write(name, lines, size, x, y, fill, used) {
-    const [el, fresh] = this.#own(name, JSON.stringify([lines, size, fill]), used, this.#over);
+  // `patch`: the size and colour of what is put behind them, for words that lie over something
+  #write(name, lines, size, x, y, fill, used, weight = 400, patch = null) {
+    const id = name.slice(name.indexOf(":") + 1), drawn = { words: this.#nodes, word: this.#arrows, title: this.#areas }[name.slice(0, name.indexOf(":"))].get(id);
+    const [el, fresh] = this.#own(name, JSON.stringify([lines, size, fill, patch]), used, drawn?.els?.words ?? drawn?.drawn?.els.words);
     el.setAttribute("transform", `translate(${x} ${y})`);
     if (!fresh) return;
     const top = -heightOf(lines.length, size) / 2 + size * CAPS;
     el.replaceChildren(...lines.map((line, i) => {
       const text = draw("text", { x: 0, y: top + i * size * (CAPS + LEADING), "text-anchor": "middle" });
       text.textContent = line;
-      if (line.length > 1) { text.setAttribute("textLength", this.#measure(line, size)); text.setAttribute("lengthAdjust", "spacingAndGlyphs"); }
-      text.style.cssText = `font: ${size}px ${FONT}; fill: ${fill}; white-space: pre`;
+      if (line.length > 1) { text.setAttribute("textLength", this.#measure(line, size, weight)); text.setAttribute("lengthAdjust", "spacingAndGlyphs"); }
+      text.style.cssText = `font: ${weight} ${size}px ${FONT}; fill: ${fill}; white-space: pre`;
       return text;
     }));
+    if (!patch) return;
+    const back = draw("rect", { x: -patch.size[0] / 2 - 2, y: -patch.size[1] / 2 - 2, width: patch.size[0] + 4, height: patch.size[1] + 4, rx: 2 });
+    back.style.fill = patch.fill;
+    el.prepend(back);
   }
 
   // The arrow as it now is, { d, heads, path, middle, label } in points, or null for one that is not drawn
   #showArrow(name, edge, k, routes, chart, used) {
     const base = this.#arrows.get(name), drawn = base?.drawn, was = base?.edge, tell = chart.edges[k].tell;
     const { a, b } = chart.edges[k], from = chart.nodes[a], to = chart.nodes[b], look = { heads: edge.heads, width: edge.width, leave: edge.leave, arrive: edge.arrive, from, to, tell };
-    const still = (box, id) => { const it = this.#nodes.get(id); return it && close(it.x, box.x) && close(it.y, box.y) && close(it.w, box.w) && close(it.h, box.h) && (it.node.drawn ? "rect" : it.node.shape) === box.shape; };
-    let line = null, moved = true;
+    const still = (box, id) => { const it = this.#nodes.get(id) ?? this.#areas.get(id); return it && close(it.x, box.x) && close(it.y, box.y) && close(it.w, box.w) && close(it.h, box.h) && (it.area ? "area" : it.node.drawn ? "rect" : it.node.shape) === box.shape; };
+    let line = null, moved = true, course = null;
     if (drawn && was.leave === edge.leave && was.arrive === edge.arrive) {
-      const full = drawn.full ??= this.#uncut(drawn.way, was), byHand = was.leave !== "auto" || was.arrive !== "auto" || [edge.from, edge.to].some((id) => this.#nodes.get(id)?.node.placed);
+      const full = drawn.full ??= this.#uncut(drawn.way, was), byHand = was.leave !== "auto" || was.arrive !== "auto" || [edge.from, edge.to].some((id) => this.#areas.has(id) || this.#nodes.get(id)?.node.placed);
       moved = !still(from, edge.from) || !still(to, edge.to);
       const label = drawn.label && was.label === edge.label ? [drawn.label.x, drawn.label.y] : tell && this.#besideOf(full, tell, routes.across);
       if (byHand ? !moved && this.#sameWay(name, routes, k) : routes.keeps(k, full)) {
@@ -217,11 +347,13 @@ export class Scene {
       }
     }
     const asDrawn = !!line && !moved && was.heads === edge.heads && was.width === edge.width && was.line === edge.line && was.colour === edge.colour;
-    if (!line) { const way = routes.way(k); line = way && trace(way, look); }
+    if (line && !byHandOf(edge, this.#areas)) course = [[from.x, from.y], ...line.path, [to.x, to.y]];
+    if (!line) { const way = routes.way(k); line = way && trace(way, look); if (way && !way.bend) course = way.points; }
+    else if (!course) { const way = routes.way(k); course = way && !way.bend ? way.points : null; }
     if (!line) { if (drawn) this.#hide([...drawn.els.strokes, drawn.els.words]); return null; }
     if (drawn) for (const el of drawn.els.strokes) el.style.display = asDrawn ? "" : "none";
     if (!asDrawn) {
-      const [el, fresh] = this.#own("arrow:" + name, [line.d, line.heads, edge.line, edge.width, edge.colour].join(), used, this.#under);
+      const [el, fresh] = this.#own("arrow:" + name, [line.d, line.heads, edge.line, edge.width, edge.colour].join(), used, drawn?.els.strokes[0]);
       if (fresh) {
         const [shaft, heads] = el.childNodes.length ? el.childNodes : [draw("path"), draw("path")];
         if (!el.childNodes.length) el.append(shaft, heads);
@@ -236,18 +368,23 @@ export class Scene {
       if (drawn) this.#hide([drawn.els.words]);
       if (tell) this.#write("word:" + name, edge.label.split("\n"), LABEL, ...line.label, "var(--ink-soft)", used);
     }
-    return { ...line, middle: pointAt(line.path, lengthOf(line.path) / 2), label: tell && line.label ? { x: line.label[0], y: line.label[1], w: tell[0], h: tell[1] } : null };
+    return { ...line, course: course ?? line.path, middle: pointAt(line.path, lengthOf(line.path) / 2), label: tell && line.label ? { x: line.label[0], y: line.label[1], w: tell[0], h: tell[1] } : null };
   }
   // Whether an arrow between two boxes that stayed has the way it had: another box may have come into it, or left it
   #sameWay(name, routes, k) {
-    const { nodes, edges, dir } = this.#flow, index = new Map(nodes.map((node, i) => [node.id, i]));
-    this.#before ??= new Routes({ dir, nodes: nodes.map((node) => this.box(node)),
-      edges: edges.map((edge, i) => ({ a: index.get(edge.from), b: index.get(edge.to), leave: edge.leave, arrive: edge.arrive, tell: this.#tell(edge, this.nameOf(edges, i)) })) });
+    if (!this.#before) {
+      const { dir } = this.#flow, nodes = this.#flow.nodes.filter((node) => this.#nodes.has(node.id)), areas = this.#flow.areas.filter((area) => this.#areas.has(area.id));
+      const index = new Map([...nodes, ...areas].map((one, i) => [one.id, i])), edges = this.#flow.edges.filter((edge) => this.#arrows.get(this.nameOf(this.#flow.edges, this.#flow.edges.indexOf(edge))).drawn);
+      const frames = areas.map((area) => { const { x, y, w, h } = this.#areas.get(area.id); return { x, y, size: [w, h], least: [w, h], shape: "area", sized: true, placed: true, holds: new Set(heldBy(this.#flow, area.id).map((id) => index.get(id)).filter((i) => i !== undefined)) }; });
+      this.#drawnNames = edges.map((edge) => this.nameOf(this.#flow.edges, this.#flow.edges.indexOf(edge)));
+      this.#before = new Routes({ dir, nodes: [...nodes.map((node) => this.box(node)), ...frames],
+        edges: edges.map((edge, i) => ({ a: index.get(edge.from), b: index.get(edge.to), leave: edge.leave, arrive: edge.arrive, tell: this.#tell(edge, this.#drawnNames[i]) })) });
+    }
     const points = (way) => way && [way.bend, ...way.points.flat().map((n) => Math.round(n * 20))].join();
-    if (!this.#ways.has(name)) this.#ways.set(name, points(this.#before.way(edges.findIndex((_, i) => this.nameOf(edges, i) === name))));
+    if (!this.#ways.has(name)) this.#ways.set(name, points(this.#before.way(this.#drawnNames.indexOf(name))));
     return this.#ways.get(name) === points(routes.way(k));
   }
-  #before = null; #ways = new Map();      // the ways the arrows were drawn with
+  #before = null; #drawnNames; #ways = new Map();      // the ways the arrows were drawn with
 
   // The drawn line with the half stroke back that it stops short of a head's tip
   #uncut(way, { heads, width }) {

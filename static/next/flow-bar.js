@@ -1,6 +1,6 @@
 // The small bar beside what is chosen in a flowchart, and the one for the whole chart: buttons and menus that say what is
 // wanted, `act(name, value)`. What it does to the source is flow-editor.js's.
-import { SHAPES, DIRECTIONS } from "./flow-model.js?v=3Q";
+import { SHAPES, DIRECTIONS } from "./flow-model.js?v=6T";
 
 export function make(tag, props = {}, ...children) {
   const el = document.createElement(tag);
@@ -17,6 +17,7 @@ function drawn(d) {
   return svg;
 }
 
+const LAYER = { menu: "layer", label: "Move to layer", options: [], kit: true };
 const COLOURS = [["1", "Colour 1"], ["2", "Colour 2"], ["3", "Colour 3"], ["4", "Colour 4"], ["5", "Colour 5"], ["6", "Colour 6"]];
 const NAMES = { rect: "Box", pill: "Pill", diamond: "Diamond", circle: "Circle", ellipse: "Ellipse", hex: "Hexagon", io: "Slanted", db: "Database", house: "House", chevron: "Chevron", text: "Only text" };
 export const WIDTHS = { thin: 0.9, medium: 1.5, thick: 2.5 };
@@ -28,8 +29,19 @@ const BARS = {
     { menu: "colour", label: "Colour", options: [["auto", "As its shape has it"], ...COLOURS] },
     { act: "after", label: "Add after", title: "Add a box after this one", one: true },
     { act: "connect", label: "Connect", title: "Draw an arrow from here: click the box it goes to", one: true },
+    { act: "area", label: "Boundary", title: "Put a boundary round what is chosen (F)" },
+    LAYER,
     { act: "release", label: "Release to automatic", title: "Give its place and size back to the layout", placed: true },
     { act: "delete", label: "Delete", title: "Delete (Del)" },
+  ],
+  area: [
+    { act: "rename", label: "Rename", title: "Rename (Enter, or double click)", one: true },
+    { menu: "kind", label: "Kind", options: [], kit: true },
+    { menu: "colour", label: "Background", options: [["none", "None, only the line"], ["auto", "Grey"], ...COLOURS] },
+    { act: "connect", label: "Connect", title: "Draw an arrow from its border: click what it goes to", one: true },
+    LAYER,
+    { act: "release", label: "Fit to contents", title: "Let it be as large as what is in it", placed: true },
+    { menu: "delete", label: "Delete", options: [], more: [["delete", "Delete, keep what is inside"], ["delete-all", "Delete with contents"]] },
   ],
   arrow: [
     { act: "rename", label: "Text", title: "The words on the arrow (Enter, or double click)" },
@@ -38,6 +50,7 @@ const BARS = {
     { menu: "line", label: "Line", options: [["solid", "Solid"], ["dashed", "Dashed"], ["dotted", "Dotted"]] },
     { menu: "width", label: "Thickness", options: [["thin", "Thin"], ["medium", "Medium"], ["thick", "Thick"]] },
     { menu: "colour", label: "Colour", options: [["auto", "Grey"], ...COLOURS] },
+    LAYER,
     { act: "delete", label: "Delete", title: "Delete (Del)" },
   ],
   chart: [
@@ -49,6 +62,7 @@ const BARS = {
     { act: "text", icon: "M3.5 5.5V4h9v1.5M8 4v8.5M6.5 12.5h3", label: "Text", title: "Add text: click where it goes (T)", tool: true },
     { act: "arrow", icon: "M3 13 13 3M7.5 3H13v5.5", label: "Arrow", title: "Draw an arrow from one box to another (A)", tool: true },
     { act: "keys", icon: "M5.8 6a2.2 2.2 0 1 1 3.3 1.9C8.3 8.4 8 8.8 8 9.7M8 12.2v.1", label: "Keys", title: "The keys (?)" },
+    { act: "area", icon: "M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3M5.5 6.5h5v3h-5z", words: "Boundary", title: "A titled frame round some of the boxes: draw it, or choose the boxes first (F)", tool: true },
     { menu: "chart", label: "Chart", options: [], more: DIRECTIONS.map((dir) => ["arrange:" + dir, { right: "Arrange again, to the right", down: "Arrange again, down", left: "Arrange again, to the left", up: "Arrange again, up" }[dir]]) },
   ],
 };
@@ -64,9 +78,9 @@ export class FlowBar {
     for (const type of ["pointerdown", "dblclick"]) this.el.addEventListener(type, (e) => e.stopPropagation());      // not a press on the picture
   }
 
-  #button({ act: name, label, title, icon, tool }, act) {
-    const button = make("button", { type: "button", className: icon ? "tool flow-tool" : "tool", title }, icon ? drawn(icon) : label);
-    if (icon) button.setAttribute("aria-label", label);
+  #button({ act: name, label, words, title, icon, tool }, act) {
+    const button = make("button", { type: "button", className: icon ? "tool flow-tool" : "tool", title }, icon ? drawn(icon) : label, words ?? "");
+    if (words) button.classList.add("flow-worded"); else if (icon) button.setAttribute("aria-label", label);
     if (tool) button.setAttribute("aria-pressed", "false");
     button.dataset.act = name;
     button.addEventListener("click", () => act(name));
@@ -77,7 +91,7 @@ export class FlowBar {
     const item = make("ui-menu-radio-item", {}, make("ui-menu-item-indicator"), text);
     item.setAttribute("value", value);
     item.setAttribute("close-on-select", "true");
-    if (name === "colour" && value !== "auto") { item.classList.add("flow-swatch"); item.style.setProperty("--swatch", `var(--dia-${value})`); }
+    if (name === "colour" && /^\d$/.test(value)) { item.classList.add("flow-swatch"); item.style.setProperty("--swatch", `var(--dia-${value})`); }
     return item;
   }
 
@@ -110,7 +124,7 @@ export class FlowBar {
     if (!ready) { if (!this.#waiting) customElements.whenDefined("ui-menu").then(() => this.show(this.#waiting)); this.#waiting = state; }
     for (const { el, act, tool, menu, one, placed, kit, options } of this.#entries) {
       el.hidden = !!((one && state.count > 1) || (placed && !state.placed) || (kit && !options.length));
-      if (tool) el.firstElementChild.setAttribute("aria-pressed", String(state.tool === act));
+      if (tool) el.firstElementChild.setAttribute("aria-pressed", String(state.tool === act || !!state[act]));
       if (menu && ready) el.querySelector("ui-menu-radio-group").value = state[menu] ?? null;
     }
   }

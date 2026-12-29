@@ -50,7 +50,7 @@ const host = window.host = {
     host.drawings++;
     host.drew = source;
   },
-  open(source) { undone.length = host.edits.length = 0; clearTimeout(timer); box.value = source; return host.draw(); },
+  open(source) { host.drew = null; undone.length = host.edits.length = 0; clearTimeout(timer); box.value = source; return host.draw(); },
   // from elsewhere: another person, or typing
   set(source) { box.value = source; editor.changed(); later(host.pause); },
   undo() { if (undone.length) { box.value = undone.pop(); editor.changed(); later(host.pause); } },

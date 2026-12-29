@@ -17,6 +17,18 @@ div.flow-picture { display: flow-root; }      /* the margins that hold the pictu
 .flow-box:hover { stroke: color-mix(in srgb, var(--accent) 55%, transparent); }
 .flow-box.chosen { stroke: var(--accent); }
 .flow-box.target { stroke: var(--accent); fill: color-mix(in srgb, var(--accent) 14%, transparent); }
+/* a boundary is taken hold of by its border and its title: what is in it is not its own */
+.flow-area { cursor: move; }
+.flow-area rect { fill: none; stroke: none; }
+.flow-layer .flow-area { pointer-events: none; }
+.flow-area .hit { stroke: transparent; stroke-width: calc(var(--px) * 12); pointer-events: stroke; }
+.flow-area .grab { fill: transparent; pointer-events: fill; }
+.flow-area .line { stroke-width: calc(var(--px) * 1.5); }
+.flow-area:hover .line { stroke: color-mix(in srgb, var(--accent) 55%, transparent); }
+.flow-area.chosen .line { stroke: var(--accent); }
+.flow-area.target .line { stroke: var(--accent); stroke-width: calc(var(--px) * 3); fill: color-mix(in srgb, var(--accent) 12%, transparent); }
+.flow-editor.coarse .flow-area .hit { stroke-width: calc(var(--px) * 32); }
+.flow-editor:is([data-mode="place"], [data-mode="connect"], [data-mode="arrow"]) .flow-area { cursor: crosshair; }
 .flow-arrow { cursor: pointer; }
 .flow-arrow path, .flow-arrow rect { fill: none; stroke: transparent; }
 .flow-arrow .hit { stroke-width: calc(var(--px) * 14); stroke-linecap: round; }
@@ -51,6 +63,7 @@ div.flow-picture { display: flow-root; }      /* the margins that hold the pictu
 .flow-bar .tool:hover, .flow-bar [data-open] > .tool { background: color-mix(in srgb, var(--ink) 8%, transparent); }
 .flow-bar .flow-tool { justify-content: center; min-width: 28px; padding: var(--s-1); }
 .flow-tool svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.flow-bar .flow-worded { gap: var(--s-1); padding-inline: 4px; font-size: var(--fs-1); }
 .flow-tool[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .flow-swatch::after { content: ""; width: 14px; height: 14px; margin-left: auto; border-radius: 50%; background: var(--swatch); }
 .flow-words { position: absolute; box-sizing: border-box; margin: 0; padding: 2px 4px; border: 1px solid var(--accent); border-radius: var(--r); background: var(--paper); color: var(--ink);
@@ -71,6 +84,41 @@ div.flow-picture { display: flow-root; }      /* the margins that hold the pictu
 .figure-view:not(.narrow) .figure-tools .flow-bar .tool { box-sizing: border-box; width: 100%; min-width: 0; justify-content: center; }
 .figure-view:not(.narrow) .figure-tools .flow-tool { min-height: clamp(28px, 14cqw, 52px); }
 .figure-view:not(.narrow) .figure-tools .flow-tool svg { width: clamp(16px, 10cqw, 34px); height: clamp(16px, 10cqw, 34px); }
+.figure-view:not(.narrow) .figure-tools .flow-bar .flow-worded { grid-column: 1 / -1; }
 .figure-view:not(.narrow) .figure-tools .flow-bar ui-menu { display: block; grid-column: 1 / -1; }
 .figure-view.narrow .flow-tool:is([data-act="select"], [data-act="pan"], [data-act="ellipse"], [data-act="diamond"], [data-act="keys"]) { display: none; }      /* a finger moves the canvas as it is, and has no keys */
 .figure-says .flow-off { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-2) var(--s-3); margin: 0; }
+
+/* the list of layers: beside the picture, in a wide strip of tools, or a sheet over the foot of a narrow view */
+.flow-layers { box-sizing: border-box; display: flex; flex: none; flex-direction: column; gap: var(--s-2); width: 236px; padding: var(--s-2); overflow-y: auto; border-left: 1px solid var(--rule); background: var(--paper);
+  color: var(--ink); font: var(--fs-2)/1.4 var(--ui); pointer-events: auto; }
+.flow-layers[hidden] { display: none; }
+.flow-editor > .flow-layers { position: absolute; top: 0; left: calc(100% + 8px); border: 1px solid var(--rule); }
+.figure-tools > .flow-layers { order: -1; width: 100%; padding: var(--s-2) 0; border: solid var(--rule); border-width: 1px 0; }
+.flow-layers header { display: flex; align-items: center; justify-content: space-between; }
+.flow-layers ol { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.flow-layers li { display: grid; grid-template-columns: 24px minmax(0, 1fr) 28px 28px; align-items: center; border-radius: var(--r); border-left: 3px solid transparent; }
+.flow-layers li.current { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.flow-layers li.dragged { background: var(--surface); box-shadow: 0 2px 8px var(--shadow); }
+.flow-layers li .tool { display: inline-flex; align-items: center; justify-content: center; min-width: 0; min-height: 28px; padding: 0; border: 0; background: none; color: var(--ink); }
+.flow-layers li .tool[aria-pressed="false"] { color: var(--ink-3); }
+.flow-layers li .tool:disabled { visibility: hidden; }
+.flow-layers .flow-layer-grip { cursor: grab; touch-action: none; }
+.flow-layers li button:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.flow-layers svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.flow-layers .flow-layer-grip svg { stroke-width: 2; }
+button.flow-layer-name { display: flex; align-items: center; justify-content: space-between; gap: var(--s-1); min-width: 0; min-height: 28px; padding: 0 var(--s-1); border: 0; border-radius: var(--r); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.flow-layer-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow-layer-name small { color: var(--ink-3); font-size: var(--fs-1); }
+.current > .flow-layer-name span { font-weight: 600; }
+.hidden-layer > .flow-layer-name { color: var(--ink-3); }
+input.flow-layer-name { box-sizing: border-box; width: 100%; min-width: 0; min-height: 28px; padding: 0 var(--s-1); border: 1px solid var(--accent); border-radius: var(--r); background: var(--paper); color: var(--ink); font: inherit; }
+.flow-layers .row { display: flex; flex-wrap: wrap; gap: var(--s-1); }
+.flow-layers .row .tool { padding: 2px var(--s-2); }
+.flow-layers p { margin: 0; color: var(--ink-3); font-size: var(--fs-1); }
+.flow-layers p:empty { display: none; }
+.figure-view.narrow { position: relative; }
+.figure-view.narrow > .flow-layers { position: absolute; inset: auto 0 0; z-index: 3; width: auto; max-height: 70%; padding: var(--s-2) var(--s-3) var(--s-3); border: 0; border-top: 1px solid var(--rule); border-radius: 10px 10px 0 0; box-shadow: 0 -6px 20px var(--shadow); }
+.figure-view.narrow > .flow-layers li { grid-template-columns: 44px minmax(0, 1fr) 44px 44px; }
+.figure-view.narrow > .flow-layers :is(li .tool, .flow-layer-name, .row .tool, header .tool) { min-height: 44px; }
+.figure-view.narrow > .flow-layers header .tool { min-width: 44px; justify-content: center; }

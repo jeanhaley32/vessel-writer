@@ -1,9 +1,9 @@
 // The keys of the flowchart editor: which command a key press is, and the list of them ("?"). What a command does is
 // flow-editor.js's, which also says whether it did: only then is the browser kept from doing its own.
 // Letters are those most drawing tools use (design/figures-next.md in the writer has whose).
-import { make } from "./flow-bar.js?v=4R";
+import { make } from "./flow-bar.js?v=7T";
 
-const LETTERS = { v: "select", h: "pan", r: "add", o: "ellipse", d: "diamond", t: "text", a: "arrow" };
+const LETTERS = { v: "select", h: "pan", r: "add", o: "ellipse", d: "diamond", t: "text", a: "arrow", f: "area" };
 const ALIGN = { KeyA: "left", KeyH: "centre", KeyW: "top", KeyV: "middle" };
 const SIDES = { ArrowUp: "top", ArrowRight: "right", ArrowDown: "bottom", ArrowLeft: "left" };
 
@@ -24,8 +24,9 @@ export function commandOf(e) {
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl", ALT = MOD === "⌘" ? "⌥" : "Alt";
 const LIST = [
   ["Select", "V"], ["Move the canvas", "H", "or", "Space", "and drag"], ["Box, ellipse, diamond", "R", "O", "D"], ["Text", "T"], ["Arrow", "A"],
+  ["Boundary: draw one, or put one round what is chosen", "F"],
   ["Edit the words", "Enter"], ["Next box, the one before", "Tab", "Shift Tab"], ["Move it, by one point", "Arrows", "Shift Arrows"], ["Add a joined box on that side", `${ALT} Shift Arrows`],
-  ["Duplicate", `${MOD} D`, "or", ALT, "and drag"], ["Drag without snapping", MOD, "and drag"], ["Line up left, centre, top, middle", `${ALT} A`, `${ALT} H`, `${ALT} W`, `${ALT} V`],
+  ["Duplicate", `${MOD} D`, "or", ALT, "and drag"], ["Drag without snapping, and without joining or leaving a boundary", MOD, "and drag"], ["Line up left, centre, top, middle", `${ALT} A`, `${ALT} H`, `${ALT} W`, `${ALT} V`],
   ["Select all", `${MOD} A`], ["All of it in view, what is chosen", "Shift 1", "Shift 2"], ["Delete", "Del"], ["Undo, redo", `${MOD} Z`, `${MOD} Y`], ["Let go", "Esc"], ["This list", "?"],
 ];
 

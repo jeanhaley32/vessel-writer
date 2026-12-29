@@ -38,7 +38,14 @@ embed as a picture that does not load.
 A flowchart there can be edited on its picture: click a box or an arrow for what can be done with it, double click to
 rename, drag to move (Ctrl lets go of the grid, Alt leaves a copy), pull an arrow out of one of the points round a box, Tab and the
 arrow keys for the same without a mouse. V, R, O, D, T, A and H choose, add a box, an ellipse, a diamond or text, draw an arrow and
-move the canvas; **?** lists all the keys. They are the picture's while nothing is being typed anywhere. Every action is a small edit of the source, written at once, so Ctrl Z takes it back, there is nothing to save, and the
+move the canvas; **?** lists all the keys. They are the picture's while nothing is being typed anywhere.
+
+**Boundaries** (areas in the source, see "Areas"): F or the Boundary tool draws one, and with boxes chosen puts it round them. A box
+or another boundary dropped with its middle in one joins it, and dragged out leaves it; with Ctrl it is only moved. It is taken hold
+of by its title or its border and goes with all that is in it; a press on nothing in it chooses it, and a drag from there frames
+boxes. Its menu has its background, or none, and Delete with or without what is in it. "Arrange again" changes places only: sizes stay.
+
+Every action is a small edit of the source, written at once, so Ctrl Z takes it back, there is nothing to save, and the
 rest of the text stays as it was written. The picture shows it at once too, and is drawn by Typst when nothing has been done for a
 second or so. Dragging a box gives a place to that box only. Adding, joining or deleting gives every box the place it has, as the
 layout would otherwise put them elsewhere; "Arrange again" in the Chart menu, to the right, down, to the left or up, gives them all
@@ -54,7 +61,7 @@ a kit's pieces, says at its top how an editor takes over where a dragged piece i
 
 | Call | Draws |
 |---|---|
-| `flow(nodes, edges: (), dir: "right", gap: auto, check: false, kit: none, key: false)` | a flowchart, laid out for you |
+| `flow(nodes, edges: (), dir: "right", gap: auto, check: false, kit: none, key: false, areas: (), layers: ())` | a flowchart, laid out for you |
 | `kit(name:, pieces: (), arrows: ())` | the pieces a flowchart can name, see "Component kits" below |
 | `seq(who, steps)` | a sequence diagram |
 | `callout(kind, body, title: auto)` | a boxed note |
@@ -162,10 +169,83 @@ A node of shape `"text"` is words with no box, placed, sized and coloured like a
 `size` the words wrap at its width (or at their longest word). Text that has a place and no arrow is left out of the
 automatic layout altogether.
 
+#### Areas
+
+An area is a titled frame behind some of the boxes, to say that they belong together: a machine and the programs on
+it. `areas` is a list of `("id", "Title", (what it holds), ..options)`:
+
+```typst
+#flow((
+  ("user", "Customer", "pill"),
+  ("web", "Web app"),
+  ("orders", "Orders"),
+  ("db", "Orders store", "db"),
+  ("pay", "Payments"),
+), edges: (
+  ("user", "web"), ("web", "orders"), ("orders", "db"), ("orders", "pay", "charge"),
+  ("pay", "bank", "settle"),
+), areas: (
+  ("cloud", "In the cloud", ("web", "orders", "db", "money")),
+  ("money", "Payments network", ("pay",), (colour: 2)),
+  ("bank", "The bank", ()),
+))
+```
+
+- **An area holds what it names and nothing else**: ids of boxes and of other areas. A box that lies on a frame is not
+  in it for that. An id that is not there, areas that hold each other, and one thing in two areas are errors that say
+  which. A list with one id needs a comma after it: `("pay",)`.
+- A frame is drawn round what it holds, with its title at the top left, and grows with it. An empty area has a size of
+  its own and takes a place in the layout like a box.
+- A title that an arrow would run through goes to another corner of the frame: top right, then bottom left, then bottom
+  right. Where all four are crossed it stays at the top left, over the arrows, on a patch of the area's own tint.
+- The options are a dictionary: `colour` 1 to 6 (else a quiet grey), which is that of its line, its title and, lighter, its
+  background, `fill: none` for no background, `at` and `size` as a box's, `layer`, and with a kit
+  `kind`. Other keys draw nothing.
+- With `at` and `size` the area has that frame, `at` being its middle, but it is never smaller than what it holds needs:
+  it reaches out to that. `size` alone is about the middle of what it holds, `at` alone is for a frame as large as needed.
+- Areas are painted behind the arrows and boxes of their layer, the outer one furthest back.
+- **An arrow may join an area** as it joins a box: its id in an edge. It takes hold of the frame, level with the other
+  end where it can, or at the point `from` or `to` names. An area earlier or later than a box in the order of the boxes
+  counts as its first box does. No arrow is drawn between an area and something in it.
+
+**Automatic layout.** What an area holds is brought together, and boxes and areas that are not in it are set clear of its
+frame, so a chart with no places given has no stranger inside a frame. That cannot be kept where places or frames are given
+by hand: a frame reaches round its boxes wherever they were put, whatever else is there, and a box placed in it, or an
+automatic one that was not told to move, is inside it. No error is made of that, but `check: true` says which box lies in
+which area. Giving a box a place still moves no other box. A long arrow may cross a frame it has nothing to do with.
+
+#### Layers
+
+`layers` names them from back to front, each a name or `("name", (hidden: true, locked: true))`. A box, an arrow and an
+area say theirs with `layer:` in their dictionary; **without one a thing is in the first layer**.
+
+```typst
+#flow((
+  ("web", "Web app"),
+  ("api", "API"),
+  ("db", "Store", "db"),
+  ("cache", "Cache", "db", (layer: "Planned")),
+), edges: (
+  ("web", "api"), ("api", "db"),
+  ("api", "cache", "warm", "dashed", (layer: "Planned")),
+), areas: (
+  ("host", "One machine", ("web", "api", "db")),
+), layers: ("Today", ("Planned", (hidden: false))))
+```
+
+- Everything in a later layer is in front of everything in an earlier one. Within a layer the order of the list is the
+  order on the picture, so the later of two entries is in front.
+- A hidden layer is not drawn, nor is an arrow that ends on something in it. Nothing else moves: hidden boxes keep
+  their room in the automatic layout, and a frame is still round what it holds, seen or not. An arrow routed by places
+  given by hand goes round only the boxes that are seen. The key lists only what is seen.
+- `locked` draws nothing differently. It is for the editor.
+- A name that is not in `layers` is an error. Without `layers`, a `layer` draws nothing, as any other unknown key.
+- A chart with no `edges` has its arrows in the first layer, as they say nothing.
+
 ### Component kits
 
-A kit is a set of ready-made boxes and arrows. A chart names the kit, and a node or an edge takes a `kind`
-from it in its dictionary:
+A kit is a set of ready-made boxes, arrows and areas. A chart names the kit, and a node, an edge or an area takes a
+`kind` from it in its dictionary:
 
 ```typst
 #flow(kit: "Architecture", key: true, (
@@ -179,6 +259,8 @@ from it in its dictionary:
   ("web", "orders", (kind: "request")),
   ("orders", "store", (kind: "request")),
   ("orders", "jobs", "order placed", (kind: "message")),
+), areas: (
+  ("host", "One server", ("web", "orders", "jobs"), (kind: "host")),
 ))
 ```
 
@@ -186,15 +268,17 @@ from it in its dictionary:
   `("x", "Name", "pill", 4, (kind: "db"))` is a pill in colour 4. A node that says a shape does not take the piece's
   own drawing either.
 - An arrow kind gives the edge its line, heads, colour and width, and again the edge's own flags and keys win.
-- `key: true` draws under the chart what each piece and arrow kind in it means: only those used, in the kit's order. It
-  needs a kit. An arrow or a box with no `kind` is not in the key.
+- An area kind gives the area its line and colour, and its own `colour` wins.
+- `key: true` draws under the chart what each piece, area kind and arrow kind in it means: only those seen, in the kit's
+  order. It needs a kit. A box, an arrow or an area with no `kind` is not in the key.
 - Write the kit's name in the call as plain text (`kit: "Architecture"`): the server reads it there to hand the kit to
   the compile. A figure can name up to four. A kit or a kind that is not there is an error that says what there is.
 - With no `kit`, a `kind` in text draws nothing, as any other unknown key.
 - A chart with no nodes draws as a dashed box that says it is empty.
 
 The **Architecture** kit is built in: `person`, `app`, `service`, `worker`, `db`, `queue`, `cache`, `gateway` and
-`outside`, and the arrows `request` (solid) and `message` (dashed). Colour 3 is people, 1 programs, 5 data, 2 outside.
+`outside`, the arrows `request` (solid) and `message` (dashed), and the areas `host` (a machine or host), `network`
+(dotted) and `external` (outside our control, dashed). Colour 3 is people, 1 programs, 5 data, 2 outside.
 
 #### A kit of your own
 
@@ -213,6 +297,9 @@ A kit is the document `kits/<name>.typ`, written and versioned like any other. I
     (id: "cable", name: "Cable", heads: "none", width: 2pt),
     (id: "radio", name: "Radio", line: "dotted", colour: 4, meaning: "Over the air"),
   ),
+  areas: (
+    (id: "room", name: "Room", line: "dashed", colour: 2, meaning: "In one room"),
+  ),
 )
 ```
 
@@ -227,7 +314,8 @@ A kit is the document `kits/<name>.typ`, written and versioned like any other. I
 | `draw` | a drawing of its own in place of the shape: content, with the label set under it, or a function `(label, colour) => content` that places the label itself | the shape |
 
 An arrow kind has `id`, `name`, `meaning`, `line` (`"solid"`, `"dashed"`, `"dotted"`), `heads` (`"end"`, `"start"`,
-`"both"`, `"none"`), `colour` and `width`. A list with one item needs a comma after it.
+`"both"`, `"none"`), `colour` and `width`. An area kind has `id`, `name`, `meaning`, `line` and `colour`. A list with
+one item needs a comma after it.
 
 Opened on its own, a kit draws as a sheet of its pieces. A document `kits/Architecture.typ` takes the place of the
 built-in one. A kit is compiled in the same sandbox as a figure, under the same size, package and time limits, and can
@@ -384,13 +472,50 @@ edge in its list (for a chart with no `edges`, of the arrow in the chain):
 | the points of node i | an invisible eight-sided shape, 500000 + i: the points from `"top"` clockwise |
 | the words of node i, of edge k | an invisible speck inside the group of their outlines, 600000 + i and 700000 + k |
 | edge k | its line and heads, `stroke-width` as asked for + (k + 1) millionths |
+| area j | an invisible rectangle, 800000 + j: its frame |
+| what area j needs | the same with 900000 + j: the least frame for what it holds, which need not share its middle |
+| the title of area j | the same with 1000000 + j, in whichever corner it is |
+| the points of area j | an eight-sided shape, 1100000 + j, as a node's |
+| the groups of area j | a speck inside the group of its title, 1200000 + j, and inside that of its frame, 1300000 + j |
 
-`GET /api/typst/kits` lists the kits, `GET /api/typst/kit?name=` answers one's text, pieces and arrow kinds, and
+What is in a hidden layer has no marks, and an arrow that is not drawn has no line. `j` and `i` count all of a list,
+hidden or not. `readPicture(svg, { boxes, arrows, areas, hidden })` of `flow-picture.js` takes `hidden` from
+`hiddenOf(flow)` of `flow-model.js`, gives null for those, and null altogether when anything else is missing or extra.
+
+`GET /api/typst/kits` lists the kits, `GET /api/typst/kit?name=` answers one's text, pieces, arrow kinds and area kinds, and
 `POST /api/typst/kit {text}` says what a text would hold before it is saved (`backend/extensions/typst_kit_routes.py`).
 A kit's key is outside the parts and moves none of them.
 
 One unit of the drawing's `viewBox` is 1pt, so the scale to the page is the drawn width over the `viewBox`'s. Reading them
-is `static/next/flow-picture.js`, and `static/next/flow-model.js` finds the same nodes and edges in the source.
+is `static/next/flow-picture.js`, and `static/next/flow-model.js` finds the same nodes, edges, areas and layers in the
+source.
+
+### Changing areas and layers (`flow-model.js`)
+
+`readFlow` gives `areas` (`id`, `title`, `holds`, `colour`, `line`, `kind`, `at`, `size`, `layer`) and `layers` (`name`,
+`hidden`, `locked`), and `layer` on every node and edge (a name, or null for the first). `areaOf`, `holderOf`, `heldBy`,
+`layerOf` and `hiddenOf` answer what is where. Each change below answers patches for `edit`; a box or an area is named by
+its id, an arrow by its place in the list.
+
+| Call | Does |
+|---|---|
+| `addArea(flow, { id, title, holds, colour, kind, at, size, layer })` | a new area; what it holds leaves where it was, and where that was one area, the new one goes in it |
+| `renameArea(flow, id, title)`, `renameId(flow, id, to)` | a title; an id, of a box or an area, with its arrows and its area following |
+| `removeAreas(flow, ids)` | the areas and their arrows go; what they held goes to the area around, if any |
+| `putIn(flow, area, ids)`, `takeOut(flow, ids)` | into an area; out of it, one step, into the area around |
+| `moveArea(flow, id, [dx, dy], { nodes, areas })` | places for everything in it, from the middles the picture has, in one edit |
+| `setArea(flow, id, { at, size, colour, kind })` | its frame and options, null for none |
+| `addNode(flow, node, { area })` | a new box already in an area; `node.layer` puts it in a layer |
+| `addLayer(flow, name, { at, hidden, locked, base })` | a new layer, in front unless `at` says; a chart with none gets `base` for what it has |
+| `renameLayer`, `removeLayer(flow, name)`, `moveLayer(flow, name, to)` | what was in a deleted one goes to the layer below; moving one changes no thing's layer |
+| `hideLayer(flow, name, on)`, `lockLayer(flow, name, on)` | hide, show, lock, unlock |
+| `setLayer(flow, name, { nodes, areas, edges })` | the layer of things |
+| `toFront(flow, what, id)`, `toBack(flow, what, id)` | `what` is `"node"`, `"edge"` or `"area"`: moves the entry, within its layer |
+| `inTurn(flow, ..makes)` | several changes, each made to what the one before left, as one edit |
+
+Deleting a box takes it out of its area. Use `inTurn` for two changes that touch one list: patches made from the same
+source may overlap. The order of the boxes also steers the automatic layout, so an editor gives them their places before
+`toFront` or `toBack` on a box, as it does before adding one.
 
 ## For whoever runs it
 

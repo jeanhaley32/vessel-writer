@@ -3,7 +3,8 @@
 //
 // A chart is { dir, nodes: [{ x, y, size: [w, h], least: [w, h], shape, sized, placed }], edges: [{ a, b, leave, arrive, tell }] },
 // a and b being indexes and `tell` the size of the arrow's words or null; x to the right and y down, in points.
-import { FACES, edgeOf, meets, touch } from "./flow-shape.js?v=1E";
+// Areas are nodes too, after the boxes, of shape "area" and with `holds`: a Set of the indexes of all that is in it.
+import { FACES, edgeOf, meets, touch } from "./flow-shape.js?v=3S";
 
 const LANE = 11, SEP = 3, CORNER = 5, TWIN = 12;
 const hypot = ([x, y], [u, v]) => Math.hypot(u - x, v - y);
@@ -17,18 +18,21 @@ export class Routes {
     this.um = ({ right: (x, y) => [y, x], left: (x, y) => [y, -x], down: (x, y) => [x, y], up: (x, y) => [x, -y] })[dir];
     this.xy = ({ right: (u, m) => [m, u], left: (u, m) => [-m, u], down: (u, m) => [u, m], up: (u, m) => [u, -m] })[dir];
     this.spot = nodes.map((node) => this.um(node.x, node.y));
-    this.ext = nodes.map(({ size: [w, h] }) => (this.across ? [h + 1, w + 1] : [w + 1, h + 1]));
+    this.ext = nodes.map(({ size: [w, h], shape }) => { const line = shape === "area" ? 0 : 1; return this.across ? [h + line, w + line] : [w + line, h + line]; });
+    this.ways = new Map();
   }
+  #area(v) { return this.chart.nodes[v].shape === "area"; }
+  #holds(v, other) { return !!this.chart.nodes[v].holds?.has(other); }
 
   #around(v, room) {
     const [u, m] = this.spot[v], [w, h] = this.ext[v];
     return [u - w / 2 - room, u + w / 2 + room, m - h / 2 - room, m + h / 2 + room];
   }
-  #others(a, b) { return this.spot.map((_, v) => v).filter((v) => v !== a && v !== b); }
+  #others(a, b) { return this.spot.map((_, v) => v).filter((v) => v !== a && v !== b && !this.#area(v) && !this.#holds(a, v) && !this.#holds(b, v)); }
   crosses(points, others) {
     return others.some((v) => { const box = this.#around(v, 4); return points.some((p, j) => j > 0 && passes(points[j - 1], p, box)); });
   }
-  #pointed(edge) { return edge.leave !== "auto" || edge.arrive !== "auto"; }
+  #pointed(edge) { return edge.leave !== "auto" || edge.arrive !== "auto" || this.#area(edge.a) || this.#area(edge.b); }
   #same(k, j) { const p = this.chart.edges[k], q = this.chart.edges[j]; return (p.a === q.a && p.b === q.b) || (p.a === q.b && p.b === q.a); }
   #say({ tell }) { return tell && (this.across ? { u: tell[1], m: tell[0] } : { u: tell[0], m: tell[1] }); }
 
@@ -44,15 +48,20 @@ export class Routes {
   }
   #ranks() {
     if (this.ranks) return this.ranks;
-    const { nodes, edges } = this.chart, rank = nodes.map(() => 0), on = edges.filter(({ a, b }) => a < b);
+    const { nodes } = this.chart, rank = nodes.map(() => 0), first = (v) => (this.#area(v) ? Math.min(...nodes[v].holds, v) : v);
+    const on = this.chart.edges.map(({ a, b }) => ({ a: first(a), b: first(b) })).filter(({ a, b }) => a < b);
     nodes.forEach((_, v) => { for (const { a, b } of on) if (b === v) rank[v] = Math.max(rank[v], rank[a] + 1); });
     return this.ranks = rank;
   }
 
   // { points, bend, label: the middle of its words or null for beside the bend, turns }, or null for an arrow that is not drawn
   way(k) {
+    if (!this.ways.has(k)) this.ways.set(k, this.#find(k));
+    return this.ways.get(k);
+  }
+  #find(k) {
     const edge = this.chart.edges[k], { a, b } = edge;
-    if (a === b) return null;
+    if (a === b || this.#holds(a, b) || this.#holds(b, a)) return null;
     if (this.#pointed(edge)) return this.#wire(k);
     const ends = [this.spot[a], this.spot[b]], tell = this.#say(edge), others = this.#others(a, b);
     if ([0, 1].every((z) => Math.abs(ends[0][z] - ends[1][z]) < this.#reach(a, b, z))) return null;
@@ -99,17 +108,30 @@ export class Routes {
     return [c[0] + d[0] * t, c[1] + d[1] * t];
   }
 
+  #leaving(v, from, p) {      // where the line from a point in an area to p leaves its frame
+    const d = [p[0] - from[0], p[1] - from[1]], t = Math.min(1, ...[0, 1].filter((z) => d[z] !== 0).map((z) => (this.spot[v][z] + Math.sign(d[z]) * this.ext[v][z] / 2 - from[z]) / d[z]));
+    return [from[0] + d[0] * t, from[1] + d[1] * t];
+  }
+
   #wire(k) {
     const { nodes, edges } = this.chart, edge = edges[k], { a, b } = edge, tell = this.#say(edge);
     const twins = [...Array(k).keys()].filter((j) => this.#pointed(edges[j]) && this.#same(k, j)).length, stub = LANE + Math.min(twins, 3) * TWIN;
     const square = (v, room) => { const { x, y, size: [w, h] } = nodes[v]; return [x - w / 2 - room, x + w / 2 + room, y - h / 2 - room, y + h / 2 + room]; };
-    const end = (v, point) => {
+    // an arrow of an area that says no point starts level with the other end where it can, else from the middle
+    const facing = (v, other) => {
+      const mine = square(v, 0), its = square(other, 0), middle = [nodes[v].x, nodes[v].y], its0 = [nodes[other].x, nodes[other].y];
+      return middle.map((here, z) => {
+        const low = Math.max(mine[2 * z] + 7, its[2 * z]), high = Math.min(mine[2 * z + 1] - 7, its[2 * z + 1]);
+        return low >= high ? here : this.#area(other) ? (low + high) / 2 : Math.max(low, Math.min(its0[z], high));
+      });
+    };
+    const end = (v, point, other) => {
       const { x, y, shape, least, size } = nodes[v];
-      if (point === "auto") return { at: [x, y], out: [x, y], face: null };
+      if (point === "auto") { const at = this.#area(v) ? facing(v, other) : [x, y]; return { at, out: at, face: null }; }
       const [tx, ty] = touch(shape, least, size, point), [fx, fy] = FACES[point], far = stub / Math.hypot(fx, fy);
       return { at: [x + tx, y + ty], out: [x + tx + fx * far, y + ty + fy * far], face: [fx, fy] };
     };
-    const { at: p, out: p1, face: from } = end(a, edge.leave), { at: q, out: q1, face: to } = end(b, edge.arrive);
+    const { at: p, out: p1, face: from } = end(a, edge.leave, b), { at: q, out: q1, face: to } = end(b, edge.arrive, a);
     if (hypot(p, q) < 2) return null;
     const faces = (face, p, q) => !face || face[0] * (q[0] - p[0]) + face[1] * (q[1] - p[1]) >= 0.7 * hypot(p, q) * Math.hypot(...face);
     const others = this.#others(a, b).map((v) => square(v, 4)), hits = (pts, boxes) => pts.reduce((sum, z, j) => sum + (j ? boxes.filter((r) => passes(pts[j - 1], z, r)).length : 0), 0);
@@ -155,8 +177,8 @@ export class Routes {
     if (line && edges.some((other, j) => j !== k && this.#same(k, j) && (!this.#pointed(other) || (j < k && holds(j) === holds(k))))) return { points, bend: 25, label: null };
     if (!tell) return { points, bend: 0, label: null };
     const corners = points.map((z) => this.um(...z));
-    if (!from) corners[0] = this.#rim(a, corners[1]);
-    if (!to) corners[corners.length - 1] = this.#rim(b, corners.at(-2));
+    if (!from) corners[0] = this.#area(a) ? this.#leaving(a, corners[0], corners[1]) : this.#rim(a, corners[1]);
+    if (!to) corners[corners.length - 1] = this.#area(b) ? this.#leaving(b, corners.at(-1), corners.at(-2)) : this.#rim(b, corners.at(-2));
     let long = 0, most = -1;
     for (let j = 0; j < corners.length - 1; j++) {
       const length = Math.abs(corners[j][0] - corners[j + 1][0]) + Math.abs(corners[j][1] - corners[j + 1][1]);
@@ -166,7 +188,7 @@ export class Routes {
   }
 }
 
-function passes(p, q, box) {      // does the segment run through the inside of the box? (Liang-Barsky)
+export function passes(p, q, box) {      // does the segment run through the inside of the box? (Liang-Barsky)
   let [t0, t1] = [0, 1];
   for (const i of [0, 1]) {
     const lo = box[2 * i], hi = box[2 * i + 1], a = p[i], d = q[i] - p[i];

@@ -9,6 +9,10 @@
 //   edit(flow, rename(flow, "a", "Start"))         { from, to, insert }, or null when there is nothing to change
 //
 // Every change is a list of patches, so that several make one edit: edit(flow, place(flow, …), connect(flow, …)).
+// Where one change is made to what another has changed, inTurn(flow, …) makes them one after the other.
+//
+// Areas and layers: flow.areas, flow.layers (back to front) and `layer` on every box, arrow and area (a name, or null
+// for the first). The changes of them are under "areas" and "layers" below.
 
 export const SHAPES = ["rect", "pill", "diamond", "circle", "ellipse", "hex", "io", "db", "house", "chevron", "text"];
 export const POINTS = ["top", "top-right", "right", "bottom-right", "bottom", "bottom-left", "left", "top-left"];
@@ -253,15 +257,85 @@ function readNode(text, { value: list }, kit) {
   if (!node.parts.colour) node.colour = node.base.colour;
   for (const [key, { item }] of Object.entries(node.keys)) {
     if (["id", "label", "shape"].includes(key) || key === "kind" && item.value.type === "number") refuse(`the box “${node.id}” is described in a way that cannot be read here`);
-    if (key !== "at" && key !== "size" || item.value.type === "none") continue;
-    const pair = item.value.type === "array" && item.value.items.length === 2 ? item.value.items.map((part) => part.value) : [];
-    if (pair.length !== 2 || pair.some((part) => part.type !== "number")) refuse(`the ${key === "at" ? "place" : "size"} of the box “${node.id}” is not two plain lengths`);
-    const lengths = pair.map(inPoints);
-    if (key === "at") node.placed = true;
-    if (lengths.every((length) => length !== null)) node[key] = lengths;      // in em, only the drawing knows
   }
+  readFrame(node, `the box “${node.id}”`);
   node.size ??= node.base.size;
   return node;
+}
+
+// `at` and `size` of a box or an area, in points
+function readFrame(thing, about) {
+  for (const key of ["at", "size"]) {
+    const value = thing.keys[key]?.item.value;
+    if (!value || value.type === "none") continue;
+    const pair = value.type === "array" && value.items.length === 2 ? value.items.map((part) => part.value) : [];
+    if (pair.length !== 2 || pair.some((part) => part.type !== "number")) refuse(`the ${key === "at" ? "place" : "size"} of ${about} is not two plain lengths`);
+    const lengths = pair.map(inPoints);
+    if (key === "at") thing.placed = true;
+    if (lengths.every((length) => length !== null)) thing[key] = lengths;      // in em, only the drawing knows
+  }
+}
+
+// The name of the layer a thing says it is in, of those there are; without layers a `layer` means nothing
+function readLayerName(keys, layers, about) {
+  const value = keys.layer?.item.value;
+  if (!value || !layers.length) return null;
+  if (value.type !== "string") refuse(`the layer of ${about} is not a plain name`);
+  if (!layers.some((layer) => layer.name === value.value)) refuse(`${about} is in a layer “${value.value}”, and there is no such layer`);
+  return value.value;
+}
+
+function readLayer({ value }) {
+  const [name, options] = value.type === "array" && value.items.length === 2 ? value.items.map((item) => item.value) : [value];
+  if (name.type !== "string" || options && !(options.type === "dict" && options.items.every((item) => item.name !== undefined))) refuse("its layers are not all written out as a name, or a name with options");
+  const flag = (key) => {
+    const set = options?.items.filter((item) => item.name === key).at(-1)?.value;
+    if (set && set.type !== "true" && set.type !== "false") refuse(`whether the layer “${name.value}” is ${key} is not plain true or false`);
+    return set?.type === "true";
+  };
+  return { name: name.value, hidden: flag("hidden"), locked: flag("locked"), value, options: options ?? null };
+}
+
+function readArea(text, { value: list }, kit) {
+  if (list.type !== "array" || list.items.length < 3) refuse("its areas are not all written out as (\"id\", \"Title\", (what it holds))");
+  const [id, title, holds, ...options] = list.items.map((item) => item.value);
+  if (id.type !== "string") refuse("an area in it has a name that is not plain text");
+  const about = `the area “${id.value}”`;
+  if (title.type !== "string") refuse(`${about} has a title that is not plain text`);
+  if (holds.type === "group") refuse(`${about} holds one thing, which needs a comma after it`);
+  if (holds.type !== "array" || holds.items.some((item) => item.value.type !== "string" || isSpread(text, item))) refuse(`what ${about} holds is not written out in plain names`);
+  if (options.some((option) => option.type !== "dict" || option.items.some((item) => item.name === undefined))) refuse(`${about} has something in its list that cannot be read here`);
+  const keys = keysOf(list.items), colour = keys.colour?.item.value, named = keys.kind?.item.value;
+  if (colour && !(colour.type === "number" && !colour.unit && Number.isInteger(colour.value))) refuse(`the colour of ${about} is not a plain number`);
+  const kind = named?.type === "string" ? named.value : null, base = kit?.areas?.find((one) => one.id === kind);
+  const area = { id: id.value, title: title.value, holds: holds.items.map((item) => item.value.value), kind, colour: colour?.value ?? base?.colour ?? null,
+    line: base?.line ?? "solid", filled: keys.fill?.item.value.type !== "none", at: null, size: null, placed: false, keys, list, parts: { id, title, holds } };
+  readFrame(area, about);
+  return area;
+}
+
+// As house.typ has it: ids of their own, each held once and by nothing it holds itself
+function checkAreas(areas, ids) {
+  const mine = new Set(), holder = new Map();
+  for (const { id } of areas) {
+    if (mine.has(id)) refuse(`two of its areas are both called “${id}”`);
+    if (ids.has(id)) refuse(`“${id}” is both a box and an area`);
+    mine.add(id);
+  }
+  for (const area of areas) {
+    for (const id of area.holds) {
+      if (!ids.has(id) && !mine.has(id)) refuse(`the area “${area.id}” holds “${id}”, which is neither a box nor an area`);
+      if (holder.has(id)) refuse(`“${id}” is named twice by its areas`);
+      holder.set(id, area.id);
+    }
+  }
+  for (const { id } of areas) {
+    const path = new Set([id]);
+    for (let up = holder.get(id); up !== undefined; up = holder.get(up)) {
+      if (path.has(up)) refuse(`its areas hold each other in a circle, at “${up}”`);
+      path.add(up);
+    }
+  }
 }
 
 const lookOf = (arrow) => ({ ...NORMAL, ...(arrow && { heads: arrow.heads, line: arrow.line, colour: arrow.colour ?? null, width: arrow.width ?? EDGE_WIDTH }) });
@@ -305,7 +379,7 @@ function readEdge(text, { value: list }, ids, kit) {
 // What the arrows are when there is no `edges:`: the boxes in order, but for text (house.typ does the same)
 function chain(nodes) {
   const boxes = nodes.filter((node) => node.shape !== "text");
-  return boxes.slice(1).map((node, i) => ({ from: boxes[i].id, to: node.id, label: "", kind: null, ...NORMAL, base: NORMAL }));
+  return boxes.slice(1).map((node, i) => ({ from: boxes[i].id, to: node.id, label: "", kind: null, layer: null, ...NORMAL, base: NORMAL }));
 }
 
 export function readFlow(source, kitNamed = () => null) {
@@ -332,6 +406,18 @@ export function readFlow(source, kitNamed = () => null) {
     const kitName = named.kit?.value.type === "string" ? named.kit.value.value : null, kit = kitName === null ? null : kitNamed(kitName);
     const nodes = nodeList.items.map((item) => readNode(source, item, kit)), ids = new Set(nodes.map((node) => node.id));
     if (ids.size < nodes.length) refuse(`two of its boxes are both called “${nodes.find((node, i) => nodes.findIndex((other) => other.id === node.id) < i).id}”`);
+    const [areas, layers] = ["areas", "layers"].map((name) => {
+      const value = named[name]?.value;
+      if (value?.type === "group") refuse(`a list with one of the ${name} in it needs a comma after it`);
+      if (value && value.type !== "array") refuse(`its ${name} come from somewhere else`);
+      if (value?.items.some((item) => isSpread(source, item))) refuse(`some of its ${name} come from somewhere else`);
+      return value?.items ?? [];
+    }).map((items, i) => items.map((item) => (i ? readLayer(item) : readArea(source, item, kit))));
+    if (new Set(layers.map((layer) => layer.name)).size < layers.length) refuse("two of its layers have one name");
+    checkAreas(areas, ids);
+    for (const node of nodes) node.layer = readLayerName(node.keys, layers, `the box “${node.id}”`);
+    for (const area of areas) area.layer = readLayerName(area.keys, layers, `the area “${area.id}”`);
+    for (const area of areas) ids.add(area.id);      // an arrow may join an area as it does a box
     let edges = chain(nodes), chained = true;
     const edgeList = named.edges?.value;
     if (edgeList?.type === "group") refuse("a list with one arrow in it needs a comma after the arrow");
@@ -340,10 +426,12 @@ export function readFlow(source, kitNamed = () => null) {
     if (edgeList && (edgeList.type === "none" || edgeList.items.length)) {
       chained = false;
       edges = (edgeList.items ?? []).map((item) => readEdge(source, item, ids, kit));
+      for (const edge of edges) edge.layer = readLayerName(edge.keys, layers, `the arrow from “${edge.from}” to “${edge.to}”`);
     }
     const dir = named.dir?.value;
     if (dir && !(dir.type === "string" && DIRECTIONS.includes(dir.value))) refuse("its direction is not one of right, down, left and up");
-    return { source, kitName, kit, args, nodeList, edgeList, nodes, edges, chained, dir: dir?.value ?? "right", dirValue: dir };
+    return { source, kitName, kit, args, nodeList, edgeList, nodes, edges, chained, dir: dir?.value ?? "right", dirValue: dir,
+      areas, layers, areaList: named.areas?.value, layerList: named.layers?.value };
   } catch (e) {
     if (!(e instanceof Unreadable)) throw e;
     return { source, reason: e.message };
@@ -352,6 +440,20 @@ export function readFlow(source, kitNamed = () => null) {
 
 // ---- what a box and an arrow come to ----
 export const nodeOf = (flow, id) => flow.nodes.find((node) => node.id === id) ?? null;
+export const areaOf = (flow, id) => flow.areas.find((area) => area.id === id) ?? null;
+// the area that holds a box or an area, or null
+export const holderOf = (flow, id) => flow.areas.find((area) => area.holds.includes(id)) ?? null;
+// every box and area in an area, however deep
+export const heldBy = (flow, id) => areaOf(flow, id).holds.flatMap((one) => (areaOf(flow, one) ? [one, ...heldBy(flow, one)] : [one]));
+// which layer a box, an arrow or an area is in, counted from the back
+export const layerOf = (flow, thing) => Math.max(0, flow.layers.findIndex((layer) => layer.name === thing.layer));
+// What is not drawn, by its place in its list: { nodes, edges, areas }, each a Set. A drawing has no marks for these.
+export function hiddenOf(flow) {
+  const gone = (thing) => !!flow.layers[layerOf(flow, thing)]?.hidden;
+  const places = (list, test) => new Set(list.flatMap((one, i) => (test(one) ? [i] : [])));
+  const end = (id) => gone(nodeOf(flow, id) ?? areaOf(flow, id));
+  return { nodes: places(flow.nodes, gone), areas: places(flow.areas, gone), edges: places(flow.edges, (edge) => gone(edge) || end(edge.from) || end(edge.to)) };
+}
 export const colourOf = (node) => (node.colour === null ? (node.shape in SHAPE_COLOUR ? SHAPE_COLOUR[node.shape] : 1) : ((node.colour - 1) % 6 + 6) % 6 + 1);
 
 // ---- writing Typst ----
@@ -361,8 +463,9 @@ const lengths = (pair) => `(${pair.map((n) => Math.round(n) + 0 + "pt").join(", 
 const literal = (value) => (typeof value === "string" ? quoted(value) : String(value));
 const dict = (keys) => `(${Object.entries(keys).map(([key, text]) => `${key}: ${text}`).join(", ")})`;
 
-function nodeText({ id, label, shape, colour, at: place, size, keys = {} }) {
+function nodeText({ id, label, shape, colour, at: place, size, layer, keys = {} }) {
   const parts = [quoted(id), quoted(label)], more = Object.fromEntries(Object.entries(keys).map(([key, value]) => [key, literal(value)]));
+  if (layer) more.layer = quoted(layer);
   if (shape && shape !== "rect") parts.push(quoted(shape));
   if (colour) parts.push(String(colour));
   if (place) more.at = lengths(place);
@@ -382,6 +485,7 @@ function edgeText(edge) {      // `edge.base`, if it has one, is what its kind m
     if (value === normal) continue;
     if (flag) flags.push(quoted(flag)); else keys[EDGE_KEY[name]] = edgeValue(name, value);
   }
+  if (edge.layer) keys.layer = quoted(edge.layer);
   if (edge.label || flags.length) parts.push(quoted(edge.label ?? ""));
   parts.push(...flags);
   if (Object.keys(keys).length) parts.push(dict(keys));
@@ -466,6 +570,16 @@ function removeOne(source, list, item) {
   return patch(item.from, item.comma < 0 ? item.to : item.comma + 1, "");
 }
 
+// Takes some of the items out of a dictionary in which others stay
+function removeSome(source, list, items) {
+  return items.map((item) => {
+    const i = list.items.indexOf(item), next = list.items[i + 1];
+    // taken with the comma before them, as one alone is, two of them would leave the comma after the second
+    if (items.length === 1 || list.items.slice(i + 1).every((other) => items.includes(other))) return removeOne(source, list, item);
+    return patch(item.from, blank(source.slice(item.comma + 1, next.from)) ? next.from : item.comma + 1, "");
+  });
+}
+
 // Sets keys in the dictionary of a node or an edge, { key: its Typst, or null for none }. A dictionary that is left with
 // nothing goes, and one that is not there yet comes last.
 function setKeys(source, { list, keys }, wanted) {
@@ -481,9 +595,9 @@ function setKeys(source, { list, keys }, wanted) {
   const home = Object.keys(fresh).length ? last(dicts)?.value : null;
   for (const [value, items] of gone) {
     const holder = list.items.find((item) => item.value === value);
-    if (value === home || items.length < value.items.length) {
-      for (const item of items) patches.push(items.length === value.items.length ? patch(item.from, item.comma < 0 ? item.to : item.comma + 1, "") : removeOne(source, value, item));
-    } else patches.push(removeOne(source, list, holder));
+    if (items.length < value.items.length) patches.push(...removeSome(source, value, items));
+    else if (value === home) for (const item of items) patches.push(patch(item.from, item.comma < 0 ? item.to : item.comma + 1, ""));
+    else patches.push(removeOne(source, list, holder));
   }
   if (!Object.keys(fresh).length) return patches;
   const text = Object.entries(fresh).map(([key, value]) => `${key}: ${value}`).join(", ");
@@ -547,30 +661,35 @@ export const release = (flow, ids = flow.nodes.map((node) => node.id)) =>
 
 export function freshId(flow, label) {
   const base = label.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().match(/[a-z0-9]+/g)?.join("-").slice(0, 20).replace(/-$/, "") || "box";
-  const taken = new Set(flow.nodes.map((node) => node.id));
+  const taken = new Set([...flow.nodes, ...flow.areas].map((one) => one.id));
   let id = base;
   for (let i = 2; taken.has(id); i++) id = `${base}-${i}`;
   return id;
 }
 
-// A new box, { id, label, shape, colour, at, size, keys }: all but the label can be left out, and `keys` are more keys for
-// its dictionary. After the box `after`, or at the end of the list, which may be empty. `edge` joins it to another box:
-// { from } or { to } with whatever else an arrow can have; without one it is joined to nothing.
-export function addNode(flow, node, { after = null, edge = null } = {}) {
+// A new box, { id, label, shape, colour, at, size, layer, keys }: all but the label can be left out, and `keys` are more
+// keys for its dictionary. After the box `after`, or at the end of the list, which may be empty. `edge` joins it to another
+// box: { from } or { to } with whatever else an arrow can have; without one it is joined to nothing. `area` puts it in one.
+export function addNode(flow, node, { after = null, edge = null, area = null } = {}) {
   const id = node.id ?? freshId(flow, node.label), at = after === null ? flow.nodes.length - 1 : flow.nodes.findIndex((other) => other.id === after);
   const patches = insertAfter(flow.source, flow.nodeList, at, nodeText({ ...node, id }));
   if (edge) patches.push(...added(flow, edgeText({ from: id, to: id, ...edge })));
   else if (flow.chained && node.shape !== "text") patches.push(...writeEdges(flow, flow.edges.map(edgeText)));
+  if (area !== null) patches.push(append(areaOf(flow, area).parts.holds, quoted(id)));
   return patches;
 }
 
 // Copies of boxes, [{ id, as, at }], each its own text over again but for its name and place, and of the arrows between them.
-export function copyNodes(flow, copies) {
-  const names = new Map(copies.map(({ id, as }) => [id, as])), { source, nodeList } = flow, item = last(nodeList.items);
+// `areas` are areas to copy with all that is in them, the same way; without an `at` they go by what they hold.
+export function copyNodes(flow, copies, areas = []) {
+  const names = new Map([...copies, ...areas].map(({ id, as }) => [id, as])), { source, nodeList } = flow, item = last(nodeList.items) ?? nodeList;
   const anew = (list, ...patches) => { const { from, to, insert } = edit(flow, patches) ?? { from: list.to, to: list.to, insert: "" }; return source.slice(list.from, from) + insert + source.slice(to, list.to); };
   const texts = copies.map(({ id, as, at }) => { const { list, keys } = nodeOf(flow, id); return anew(list, replaced(list.items[0].value, quoted(as)), setKeys(source, { list, keys }, { at: lengths(at) })); });
   const line = startOfLine(source, item.from), indent = source.slice(line, item.from), between = line > nodeList.from && blank(indent) ? `,\n${indent}` : ", ";
-  const inner = flow.edges.filter((edge) => names.has(edge.from) && names.has(edge.to)), patches = [insertAfter(source, nodeList, nodeList.items.length - 1, texts.join(between))];
+  const inner = flow.edges.filter((edge) => names.has(edge.from) && names.has(edge.to)), patches = texts.length ? [insertAfter(source, nodeList, nodeList.items.length - 1, texts.join(between))] : [];
+  const frames = areas.map(({ id, as, at }) => { const { list, keys, parts } = areaOf(flow, id);
+    return anew(list, replaced(parts.id, quoted(as)), parts.holds.items.map((held) => replaced(held.value, quoted(names.get(held.value.value)))), at ? setKeys(source, { list, keys }, { at: lengths(at) }) : []); });
+  if (frames.length) patches.push(insertAfter(source, flow.areaList, flow.areaList.items.length - 1, frames.join(", ")));
   const arrows = inner.map((edge) => (flow.chained ? edgeText({ ...edge, from: names.get(edge.from), to: names.get(edge.to) })
     : anew(edge.list, replaced(edge.parts.from, quoted(names.get(edge.from))), replaced(edge.parts.to, quoted(names.get(edge.to))))));
   if (flow.chained) patches.push(writeEdges(flow, [...flow.edges.map(edgeText), ...arrows]));
@@ -585,6 +704,7 @@ export function removeNodes(flow, ids) {
   const gone = new Set(ids), indexes = (list, test) => new Set(list.flatMap((item, i) => (test(item) ? [i] : [])));
   const patches = removeItems(flow.source, flow.nodeList, indexes(flow.nodes, (node) => gone.has(node.id)));
   if (!flow.chained) patches.push(...removeEdges(flow, indexes(flow.edges, (edge) => gone.has(edge.from) || gone.has(edge.to))));
+  for (const area of flow.areas) patches.push(...unheld(flow, area, gone));
   return patches;
 }
 
@@ -631,3 +751,234 @@ export function setEdge(flow, i, change) {
 export const swapped = ({ from, to, leave, arrive }) => ({ from: to, to: from, leave: arrive, arrive: leave });
 
 export function setDirection(flow, dir) { return flow.dir === dir ? [] : setArgument(flow, "dir", flow.dirValue, quoted(dir)); }
+
+// Several changes, each made to the source as the ones before it left it: inTurn(flow, (f) => …, (f) => …).
+export function inTurn(flow, ...makes) {
+  let now = flow;
+  for (const make of makes) {
+    const change = edit(now, make(now));
+    if (change) now = readFlow(applied(now.source, change), () => flow.kit);
+  }
+  return now === flow ? [] : [patch(0, flow.source.length, now.source)];      // `edit` trims it to what differs
+}
+
+// Another id for a box or an area, its arrows and its area following
+export function renameId(flow, id, to) {
+  if (id === to || nodeOf(flow, to) || areaOf(flow, to)) return [];
+  const node = nodeOf(flow, id), text = quoted(to);
+  return [
+    replaced(node ? node.list.items[0].value : areaOf(flow, id).parts.id, text),
+    ...flow.chained ? [] : flow.edges.flatMap((edge) => ["from", "to"].filter((end) => edge[end] === id).map((end) => replaced(edge.parts[end], text))),
+    ...flow.areas.flatMap((area) => area.parts.holds.items.filter((item) => item.value.value === id).map((item) => replaced(item.value, text))),
+  ];
+}
+
+// ---- areas ----
+// The patches that take `gone` out of what an area holds
+function unheld(flow, area, gone) {
+  const found = new Set(area.holds.flatMap((id, i) => (gone.has(id) ? [i] : [])));
+  return found.size ? removeItems(flow.source, area.parts.holds, found) : [];
+}
+
+function areaText({ id, title, holds, colour, kind, at: place, size, layer }) {
+  const more = {};
+  if (kind) more.kind = quoted(kind);
+  if (colour) more.colour = String(colour);
+  if (place) more.at = lengths(place);
+  if (size) more.size = lengths(size);
+  if (layer) more.layer = quoted(layer);
+  const held = holds.length === 1 ? `(${quoted(holds[0])},)` : `(${holds.map(quoted).join(", ")})`;
+  return `(${[quoted(id), quoted(title), held, ...Object.keys(more).length ? [dict(more)] : []].join(", ")})`;
+}
+
+export const freshAreaId = (flow, title) => freshId(flow, title.trim() ? title : "area");
+
+// A new area, { id, title, holds, colour, kind, at, size, layer }, all but the title optional. What it is to hold leaves
+// the areas it was in; where all of it was in one, the new area goes in there.
+export function addArea(flow, area) {
+  const id = area.id ?? freshAreaId(flow, area.title), holds = area.holds ?? [];
+  const homes = new Set(holds.map((one) => holderOf(flow, one)?.id ?? null)), home = homes.size === 1 ? [...homes][0] : null;
+  const gone = new Set(holds), text = areaText({ ...area, id, holds });
+  return inTurn(flow,
+    (now) => now.areas.flatMap((other) => unheld(now, other, gone)),
+    (now) => (!now.areaList ? setArgument(now, "areas", null, `(${text},)`) : insertAfter(now.source, now.areaList, now.areaList.items.length - 1, text)),
+    (now) => (home === null ? [] : [append(areaOf(now, home).parts.holds, quoted(id))]));
+}
+
+export const renameArea = (flow, id, title) => [replaced(areaOf(flow, id).parts.title, quoted(title))];
+
+// The areas go and what they held stays, in the area that was around them if there is one. Their arrows go with them.
+export function removeAreas(flow, ids) {
+  return inTurn(flow, ...ids.map((id) => (now) => {
+    const i = now.areas.findIndex((area) => area.id === id), area = now.areas[i], home = holderOf(now, id);
+    if (!area) return [];
+    const patches = removeItems(now.source, now.areaList, new Set([i]));
+    if (home && !area.holds.length) patches.push(...unheld(now, home, new Set([id])));
+    else if (home) patches.push(replaced(home.parts.holds.items[home.holds.indexOf(id)].value, area.holds.map(quoted).join(", ")));
+    if (!now.chained) patches.push(...removeEdges(now, now.edges.flatMap((edge, k) => (edge.from === id || edge.to === id ? [k] : []))));
+    return patches;
+  }));
+}
+
+function moveInto(flow, home, ids) {
+  return inTurn(flow, ...ids.map((id) => [
+    (now) => now.areas.filter((area) => area.id !== home).flatMap((area) => unheld(now, area, new Set([id]))),
+    (now) => (home === null || areaOf(now, home).holds.includes(id) ? [] : [append(areaOf(now, home).parts.holds, quoted(id))]),
+  ]).flat());
+}
+// Boxes and areas become members of an area, leaving the one they were in, or with null of none. An area is never put inside itself.
+export function putIn(flow, area, ids) {
+  return moveInto(flow, area, ids.filter((id) => id !== area && !(areaOf(flow, id) && heldBy(flow, id).includes(area))));
+}
+// Out of the area that holds it, one step: into the area around that one, if there is one
+export function takeOut(flow, ids) {
+  return inTurn(flow, ...ids.map((id) => (now) => {
+    const home = holderOf(now, id);
+    return home ? moveInto(now, holderOf(now, home.id)?.id ?? null, [id]) : [];
+  }));
+}
+
+// Moves an area and all it holds by [dx, dy] points, giving places. `seen` has the middles as the picture has them,
+// { nodes: { id: [x, y] }, areas: { id: [x, y] } }, for what has no place of its own yet.
+export function moveArea(flow, id, [dx, dy], seen = {}) {
+  const moved = (at) => [at[0] + dx, at[1] + dy];
+  const inside = heldBy(flow, id), patches = [];
+  for (const node of flow.nodes.filter((one) => inside.includes(one.id))) {
+    const from = seen.nodes?.[node.id] ?? node.at;
+    if (from) patches.push(...place(flow, { [node.id]: { at: moved(from) } }));
+  }
+  // an area drawn round its members goes where they go; one with a frame of its own, or with nothing in it, is moved itself
+  for (const area of [id, ...inside].map((one) => areaOf(flow, one)).filter(Boolean)) {
+    const from = seen.areas?.[area.id] ?? area.at;
+    if (from && (!area.holds.length || "at" in area.keys || "size" in area.keys)) patches.push(...setKeys(flow.source, area, { at: lengths(moved(from)) }));
+  }
+  return patches;
+}
+
+// An area's frame and options: any of at, size, colour and kind, null for none, and `filled`, whether it has a background. A kind
+// takes the area's own colour with it.
+export function setArea(flow, id, change) {
+  const area = areaOf(flow, id), wanted = {};
+  if ("kind" in change) {
+    wanted.kind = change.kind === null ? null : quoted(change.kind);
+    if (!("colour" in change)) wanted.colour = null;
+  }
+  if ("colour" in change) wanted.colour = change.colour === null ? null : String(change.colour);
+  if ("filled" in change) wanted.fill = change.filled ? null : "none";
+  for (const key of ["at", "size"]) if (key in change) wanted[key] = change[key] && lengths(change[key]);
+  return setKeys(flow.source, area, wanted);
+}
+
+// ---- layers ----
+const entryText = (name, { hidden, locked } = {}) => {
+  const flags = Object.entries({ hidden, locked }).filter(([, on]) => on).map(([key]) => [key, "true"]);
+  return flags.length ? `(${quoted(name)}, ${dict(Object.fromEntries(flags))})` : quoted(name);
+};
+
+// Sets what boxes, areas and arrows say their layer is, or with null takes it away
+function sayLayer(flow, name, { nodes = [], areas = [], edges = [] }) {
+  const text = name === null ? null : quoted(name);
+  const patches = [...nodes.map((id) => nodeOf(flow, id)), ...areas.map((id) => areaOf(flow, id))].flatMap((thing) => setKeys(flow.source, thing, { layer: text }));
+  if (!edges.length) return patches;
+  if (!flow.chained) return [...patches, ...edges.flatMap((k) => setKeys(flow.source, flow.edges[k], { layer: text }))];
+  return [...patches, ...writeEdges(flow, flow.edges.map((edge, k) => edgeText(edges.includes(k) ? { ...edge, layer: name } : edge)))];
+}
+
+// every box, area and arrow that says `name`, or that says nothing
+function saying(flow, name) {
+  const pick = (list, key) => list.flatMap((one, i) => (one.layer === name ? [key(one, i)] : []));
+  return { nodes: pick(flow.nodes, (node) => node.id), areas: pick(flow.areas, (area) => area.id), edges: pick(flow.edges, (_, k) => k) };
+}
+
+// What says no layer is in the first one. Before another becomes the first, they have to say so.
+const pinFirst = (flow) => sayLayer(flow, flow.layers[0].name, saying(flow, null));
+
+// Puts boxes, areas (by id) and arrows (by place in the list) in a layer: setLayer(flow, "Planned", { nodes, areas, edges })
+export function setLayer(flow, name, things) {
+  const i = flow.layers.findIndex((layer) => layer.name === name);
+  return i < 0 ? [] : sayLayer(flow, i ? name : null, things);      // the first needs no saying
+}
+
+// A new layer, at the front unless `at` says where. A chart with none gets `base` for what it has already.
+export function addLayer(flow, name, { at = flow.layers.length || 1, hidden = false, locked = false, base = "Base" } = {}) {
+  if (flow.layers.some((layer) => layer.name === name) || !flow.layers.length && name === base) return [];
+  if (!flow.layers.length) return inTurn(flow, (now) => setArgument(now, "layers", now.layerList, `(${quoted(base)},)`), (now) => addLayer(now, name, { at, hidden, locked }));
+  const text = entryText(name, { hidden, locked });
+  return inTurn(flow, (now) => (at ? [] : pinFirst(now)), (now) => {
+    const { items } = now.layerList, item = items[at];
+    if (!item) return insertAfter(now.source, now.layerList, items.length - 1, text);
+    const line = startOfLine(now.source, item.from), indent = now.source.slice(line, item.from);
+    return [patch(item.from, item.from, blank(indent) && line > now.layerList.from ? `${text},\n${indent}` : `${text}, `)];
+  });
+}
+
+export function renameLayer(flow, name, to) {
+  const layer = flow.layers.find((one) => one.name === name);
+  if (!layer || flow.layers.some((one) => one.name === to)) return [];
+  return [replaced(layer.options ? layer.value.items[0].value : layer.value, quoted(to)), ...sayLayer(flow, to, saying(flow, name))];
+}
+
+// What was in it goes to the layer below, or from the first to the one above. With the last layer goes all talk of layers.
+export function removeLayer(flow, name) {
+  const i = flow.layers.findIndex((layer) => layer.name === name);
+  if (i < 0) return [];
+  if (flow.layers.length === 1) {
+    return inTurn(flow, (now) => sayLayer(now, null, saying(now, name)), (now) => [removeOne(now.source, now.args, now.args.items.find((item) => item.name === "layers"))]);
+  }
+  const below = flow.layers[i ? i - 1 : 1].name;
+  return inTurn(flow, (now) => sayLayer(now, below, saying(now, name)), (now) => removeItems(now.source, now.layerList, new Set([i])));
+}
+
+// Moves a layer to place `to`, counted from the back. Everything stays in the layer it was in.
+export function moveLayer(flow, name, to) {
+  const from = flow.layers.findIndex((layer) => layer.name === name);
+  to = Math.max(0, Math.min(flow.layers.length - 1, to));
+  if (from < 0 || from === to) return [];
+  return inTurn(flow, (now) => (from && to ? [] : pinFirst(now)), (now) => reordered(now.source, now.layerList, from, to));
+}
+
+function setFlag(flow, name, key, on) {
+  const layer = flow.layers.find((one) => one.name === name);
+  if (!layer || layer[key] === on) return [];
+  if (!layer.options) return [replaced(layer.value, entryText(name, { [key]: true }))];
+  const keys = keysOf(layer.value.items), entry = { list: layer.value, keys };
+  if (on) return setKeys(flow.source, entry, { [key]: "true" });
+  if (layer.options.items.some((item) => item.name !== key)) return setKeys(flow.source, entry, { [key]: null });
+  const text = flow.source.slice(layer.value.from, layer.value.to);
+  return /\/[/*]/.test(text) ? setKeys(flow.source, entry, { [key]: "false" }) : [replaced(layer.value, quoted(name))];      // a comment in it stays
+}
+export const hideLayer = (flow, name, hidden = true) => setFlag(flow, name, "hidden", hidden);
+export const lockLayer = (flow, name, locked = true) => setFlag(flow, name, "locked", locked);
+
+// ---- order ----
+// Moves item `from` of a list to place `to`. Items on lines of their own take their lines, with what is said beside them.
+function reordered(source, list, from, to) {
+  const order = list.items.map((_, i) => i);
+  order.splice(to, 0, ...order.splice(from, 1));
+  const lines = list.items.map((item) => {
+    const start = startOfLine(source, item.from), after = item.comma < 0 ? item.to : item.comma + 1;
+    let end = afterLineComment(source, after);
+    const own = start > list.from && blank(source.slice(start, item.from)) && /^[ \t]*(\/\/.*)?$/.test(source.slice(after, end)) && source[end] === "\n";
+    return own ? { start, end: end + 1, text: source.slice(start, item.to) + "," + source.slice(after, end + 1) } : null;
+  });
+  const moved = order.flatMap((i, k) => (i === k ? [] : [k]));
+  if (moved.every((k) => lines[k])) return moved.map((k) => patch(lines[k].start, lines[k].end, lines[order[k]].text));
+  return moved.map((k) => patch(list.items[k].from, list.items[k].to, source.slice(list.items[order[k]].from, list.items[order[k]].to)));
+}
+
+// In front of, or behind, the others of its layer: a box or an area by its id, an arrow by its place in the list. Areas
+// are ordered among those in the same area. A box's place in the list also steers the automatic layout, so give the
+// boxes their places first where they are to stay.
+function toEnd(flow, what, id, front) {
+  if (what === "edge" && flow.chained) return inTurn(flow, (now) => writeEdges(now, now.edges.map(edgeText)), (now) => toEnd(now, what, id, front));
+  const [things, list] = { node: [flow.nodes, flow.nodeList], edge: [flow.edges, flow.edgeList], area: [flow.areas, flow.areaList] }[what];
+  const i = what === "edge" ? id : things.findIndex((one) => one.id === id), thing = things[i];
+  if (!thing) return [];
+  const peers = things.flatMap((one, j) => (layerOf(flow, one) === layerOf(flow, thing) && (what !== "area" || holderOf(flow, one.id) === holderOf(flow, id)) ? [j] : []));
+  const to = front ? peers.at(-1) : peers[0];
+  if (to === i) return [];
+  // the arrows of a chart without any written go by the order of the boxes, so they are written out before it changes
+  return [...what === "node" && flow.chained ? writeEdges(flow, flow.edges.map(edgeText)) : [], ...reordered(flow.source, list, i, to)];
+}
+export const toFront = (flow, what, id) => toEnd(flow, what, id, true);
+export const toBack = (flow, what, id) => toEnd(flow, what, id, false);
