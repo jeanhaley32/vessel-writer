@@ -43,7 +43,8 @@ import { sizeRail } from "./rail-width.js?v=n1";
 import { Reading, versionRows } from "./reading.js?v=n18";
 import { Ruler } from "./ruler.js?v=n3";
 import { SlidingPane } from "./slide.js?v=n6";
-import { answerAsPart, Show, showExtension } from "./show.js?v=n2";
+import { showExtension } from "./show-marks.js?v=n1";
+import { answerAsPart, Show } from "./show.js?v=n3";
 import { SidePane } from "./side.js?v=n7";
 import { SmallScreen } from "./small.js?v=s3";
 import { DocumentState } from "./state.js?v=n1";
@@ -125,6 +126,7 @@ function extensions(path, text, authorship) {
 // ---- documents ----
 let small = null;      // the phone's and the upright tablet's layout, once the parts are there
 let morning = null;      // the Morning page (morning.js), where it is switched on
+let show = null;         // the assistant pointing at a passage (show.js), in a window that has a document
 function showTitle(path) {
   $("#title button").textContent = path ? titleOf(path) : "No document open";
   $("#title button").disabled = !path;
@@ -152,6 +154,7 @@ const documents = new Documents({
     showTitle(path); files.showCurrent(path);
     commentStore.open(path, reopened); marks.attach(documents.active?.view ?? null, reopened);
     reading.opened(!reopened);
+    show?.attach(documents.active?.view ?? null, reopened);
     bookBar.show(path);
     if (!path) return morning?.still();
     countWords(documents.active.view.state);
@@ -165,7 +168,7 @@ const documents = new Documents({
   onFailed(path, message) { docState.failed(path, message); },
   onChosen() { morning?.opening(documents.active.path); docState.chosen(); },
   onClosed() {
-    commentStore.open(null); marks.attach(null);
+    commentStore.open(null); marks.attach(null); show?.attach(null);
     reading.opened(); showTitle(null); files.showCurrent(null); showStatus("", "saved"); $("#words").textContent = "";
     bookBar.show(null);
     history.replaceState(null, "", location.pathname);
@@ -241,7 +244,6 @@ const reading = new Reading({ article: $("#preview"), bar: $("#version-bar"), do
   comments.rendered();
   show?.rendered();
 } });
-let show = null;
 $("#preview-toggle").addEventListener("pressedchange", (e) => queueMicrotask(() => reading.setPreview(e.detail.value === true)));
 $("#notes-toggle").addEventListener("pressedchange", (e) => queueMicrotask(() => reading.setNotes(e.detail.value === true)));
 $("#versions").addEventListener("openchange", async (e) => {

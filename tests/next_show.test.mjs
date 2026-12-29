@@ -165,6 +165,95 @@ try {
   same("with neither in the chat, both answer and it is said", [neither.shown, neither.answered, neither.reason], [false, 2, "the cursor was in the document, not the chat"]);
   await other.close();
 
+  // ---- the light through a rewrite ----
+  const lit = () => page.evaluate(() => [...document.querySelectorAll(".cm-content .cm-line")].map((line) => [...line.querySelectorAll(".cm-shown")].map((n) => n.textContent).join(""))
+    .filter(Boolean).join(" | "));
+  const becomes = async (what, want, read = lit) => {
+    let got;
+    for (const end = Date.now() + 6000; Date.now() < end; await pause(100)) if (JSON.stringify(got = await read()) === JSON.stringify(want)) break;
+    same(what, got, want);
+  };
+  const SENTENCE = "The quick brown fox jumps over the lazy dog.", REST = "\n\nAnother paragraph that stays.\n";
+  let count = 0, doc;
+  const fresh = async (quote) => {
+    doc = `Rewrite ${++count}.md`;
+    await send("PUT", "api/doc", { path: doc, content: `# Rewrite\n\nBefore it. ${SENTENCE} After it.${REST}` });
+    await chat();
+    const out = await show({ path: doc, passages: [{ quote }] });
+    same(`${doc} is lit`, [out.shown, await lit()], [true, quote]);
+  };
+  const edit = (anchor, text, op = "replace") => send("POST", "api/doc/edit", { path: doc, ops: [{ op, anchor, text }] });
+
+  await fresh("quick brown fox");
+  await edit("quick", "slow");
+  await becomes("a first word replaced", "slow brown fox");
+  await edit("brown", "red");
+  await edit("fox", "hound");
+  await becomes("word by word, to the last", "slow red hound");
+  await edit(" jumps", ", as they say,", "insert_before");
+  await edit("Before it. ", "Long before it. ");
+  await becomes("what is put beside it is no part of it", "slow red hound");
+
+  await fresh(SENTENCE);
+  await edit(SENTENCE, "A sleepy cat watched.");
+  await becomes("replaced whole by one edit", "A sleepy cat watched.");
+  await edit("sleepy cat", "wide awake owl");
+  await becomes("and again", "A wide awake owl watched.");
+
+  await fresh("quick brown fox");
+  await edit(`Before it. ${SENTENCE} After it.`, `Before it. The nimble red vixen jumps over the lazy dog. After it.`);
+  await becomes("its whole paragraph replaced by one edit, the passage is the new words alone", "nimble red vixen");
+
+  await fresh(SENTENCE);
+  const read = await send("GET", "api/doc?path=" + encodeURIComponent(doc));
+  const hash = await page.evaluate(async (text) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, "0")).join(""), read.content);
+  await send("POST", "api/doc/replace", { path: doc, base_hash: hash, content: `# Rewrite\n\nBefore it. Nobody saw any animal today. After it.${REST}` });
+  await becomes("replaced whole by rewriting the document", "Nobody saw any animal today.");
+
+  await fresh(SENTENCE);
+  const { id } = await send("POST", "api/comments", { path: doc, text: "shorter", quote: SENTENCE, proposal: "Foxes jump.", author: "jean" });
+  await send("POST", "api/comments/decide", { path: doc, id, decision: "accepted", by: "rodin", apply: true });
+  await becomes("a proposal of the owner's, accepted by the assistant", "Foxes jump.");
+
+  await fresh(SENTENCE);
+  await send("POST", "api/comments", { path: doc, text: "calmer", quote: SENTENCE, proposal: "The dog slept on.", author: "rodin" });
+  await page.click('.top [data-part="comments"]');
+  await page.locator(".comments .thread .fold").first().click();
+  await page.locator(".comments .thread .accept").first().click();
+  await becomes("a proposal the owner accepts", "The dog slept on.");
+
+  await fresh("fox jumps over the lazy dog.");
+  await edit("jumps over", "stops.\n\nThen it jumps over");
+  await becomes("split into two paragraphs, both are lit", "fox stops. | Then it jumps over the lazy dog.");
+
+  await fresh("quick brown fox");
+  await page.evaluate(() => {
+    const { view } = window.vesselNext.documents.active, from = view.state.doc.toString().indexOf("quick");
+    view.focus();
+    view.dispatch({ selection: { anchor: from, head: from + "quick brown fox".length } });
+  });
+  await page.keyboard.type("very old badger", { delay: 20 });
+  await becomes("typed over by the owner, the new words are lit", "very old badger");
+  await page.keyboard.press("End");
+  await page.keyboard.type(" More.");
+  await becomes("and what is typed elsewhere is not", "very old badger");
+
+  await fresh("quick brown fox");
+  await chat();
+  if (await page.locator("#preview").isHidden()) await page.click("#preview-toggle button");
+  const drawnLit = () => page.$$eval("#preview mark.next-shown", (els) => els.map((e) => e.textContent).join(""));
+  await edit("quick brown fox", "striped badger");
+  await becomes("the rendered view follows too", "striped badger", drawnLit);
+  await send("POST", "api/move", { old: doc, new: "Moved on.md", kind: "document" });
+  await page.waitForFunction(() => window.vesselNext.documents.path === "Moved on.md");
+  await becomes("and after a rename", "striped badger", drawnLit);
+  await page.click("#preview-toggle button");
+  await becomes("in the editor after it", "striped badger");
+  doc = "Moved on.md";
+  await edit("striped badger ", "");
+  await becomes("and one whose text is gone goes away", "");
+  same("with the dimming", await page.locator(".cm-showing").count(), 0);
+
   // ---- the Morning page ----
   await send("POST", "api/features", { set: { morning: true } });
   await page.reload();

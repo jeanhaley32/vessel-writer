@@ -2,8 +2,10 @@
 // rest of the text is dimmed, the passages numbered. Only while the focus is in the chat, which keeps it. Drawn only,
 // never written into the text. Every page that hears a show tells the server what it did: shown, or not and why, by a
 // name the server has words for.
-import { Decoration, EditorView, StateEffect, StateField } from "../vendor/editor/vessel-editor.bundle.mjs?v=ed2";
+import { EditorView } from "../vendor/editor/vessel-editor.bundle.mjs?v=ed2";
 import { api } from "./api.js?v=n2";
+import { placeIn } from "./rebase.js?v=n2";
+import { draw, lights, lightsOf, lit, NONE, undraw } from "./show-marks.js?v=n1";
 
 const PAGE = Math.random().toString(36).slice(2);      // this page, among those that answer
 const frame = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
@@ -24,40 +26,6 @@ export function answerAsPart(stream) {
   stream.addEventListener("stream", ({ detail }) => { if (detail.type === "show") answer(detail.id, detail.clear ? { shown: true } : { shown: false, reason: "part" }); });
 }
 
-const setShown = StateEffect.define();
-const NONE = { passages: [], sections: [] };      // { from, to, n, note } and { from, to }, as places in the text
-
-const moved = (list, changes) => list.map((s) => ({ ...s, from: changes.mapPos(s.from, 1), to: changes.mapPos(s.to, -1) })).filter((s) => s.to > s.from);
-
-function decorate({ passages, sections }, doc) {
-  const ranges = [], lines = new Set();
-  for (const { from, to } of [...passages, ...sections]) {
-    for (let n = doc.lineAt(from).number; n <= doc.lineAt(to).number; n++) lines.add(n);
-  }
-  for (const n of lines) ranges.push(Decoration.line({ class: "cm-shown-line" }).range(doc.line(n).from));
-  for (const { from, to, n, note } of passages) {
-    if (!n) continue;
-    ranges.push(Decoration.mark({ class: "cm-shown", attributes: note ? { title: note } : {} }).range(from, to));
-    ranges.push(Decoration.mark({ class: "cm-shown-first", attributes: { "data-shown": String(n) } }).range(from, from + (doc.sliceString(from, from + 2).codePointAt(0) > 0xffff ? 2 : 1)));
-  }
-  return Decoration.set(ranges, true);
-}
-
-const field = StateField.define({
-  create: () => ({ ...NONE, decorations: Decoration.none }),
-  update(value, tr) {
-    let { passages, sections } = value;
-    if (tr.docChanged) { passages = moved(passages, tr.changes); sections = moved(sections, tr.changes); }
-    for (const e of tr.effects) if (e.is(setShown)) ({ passages, sections } = e.value);
-    if (!tr.docChanged && passages === value.passages && sections === value.sections) return value;
-    return { passages, sections, decorations: decorate({ passages, sections }, tr.state.doc) };
-  },
-  provide: (f) => [EditorView.decorations.from(f, (v) => v.decorations),
-    EditorView.editorAttributes.from(f, (v) => ({ class: v.passages.length || v.sections.length ? "cm-showing" : "" }))],
-});
-
-export const showExtension = () => field;
-
 // Where `place` ({ line, col, quote }) is now: the occurrence of its words nearest to where the server saw them.
 function locate(doc, { line, col, quote }) {
   const text = doc.toString(), near = doc.line(Math.min(line, doc.lines)).from + col;
@@ -66,39 +34,9 @@ function locate(doc, { line, col, quote }) {
   return best < 0 ? null : { from: best, to: best + quote.length };
 }
 
-// ---- the rendered view ----
-const bare = (text) => text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^[ \t]*(#{1,6}|[-+*>]|\d+\.)[ \t]+/gm, "").replace(/[*_`~|]/g, "").replace(/\s+/g, "");
-
-// The words of `quote` marked in `blocks`, white space and markdown's own signs apart. Where they cannot be told, the
-// blocks are left bright without a mark.
-function markIn(blocks, quote, n) {
-  const chars = [];      // [node, offset] of each letter that is compared
-  let text = "";
-  for (const block of blocks) {
-    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, (node) => (node.parentElement.closest("svg, .next-note, .note-box") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      for (let i = 0; i < node.length; i++) if (!/[\s*_`~|]/.test(node.data[i])) { text += node.data[i]; chars.push([node, i]); }
-    }
-  }
-  const needle = bare(quote), at = needle ? text.indexOf(needle) : -1;
-  if (at < 0) return;
-  const spans = new Map();      // node → [first, past the last]
-  for (const [node, i] of chars.slice(at, at + needle.length)) spans.set(node, [spans.get(node)?.[0] ?? i, i + 1]);
-  let first = true;
-  for (let [node, [from, to]] of spans) {
-    if (from) node = node.splitText(from);
-    if (to - from < node.length) node.splitText(to - from);
-    const mark = Object.assign(document.createElement("mark"), { className: "next-shown" });
-    if (first) mark.dataset.shown = n;
-    first = false;
-    node.replaceWith(mark);
-    mark.append(node);
-  }
-}
-
 export class Show {
   #documents; #reading; #preview; #morning; #small; #asked = 0; #here = null;      // the path what is lit belongs to
+  #view = null;          // the editor of the open document
 
   constructor({ stream, documents, reading, preview, morning, small }) {
     this.#documents = documents; this.#reading = reading; this.#preview = preview; this.#morning = morning; this.#small = small;
@@ -110,10 +48,7 @@ export class Show {
     window.addEventListener("popstate", (e) => { if (e.state?.vwnShow) documents.open(e.state.vwnShow); });
   }
 
-  get #lit() {
-    const value = this.#documents.active?.view.state.field(field, false);
-    return !!value && !!(value.passages.length || value.sections.length);
-  }
+  get #lit() { const view = this.#documents.active?.view; return !!view && lit(lightsOf(view.state)); }
 
   get #inChat() { return document.hasFocus() && !focusedIn(); }
 
@@ -131,7 +66,20 @@ export class Show {
   }
 
   clear() {
-    this.#documents.active?.view.dispatch({ effects: setShown.of(NONE) });
+    this.#documents.active?.view.dispatch({ effects: lights(NONE) });
+    this.rendered();
+  }
+
+  // `view` is the open document's editor, or null. `reopened`: a new one for the same document (a restart, a rename),
+  // which takes the lights.
+  attach(view, reopened = false) {
+    const old = this.#view;
+    this.#view = view;
+    if (!view || !reopened || !old || old === view || !lit(lightsOf(old.state))) return;
+    const was = old.state.doc.toString(), now = view.state.doc.toString(), { passages, sections } = lightsOf(old.state);
+    const carried = (list) => list.map((s) => ({ ...s, from: placeIn(was, now, s.from), to: placeIn(was, now, s.to) })).filter((s) => s.to > s.from);
+    this.#here = this.#documents.path;
+    view.dispatch({ effects: lights({ passages: carried(passages), sections: carried(sections) }) });
     this.rendered();
   }
 
@@ -166,7 +114,7 @@ export class Show {
   // What came of lighting it: { shown, reason?, view, lit, missed }.
   #report(show) {
     const { view } = this.#documents.active, preview = this.#reading.preview, box = preview ? this.#preview : view.scrollDOM;
-    const located = view.state.field(field).passages.map((p) => p.n);
+    const located = lightsOf(view.state).passages.map((p) => p.n);
     const lit = preview ? [...box.querySelectorAll("mark[data-shown]")].map((el) => Number(el.dataset.shown)) : located;
     const missed = show.passages.filter((p) => !lit.includes(p.n)).map(({ n }) => ({ n, why: located.includes(n) ? "unmarked" : "missing" }));
     const said = { view: preview ? "preview" : "editor", lit, missed };
@@ -189,7 +137,7 @@ export class Show {
     const target = show.target && locate(doc, show.target);
     if (target && !show.passages.length && !show.heading) sections.push(target);
     const at = show.heading ? doc.line(Math.min(show.heading.line, doc.lines)).from : (target ?? passages[0])?.from;
-    view.dispatch({ effects: [setShown.of({ passages, sections }), ...(at === undefined ? [] : [EditorView.scrollIntoView(at, { y: "start", yMargin: view.scrollDOM.clientHeight / 5 })])] });
+    view.dispatch({ effects: [lights({ passages, sections }), ...(at === undefined ? [] : [EditorView.scrollIntoView(at, { y: "start", yMargin: view.scrollDOM.clientHeight / 5 })])] });
     this.#here = show.path;
     this.#reading.freshen();      // the rendered view may not have been drawn from what was just written
     this.rendered();
@@ -202,20 +150,8 @@ export class Show {
   // The rendered view was drawn again, or what is lit changed.
   rendered() {
     const article = this.#preview, session = this.#documents.active;
-    for (const mark of article.querySelectorAll("mark.next-shown")) mark.replaceWith(...mark.childNodes);
-    for (const el of article.querySelectorAll(".next-shown-block")) el.classList.remove("next-shown-block");
-    article.normalize();
-    const lit = this.#reading.preview && !this.#reading.version && session?.path === this.#here && this.#lit;
-    article.classList.toggle("next-showing", !!lit);
-    if (!lit) return;
-    const { doc } = session.view.state, { passages, sections } = session.view.state.field(field);
-    const over = ({ from, to }) => {
-      const first = doc.lineAt(from).number, last = doc.lineAt(to).number;
-      return [...article.children].filter((el) => Number(el.dataset.to) >= first && Number(el.dataset.from) <= last);
-    };
-    for (const span of [...sections, ...passages]) for (const el of over(span)) el.classList.add("next-shown-block");
-    // a view whose blocks cannot be matched to their lines is not dimmed
-    if (!article.querySelector(".next-shown-block")) article.classList.remove("next-showing");
-    for (const p of passages) { const blocks = over(p); markIn(blocks.length ? blocks : [article], doc.sliceString(p.from, p.to), p.n); }
+    undraw(article);
+    if (!this.#reading.preview || this.#reading.version || !session || session.path !== this.#here || !this.#lit) return;
+    draw(article, session.view.state.doc, lightsOf(session.view.state));
   }
 }
