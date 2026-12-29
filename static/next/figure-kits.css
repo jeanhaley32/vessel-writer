@@ -9,10 +9,12 @@
 .kit-problem[hidden] { display: none; }
 .kit-pieces { display: flex; flex-direction: column; gap: var(--s-1); }
 .figure-view.narrow .kit-palette { flex-direction: row; align-items: center; }
+.figure-view:not(.narrow) .kit-pieces { display: grid; grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); }
+.figure-view:not(.narrow) .kit-piece { width: auto; }
 .figure-view.narrow .kit-pieces { flex-direction: row; align-items: flex-start; }
 .figure-view.narrow .kit-head { display: flex; align-items: center; white-space: nowrap; }
 .figure-view.narrow .kit-problem { width: 200px; }
-.kit-pieces:empty { display: none; }
+.next .kit-pieces:empty { display: none; }
 .kit-piece { display: grid; grid-template-rows: 30px auto; align-content: start; justify-items: center; gap: 0; flex: none; box-sizing: border-box; width: 74px; padding: 3px;
   border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); color: var(--ink); font: var(--fs-1)/1.25 var(--ui); cursor: pointer; }
 .kit-piece:hover { border-color: var(--accent); }

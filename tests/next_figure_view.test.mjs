@@ -128,6 +128,24 @@ await run(async (h) => {
   same("and all of them in sight", seen, [true, true, true, true, true, true]);
   await w.shot("view-kit");
   await w.drawn();
+
+  // ---- the strip of tools is as wide as it is dragged ----
+  const strip = () => page.evaluate(() => { const rail = document.querySelector(".figure-tools"), stage = document.querySelector(".figure-stage").getBoundingClientRect(), r = rail.getBoundingClientRect();
+    const tops = [...rail.querySelectorAll(".kit-piece")].map((p) => Math.round(p.getBoundingClientRect().top)); return { width: Math.round(r.width), columns: tops.filter((top) => top === tops[0]).length, apart: stage.left >= r.right - 1 }; });
+  const narrow = await strip(), grip = await page.locator(".rail-grip").boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + 200);
+  await page.mouse.down(); await page.mouse.move(grip.x + grip.width / 2 + 160, grip.y + 200, { steps: 6 }); await page.mouse.up();
+  const wide = await strip();
+  report(Math.abs(wide.width - narrow.width - 160) <= 2 && narrow.columns === 1 && wide.columns === 3 && wide.apart, "dragged wider, its pieces stand in columns and the picture is beside it", [narrow, wide], "160 wider, 1 then 3 columns");
+  await w.shot("view-rail-wide");
+  await page.locator(".rail-grip").focus();
+  const before = await w.text();
+  await page.keyboard.press("ArrowLeft");
+  same("its arrow keys size it, and move no box", [(await strip()).width, await w.text() === before], [wide.width - 24, true]);
+  await page.reload(); await page.waitForFunction(() => window.vesselNext?.kits?.kit);
+  same("it is remembered", (await strip()).width, wide.width - 24);
+  await page.locator(".rail-grip").dblclick();
+  same("and a double click gives the usual width", (await strip()).width, narrow.width);
   await page.context().close();
 
   // ---- a phone ----
