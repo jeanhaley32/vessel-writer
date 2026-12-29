@@ -99,6 +99,7 @@ export class Documents {
         if (!await session.settle()) return;      // the session tries again by itself, unless the server refused the text
         const sent = session.content, sends = session.sends;
         const loaded = await this.#load(path).catch((e) => { if (e.status !== 404) throw e; return null; });
+        await session.ready();      // a move begun while it was read: what was read may be from before it, under the old name
         if (!here()) return;
         if (session.path !== path || session.sends !== sends) continue;      // moved, or a write went out while it was read
         if (!loaded) {
