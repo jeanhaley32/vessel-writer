@@ -6,7 +6,8 @@ and never loaded from its own site). The page at `/` is unchanged. `/next` answe
 does what the current page does.
 
 `static/next/`: `session.js` is one open document and how its text reaches the server, `documents.js` is which one is open
-and the way from one to the next, `files.js` the list, `download.js` its downloads, `appearance.js` the theme and type,
+and the way from one to the next, `files.js` the list, `download.js` its downloads, `link-moves.js` the question after a rename or a move whether to update the links to it (the server finds and writes them:
+`backend/doclinks.py`, `linkrewrite.py` and `extensions/linkmoves.py`), `appearance.js` the theme and type,
 `conversation.js` and `chat.js` the talk with the
 assistant and its pane, `comment-store.js`, `comment-marks.js` and `comments.js` the comments (what they are, where they
 are in the text, the pane), `comment-peek.js` the card under a resting pointer, `reading.js` the rendered view and earlier versions,

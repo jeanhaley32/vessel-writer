@@ -30,8 +30,9 @@ import { FigureGallery } from "./figure-gallery.js?v=n1F";
 import { Figures, isFigure } from "./figure-store.js?v=n1F";
 import { FigureView } from "./figure-view.js?v=n1F";
 import { paragraphInHand } from "./focus.js?v=n1";
-import { Files, titleOf } from "./files.js?v=n9F";
+import { Files, titleOf } from "./files.js?v=n10L";
 import { Journal } from "./journal.js?v=n1";
+import { LinkMoves } from "./link-moves.js?v=n1L";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
 import { noteExtensions } from "./notes.js?v=n2";
@@ -219,7 +220,8 @@ const picker = new WorkspacePicker(workspaces, { bar: $(".ws-bar"), menu: $("#ws
   confirm: $("#ws-delete"), addMenu: $("#ws-add") }, { ask, notice, tickets: !!CONFIG.tickets && !(CONFIG.off || []).includes("tickets") });
 const books = new Books();
 const bookBar = new BookBar(books, $(".book-bar"), { documents, ask, notice, onAdded: () => files.sync() });
-const files = new Files({ tree: $("#tree"), menu: $("#row-menu"), documents, askName, choose, notice, workspaces,
+const linkMoves = new LinkMoves($("#link-moves"), { notice });
+const files = new Files({ tree: $("#tree"), menu: $("#row-menu"), documents, askName, choose, notice, workspaces, onMoved: (move) => linkMoves.moved(move),
   entry: (row) => picker.entryFor(row), more: (row) => bookBar.entries(row), onList(list) { fillPalette(); figures.list(list.documents); books.load().catch(() => {}); } });
 new Journal($("#today"), { documents, notice, here: solo !== "documents", async onOpen(path) { await files.sync(); files.reveal(path); } });
 // Coming into a workspace opens the document it was last on.
