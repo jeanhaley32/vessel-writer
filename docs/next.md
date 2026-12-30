@@ -106,3 +106,9 @@ The page's own pane can also hold Code or the Morning page. Comments, the word c
 what the assistant points at are that pane's; from another, a comment offers to bring its document there. Six panes at
 most, or two over plain HTTP, where a browser has six connections for a site and each pane keeps one. It takes a window at
 least 900 px wide and a mouse.
+
+## The width of the text
+
+The two marks over the page are where the text ends. Each is dragged by itself; with Shift both move alike and the text
+stays in the middle; a double press goes back to the usual width. A margin of its own at a side is kept as a share of the
+page, so a narrower pane has it in proportion, and the text is never under 320 px wide.

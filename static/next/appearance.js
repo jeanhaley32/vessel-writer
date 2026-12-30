@@ -5,9 +5,10 @@ const CHOICES = {
   theme: { label: "Theme", key: "vw_theme", options: { system: "Match the system", light: "Light", sepia: "Sepia", dark: "Dark", night: "Night", rose: "Rosé Pine",
     green: "Green screen", amber: "Amber screen", wordperfect: "WordPerfect", turbo: "Turbo", mac: "Classic Mac", norton: "Norton" } },
   font: { label: "Typeface", key: "vw_font", options: { book: "Book serif", modern: "Modern serif", sans: "Sans", mono: "Monospace" } },
-  width: { label: "Width", key: "vw_width", options: { centered: "Centred column", full: "Full width" } },
+  width: { label: "Width", key: "vw_width", options: { centered: "Centred column", full: "Full width", sides: "Own margins" } },
 };
 const SMALLEST = 12, LARGEST = 32;
+const SIDES = "vw_sides";      // the room left of the text and right of it, each a share of the page, when each was set by itself
 const LIST_SIZE = "vw_docs_fs", LIST_STEPS = [85, 100, 115, 130, 150, 175];      // the list's text, as a share of its own size
 const MEASURE = "vw_measure";      // the text column in pixels, when the ruler has set it
 const CHAT_SIZE = "vw_chat_fs", CHAT_SMALLEST = 11, CHAT_LARGEST = 22, CHAT_USUAL = 15;      // the chat's text in pixels
@@ -16,6 +17,11 @@ let appearanceMenu = null;
 
 const chosen = () => ({ theme: storedTheme(), font: localStorage.getItem("vw_font") || "book", width: localStorage.getItem("vw_width") || "centered" });
 
+export function sides() {
+  const [left, right] = (localStorage.getItem(SIDES) || "").split(",").map(Number);
+  return left >= 0 && right >= 0 && left + right < 1 ? { left, right } : { left: 0, right: 0 };
+}
+
 function apply() {
   const root = document.documentElement, { theme, font, width } = chosen();
   if (theme === "system") delete root.dataset.theme; else root.dataset.theme = theme;
@@ -23,6 +29,8 @@ function apply() {
   root.dataset.width = width;
   const measure = parseInt(localStorage.getItem(MEASURE), 10);
   if (measure >= NARROWEST) root.style.setProperty("--measure", measure + "px"); else root.style.removeProperty("--measure");
+  const { left, right } = sides();
+  root.style.setProperty("--side-left", +(left * 100).toFixed(2) + "%"); root.style.setProperty("--side-right", +(right * 100).toFixed(2) + "%");
   for (const group of appearanceMenu?.querySelectorAll("ui-menu-radio-group") ?? []) group.value = chosen()[group.dataset.kind];
   const size = Number(localStorage.getItem("vw_editor_fs"));
   document.body.style.setProperty("--docs-scale", listSize() / 100);
@@ -51,6 +59,13 @@ export function resizeList(by) {
 export function setColumn(width, measure) {
   if (measure === null) localStorage.removeItem(MEASURE); else if (measure) localStorage.setItem(MEASURE, String(measure));
   localStorage.setItem("vw_width", width);
+  apply();
+}
+
+// Each side by itself: shares of the page.
+export function setSides({ left, right }) {
+  localStorage.setItem(SIDES, `${+left.toFixed(4)},${+right.toFixed(4)}`);
+  localStorage.setItem("vw_width", "sides");
   apply();
 }
 

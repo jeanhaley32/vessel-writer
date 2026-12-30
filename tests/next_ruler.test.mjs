@@ -58,11 +58,11 @@ try {
   const choiceTicked = () => page.locator('#appearance ui-menu-radio-group[data-kind="width"] ui-menu-radio-item[aria-checked="true"], '
     + '#appearance ui-menu-radio-group[data-kind="width"] ui-menu-radio-item [aria-checked="true"]').evaluateAll((els) => els.map((el) => el.closest("ui-menu-radio-item").getAttribute("value")));
   const ticks = () => page.locator(".measure-tick").evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; }));
-  // drags the right-hand tick until it is `half` from the middle of the column
+  // drags the right-hand tick, both alike, until it is `half` from the middle of the column
   const drag = async (half, col = editorColumn) => {
     const at = await col(), tick = await page.locator(".measure-tick").nth(1).boundingBox(), y = tick.y + tick.height / 2;
-    await page.mouse.move(tick.x + tick.width / 2, y); await page.mouse.down();
-    await page.mouse.move(at.left + at.width / 2 + half, y, { steps: 5 }); await page.mouse.up(); await pause(200);
+    await page.mouse.move(tick.x + tick.width / 2, y); await page.keyboard.down("Shift"); await page.mouse.down();
+    await page.mouse.move(at.left + at.width / 2 + half, y, { steps: 5 }); await page.mouse.up(); await page.keyboard.up("Shift"); await pause(200);
   };
 
   await page.mouse.move(5, 500); await pause(400);
@@ -131,6 +131,42 @@ try {
   same("a double click goes back to the usual width", [await kept("vw_measure"), await kept("vw_width"), near((await previewColumn()).width, usual)], [null, "centered", true]);
   await page.click("#preview-toggle button"); await pause(300);
   same("in the editor too", near((await editorColumn()).width, usual), true);
+
+  // one side by itself
+  const one = async (n, x) => {      // the tick `n` to `x` from the page's own left (or, below zero, right) edge
+    const box = await page.locator(".cm-scroller").evaluate((el) => { const r = el.getBoundingClientRect(); return { left: r.left, width: el.clientWidth }; });
+    const tick = await page.locator(".measure-tick").nth(n).boundingBox(), y = tick.y + tick.height / 2;
+    await page.mouse.move(tick.x + tick.width / 2, y); await page.mouse.down();
+    await page.mouse.move(box.left + (x < 0 ? box.width + x : x), y, { steps: 5 }); await page.mouse.up(); await pause(200);
+    return box;
+  };
+  await widthChoice("full");
+  const before = await editorColumn(), box = await one(1, -500);
+  let now = await editorColumn();
+  same("from full width the right side comes in by itself", [near(now.left, before.left), near(now.right, box.left + box.width - 500), await kept("vw_width")], [true, true, "sides"]);
+  [a, b] = await ticks();
+  same("with the ticks at the text's two ends", [near(a, now.left), near(b, now.right)], [true, true]);
+  if (shots) await page.screenshot({ path: path.join(shots, "sides.png") });
+  await page.click("#preview-toggle button"); await page.waitForSelector("#preview p"); await pause(200);
+  const drawn = await previewColumn();
+  same("Preview has the same two sides", [Math.abs(drawn.left - now.left) <= 6, Math.abs(drawn.right - now.right) <= 12], [true, true]);
+  await page.click("#preview-toggle button"); await pause(300);
+  await one(0, 200);
+  now = await editorColumn();
+  same("then the left, with the right where it was", [near(now.left, box.left + 200), near(now.right, box.left + box.width - 500)], [true, true]);
+  await page.click("#appearance button");
+  same("the Appearance menu has it as a choice", await choiceTicked(), ["sides"]);
+  await page.keyboard.press("Escape"); await pause(150);
+  await one(0, box.width - 60);
+  same("a side stops where the text would be too narrow to read", near((await editorColumn()).width, 320), true);
+  await one(0, 0); await one(1, -1);
+  same("both out at the edges are full width", await kept("vw_width"), "full");
+  await widthChoice("centered");
+  await one(1, -300);
+  now = await editorColumn();
+  same("from the centred column one side moves and the other stays", [near(now.right, box.left + box.width - 300), near(now.left, box.left + (box.width - usual) / 2)], [true, true]);
+  await page.locator(".measure-tick").nth(1).dblclick(); await pause(200);
+  same("and a double click centres it again", near((await editorColumn()).width, usual), true);
 
   // details in the list
   const details = () => page.locator("#tree .row-details").allInnerTexts();

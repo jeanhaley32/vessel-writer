@@ -31,9 +31,9 @@
 .next #preview .note-box.as-note { border-style: dashed; color: var(--ink-soft); font-style: italic; }
 .next #preview .text-box { font: inherit; color: var(--ink); resize: vertical; }
 /* a finger cannot point without pressing, so there it is always on show */
-@media (any-pointer: coarse), (max-width: 760px) {
-  .next #preview .note-gap { height: auto; visibility: visible; opacity: .8; }
-  .next #preview .note-gap button { height: 40px; min-width: 40px; border-radius: 20px; margin-block: var(--s-1); }
-  .next #preview .next-note { min-height: 40px; }
-  .next #preview .note-box { min-height: 40px; font-size: 16px; }      /* under 16px an iPhone zooms in */
+@media (any-pointer: coarse), (max-width: 760px) {      /* not in a pane beside another, which is narrow and has a mouse */
+  .next:not(.pane) #preview .note-gap { height: auto; visibility: visible; opacity: .8; }
+  .next:not(.pane) #preview .note-gap button { height: 40px; min-width: 40px; border-radius: 20px; margin-block: var(--s-1); }
+  .next:not(.pane) #preview .next-note { min-height: 40px; }
+  .next:not(.pane) #preview .note-box { min-height: 40px; font-size: 16px; }      /* under 16px an iPhone zooms in */
 }

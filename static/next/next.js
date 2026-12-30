@@ -8,7 +8,7 @@ import { linkExtensions } from "../doclinks.js?v=cf1";
 import { authorshipExtension } from "../authorship.js?v=cf1";
 import { ActivityLine } from "./activity-line.js?v=n2";
 import { Activity } from "./activity.js?v=n1";
-import { resizeText, setUpAppearance } from "./appearance.js?v=n4R";
+import { resizeText, setUpAppearance } from "./appearance.js?v=n5R";
 import { AssistantStatus } from "./assistant-status.js?v=n1";
 import { Assistant } from "./assistant.js?v=n1";
 import { clientLog } from "./api.js?v=n2";
@@ -41,7 +41,7 @@ import { noteExtensions } from "./notes.js?v=n2";
 import { Parts } from "./parts.js?v=n4";
 import { sizeRail } from "./rail-width.js?v=n1";
 import { Reading, versionRows } from "./reading.js?v=n21";
-import { Ruler } from "./ruler.js?v=n3";
+import { Ruler } from "./ruler.js?v=n4";
 import { SlidingPane } from "./slide.js?v=n6";
 import { showExtension } from "./show-marks.js?v=n3";
 import { answerAsPart, Show } from "./show.js?v=n13";
@@ -583,6 +583,7 @@ await Promise.all(["ui-tree", "ui-resizable", "ui-menu", "ui-tabs", "ui-popover"
   ...(hasTickets ? ["ui-select", "ui-toggle-group", "ui-segmented-control", "ui-alert-dialog"] : [])].map((tag) => customElements.whenDefined(tag)));
 if (solo) {      // one part alone: it has the window, and nothing else is set up
   document.body.classList.add("part");
+  document.body.classList.toggle("pane", !!outer);
   $("#solo").append($({ page: "#stage", documents: ".docs", chat: ".chat", tickets: ".tickets", figures: ".figures", terminal: ".terminal" }[solo]));
   if (!outer) documents.open = (path) => parts.openDocument(path);      // a document chosen here opens in the writer's own window
 }

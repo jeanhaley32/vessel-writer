@@ -1,6 +1,14 @@
 /* The width ruler (ruler.js) takes its shape and its faintness from style.css, as the current writer's does, and is left off a
-   narrow screen there; "Only the page" and a part's own window have none either. */
-.next:is(.full, .part) #measure-ruler { display: none; }
+   narrow screen there; "Only the page" and a part's own window have none either. A pane beside another (splits.js) has one whatever its width. */
+.next:is(.full, .part:not(.pane)) #measure-ruler { display: none; }
+.next.pane #measure-ruler:not([hidden]) { display: block; }
 .next .measure-tick { transition: opacity .3s, color .3s; }
 .next #measure-ruler.flash .measure-tick { color: var(--accent); opacity: 1; }      /* Appearance points them out */
 @media (max-width: 640px) { #appearance [value="by-hand"] { display: none; } }
+
+/* a margin of one's own at each side, a share of the page; the text keeps 320 px (NARROWEST in appearance.js) */
+:root[data-width="sides"] body.wren .cm-editor .cm-content, :root[data-width="sides"] body.wren #preview:is(.rendered, .raw) {
+  padding-left: calc(32px + var(--side-left)); padding-right: max(32px, min(32px + var(--side-right), 100% - 352px - var(--side-left))); }
+:root[data-width="sides"] body.wren .cm-editor .cm-content { max-width: none; margin-inline: 0; }
+:root[data-width="sides"] body.wren #preview.rendered > * { max-width: none; }
+@media (max-width: 760px) { :root[data-width="sides"] body.wren:not(.pane) { --side-left: 0% !important; --side-right: 0% !important; } }      /* a phone has no room to give away */
