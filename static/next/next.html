@@ -40,6 +40,7 @@
 <link rel="stylesheet" href="static/next/splits.css?v=sp2">
 <link rel="stylesheet" href="static/next/spread.css?v=sr2">
 <link rel="stylesheet" href="static/next/copy-code.css?v=cc1">
+<link rel="stylesheet" href="static/next/assistants.css?v=as1">
 <link rel="stylesheet" href="static/next/small.css?v=s3">
 <script type="module" src="static/vendor/ui-sdk/web.js"></script>
 </head>
@@ -108,6 +109,7 @@
         </ui-menu-sub>
         <ui-menu-separator></ui-menu-separator>
         <ui-menu-item value="features" hidden>Features…</ui-menu-item>
+        <ui-menu-item value="assistants" hidden>Assistants…</ui-menu-item>
         <ui-menu-item value="keys">Keyboard shortcuts</ui-menu-item>
         <ui-menu-item value="everything">Download everything</ui-menu-item>
       </ui-menu-content>
@@ -553,6 +555,18 @@
     </ui-dialog-content>
   </ui-dialog>
 
+  <ui-dialog id="assistants">
+    <ui-dialog-backdrop hidden></ui-dialog-backdrop>
+    <ui-dialog-content class="assistants" hidden>
+      <ui-dialog-title>Assistants</ui-dialog-title>
+      <ui-dialog-description>Each has a name and a key of its own. Its name is on what it writes, and your answer to it goes to it alone. To ask one something, start a comment with @ and its name.</ui-dialog-description>
+      <div class="people"></div>
+      <div class="new-key" role="status"></div>
+      <form><input aria-label="Name" placeholder="Name" maxlength="40" autocomplete="off"><input aria-label="What it is for" placeholder="What it is for (optional)" maxlength="200" autocomplete="off"><button type="submit" class="tool boxed primary">Add</button></form>
+      <div class="row"><span role="alert"></span><ui-dialog-close><button type="button" class="tool boxed">Close</button></ui-dialog-close></div>
+    </ui-dialog-content>
+  </ui-dialog>
+
   <ui-dialog id="keys">
     <ui-dialog-backdrop hidden></ui-dialog-backdrop>
     <ui-dialog-content class="keys" hidden>
@@ -586,6 +600,6 @@
   <script src="static/markdown.js?v=md4"></script>
   <script src="static/diagrams.js?v=slow1"></script>
   <script src="static/typst-figures.js?v=tf5J"></script>
-  <script type="module" src="static/next/next.js?v=n159"></script>
+  <script type="module" src="static/next/next.js?v=n160"></script>
 </body>
 </html>

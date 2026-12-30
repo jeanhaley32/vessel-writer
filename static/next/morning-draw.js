@@ -102,7 +102,7 @@ function thread(how, ref, talk) {
   const node = el("div", "mo-thread", ...messages.map((message, i) => {
     const mine = message.by === "owner";
     return el("div", `mo-msg mo-by-${message.by}` + (unseen(message) ? " mo-unseen" : ""),
-      el("p", "", el("b", "", mine ? "You" : how.assistant), " ", el("span", "", message.text)),
+      el("p", "", el("b", "", mine ? "You" : message.as ?? how.assistant), " ", el("span", "", message.text)),
       mine && message.delivered === false && !messages.slice(i + 1).some((m) => m.by === "assistant")
         && el("p", "mo-undelivered", `Not delivered to ${how.assistant}. It will be found when this morning is next read.`));
   }), how.composer(ref));

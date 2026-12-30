@@ -207,14 +207,14 @@ export class CommentsPane {
     for (const message of [comment, ...comment.replies]) {
       if (there.has(message.id)) continue;
       const el = make("div", { className: `message ${message.author === "jean" ? "you" : "them"}` },
-        make("div", { className: "who" }, make("b", { textContent: this.#who(message.author) }), make("time", { textContent: when(message.at) })),
+        make("div", { className: "who" }, make("b", { textContent: this.#who(message) }), make("time", { textContent: when(message.at) })),
         ...(message.text ? [said(message.text)] : []));      // a proposal may come without a word
       el.dataset.message = message.id;
       messages.append(el);
     }
   }
 
-  #who(author) { return author === "jean" ? "You" : this.#options.assistant; }
+  #who({ author, as }) { return author === "jean" ? "You" : as ?? this.#options.assistant; }      // `as`: the name of one of several assistants
 
   // Accepting edits the open document first, so that the change is the writer's own and can be undone; then it is recorded.
   async #decide(id, decision) {
@@ -273,7 +273,7 @@ export class CommentsPane {
     this.#fill(card, { ...comment, replies: comment.replies || [] }, false);
     const restore = make("button", { type: "button", className: "tool boxed", textContent: "Restore" });
     restore.onclick = () => this.#store.restore(comment.id).catch(() => this.#options.notice("Not restored: the server refused or could not be reached."));
-    const how = comment.decision ? `${comment.decision === "accepted" ? "Accepted" : "Rejected"} by ${this.#who(comment.decided_by)}` : "Resolved";
+    const how = comment.decision ? `${comment.decision === "accepted" ? "Accepted" : "Rejected"} by ${this.#who({ author: comment.decided_by })}` : "Resolved";
     card.append(make("div", { className: "row" }, make("small", { textContent: how }), restore));
     return card;
   }

@@ -1,0 +1,18 @@
+/* The owner's list of assistants (assistants.js) */
+.next .assistants { width: min(620px, calc(100vw - 32px)); max-width: none; }
+.assistants .people { display: grid; gap: var(--s-2); max-height: 45dvh; margin: var(--s-4) 0; overflow-y: auto; }
+.assistants .none { margin: 0; color: var(--ink-3); }
+.assistants .person { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s-2) var(--s-4); padding: var(--s-2) var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); }
+.assistants .person.off b { color: var(--ink-3); }
+.assistants .who span { margin-left: var(--s-2); color: var(--ink-3); font-size: var(--fs-1); }
+.assistants .who p { margin: 0; color: var(--ink-2); font-size: var(--fs-2); }
+.assistants .do { display: flex; gap: var(--s-1); }
+.assistants .do .danger { border-color: var(--bad); color: var(--bad); }
+.assistants form { display: grid; grid-template-columns: 1fr 1.6fr auto; gap: var(--s-2); }
+.assistants input { min-width: 0; padding: var(--s-1) var(--s-2); border: 1px solid var(--rule); border-radius: var(--r); background: var(--bg); color: var(--ink); font: inherit; }
+.assistants .new-key:not(:empty) { margin-bottom: var(--s-4); padding: var(--s-3); border: 1px solid var(--accent); border-radius: var(--r); }
+.assistants .new-key p { margin: 0 0 var(--s-2); }
+.assistants .key { flex: 1; min-width: 0; padding: var(--s-1) var(--s-2); background: var(--bg); overflow-wrap: anywhere; user-select: all; }
+.assistants [role="alert"] { color: var(--bad); }
+.assistants .row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+@media (max-width: 760px) { .assistants form { grid-template-columns: 1fr; } }

@@ -34,6 +34,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
+import personas
 import siteconfig
 
 from . import comments, features, morningdesk as desk, morningitems as items, morningtalk as talk, registry
@@ -1186,7 +1187,7 @@ async def reply(body: dict):
     run = book.run(date, part, key)
     if about is not None and not any(m["id"] == about and m["by"] == "owner" for _, m in book.said(run, part, key)):
         raise HTTPException(404, "there is no note with that id on this thing")
-    entry = {"id": uuid.uuid4().hex[:12], "by": "assistant", "text": text, "at": time.time(), "seen": False,
+    entry = {"id": uuid.uuid4().hex[:12], "by": "assistant", **personas.signature(), "text": text, "at": time.time(), "seen": False,
              **({"handled": True} if handled else {})}
     if handled and part == "needs":
         record = book.day(run[0])

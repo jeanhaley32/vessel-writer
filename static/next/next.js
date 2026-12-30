@@ -18,9 +18,9 @@ import { BookBar } from "./books.js?v=cq2";
 import { Arrivals } from "./arrivals.js?v=n3";
 import { ChatPane } from "./chat.js?v=cs1";
 import { CommentMarks } from "./comment-marks.js?v=cq1";
-import { CommentStore } from "./comment-store.js?v=n5";
-import { CommentsPane, proposes } from "./comments.js?v=cq2";
-import { CommentPeek } from "./comment-peek.js?v=cq2";
+import { CommentStore } from "./comment-store.js?v=n6";
+import { CommentsPane, proposes } from "./comments.js?v=cq3";
+import { CommentPeek } from "./comment-peek.js?v=cq3";
 import { Conversation } from "./conversation.js?v=cs1";
 import { Documents } from "./documents.js?v=n10";
 import { download } from "./download.js?v=n1";
@@ -40,7 +40,7 @@ import { Listening } from "./listening.js?v=n2";
 import { noteExtensions } from "./notes.js?v=n2";
 import { Parts } from "./parts.js?v=n4";
 import { sizeRail } from "./rail-width.js?v=n1";
-import { Reading, versionRows } from "./reading.js?v=n21";
+import { Reading, versionRows } from "./reading.js?v=n22";
 import { Ruler } from "./ruler.js?v=n5";
 import { SlidingPane } from "./slide.js?v=n6";
 import { showExtension } from "./show-marks.js?v=n3";
@@ -48,14 +48,15 @@ import { answerAsPart, focusedIn, Show } from "./show.js?v=n15";
 import { Splits } from "./splits.js?v=sp8";
 import { Spread } from "./spread.js?v=sr2";
 import { Trail } from "./trail.js?v=tr3";
-import { setUpCopyCode } from "./copy-code.js?v=cc1";
+import { Assistants } from "./assistants.js?v=as1";
+import { setUpCopyCode } from "./copy-code.js?v=cc2";
 import { SidePane } from "./side.js?v=n8";
 import { SmallScreen } from "./small.js?v=s4";
 import { DocumentState } from "./state.js?v=n1";
 import { TerminalPane } from "./terminal.js?v=n1";
 import { setUpTools } from "./tools.js?v=n3";
 import { watchForUpdate } from "./updated.js?v=n1";
-import { View } from "./view.js?v=n7";
+import { View } from "./view.js?v=n8";
 import { Workspaces } from "./workspace-store.js?v=n2";
 import { WorkspacePicker } from "./workspaces.js?v=n5";
 import { TicketsPane } from "./tickets.js?v=n4";
@@ -372,7 +373,7 @@ function commentNews(win, detail) {
   if (!seen) side.mark("comments");
   if (detail && !seen) {
     const said = detail.proposal === undefined ? { text: detail.text, quote: detail.quote } : { text: proposes(detail, 60) };
-    arrivals.tell({ from: "comments", who: CONFIG.assistant || "Assistant", ...said, open: () => commentsBy.get(win)?.pane.open(detail.id) });
+    arrivals.tell({ from: "comments", who: detail.as ?? (CONFIG.assistant || "Assistant"), ...said, open: () => commentsBy.get(win)?.pane.open(detail.id) });
   }
 }
 new CommentPeek([$("#editor"), $("#preview")], { store: commentStore, assistant: CONFIG.assistant || "Assistant" });
@@ -704,6 +705,14 @@ if (!solo) {
 }
 if (!hasTickets) for (const el of document.querySelectorAll(".needs-tickets")) el.remove();
 view.onWindow = (name) => parts.open(name);
+// The list of assistants, where the server has it: not for a guest or a student.
+if (!solo) fetch("api/personas").then((r) => {
+  if (!r.ok) return;
+  const assistants = new Assistants($("#assistants"), { stream: commentStore });
+  $('#view [value="assistants"]').hidden = false;
+  view.onAssistants = () => assistants.open();
+  COMMANDS.Assistants = view.onAssistants;
+}).catch(() => {});
 if (!solo) setUpTools($("#tools-btn"), $("#tools"));
 // A part that is in a window of its own is left out here, and comes back when that window closes.
 const setOut = (part, out) => {
@@ -717,7 +726,7 @@ parts.addEventListener("morning", () => { morning?.show(); window.focus(); });
 // The Morning page. Nothing of it is loaded while it is switched off.
 if (!OFF.has("morning") && (!solo || solo === "documents")) {
   try {
-    const { setUpMorning } = await import("./morning.js?v=n30");
+    const { setUpMorning } = await import("./morning.js?v=n31");
     morning = await setUpMorning({ bar: $(".ws-bar"), main: solo ? null : $("main"), stream: commentStore, keys: $("#keys dl"), documents, files, notice,
       arrivals, assistant: CONFIG.assistant || "Assistant", ask, choose, tell: async (text, quote) => !!await chat?.say(text, quote), elsewhere: () => parts.openMorning(), onShow: () => { spread.close({ follow: false }); small?.away(); code?.leave(); },
       onClose() { show?.left(); showTitle(documents.path); files.showCurrent(documents.path); } });

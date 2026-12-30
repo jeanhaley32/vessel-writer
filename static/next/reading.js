@@ -189,7 +189,7 @@ export function versionRows(versions, shown, pick) {
     const row = document.createElement("button");
     row.type = "button";
     row.append(Object.assign(document.createElement("span"), { textContent: when(version.at) }),
-      Object.assign(document.createElement("small"), { textContent: i === 0 ? "current" : shown?.hash === version.hash ? "on show" : `${version.words ?? "?"} words` }));
+      Object.assign(document.createElement("small"), { textContent: (version.who ? `with ${version.who} · ` : "") + (i === 0 ? "current" : shown?.hash === version.hash ? "on show" : `${version.words ?? "?"} words`) }));
     row.disabled = i === 0 && !shown;
     row.onclick = () => pick(i === 0 ? null : version);
     return row;

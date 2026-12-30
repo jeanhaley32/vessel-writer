@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -35,11 +36,20 @@ func main() {
 	base := flag.String("base", "http://127.0.0.1:8791", "base URL of the vessel-writer")
 	tokenFile := flag.String("token-file", "~/vessel-writer/state/token",
 		"file holding the writer's token, when its auth is on (WRITER_TOKEN overrides)")
+	keyFile := flag.String("key-file", "",
+		"file holding this assistant's own key, for a writer with several (WRITER_KEY_FILE does the same, WRITER_KEY gives the key itself)")
 	python := flag.String("python", "~/vessel-writer/.venv/bin/python", "python that runs the board snapshot tool")
 	snapshot := flag.String("snapshot", "~/vessel-writer/tools/board_snapshot.py", "the board snapshot tool")
 	flag.Parse()
 
-	tok := loadToken(*tokenFile)
+	tok, err := loadKey(*keyFile)
+	if err != nil {
+		// Without its key this one would be taken for the first assistant, or the owner.
+		log.Fatalf("writer-mcp: %v", err)
+	}
+	if tok == "" {
+		tok = loadToken(*tokenFile)
+	}
 	c := &Client{base: *base, token: tok, httpc: &http.Client{Timeout: 15 * time.Second}}
 	snap := &Snapshotter{Python: expandHome(*python), Script: expandHome(*snapshot), Base: *base, Token: tok,
 		Timeout: 150 * time.Second}
@@ -62,6 +72,29 @@ func main() {
 	if err := srv.Run(ctx, &mcp.StdioTransport{}); err != nil {
 		log.Printf("mcp server exited: %v", err)
 	}
+}
+
+// loadKey returns the key that says which of several assistants this is, or "" when none was asked for. One that was asked
+// for and cannot be read is an error.
+func loadKey(path string) (string, error) {
+	if key := strings.TrimSpace(os.Getenv("WRITER_KEY")); key != "" {
+		return key, nil
+	}
+	if path == "" {
+		path = strings.TrimSpace(os.Getenv("WRITER_KEY_FILE"))
+	}
+	if path == "" {
+		return "", nil
+	}
+	raw, err := os.ReadFile(expandHome(path))
+	if err != nil {
+		return "", fmt.Errorf("the key file: %w", err)
+	}
+	key := strings.TrimSpace(string(raw))
+	if key == "" {
+		return "", fmt.Errorf("the key file %s is empty", path)
+	}
+	return key, nil
 }
 
 // loadToken returns the writer's token, or "" when none is configured, in

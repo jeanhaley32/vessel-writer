@@ -69,6 +69,7 @@ Documents open rendered, and you can add to them right there or switch to plain 
 - **Tickets.** Your [beads](https://github.com/gastownhall/beads) tracker beside the page.
 - **Books.** Read a folder as a book and export it as an EPUB.
 - **Panes.** Put documents, or VS Code and a document, beside each other by dragging their tabs ([how](docs/next.md#panes-beside-each-other)).
+- **Several assistants.** Each with a name, a key and an inbox of its own ([how](docs/assistants.md)).
 - **Code tours.** The model walks you through a change it made, in VS Code inside the page ([how](docs/code-tour.md)).
 - **Phone and tablet.** The same page, laid out for a small screen.
 

@@ -2,7 +2,7 @@
   "name": "writer-tour",
   "displayName": "Writer Tour",
   "description": "Walks you through a change, stop by stop, as your writer's assistant tells it.",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "publisher": "vessel-writer",
   "license": "MIT",
   "private": true,

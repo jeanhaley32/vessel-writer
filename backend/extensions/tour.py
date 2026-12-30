@@ -22,6 +22,7 @@ import uuid
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+import personas
 import siteconfig
 
 from . import comments, features, morning, registry
@@ -208,7 +209,7 @@ async def put_tour(request: Request):
                 said.remove(same)
                 stop["messages"] = same["messages"]
     _overtaken()
-    _save({**tour, "at": at, "state": "open"})
+    _save({**tour, "at": at, "state": "open", **personas.signature()})
     return {"ok": True, "id": tour["id"]}
 
 
@@ -348,6 +349,10 @@ async def say(body: dict, request: Request):
     stop["messages"].append(entry)
     _sending.add(entry["id"])
     _save(tour)
+    if comments._persona(tour.get("persona")):      # it waits in the inbox of the assistant whose tour it is
+        _told(entry["id"], True)
+        comments._inbox_changed()
+        return {"ok": True, "id": entry["id"]}
     sent = asyncio.get_running_loop().run_in_executor(None, comments._deliver, message(tour, n, before, entry))
     sent.add_done_callback(lambda done: _told(entry["id"], not done.cancelled() and done.result()))
     return {"ok": True, "id": entry["id"]}
@@ -357,10 +362,20 @@ async def say(body: dict, request: Request):
 async def reply(body: dict):
     """The assistant's: {n, text}."""
     tour, _, stop, text = _on_stop(body)
-    entry = {"id": uuid.uuid4().hex[:12], "by": "assistant", "text": text, "at": time.time()}
+    entry = {"id": uuid.uuid4().hex[:12], "by": "assistant", "text": text, "at": time.time(), **personas.signature()}
     stop["messages"].append(entry)
     _save(tour)
     return {"ok": True, "id": entry["id"]}
+
+
+def inbox(ident: str) -> list[dict]:
+    """The stops of a persona's tour where the owner has the last word."""
+    tour = _load()
+    if not tour or tour.get("persona") != ident:
+        return []
+    return [{"kind": "tour", "tour": tour["id"], "n": n, "title": stop["title"], "file": stop["file"], "lines": stop["lines"], "at": stop["messages"][-1]["at"],
+             "thread": [{"who": comments.OWNER if m["by"] == "owner" else m.get("as") or comments.ASSISTANT, "text": m["text"], "at": m["at"]} for m in stop["messages"]]}
+            for n, stop in enumerate(tour["stops"], 1) if stop["messages"] and stop["messages"][-1]["by"] == "owner"]
 
 
 @router.post("/api/tour/end")

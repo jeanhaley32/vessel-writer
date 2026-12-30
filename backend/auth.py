@@ -38,6 +38,7 @@ from pydantic import BaseModel
 
 import accessjwt
 import origincheck
+import personas
 import school
 import siteconfig
 
@@ -161,6 +162,18 @@ class AuthMiddleware:
             return await _refuse(scope, receive, send, 403, "not from this page")
         tok = token()
         state = scope.setdefault("state", {})
+        bearer = request.headers.get("authorization", "")
+        key = bearer[7:].strip() if bearer.lower().startswith("bearer ") else ""
+        if personas.is_key(key):      # one of several assistants (personas.py): by its key, or not at all
+            persona = None if siteconfig.GUEST or school.enabled() else await asyncio.to_thread(personas.by_key, key)
+            if persona is None:
+                return await _refuse(scope, receive, send, 401, "that key is not, or no longer, an assistant's of this writer")
+            state["role"], state["persona"] = "assistant", persona
+            reset = personas.current.set(persona)
+            try:
+                return await self.app(scope, receive, send)
+            finally:
+                personas.current.reset(reset)
         if not tok:
             # No token: the plain instance, reached only over the tailnet, where everyone who gets this far is the
             # owner. The peer instance still has to show its secret on its one route.

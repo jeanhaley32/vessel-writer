@@ -109,12 +109,12 @@ export class CommentStore extends EventTarget {
     if (event.type === "comment") {
       const { comment } = event;
       news = !event.restored && comment.author === "rodin" && !this.comments.has(comment.id);
-      arrived = { id: comment.id, text: comment.text, quote: comment.quote, proposal: comment.proposal };
+      arrived = { id: comment.id, text: comment.text, quote: comment.quote, proposal: comment.proposal, as: comment.as };
       this.resolved.delete(comment.id);
       this.comments.set(comment.id, { replies: [], ...this.comments.get(comment.id), ...comment });
     } else if (event.type === "reply") {
       news = this.#addReply(event.id, event.reply) && event.reply.author === "rodin";
-      arrived = { id: event.id, text: event.reply.text, quote: this.comments.get(event.id)?.quote };
+      arrived = { id: event.id, text: event.reply.text, as: event.reply.as, quote: this.comments.get(event.id)?.quote };
     } else if (event.type === "anchor") {
       const comment = this.comments.get(event.id);
       if (comment) this.comments.set(event.id, { ...comment, quote: event.quote, line: event.line, detached_at: undefined });

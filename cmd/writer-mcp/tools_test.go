@@ -97,14 +97,14 @@ func TestTheExpectedToolsAreAllRegistered(t *testing.T) {
 		"lesson_end", "lesson_resume", "lesson_state", "lesson_recall", "lesson_look", "lesson_atlas",
 		"lesson_person", "lesson_thing",
 		"morning_put", "morning_get", "morning_reply", "morning_three", "morning_suggest", "morning_link", "doc_show",
-		"panes_get", "panes_do", "code_show", "code_tour", "code_tour_go", "code_tour_reply", "code_tour_get",
+		"sign_in", "comment_reply", "inbox_list", "inbox_seen", "panes_get", "panes_do", "code_show", "code_tour", "code_tour_go", "code_tour_reply", "code_tour_get",
 	} {
 		if !got[want] {
 			t.Errorf("tool %q is not registered", want)
 		}
 	}
-	if len(got) != 54 {
-		t.Errorf("expected exactly 54 tools, got %d: %v", len(got), names)
+	if len(got) != 58 {
+		t.Errorf("expected exactly 58 tools, got %d: %v", len(got), names)
 	}
 }
 

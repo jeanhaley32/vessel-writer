@@ -68,6 +68,7 @@ type version struct {
 	Hash  string  `json:"hash"`
 	At    float64 `json:"at"`
 	Words *int    `json:"words"`
+	Who   string  `json:"who,omitempty" jsonschema:"the named assistant that wrote in it"`
 }
 
 type historyOut struct {

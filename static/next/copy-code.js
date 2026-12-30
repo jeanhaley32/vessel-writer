@@ -6,7 +6,7 @@ const SAID_MS = 1500, IN = 6;
 const scrolls = (el) => { for (let at = el.parentElement; at; at = at.parentElement) if (/auto|scroll/.test(getComputedStyle(at).overflowY)) return at; return document.documentElement; };
 
 // The clipboard proper needs a secure address, which a tailnet name over plain HTTP is not; a copy event works anywhere.
-async function copy(text) {
+export async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch { /* not allowed, or not there */ }
   let done = false;
   const put = (e) => { e.clipboardData.setData("text/plain", text); e.preventDefault(); e.stopImmediatePropagation(); done = true; };
@@ -43,7 +43,7 @@ export function setUpCopyCode(notice) {
   button.onclick = async () => {
     const text = (block?.querySelector("code") ?? block)?.textContent.replace(/\n$/, "");
     if (text === undefined) return;
-    if (!await copy(text)) { notice("The browser did not let it be copied."); return; }
+    if (!await copyText(text)) { notice("The browser did not let it be copied."); return; }
     button.textContent = "Copied";
     clearTimeout(timer);
     timer = setTimeout(() => { button.textContent = "Copy"; place(); }, SAID_MS);

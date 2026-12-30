@@ -40,6 +40,7 @@ import exporter
 import guest
 import school
 import mergework
+import personas
 import pycrdt
 import siteconfig
 import textclean
@@ -299,6 +300,8 @@ def _export_zip(folder: str) -> StreamingResponse:
 
 @app.put("/api/doc")
 async def put_doc(body: SaveBody, request: Request):
+    if personas.current.get():
+        body.author = "assistant"      # whatever it says of itself
     if body.author not in (None, "assistant"):
         raise HTTPException(400, "author must be \"assistant\" or absent")
     role = getattr(request.state, "role", None)
@@ -481,13 +484,14 @@ async def _rejoin_content(path: str, ours: str, base: str, exact: bool = False) 
     raise HTTPException(409, "this document kept changing while it was merged; try again")
 
 
-def _store(path: str, content: str, title: str | None = None, keep_previous: bool = False) -> dict:
+def _store(path: str, content: str, title: str | None = None, keep_previous: bool = False, theirs: bool = False) -> dict:
+    """`theirs`: the text is not that of the caller, who is about to write over it."""
     try:
         before = vfs.read(path) if comments.open_quoted(_norm(path)) else None
     except BlobDamaged:
         before = None      # the comments stay as they are; what is written here does not come from what was read
     try:
-        res = vfs.save(path, content, title, keep_previous)
+        res = vfs.save(path, content, title, keep_previous, who=None if theirs else personas.by_name())
     except ValueError as e:
         raise HTTPException(400, str(e))
     if res.get("revived"):
@@ -720,7 +724,7 @@ async def _rewrite_links(path: str, splices_for) -> bool:
         steps = _steps(current, [group]) if comments.open_quoted(path) else None
         if _lost_comments(path, current, updated, steps):
             raise HTTPException(409, "a proposed change quotes one of its links")
-        _store(path, current)        # what a tab had typed but not yet saved, so that the history has it
+        _store(path, current, theirs=True)        # what a tab had typed but not yet saved, so that the history has it
         if session is not None:
             _apply_as_owner(path, session, [group])
         _follow_comments(path, current, updated, steps)
@@ -831,7 +835,7 @@ async def replace_doc(body: ReplaceBody):
             raise HTTPException(409, "the document was closed, moved or restarted meanwhile; read it again")
         content = _session_text(session)
     moved = _follow_comments(path, current, content)
-    _store(path, current)            # what a tab had typed but not yet saved, so that the history has it
+    _store(path, current, theirs=True)            # what a tab had typed but not yet saved, so that the history has it
     res = _store(path, content, keep_previous=True)
     registry.fire("on_assistant_edit", path=path, rebase=lambda text: body.content if text == current else text)
     return {**res, "detached_comments": detached, "moved_comments": moved}

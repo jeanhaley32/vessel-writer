@@ -87,7 +87,7 @@ function activate(context) {
     const label = `${at.n} of ${at.count} · ${at.stop.title ?? ''}${shown.gone ? ' (deleted)' : ''}`;
     if (thread.label !== label) thread.label = label;
     const list = [kept(`note\n${at.stop.note}`, () => comment('Tour', at.stop.note))];
-    const { earlier, recent } = recentMessages(at.stop.messages ?? []), name = (message) => (message.by === 'owner' ? 'You' : 'Assistant');
+    const { earlier, recent } = recentMessages(at.stop.messages ?? []), name = (message) => (message.by === 'owner' ? 'You' : message.as ?? 'Assistant');
     if (earlier.length) {      // as one comment, which VS Code scrolls when it is long
       const open = turned.has(at.where) === (setting('earlier') === 'folded'), many = earlier.length === 1 ? '1 earlier message' : `${earlier.length} earlier messages`;
       list.push(kept(`earlier\n${open}\n${earlier.at(-1).id}`, () => comment(many, open ? earlier.map((message) => `**${name(message)}**\n${message.text}`).join('\n\n') : '…',

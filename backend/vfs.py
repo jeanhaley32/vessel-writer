@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS versions (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
     doc_id  INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
     hash    TEXT NOT NULL,
-    at      REAL NOT NULL
+    at      REAL NOT NULL,
+    who     TEXT              -- the named assistant that wrote in it (personas.py), NULL for anyone else
 );
 CREATE INDEX IF NOT EXISTS idx_versions_doc ON versions(doc_id);
 CREATE TABLE IF NOT EXISTS folders (
@@ -185,6 +186,8 @@ class VFS:
         cols = [r[1] for r in self.db.execute("PRAGMA table_info(documents)").fetchall()]
         if "deleted_at" not in cols:
             self.db.execute("ALTER TABLE documents ADD COLUMN deleted_at REAL")
+        if "who" not in [r[1] for r in self.db.execute("PRAGMA table_info(versions)").fetchall()]:
+            self.db.execute("ALTER TABLE versions ADD COLUMN who TEXT")
         self.db.commit()
 
     def close(self) -> None:
@@ -267,9 +270,9 @@ class VFS:
         if not r:
             return []
         rows = self.db.execute(
-            "SELECT hash, at FROM versions WHERE doc_id=? ORDER BY at DESC", (r["id"],)
+            "SELECT hash, at, who FROM versions WHERE doc_id=? ORDER BY at DESC", (r["id"],)
         ).fetchall()
-        return [dict(x) for x in rows]
+        return [{k: x[k] for k in x.keys() if k != "who" or x[k]} for x in rows]
 
     @staticmethod
     def _if_readable(read, digest: str):
@@ -365,7 +368,7 @@ class VFS:
 
     # --- writes ---
     @_locked
-    def save(self, path: str, content: str, title: str | None = None, keep_previous: bool = False) -> dict:
+    def save(self, path: str, content: str, title: str | None = None, keep_previous: bool = False, who: str | None = None) -> dict:
         path = norm(path)
         if not path:
             raise ValueError("empty path")
@@ -378,7 +381,7 @@ class VFS:
             cur = self.db.execute(
                 "INSERT INTO documents(path,title,current_hash,created_at,updated_at) VALUES(?,?,?,?,?)",
                 (path, title or path.rsplit("/", 1)[-1], digest, now, now))
-            self.db.execute("INSERT INTO versions(doc_id,hash,at) VALUES(?,?,?)", (cur.lastrowid, digest, now))
+            self.db.execute("INSERT INTO versions(doc_id,hash,at,who) VALUES(?,?,?,?)", (cur.lastrowid, digest, now, who))
             self.db.commit()
             self._emit_manifest()
             # first version of a new doc = a new version slot -> worth ingesting
@@ -402,14 +405,15 @@ class VFS:
         # (the intermediate blob is GC'd); otherwise it opens a new slot. A write
         # with `keep_previous` always opens one, so what it replaces stays readable.
         latest = self.db.execute(
-            "SELECT id, hash, at FROM versions WHERE doc_id=? ORDER BY at DESC LIMIT 1", (doc_id,)).fetchone()
+            "SELECT id, hash, at, who FROM versions WHERE doc_id=? ORDER BY at DESC LIMIT 1", (doc_id,)).fetchone()
         replaced = None
-        if latest and not keep_previous and (now - latest["at"]) < VERSION_CADENCE_S:
+        # a named assistant's writing never goes into a slot that is not its own
+        if latest and not keep_previous and (who is None or who == latest["who"]) and (now - latest["at"]) < VERSION_CADENCE_S:
             replaced = latest["hash"]
             self.db.execute("UPDATE versions SET hash=? WHERE id=?", (digest, latest["id"]))
             new_version = False   # coalesced into the open slot — not a new version
         else:
-            self.db.execute("INSERT INTO versions(doc_id,hash,at) VALUES(?,?,?)", (doc_id, digest, now))
+            self.db.execute("INSERT INTO versions(doc_id,hash,at,who) VALUES(?,?,?,?)", (doc_id, digest, now, who))
             new_version = True    # opened a new 30s slot — worth (re)ingesting
         new_title = title if title is not None else row["title"]
         self.db.execute("UPDATE documents SET current_hash=?, updated_at=?, title=? WHERE id=?",
