@@ -16,8 +16,8 @@ function make(tag, props = {}, ...children) {
 }
 
 export class Room {
-  #root; #list; #box; #to; #failed; #send; #assistant; #open; #titleOf; #onNews; #shown;
-  #messages = []; #seen = 0; #rows = new Map(); #answers = null; #asked = 0;
+  #root; #list; #box; #to; #failed; #assistant; #open; #titleOf; #onNews; #shown;
+  #messages = []; #seen = 0; #rows = new Map(); #answers = null; #asked = 0; #sending = Promise.resolve();
   unseen = 0;
   wanted = false;      // whether there is somebody to have a room for, or something in it
 
@@ -25,8 +25,8 @@ export class Room {
   // assistant said, and with none that what is here changed.
   constructor(root, { stream, assistant, titleOf, open, shown, onNews }) {
     this.#root = root; this.#assistant = assistant; this.#titleOf = titleOf; this.#open = open; this.#shown = shown; this.#onNews = onNews;
-    this.#list = root.querySelector(".room-list"); this.#to = root.querySelector(".quoted"); this.#failed = root.querySelector(".failed");
-    this.#box = root.querySelector("textarea"); this.#send = root.querySelector("[type=submit]");
+    this.#list = root.querySelector(".room-list"); this.#to = root.querySelector(".answering"); this.#failed = root.querySelector(".failed");
+    this.#box = root.querySelector("textarea");
     this.#box.value = localStorage.getItem(DRAFT) || "";
     this.#box.oninput = () => localStorage.setItem(DRAFT, this.#box.value);
     this.#box.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.#say(); } };
@@ -103,19 +103,28 @@ export class Room {
     if (message) this.focus();
   }
 
-  async #say() {
-    const text = this.#box.value.trim();
-    if (!text || this.#send.disabled) return;
-    this.#send.disabled = true;
+  // The box is free at once, for the next one; one after the other they are sent, and what was not sent is put back.
+  #say() {
+    const text = this.#box.value.trim(), about = this.#answers;
+    if (!text) return;
+    this.#write("");
+    this.#answer(null);
     this.#failed.hidden = true;
-    try {
-      await api("POST", "api/room", { text, author: "jean", ...(this.#answers && { answers: this.#answers.id }) });
-      this.#box.value = "";
-      localStorage.removeItem(DRAFT);
-      this.#answer(null);
-      this.#list.scrollTop = this.#list.scrollHeight;
-    } catch (e) { Object.assign(this.#failed, { hidden: false, textContent: `Not sent: ${reason(e)}` }); }
-    this.#send.disabled = false;
+    this.#sending = this.#sending.then(async () => {
+      try {
+        await api("POST", "api/room", { text, author: "jean", ...(about && { answers: about.id }) });
+        this.#list.scrollTop = this.#list.scrollHeight;
+      } catch (e) {
+        this.#write([text, this.#box.value].filter(Boolean).join("\n"));
+        if (about && !this.#answers) this.#answer(about);
+        Object.assign(this.#failed, { hidden: false, textContent: `Not sent: ${reason(e)}` });
+      }
+    });
+  }
+
+  #write(text) {
+    this.#box.value = text;
+    if (text) localStorage.setItem(DRAFT, text); else localStorage.removeItem(DRAFT);
   }
 
   #see() {

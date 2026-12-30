@@ -61,7 +61,7 @@ try {
 
   // ---- the owner's answers ----
   await page.locator(".room-said .tool").click();
-  same("the answer is to that", await page.locator(".room .quoted blockquote").innerText(), "Ada: Two things do not fit.");
+  same("the answer is to that", await page.locator(".room .answering blockquote").innerText(), "Ada: Two things do not fit.");
   await page.keyboard.type("Which two?");
   await page.keyboard.press("Enter");
   same("it waits for Ada", await until(inbox, [["Two **things** do not fit.", "Which two?"]]), [["Two **things** do not fit.", "Which two?"]]);
@@ -72,10 +72,22 @@ try {
   await page.locator(".room textarea").fill("@Ada read the long one");
   await page.keyboard.press("Enter");
   same("by name, without an answer", await until(inbox, [["@Ada read the long one"]]), [["@Ada read the long one"]]);
+  // a slow line: what is typed meanwhile is not wiped when the answer comes
+  await page.route("**/api/room", async (route) => { if (route.request().method() === "POST") await pause(700); await route.continue(); });
+  await page.locator(".room textarea").fill("Sent slowly.");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("half a tho");
+  same("what is typed while one is sent stays", await until(async () => [(await said()).length, await page.locator(".room textarea").inputValue()], [5, "half a tho"]), [5, "half a tho"]);
+  await page.unroute("**/api/room");
+  await page.route("**/api/room", (route) => route.request().method() === "POST" ? route.abort() : route.continue());
+  await page.locator(".room textarea").fill("Not now");
+  await page.keyboard.press("Enter");
+  same("what was not sent is put back, and said", await until(async () => [await page.locator(".room .failed").isVisible(), await page.locator(".room textarea").inputValue()], [true, "Not now"]), [true, "Not now"]);
+  await page.unroute("**/api/room");
   await page.locator(".room textarea").fill("half a tho");
   await page.reload();
   await page.waitForFunction(() => window.vesselNext?.documents.path);
-  same("a draft is kept, and the room is where it was", await until(async () => [await page.locator(".room textarea").inputValue(), (await said()).length], ["half a tho", 4]), ["half a tho", 4]);
+  same("a draft is kept, and the room is where it was", await until(async () => [await page.locator(".room textarea").inputValue(), (await said()).length], ["half a tho", 5]), ["half a tho", 5]);
 
   // ---- on a phone ----
   const phone = await browser.newPage({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });

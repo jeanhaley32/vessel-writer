@@ -22,3 +22,7 @@
 .room textarea:focus { border-color: var(--accent); outline: 0; }
 .room .send { display: flex; align-items: center; justify-content: space-between; color: var(--ink-3); font-size: var(--fs-1); }
 .room .failed { margin: 0; color: var(--bad); font-size: var(--fs-1); }
+.room .answering { display: flex; align-items: flex-start; gap: var(--s-2); }
+.room .answering[hidden] { display: none; }
+.room .answering blockquote { flex: 1; min-width: 0; margin: 0; border-color: var(--accent); }
+.room .answering button { border: 0; background: none; padding: 0 var(--s-1); color: var(--ink-3); font: var(--fs-3)/1 var(--ui); cursor: pointer; }
