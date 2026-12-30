@@ -203,9 +203,9 @@ try {
   await storedAs("Watched.md", "watched\ntheirs");
   await writer.close();
   await send("POST", "api/delete", { path: "Watched.md" });
-  await page.waitForFunction(() => !window.vesselNext.documents.active, null, { timeout: 8000 }).catch(() => {});
+  await page.waitForFunction(() => window.vesselNext.documents.active?.path !== "Watched.md", null, { timeout: 8000 }).catch(() => {});
   await pause(2500);
-  same("a deletion elsewhere stays, and closes it here", [(await listed()).includes("Watched.md"), await active("!!a")], [false, false]);
+  same("a deletion elsewhere stays, and closes it here, where the tab beside it shows", [(await listed()).includes("Watched.md"), await active("a?.path === 'Watched.md'")], [false, false]);
 
   // typed while the page was finding out that the document was deleted elsewhere: the words are kept, and it with them
   await open("Del.md");
