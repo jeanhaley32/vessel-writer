@@ -6,7 +6,7 @@ import urllib.request
 
 from test_auth import Server
 from test_school import SCHOOL_ENV
-from test_tour import Case, Stream
+from test_tour import TOKEN, Case, Stream
 
 
 class Page(threading.Thread):
@@ -56,11 +56,13 @@ class Panes(Case):
             self.assertEqual(self.call("POST", "/api/panes/do", bad)[0], status, bad)
 
 
-class School(unittest.TestCase):
-    def test_a_school_instance_has_none_of_it(self):
-        server = Server(env_extra=SCHOOL_ENV)
-        self.addCleanup(server.stop)
-        self.assertNotEqual(server.request("GET", "/api/panes")[0], 200)
+class Others(unittest.TestCase):
+    def test_a_guest_and_a_school_instance_have_none_of_it(self):
+        for env in ({"WRITER_GUEST": "1"}, SCHOOL_ENV):
+            server = Server(token="t", env_extra=env)
+            self.addCleanup(server.stop)
+            for method, path in (("GET", "/api/panes"), ("POST", "/api/panes/do"), ("POST", "/api/panes/answer")):
+                self.assertEqual(server.request(method, path, {} if method == "POST" else None, headers=TOKEN)[0], 404, path)
 
 
 del Case
