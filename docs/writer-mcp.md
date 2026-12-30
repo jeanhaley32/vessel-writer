@@ -43,7 +43,11 @@ that is the owner's, from the board pane.
 assistant writes into a draft through comments and through `doc_edit`, whose
 edits are anchored to quoted text and change only that span (each reports
 applied or missed on its own, so the model retries just the misses).
-`doc_create` refuses any path that already holds a document. `doc_replace`
+`doc_create` refuses any path that already holds a document. A deleted document
+is not one: `doc_read`, `doc_move` and `doc_delete` say that it is deleted and
+name `doc_restore`, and `doc_create` may use its name, the deleted text staying
+in the history (`GET /api/doc?live=1`, which they read through, answers 410 for
+it; without `live` the writer still serves it, as the pages need). `doc_replace`
 rewrites one whole, but only over the text whose hash the caller read, and the
 old text stays in the history. `doc_delete` is a soft delete that `doc_restore`
 undoes until the reaper purges it (7 days by default), and `folder_delete` takes

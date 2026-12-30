@@ -288,11 +288,34 @@ func editDoc(ctx context.Context, c *Client, in editArgs) (*mcp.CallToolResult, 
 	return nil, out, err
 }
 
+// liveDoc reads the document at path into out. The writer also serves deleted
+// documents unless told not to, so every tool that means a current one reads
+// through here.
+func liveDoc(ctx context.Context, c *Client, path string, out any) error {
+	err := c.do(ctx, "GET", query("/api/doc", map[string]string{"path": path, "live": "1"}), nil, out)
+	if isDeleted(err) {
+		return fmt.Errorf("%s is deleted; doc_restore brings it back: %w", path, err)
+	}
+	return err
+}
+
+func readDoc(ctx context.Context, c *Client, in pathArgs) (*mcp.CallToolResult, docOut, error) {
+	path, err := cleanPath(in.Path)
+	if err != nil {
+		return nil, docOut{}, err
+	}
+	var out docOut
+	err = liveDoc(ctx, c, path, &out)
+	return nil, out, err
+}
+
 // createDoc makes a new document. PUT /api/doc replaces whatever is at the
 // path, so the call is only safe when nothing is there: the GET first is what
-// keeps create from becoming a whole-document write. Only a 404 lets it go on;
-// any other failure is returned as it is rather than risk writing over a
-// document that merely could not be read.
+// keeps create from becoming a whole-document write. Only a 404, or a deleted
+// document, lets it go on; any other failure is returned as it is rather than
+// risk writing over a document that merely could not be read. A deleted name is
+// free, as it is to the page: create: true has the writer keep the old text in
+// the history.
 func createDoc(ctx context.Context, c *Client, in createArgs) (*mcp.CallToolResult, map[string]any, error) {
 	path, err := cleanPath(in.Path)
 	if err != nil {
@@ -301,19 +324,22 @@ func createDoc(ctx context.Context, c *Client, in createArgs) (*mcp.CallToolResu
 	if strings.TrimSpace(in.Content) == "" {
 		return nil, nil, fmt.Errorf("a new document needs its first text; content is empty")
 	}
-	err = c.do(ctx, "GET", query("/api/doc", map[string]string{"path": path}), nil, nil)
+	err = liveDoc(ctx, c, path, nil)
 	if err == nil {
 		return nil, nil, fmt.Errorf("%s already exists; use doc_edit to write into it", path)
 	}
-	if !isNotFound(err) {
+	if !isNotFound(err) && !isDeleted(err) {
 		return nil, nil, err
 	}
-	body := map[string]any{"path": path, "content": in.Content, "author": "assistant", "external": true}
+	body := map[string]any{"path": path, "content": in.Content, "author": "assistant", "external": true, "create": true}
 	if in.Title != "" {
 		body["title"] = in.Title
 	}
 	var out map[string]any
 	err = c.do(ctx, "PUT", "/api/doc", body, &out)
+	if err == nil && out["revived"] == true {
+		out["note"] = "a deleted document had this name; its last text is kept in doc_history"
+	}
 	return nil, out, err
 }
 
@@ -327,7 +353,7 @@ func deleteDoc(ctx context.Context, c *Client, in pathArgs) (*mcp.CallToolResult
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := c.do(ctx, "GET", query("/api/doc", map[string]string{"path": path}), nil, nil); err != nil {
+	if err := liveDoc(ctx, c, path, nil); err != nil {
 		return nil, nil, fmt.Errorf("%s was not deleted: %w", path, err)
 	}
 	var out map[string]any
@@ -365,7 +391,7 @@ func moveDoc(ctx context.Context, c *Client, m moveOp) error {
 	if err != nil {
 		return err
 	}
-	if err := c.do(ctx, "GET", query("/api/doc", map[string]string{"path": from}), nil, nil); err != nil {
+	if err := liveDoc(ctx, c, from, nil); err != nil {
 		return err
 	}
 	return c.do(ctx, "POST", "/api/move", map[string]any{"old": from, "new": to, "kind": "document"}, nil)
@@ -406,15 +432,9 @@ func registerTools(s *mcp.Server, c *Client, snap *Snapshotter) []string {
 
 	mcp.AddTool(s, add(&mcp.Tool{
 		Name:        "doc_read",
-		Description: "Read one document's current content from the vessel-writer.",
+		Description: "Read one document's current content from the vessel-writer. A deleted one is refused, and said to be.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in pathArgs) (*mcp.CallToolResult, docOut, error) {
-		path, err := cleanPath(in.Path)
-		if err != nil {
-			return nil, docOut{}, err
-		}
-		var out docOut
-		err = c.do(ctx, "GET", query("/api/doc", map[string]string{"path": path}), nil, &out)
-		return nil, out, err
+		return readDoc(ctx, c, in)
 	})
 
 	mcp.AddTool(s, add(&mcp.Tool{
@@ -448,7 +468,8 @@ func registerTools(s *mcp.Server, c *Client, snap *Snapshotter) []string {
 		Name: "doc_create",
 		Description: "Create a new document with its first text. Folders in the path are created as " +
 			"needed. It refuses a path that already holds a document: use doc_edit to add to an " +
-			"existing one. The content must not be empty.",
+			"existing one. A deleted document's name is free, and its text stays in the history " +
+			"(to have that one back instead, use doc_restore). The content must not be empty.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in createArgs) (*mcp.CallToolResult, map[string]any, error) {
 		return createDoc(ctx, c, in)
 	})

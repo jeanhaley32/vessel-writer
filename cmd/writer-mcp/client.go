@@ -87,6 +87,12 @@ func isNotFound(err error) bool {
 	return errors.As(err, &se) && se.code == http.StatusNotFound
 }
 
+// isDeleted reports whether err is the writer saying the document is deleted (410).
+func isDeleted(err error) bool {
+	var se *statusError
+	return errors.As(err, &se) && se.code == http.StatusGone
+}
+
 // cleanPath normalises a path as the writer's norm does, so a leading slash or
 // stray spaces is not an error the model has to learn about by trial, and what
 // is compared here is the name the writer stores: each part stripped, and the

@@ -523,3 +523,60 @@ func TestDocMoveReportsEachMove(t *testing.T) {
 		t.Fatal("a call that moved nothing should be an error")
 	}
 }
+
+// deletedWriter answers as the writer does for a deleted document: 410 when only a live one is asked for, and
+// the document otherwise. It records every request that is not a read.
+func deletedWriter(t *testing.T, sent *[]string, put *map[string]any) *Client {
+	t.Helper()
+	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && r.URL.Query().Get("live") == "1" {
+			http.Error(w, `{"detail":"that document is deleted"}`, http.StatusGone)
+			return
+		}
+		if r.Method != "GET" {
+			*sent = append(*sent, r.Method+" "+r.URL.Path)
+		}
+		if r.Method == "PUT" {
+			_ = json.NewDecoder(r.Body).Decode(put)
+			w.Write([]byte(`{"path":"a.md","hash":"h","revived":true}`))
+			return
+		}
+		w.Write([]byte(`{"path":"a.md","title":"a","content":"old text","hash":"h","updated_at":1}`))
+	})
+	t.Cleanup(srv.Close)
+	return c
+}
+
+func TestADeletedDocumentIsNotReadMovedOrDeletedAgain(t *testing.T) {
+	var sent []string
+	c := deletedWriter(t, &sent, nil)
+	ctx := context.Background()
+	_, _, read := readDoc(ctx, c, pathArgs{Path: "a.md"})
+	_, _, gone := deleteDoc(ctx, c, pathArgs{Path: "a.md"})
+	_, _, moved := moveDocs(ctx, c, moveDocsArgs{Moves: []moveOp{{From: "a.md", To: "b.md"}}})
+	for name, err := range map[string]error{"doc_read": read, "doc_delete": gone, "doc_move": moved} {
+		if err == nil || !strings.Contains(err.Error(), "a.md is deleted") || !strings.Contains(err.Error(), "doc_restore") {
+			t.Errorf("%s should say the document is deleted and name doc_restore, got: %v", name, err)
+		}
+	}
+	if len(sent) != 0 {
+		t.Fatalf("nothing should have been written, got %v", sent)
+	}
+}
+
+func TestDocCreateAtADeletedNameMakesANewDocument(t *testing.T) {
+	var sent []string
+	var put map[string]any
+	c := deletedWriter(t, &sent, &put)
+	_, out, err := createDoc(context.Background(), c, createArgs{Path: "a.md", Content: "new text"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// create: true is what has the writer keep the deleted text in the history
+	if put["create"] != true || put["content"] != "new text" {
+		t.Fatalf("unexpected PUT body: %v", put)
+	}
+	if note, _ := out["note"].(string); !strings.Contains(note, "deleted") || !strings.Contains(note, "doc_history") {
+		t.Fatalf("the model should be told what was at the name, got: %v", out)
+	}
+}

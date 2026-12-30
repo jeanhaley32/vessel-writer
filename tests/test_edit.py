@@ -542,5 +542,31 @@ class AssistantEditListeningTest(unittest.TestCase):
         self.assertIn("+The owner added MARKED.", self.next_diff(count))
 
 
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+class LiveOnlyTest(unittest.TestCase):
+    def test_a_deleted_document_is_served_unless_only_a_live_one_is_asked_for(self):
+        server = Server()
+        self.addCleanup(server.stop)
+
+        def get(query):
+            status, body, _ = server.request("GET", f"/api/doc?{query}")
+            return status, json.loads(body)
+
+        server.request("PUT", "/api/doc", {"path": "gone.md", "content": "old"})
+        self.assertEqual(get("path=gone.md&live=1")[1]["content"], "old")
+        server.request("POST", "/api/delete", {"path": "gone.md"})
+        status, body = get("path=gone.md")
+        self.assertEqual((status, body["content"]), (200, "old"), "the pages still read it")
+        self.assertEqual(get("path=gone.md&live=1"), (410, {"detail": "that document is deleted"}))
+        self.assertEqual(get("path=gone.md&live=1&collab=1")[0], 410)
+        self.assertEqual(get("path=never.md&live=1")[0], 404)
+        # A new document at the name, as the adapter makes one: the deleted text stays in the history.
+        status, _, _ = server.request("PUT", "/api/doc", {"path": "gone.md", "content": "new", "create": True,
+                                                          "external": True, "author": "assistant"})
+        self.assertEqual((status, get("path=gone.md&live=1")[1]["content"]), (200, "new"))
+        versions = json.loads(server.request("GET", "/api/history?path=gone.md")[1])["versions"]
+        self.assertEqual(len(versions), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -233,9 +233,12 @@ def _named(path: str, folder: bool = False) -> str:
 
 
 @app.get("/api/doc")
-async def get_doc(path: str, collab: bool = False):
-    doc = vfs.read(_named(path))
+async def get_doc(path: str, collab: bool = False, live: bool = False):
+    """A deleted document is served like any other, unless `live` asks for one that is not: it is then a 410."""
+    doc = vfs.read(_named(path), live_only=live)
     if doc is None:
+        if live and vfs.find(_named(path)):
+            raise HTTPException(410, "that document is deleted")
         raise HTTPException(404, "not found")
     if collab:
         session = _session(doc["path"], doc["content"])
