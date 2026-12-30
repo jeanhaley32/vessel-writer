@@ -106,6 +106,17 @@ try {
     const made = await browser.newContext({ timezoneId: "UTC", locale: "en-US", ...options });
     await made.addInitScript(() => { if (!localStorage.getItem("vwn.morning.showing")) localStorage.setItem("vwn.morning.showing", '["done","tomorrow"]'); });      // all in sight, unless a test says otherwise
     await made.clock.setFixedTime(new Date(at(TODAY, 8, 50)));
+    // Stands in for a server that sends each need's number (`no`) on its row.
+    await made.route(/\/api\/morning\/(latest|\d{4}-\d\d-\d\d)(\?|$)/, async (route) => {
+      try {
+        if (route.request().method() !== "GET") return await route.continue();
+        const response = await route.fetch();
+        if (!response.ok()) return await route.fulfill({ response });
+        const body = await response.json();
+        for (const row of [...body.morning.needs, ...body.carried, ...(body.three ?? [])]) row.no ??= body.numbers[row.id];
+        await route.fulfill({ response, json: body });
+      } catch { await route.abort().catch(() => {}); }      // the server is out of reach, or the page closed
+    });
     return made;
   }
   async function open(made, url = "next", init) {
@@ -517,7 +528,7 @@ try {
   same("a day is reachable by its address", [await address(page), await page.locator(".mo h1").innerText()],
     [`?morning=${YESTERDAY}`, new Date(YESTERDAY + "T12:00Z").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" })]);
   await page.goto(base + "next?morning=2001-01-01", { waitUntil: "load" });
-  await page.waitForSelector(".mo-say");
+  await page.waitForSelector(".mo-say:has-text('no morning')");
   same("a day with none says so", await page.locator(".mo-say").innerText(), "There is no morning for that day. Show the latest");
   await page.click('[data-key="latest"]');
   await page.waitForSelector(".mo-things li");

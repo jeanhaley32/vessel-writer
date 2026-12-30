@@ -16,17 +16,44 @@ export const unseen = (message) => message.by === "assistant" && !message.seen;
 
 // The things that need the owner: those listed, then those carried over, each with its number, the owner's tick and its conversation.
 export function things(page) {
-  return [...page.morning.needs, ...page.carried].map((item) => ({ item, number: own(page.numbers, item.id), mark: own(page.marks, item.id), talk: talkOf(page, "needs", item.id) }));
+  return [...page.morning.needs, ...page.carried].map((item) => ({ item, number: item.no, mark: own(page.marks, item.id), talk: talkOf(page, "needs", item.id) }));
 }
 
 // Today's three, above the list. One that is private has no id while those are hidden.
 export const three = (page) => (page.three ?? []).filter((need) => need.id)
-  .map((item) => ({ item, number: own(page.numbers, item.id), mark: own(page.marks, item.id), talk: talkOf(page, "needs", item.id) }));
+  .map((item) => ({ item, number: item.no, mark: own(page.marks, item.id), talk: talkOf(page, "needs", item.id) }));
 
-export const isDone = (page, need) => (need.id ? own(page.marks, need.id) === "done" : need.done);
+// One of the three whose conversation is handled is done too.
+export const isDone = (page, need) => (need.id ? own(page.marks, need.id) === "done" || !!talkOf(page, "needs", need.id)?.handled : need.done);
 export const allDone = (page) => page.three.length > 0 && page.three.every((need) => isDone(page, need));
 
 export const left = (page) => [...three(page), ...things(page)].filter((t) => !t.mark && !t.talk?.handled).length;
+
+// A handled row is off the page (today's three aside), whether the server still lists it or not. One with words on
+// their way or half written (`writing`, refs) stays, marked `held` and counted nowhere, until they are sent or cleared.
+// `had` remembers the rows of `open` and `writing`, to draw one the server has stopped listing.
+export function unhandled(page, open, writing, had) {
+  const copy = { ...page, kept: { ...page.kept }, morning: { ...page.morning, alerts: { ...page.morning.alerts }, tickets: { ...page.morning.tickets } } };
+  const { morning } = copy, { alerts, tickets } = morning;
+  const lists = [["needs", morning, "needs"], ["needs", copy, "carried"], ["prs", morning, "prs"], ["calendar", morning, "calendar"], ["alerts", alerts, "items"],
+    ["waiting", morning, "waiting"], ["handed", morning, "handed"], ["tickets", tickets, "changed"], ["tickets", tickets, "stuck"],
+    ...["calendar", "prs", "alerts", "waiting", "handed", "tickets"].map((part) => [part, copy.kept, part])];
+  for (const [part, holder, key] of lists) {
+    const sent = holder[key] ?? [], name = `${holder === copy.kept ? "kept." : ""}${key}`;
+    const handled = (id) => !!talkOf(page, part, id)?.handled;
+    sent.forEach((row, at) => {
+      const ref = `${part}:${row.id}`;
+      if (open.has(ref) || writing.has(ref)) had.set(ref, { name, row, at });
+    });
+    const rows = sent.filter((row) => !handled(row.id) || writing.has(`${part}:${row.id}`)).map((row) => (handled(row.id) ? { ...row, held: true } : row));
+    for (const [ref, was] of had) {
+      if (was.name !== name || !writing.has(ref) || !handled(was.row.id) || sent.some((row) => row.id === was.row.id)) continue;
+      rows.splice(was.at, 0, { ...was.row, held: true });
+    }
+    if (holder[key] || rows.length) holder[key] = rows;
+  }
+  return copy;
+}
 
 // A row's own words for itself, wherever it is on the page.
 export function wordsOf(page, part, id) {
@@ -37,12 +64,14 @@ export function wordsOf(page, part, id) {
   return row?.what ?? row?.name ?? row?.title ?? row?.from ?? "";
 }
 
-// What the assistant has said that the owner has not seen, on this page's day or on a day it does not show.
+// What the assistant has said that the owner has not seen, on this page's day or on a day it does not show. What was
+// said on a row that is `handled`, and so off the page, is still told, but marks nothing.
 export function news(page) {
   const found = [];
   for (const [part, on] of Object.entries(page.talk)) {
     for (const [id, talk] of Object.entries(on)) {
-      for (const m of talk.messages.filter(unseen)) found.push({ part, id, date: page.date, key: m.id, text: m.text, about: wordsOf(page, part, id) });
+      const handled = !!talk.handled && !(part === "needs" && page.three?.some((need) => need.id === id));
+      for (const m of talk.messages.filter(unseen)) found.push({ part, id, date: page.date, key: m.id, text: m.text, about: wordsOf(page, part, id), handled });
     }
   }
   for (const { date, part, id, what } of page.elsewhere) found.push({ part, id, date, key: `${date}/${part}/${id}`, text: what });

@@ -9,12 +9,15 @@
 .next .mo :is(ol, ul) { list-style: none; }
 .next .mo a { color: inherit; text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
 .next .mo a:hover { text-decoration-color: var(--accent); }
-.next .mo :is(a, button, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.next .mo :is(a, button, textarea, h2):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .next .mo button:disabled { opacity: .4; cursor: default; }
 .next .mo > #show-back { position: sticky; top: var(--s-2); z-index: 3; display: flex; width: max-content; margin: var(--s-2) var(--s-3) 0; border: 1px solid var(--rule); background: var(--surface); }
 .next .mo .mo-shown { background: var(--mark); box-shadow: 0 0 0 4px var(--mark); }
 .mo-num { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .86em; font-variant-numeric: tabular-nums; }
 .mo-quiet { color: var(--ink-3); }
+/* a row's number, before its title: one width, so that titles start in line */
+.mo-id { display: inline-block; min-width: 3ch; margin-right: var(--s-2); color: var(--ink-3); font: 400 var(--fs-2) ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums; text-align: right; text-decoration: none; }
 .mo-missing { color: var(--bad); }
 
 .mo-top { display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-5); align-items: end; justify-content: space-between; }

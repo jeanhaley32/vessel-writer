@@ -1,7 +1,7 @@
 // Draws one morning: what needs the owner, their open pull requests, the alerts and who is waiting beside the day's meetings and the tickets.
 // Everything in a morning came through the assistant from mail, chat and tickets, so text is only ever set as text,
 // and a link is followed only when it is http, https, slack, mailto, a document of this writer or a path on its address.
-import { allDone, isDone, talkOf, things, three, unseen } from "./morning-store.js?v=n13";
+import { allDone, isDone, talkOf, things, three, unseen } from "./morning-store.js?v=n14";
 
 const DAY_PX = 58, HOUR = 36e5, SHORT = 45 * 6e4, DRAWN_AT_LEAST = 27 * 6e4;      // the last: what a meeting's box covers
 const WEB = /^(https?:|slack:|mailto:)/i, DOC = /^doc:/i, HERE = /^\/(?![/\\])/;      // the last: a path on this address
@@ -50,6 +50,17 @@ export function link(text, url, openDoc) {
   a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
   return a;
 }
+
+// The number that is an item's for good, the same on every part. None where the server sends none.
+function numbered(item, className = "mo-id") {
+  if (item.no == null) return null;
+  const node = el("span", className, String(item.no));
+  node.setAttribute("role", "img");
+  node.setAttribute("aria-label", `Number ${item.no}`);
+  return node;
+}
+
+const counted = (list) => list.filter((row) => !row.held);      // a handled row that is still in sight counts nowhere
 
 // ---- the panels ----
 function sourceOf(page, id) { return page.morning.sources.find((s) => s.id === id); }
@@ -110,7 +121,7 @@ function talkable(node, page, how, part, id, name) {
 }
 
 // Rows the latest listing left out, kept for what was said on them.
-function gone(page, how, part, name, body = (item) => [el("div", "mo-head", el("b", "", link(name(item), item.link, how.openDoc)))]) {
+function gone(page, how, part, name, body = (item) => [el("div", "mo-head", el("b", "", numbered(item), link(name(item), item.link, how.openDoc)))]) {
   const list = page.kept[part] ?? [];
   return list.length ? [el("h3", "", "No longer listed"), el("ul", "mo-rows", ...list.map((item) =>
     talkable(el("li", "", ...body(item)), page, how, part, item.id, name(item))))] : [];
@@ -130,7 +141,7 @@ function needs(page, how) {
   // One that is out of the list stays while its conversation is open, or the assistant points at it.
   const inSight = (t) => !kept[t.mark] || how.showing.has(t.mark) || how.open.has("needs:" + t.item.id) || how.brought === "needs:" + t.item.id;
   const listed = all.filter((t) => t.mark !== "tomorrow"), shown = [...listed, ...kept.tomorrow].filter(inSight);
-  const list = el("ol", "mo-things", ...shown.map(({ item, number, mark, talk }) => {
+  const list = el("ol", "mo-things", ...shown.map(({ item, mark, talk }) => {
     const done = mark === "done", off = mark === "tomorrow", id = item.id, ref = "needs:" + id;
     how.drawn.add(ref);
     const act = (label, verb, run) => {
@@ -138,7 +149,7 @@ function needs(page, how) {
       b.disabled = !page.latest;
       return b;
     };
-    const row = el("li", [done && "mo-done", off && "mo-off", talk?.handled && "mo-is-handled"].filter(Boolean).join(" "), el("span", "mo-rank", String(number ?? "")),
+    const row = el("li", [done && "mo-done", off && "mo-off", talk?.handled && "mo-is-handled"].filter(Boolean).join(" "), numbered(item, "mo-rank") ?? el("span", "mo-rank"),
       el("div", "mo-body", el("p", "mo-what", link(item.what, item.link, how.openDoc)), el("p", "mo-why", item.why),
         el("p", "mo-meta", off && el("b", "", "Tomorrow"), page.unfinished?.ids.includes(id) && el("b", "", lastThree(page)), item.due && el("span", item.urgent ? "mo-now" : "", item.due),
           el("span", "mo-quiet", sourceOf(page, item.source)?.name ?? item.source_name ?? item.source)),
@@ -179,18 +190,18 @@ const pullLinks = (how, item) => el("p", "mo-pulls", ...pullsOf(item).map((p) =>
 // Where a row is the same work as a need, it says how that need stands and can make it one of today's three.
 function prRow(page, how, item) {
   const need = item.need && [...three(page), ...things(page)].find((t) => t.item.id === item.need);
-  const chosen = !!need && page.three.some((n) => n.id === item.need), done = need?.mark === "done", off = need?.mark === "tomorrow";
+  const chosen = !!need && page.three.some((n) => n.id === item.need), done = need?.mark === "done" || !!need?.talk?.handled, off = need?.mark === "tomorrow";
   const meta = el("p", "mo-meta", off && el("b", "", "Tomorrow"), chosen && el("b", "", "One of today's three"), done && el("span", "mo-handled", "Done"),
     item.who && el("span", "", `Whose move: ${item.who}`));
   return talkable(el("li", done ? "mo-is-done" : "",
-    el("div", "mo-head", el("b", "", item.title), item.since && el("span", "mo-num mo-quiet", long(Date.parse(page.morning.generated) - Date.parse(item.since)))),
+    el("div", "mo-head", el("b", "", numbered(item), item.title), item.since && el("span", "mo-num mo-quiet", long(Date.parse(page.morning.generated) - Date.parse(item.since)))),
     pullLinks(how, item), el("p", "", item.status), el("p", "mo-step", el("b", "", "Next: "), item.next), meta.childNodes.length > 0 && meta,
     need && !chosen && !done && !off && page.latest && el("div", "mo-acts", button("One of today's three", "pr-pick:" + item.id, () => how.pick(item.need)))),
   page, how, "prs", item.id, item.title);
 }
 
 function pullRequests(page, how) {
-  const list = page.morning.prs ?? [], left = gone(page, how, "prs", (i) => i.title, (i) => [el("div", "mo-head", el("b", "", i.title)), pullLinks(how, i)]);
+  const list = page.morning.prs ?? [], left = gone(page, how, "prs", (i) => i.title, (i) => [el("div", "mo-head", el("b", "", numbered(i), i.title)), pullLinks(how, i)]);
   if (!list.length && !left.length) return null;
   const since = (i) => (i.since ? Date.parse(i.since) : Number.MAX_SAFE_INTEGER);
   const ul = (items) => items.length > 0 && el("ul", "mo-rows", ...items.map((item) => prRow(page, how, item)));
@@ -204,7 +215,7 @@ function pullRequests(page, how) {
     fold.setAttribute("aria-expanded", String(on));
     return [el("h3", "", fold), ul(some.filter((i) => on || how.open.has("prs:" + i.id) || how.brought === "prs:" + i.id))];
   });
-  const count = list.reduce((n, i) => n + pullsOf(i).length, 0);
+  const count = counted(list).reduce((n, i) => n + pullsOf(i).length, 0);
   return el("section", "mo-panel mo-prs", heading("Open PRs", count ? `${count} open` : "nothing"), ...groups, ...left);
 }
 
@@ -224,13 +235,13 @@ function todaysThree(page, how) {
   const mine = new Map(three(page).map((t) => [t.item.id, t]));
   const card = (need) => {
     if (!need.id) return el("li", "mo-quiet", "Private");
-    const { id } = need, ref = "needs:" + id, { number, talk } = mine.get(id), done = isDone(page, need), inHand = page.focus === id;
+    const { id } = need, ref = "needs:" + id, { talk } = mine.get(id), done = isDone(page, need), inHand = page.focus === id;
     how.drawn.add(ref);
     const node = el("li", [done && "mo-done", inHand ? "mo-in-hand" : page.focus && "mo-aside"].filter(Boolean).join(" "),
-      el("p", "mo-what", el("span", "mo-rank", String(number ?? "")), link(need.what, need.link, how.openDoc)), inHand && el("p", "mo-why", need.why),
+      el("p", "mo-what", numbered(need, "mo-rank"), link(need.what, need.link, how.openDoc)), inHand && el("p", "mo-why", need.why),
       need.next && !done && el("p", "mo-step", el("b", "", "Next: "), need.next),
       line(how, ref, talk), thread(how, ref, talk),
-      el("div", "mo-acts", page.latest && button(done ? "Undo" : "Done", "done:" + id, () => how.mark(id, done ? "none" : "done")),
+      el("div", "mo-acts", page.latest && !talk?.handled && button(done ? "Undo" : "Done", "done:" + id, () => how.mark(id, done ? "none" : "done")),
         page.latest && !done && (inHand ? button("Put down", "work:" + id, () => how.putDown(id)) : button("Work on this", "work:" + id, () => how.work(id))),
         page.latest && !done && button("Back to the list", "back:" + id, () => how.back(id)), talkButton(how, ref, need.what, "tool boxed")));
     node.dataset.row = ref;
@@ -278,7 +289,7 @@ function calendar(page, how) {
     if (whole && gap >= HOUR) { place(el("p", "mo-free", `${long(gap)} free`), y_(free) + ((gap / HOUR) * DAY_PX) / 2 - 9); most = Math.max(most, gap); }
     if (e.edge) break;
     const box = el("div", "mo-meet" + (page.hide_private && e.private ? " mo-private" : "") + (e.optional ? " mo-maybe" : "") + (e.to - e.from < SHORT ? " mo-short" : ""),
-      el("b", "", link(e.title, e.link, how.openDoc)), " ", el("span", "mo-num mo-quiet", time(e.start)), e.prep && el("p", "", e.prep));
+      numbered(e), el("b", "", link(e.title, e.link, how.openDoc)), " ", el("span", "mo-num mo-quiet", time(e.start)), e.prep && el("p", "", e.prep));
     box.style.height = Math.max(26, y_(e.to) - y_(e.from)) + "px";
     box.style.setProperty("--lane", e.lane);
     box.style.setProperty("--lanes", e.lanes);
@@ -296,7 +307,7 @@ function calendar(page, how) {
   }
   const now = Date.now();
   if (isoDay(new Date(now)) === date && now >= at(first) && now <= at(last)) place(el("div", "mo-nowline"), y_(now));
-  const count = many(listed.length, "meeting");
+  const count = many(counted(listed).length, "meeting");
   return panel(page, "today", "Today", most ? `${count}, longest gap ${long(most)}` : count, "calendar", (whole || listed.length > 0) && day,
     talks(page, how));
 }
@@ -309,7 +320,7 @@ function talks(page, how) {
     const ref = "calendar:" + e.id, talk = talkOf(page, "calendar", e.id);
     how.drawn.add(ref);
     if (!talk && !how.open.has(ref)) return null;
-    const row = el("li", "", el("p", "mo-meeting", el("b", "", e.title), " ", el("span", "mo-num mo-quiet", time(e.start)), e.gone && el("span", "mo-quiet", " No longer listed")),
+    const row = el("li", "", el("p", "mo-meeting", numbered(e), el("b", "", e.title), " ", el("span", "mo-num mo-quiet", time(e.start)), e.gone && el("span", "mo-quiet", " No longer listed")),
       line(how, ref, talk), thread(how, ref, talk));
     row.dataset.row = ref;
     return row;
@@ -321,6 +332,7 @@ function alerts(page, how) {
   const { from, to, items } = page.morning.alerts, a = Date.parse(from), b = Date.parse(to);
   const going = (item) => item.fired.find((f) => f[1] === null);
   const on = items.filter(going), off = items.filter((item) => !going(item));
+  const [still, cleared] = [on, off].map((list) => counted(list).length);
   const row = (item) => {
     const track = el("div", "mo-track"), open = going(item);
     const total = item.fired.reduce((sum, f) => sum + (Date.parse(f[1] ?? to) - Date.parse(f[0])), 0);
@@ -334,14 +346,14 @@ function alerts(page, how) {
     }
     track.setAttribute("role", "img");
     track.setAttribute("aria-label", `fired ${many(item.fired.length, "time")}, ${long(total)} in all`);
-    return talkable(el("li", "mo-tape", el("p", "", el("span", "mo-name", link(item.name, item.link, how.openDoc)), " ",
+    return talkable(el("li", "mo-tape", el("p", "", numbered(item), el("span", "mo-name", link(item.name, item.link, how.openDoc)), " ",
       el("span", `mo-num mo-${item.severity}-text`, open ? `on for ${long(b - Date.parse(open[0]))}`
         : item.fired.length > 1 ? `${item.fired.length} times` : long(total))), track,
       el("p", "mo-about", item.note, item.week > 3 && ` Fired ${item.week} times this week.`)), page, how, "alerts", item.id, item.name);
   };
   const list = (title, rows) => (rows.length ? [el("h3", "", title), el("ul", "", ...rows.map(row))] : []);
   const s = sourceOf(page, "alerts");
-  return panel(page, "alerts", "Alerts", items.length ? `${on.length} going on, ${off.length} cleared` : unless(page, "0 going on, 0 cleared"), "alerts",
+  return panel(page, "alerts", "Alerts", items.length ? `${still} going on, ${cleared} cleared` : unless(page, "0 going on, 0 cleared"), "alerts",
     items.length > 0 && el("div", "mo-axis", el("span"), el("span", "", el("span", "", time(from)), el("span", "", time(to)))),
     ...list("Still going on", on), ...list("Fired and cleared", off), !items.length && s?.ok && !page.private_hidden && el("p", "mo-quiet", "Nothing fired."),
     ...gone(page, how, "alerts", (i) => i.name));
@@ -356,7 +368,7 @@ function waiting(page, how) {
   return el("section", "mo-panel mo-waiting", heading("Waiting on you", list.length ? "oldest first" : bad.length ? "not all checked" : unless(page, "nobody"), !list.length && bad.length > 0),
     ...bad.map((s) => el("p", "mo-missing", `${s.name} is missing from this list: ${s.note}.`)),
     rows(page, how, "waiting", list, (i) => i.from,
-      (i) => [el("b", "", link(i.from, i.link, how.openDoc)), el("span", "mo-num mo-quiet", long(Date.parse(page.morning.generated) - Date.parse(i.since)))],
+      (i) => [el("b", "", numbered(i), link(i.from, i.link, how.openDoc)), el("span", "mo-num mo-quiet", long(Date.parse(page.morning.generated) - Date.parse(i.since)))],
       (i) => [i.asks, " ", el("span", "", `(${i.where})`)]), ...gone(page, how, "waiting", (i) => i.from));
 }
 
@@ -366,13 +378,13 @@ function handed(page, how) {
   if (!list.length && !left.length) return null;
   return el("section", "mo-panel mo-handed", heading("Waiting on others", list.length ? "oldest first" : "nothing"),
     rows(page, how, "handed", list, (i) => i.who,
-      (i) => [el("b", "", link(i.who, i.link, how.openDoc)), el("span", "mo-num mo-quiet", long(Date.parse(page.morning.generated) - Date.parse(i.since)))],
+      (i) => [el("b", "", numbered(i), link(i.who, i.link, how.openDoc)), el("span", "mo-num mo-quiet", long(Date.parse(page.morning.generated) - Date.parse(i.since)))],
       (i) => [i.what, i.expected && " ", i.expected && el("span", "", `(expected ${i.expected})`)].filter(Boolean)), ...left);
 }
 
 function tickets(page, how) {
-  const { changed, stuck } = page.morning.tickets, title = (i) => el("b", "", link(i.title, i.link, how.openDoc));
-  return panel(page, "tickets", "Tickets", changed.length || stuck.length ? `${changed.length} changed, ${stuck.length} stuck` : unless(page, "0 changed, 0 stuck"), "tickets",
+  const { changed, stuck } = page.morning.tickets, title = (i) => el("b", "", numbered(i), link(i.title, i.link, how.openDoc));
+  return panel(page, "tickets", "Tickets", changed.length || stuck.length ? `${counted(changed).length} changed, ${counted(stuck).length} stuck` : unless(page, "0 changed, 0 stuck"), "tickets",
     changed.length > 0 && el("h3", "", "Changed since yesterday"),
     changed.length > 0 && rows(page, how, "tickets", changed, (i) => i.title, (i) => [title(i), el("span", "mo-num mo-quiet", i.id)], (i) => [i.change]),
     stuck.length > 0 && el("h3", "", "Stuck"),

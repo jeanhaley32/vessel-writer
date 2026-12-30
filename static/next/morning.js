@@ -2,11 +2,11 @@
 // (?morning, ?morning=2026-12-29) and the way back. The document underneath stays open, its session saving what was
 // typed; it is only covered, and made inert so that nothing is typed into it unseen. Loaded only where the part is on.
 import { api } from "./api.js?v=n2";
-import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n20";
-import { allDone, left, MorningStore, news, talkOf, things, three, unseen } from "./morning-store.js?v=n13";
+import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n21";
+import { allDone, left, MorningStore, news, talkOf, things, three, unhandled, unseen, wordsOf } from "./morning-store.js?v=n14";
 
 const SHOWING = "vwn.morning.showing";          // which kinds of things out of the list are in sight all the same
-const STYLE = "static/next/morning.css?v=n19";
+const STYLE = "static/next/morning.css?v=n20";
 const REDRAW_MS = 60000, NOTE_CAP = 2000;      // redrawn for the time: the line at now, and a day that has ended
 const MARKED_MS = 3000, SOON = 20;             // how long a row pointed at stays marked, and tenths of a second it is waited for
 const JUST_SENT_MS = 120000;                   // how long after a message its row is still where the talking is
@@ -28,6 +28,8 @@ class Morning {
   #address = "?morning"; #timer = null;
   // by ref (morning-draw.js): the conversations unfolded, what is written in them, and those a message is leaving
   #open = new Set(); #drafts = new Map(); #sending = new Set();
+  #had = new Map(); #held = new Set();      // rows remembered, and those handled that stay for what is written on them
+  #before = null;      // the latest morning as it last was, for the words of a row that has since left it
   #told = new Set();      // messages the server has been told were seen
   #heard = new Set(); #listening = false;      // news already known of, and whether the first reading is done
   #refocus = null;      // the control to give the focus back to once the page is drawn again
@@ -224,10 +226,12 @@ class Morning {
       const count = latest ? left(latest) : 0, fresh = latest ? news(latest) : [];
       this.#count.textContent = count || "";
       this.#count.hidden = !count;
-      this.#dot.hidden = !fresh.length;
+      const marked = fresh.some((item) => !item.handled);
+      this.#dot.hidden = !marked;
       this.#button.title = [count ? `${count} ${count === 1 ? "thing" : "things"} left this morning` : "What needs you today",
-        fresh.length && `new from ${this.#assistant}`].filter(Boolean).join(", ");
+        marked && `new from ${this.#assistant}`].filter(Boolean).join(", ");
       this.#announce(fresh);
+      this.#before = latest;
     }
     if (this.shown) { this.#title(); this.#draw(); }
   }
@@ -239,7 +243,7 @@ class Morning {
       if (this.#heard.has(item.key)) continue;
       this.#heard.add(item.key);
       if (this.#listening && !this.shown && this.#root) {
-        this.#arrivals.tell({ from: "morning", who: this.#assistant, text: item.text, quote: item.about, open: () => this.#goTo(item.date, `${item.part}:${item.id}`) });
+        this.#arrivals.tell({ from: "morning", who: this.#assistant, text: item.text, quote: item.about || (this.#before && wordsOf(this.#before, item.part, item.id)), open: () => this.#goTo(item.date, `${item.part}:${item.id}`) });
       }
     }
     this.#listening = true;
@@ -260,6 +264,8 @@ class Morning {
     const active = this.#root.contains(document.activeElement) ? document.activeElement : null;
     const key = this.#refocus ?? active?.dataset.key, caret = active?.tagName === "TEXTAREA" ? [active.selectionStart, active.selectionEnd] : null;
     const say = (...words) => el("p", "mo-say", ...words), drawn = new Set();
+    const from = active?.closest("[data-row]"), panel = from?.closest(".mo-panel");
+    const after = panel ? [...panel.querySelectorAll("[data-row]")] : [];
     let content;
     if (this.#store.hiding === "failed") {
       content = [say("What is private could not be hidden, so nothing is shown here. ", button("Try again", "private", () => this.#press(true)))];
@@ -268,7 +274,10 @@ class Morning {
       content = date ? [say("There is no morning for that day. ", button("Show the latest", "latest", () => this.show(null, { push: false })))]
         : [el("h1", "", "Morning"), say(`A page of what needs you today, from your calendar, messages, tickets and alerts. ${this.#assistant} fills it in, and has not put anything here yet.`)];
     } else {
-      content = drawMorning(page, { assistant: this.#assistant, today: isoDay(new Date()), open: this.#open, drawn, showing: this.#showing, brought: this.#brought, show: (kind, on) => this.#sift(kind, on),
+      const writing = new Set([...this.#sending, ...[...this.#drafts].filter(([, text]) => text.trim()).map(([ref]) => ref)]);
+      const view = unhandled(page, this.#open, writing, this.#had);
+      this.#held = new Set([...writing].filter((ref) => talkOf(page, ...rowOf(ref))?.handled));
+      content = drawMorning(view, { assistant: this.#assistant, today: isoDay(new Date()), open: this.#open, drawn, showing: this.#showing, brought: this.#brought, show: (kind, on) => this.#sift(kind, on),
         mark: (id, mark) => this.#save(this.#store.mark(id, mark)), work: (id) => this.#work(id),
         pick: (id) => this.#pick(id), back: (id) => this.#save(this.#store.three(id, { back: true })), nextThree: () => this.#save(this.#store.nextThree()), putDown: (id) => this.#save(this.#store.three(id, { focus: false })), notNow: (id) => this.#save(this.#store.notNow(id)),
         editing: this.#editing, edit: (on) => { this.#editing = on; this.#draw(); }, askLink: (one) => this.#askLink(one),
@@ -279,15 +288,28 @@ class Morning {
       if (failed) content.unshift(el("p", "mo-stale", "The server could not be reached, so this may be out of date."));
     }
     this.#page.replaceChildren(...content);
+    for (const h of this.#root.querySelectorAll(".mo-panel > h2")) {      // where the focus goes when a part's rows are gone
+      h.tabIndex = -1;
+      h.dataset.key = "heading:" + h.parentElement.classList[1];
+    }
     if (this.#marked) this.#point(this.#marked);
     const again = key && this.#root.querySelector(`[data-key="${CSS.escape(key)}"]`);
     if (page) this.#refocus = null;
+    if (!again && page && from && talkOf(page, ...rowOf(from.dataset.row))?.handled) this.#moveOn(from, panel, after);
     if (again) {
       again.focus({ preventScroll: true });
       if (caret && key === active.dataset.key) again.setSelectionRange(...caret);
     }
     if (page && this.#scroll !== null) { this.#root.scrollTop = this.#scroll; this.#scroll = null; }
     this.#seen();
+  }
+
+  // The focus was on a handled row that has left: to the row after it, or the part's heading, and never to the body.
+  #moveOn(from, panel, rows) {
+    const control = (ref) => this.#root.querySelector(`[data-row="${CSS.escape(ref)}"] :is(button, a[href], textarea)`);
+    let to = [from, ...rows.slice(rows.indexOf(from) + 1)].reduce((found, row) => found ?? control(row.dataset.row), null);
+    to ??= this.#root.querySelector(`.${panel.classList[1]} > h2`);
+    (to ?? this.#root).focus({ preventScroll: true });
   }
 
   // What an unfolded conversation shows, on a page that is on show in a window that is, has been seen.
@@ -369,7 +391,10 @@ class Morning {
     Object.assign(box, { rows: 2, maxLength: NOTE_CAP, value: this.#drafts.get(ref) ?? "", placeholder: `Write to ${this.#assistant} about this` });
     box.dataset.key = "draft:" + ref;
     box.setAttribute("aria-label", "Your message");
-    box.oninput = () => this.#drafts.set(ref, box.value);
+    box.oninput = () => {
+      this.#drafts.set(ref, box.value);
+      if (this.#held.has(ref) && !box.value.trim()) this.#draw();      // handled, and nothing left to keep it for
+    };
     box.onkeydown = (e) => {
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.#fold(ref); }
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (listed) this.#send(ref); }

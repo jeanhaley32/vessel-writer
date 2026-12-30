@@ -84,6 +84,21 @@ try {
     const made = await browser.newContext({ timezoneId: "UTC", locale: "en-US", ...options });
     await made.addInitScript(() => { if (!localStorage.getItem("vwn.morning.showing")) localStorage.setItem("vwn.morning.showing", '["done","tomorrow"]'); });      // all in sight, unless a test says otherwise
     await made.clock.setFixedTime(new Date(at(TODAY, 8, 50)));
+    // Stands in for a server that no longer lists a handled row, today's three aside.
+    await made.route(/\/api\/morning\/(latest|\d{4}-\d\d-\d\d)(\?|$)/, async (route) => {
+      try {
+        const response = await route.fetch();
+        if (route.request().method() !== "GET" || !response.ok()) return await route.fulfill({ response });
+        const body = await response.json(), m = body.morning;
+        const listed = (part, rows = []) => rows.filter((row) => !body.talk[part]?.[row.id]?.handled);
+        m.needs = listed("needs", m.needs);
+        body.carried = listed("needs", body.carried);
+        for (const part of ["calendar", "waiting"]) m[part] = listed(part, m[part]);
+        m.alerts.items = listed("alerts", m.alerts.items);
+        for (const list of ["changed", "stuck"]) m.tickets[list] = listed("tickets", m.tickets[list]);
+        await route.fulfill({ response, json: body });
+      } catch { await route.abort().catch(() => {}); }
+    });
     return made;
   }
   async function open(made, url = "next?morning") {
@@ -199,24 +214,79 @@ try {
   await shot(page, "morning-talk-meeting", `[data-thread="calendar:${planning}"]`);
   await key(page, "close:calendar:" + planning).click();
 
-  // ---- handled ----
+  // ---- handled: the row leaves at once ----
+  const rowAt = (ref) => page.locator(`.mo [data-row="${ref}"]`);
+  const gone = (ref) => page.waitForSelector(`.mo [data-row="${ref}"]`, { state: "detached" });
+  const focused = () => page.evaluate(() => { const at = document.activeElement;
+    return at.closest("[data-row]")?.dataset.row ?? (at.tagName === "H2" ? `heading of ${at.closest(".mo-panel").classList[1]}` : at.tagName); });
+  const undo = (id, part = "needs") => send("POST", "api/morning/handled", { date: TODAY, part, id, handled: false });
   same("two things left", await badge(page), "2");
+  await key(page, "talk:needs:disk").click();
   await assistant("needs", "disk", "I cleared the old images. The disk is at 61% and the alert has stopped.", { handled: true });
-  await page.waitForSelector(".mo-is-handled");
-  same("handled is said on the row and is no longer left, and it is not the owner's Done",
-    [await text(page, ".mo-is-handled .mo-line"), await badge(page), await text(page, ".mo-needs h2 small"), await page.locator(".mo-things li.mo-done").count()],
-    [["1 message 1 new Handled Undo"], "1", ["1 left"], 0]);
-  await key(page, "count:needs:disk").click();
-  await until(() => seen("needs", "disk"), [true]);
-  await page.waitForSelector(".mo-is-handled .mo-dot", { state: "detached" });
-  await shot(page, "morning-talk-handled", '[data-thread="needs:disk"]');
-  await key(page, "unhandle:needs:disk").click();
-  await page.waitForSelector(".mo-is-handled", { state: "detached" });
-  same("Undo takes it off in one click, and the thing counts again", [await badge(page), await until(() => badge(other), "2"), await page.locator(".mo-thread .mo-handled").count()], ["2", "2", 0]);
+  await gone("needs:disk");
+  same("a handled row goes, its open conversation with it, and counts nowhere",
+    [await badge(page), await text(page, ".mo-needs h2 small"), await dot(page), await threads(page), await page.locator(".mo-handled").count()], ["1", ["1 left"], false, [], 0]);
+  same("the focus goes to the next row", await focused(), "needs:review");
+  await undo("disk");
+  await rowAt("needs:disk").waitFor();
+  await key(page, "talk:needs:review").click();
+  await page.keyboard.type("Wait, one thing");
+  await assistant("needs", "review", "Approved it for you.", { handled: true });
+  await page.waitForSelector('[data-thread="needs:review"] .mo-by-assistant');
+  same("a half-written message keeps its row, which is not counted",
+    [await page.locator('[data-thread="needs:review"] textarea').inputValue(), await badge(page), await text(page, ".mo-needs h2 small")], ["Wait, one thing", "1", ["1 left"]]);
+  await page.locator('[data-thread="needs:review"] textarea').fill("");
+  await gone("needs:review");
+  same("emptied, the row goes, and the focus to the heading", await focused(), "heading of mo-needs");
+  await undo("review");
+  await rowAt("needs:review").waitFor();
+  if (await page.locator('[data-thread="needs:review"]').count()) await key(page, "close:needs:review").click();
+  await key(page, "talk:needs:review").click();
+  await page.keyboard.type("Thanks");
+  await assistant("needs", "review", "Merged too.", { handled: true });
+  await page.waitForSelector('[data-thread="needs:review"] .mo-msg:has-text("Merged too")');
+  await page.keyboard.press("Enter");
+  await gone("needs:review");
+  same("sent, the row goes", [(await read()).talk.needs.review.messages.at(-1).text, await badge(page)], ["Thanks", "1"]);
+  await undo("review");
+  await rowAt("needs:review").waitFor();
   await assistant("alerts", "queue", "Raised the limit.", { handled: true });
-  await page.waitForSelector(".mo-tape .mo-handled");
-  same("other rows can be handled too", await text(page, ".mo-tape:has-text('Queue') .mo-line"), ["1 message 1 new Handled Undo"]);
+  await gone("alerts:queue");
+  same("other rows leave too, and out of their part's count", await text(page, ".mo-alerts h2 small"), ["1 going on, 0 cleared"]);
+  await undo("queue", "alerts");
+  await rowAt("alerts:queue").waitFor();
+  await send("POST", "api/morning/three", { date: TODAY, id: "disk" });
+  await page.waitForSelector('.mo-three li[data-row="needs:disk"]');
+  await assistant("needs", "disk", "Cleared again.", { handled: true });
+  await page.waitForSelector(".mo-three li.mo-done");
+  same("one of today's three stays, done, with no dead Done or Undo on the card",
+    [await text(page, ".mo-three h2 small"), await key(page, "done:disk").count(), await key(page, "unhandle:needs:disk").count(), await badge(page)], [["1 of 1 done"], 0, 1, "1"]);
+  await undo("disk");
+  await send("POST", "api/morning/three", { date: TODAY, id: "disk", back: true });
+  await page.waitForSelector('.mo-things li[data-row="needs:disk"]');
   await other.close();
+
+  // ---- numbers: the server's answer is stubbed to carry one on every row, pull requests and handed over included ----
+  const numbering = await context({ viewport: { width: 1600, height: 1000 } });
+  await numbering.route(/\/api\/morning\/latest/, async (route) => {
+    try {
+      const response = await route.fetch(), body = await response.json(), m = body.morning;
+      m.prs = [{ id: "p1", group: "comments", title: "Several", prs: [{ repo: "example/widgets", number: 7 }] },
+        { id: "p2", group: "comments", title: "Single", repo: "example/widgets", number: 8 }];
+      m.handed = [{ id: "h1", who: "Cy Sample", what: "Send the notes", since: at(YESTERDAY, 9) }];
+      let n = 40;
+      for (const row of [...m.needs, ...m.prs, ...m.calendar, ...m.alerts.items, ...m.waiting, ...m.handed, ...m.tickets.changed, ...m.tickets.stuck]) row.no = n++;
+      await route.fulfill({ response, json: body });
+    } catch { /* closed meanwhile */ }
+  });
+  const counted = await open(numbering);
+  await counted.waitForSelector(".mo-id");
+  same("every row of every part shows its number", await counted.locator(".mo [role=img][aria-label^=Number]").evaluateAll((all) => all.map((e) => Number(e.textContent))).then((all) => [...new Set(all)].sort()),
+    Array.from({ length: 13 }, (_, i) => 40 + i));
+  same("before the title, with a label", [await text(counted, ".mo-rank"), await counted.locator(".mo-meet .mo-id").first().evaluate((e) => [e.nextElementSibling.tagName, e.getAttribute("aria-label")])],
+    [["40", "41"], ["B", "Number 44"]]);
+  same("a pull request's own number stays its own", [await text(counted, '[data-row="prs:p2"] .mo-id'), await text(counted, '[data-row="prs:p2"] .mo-pulls')], [["43"], ["example/widgets#8"]]);
+  await numbering.close();
 
   // ---- while the page is not on show ----
   await page.goto(base + "next?doc=Note.md", { waitUntil: "load" });
