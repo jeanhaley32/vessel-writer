@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 
 import siteconfig
+import textclean
 
 log = logging.getLogger("vessel-writer.statefile")
 
@@ -25,9 +26,12 @@ STATE_DIR = siteconfig.STATE_DIR
 
 
 def load(name: str, default):
+    """What save() was given, less any half of a character it held (textclean)."""
     path = STATE_DIR / f"{name}.json"
     try:
-        return json.loads(path.read_text())
+        raw = path.read_text()
+        value = json.loads(raw)
+        return textclean.clean(value) if textclean.SUSPECT.search(raw.encode("utf-8", "surrogatepass")) else value
     except FileNotFoundError:
         return default
     except (OSError, ValueError) as exc:

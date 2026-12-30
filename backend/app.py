@@ -42,6 +42,7 @@ import school
 import mergework
 import pycrdt
 import siteconfig
+import textclean
 import textdiff
 from blobstore import BlobDamaged
 from vfs import VFS, BadPath, norm as _norm
@@ -84,6 +85,7 @@ async def blob_damaged(request: Request, exc: BlobDamaged):
                                    "changed. An earlier version may still be whole: see its history."}, status_code=500)
 
 
+app.add_middleware(textclean.Middleware)
 app.add_middleware(features.FeatureGate)
 app.add_middleware(guest.GuestGate)
 app.add_middleware(school.SchoolGate)

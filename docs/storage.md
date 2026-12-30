@@ -16,12 +16,19 @@ is taken gets a number. Versions, comments, boards, workspaces, books, hidden
 folders and the links in documents that are not deleted follow, and each rename
 is logged and kept in the index.
 
+Half of a character (a lone surrogate, which a string cut through an emoji ends
+in) cannot be written as UTF-8. In a request, and in a state file that was
+written with one, it is replaced by U+FFFD; at either end of a comment's quote it
+is dropped, so that the quote is still found. `PUT /api/morning/<date>` and
+`/api/show` refuse such text instead.
+
 ```
 backend/
   app.py            FastAPI app: pages, document API, live co-editing sessions
   auth.py           owner-token authentication
   mergework.py      merges a whole-document write into a live session, in a worker process
   textdiff.py       bounded minimal diffs, for merging whole-document writes
+  textclean.py      takes lone surrogates out of what is sent and what is stored
   exporter.py       document downloads and zip exports (GET /api/export)
   vfs.py            the virtual filesystem over the blobs (SQLite + manifest)
   blobstore.py      content-addressed blob store
