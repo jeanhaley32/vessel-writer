@@ -100,6 +100,7 @@ _changed_at = 0.0
 _due_at = 0.0
 _pending: dict[str, str] = {}        # path -> content the next diff is taken against
 _last_sent: dict[str, str] = _restored.get("last_sent", {}) if _listening else {}
+_sending: list[dict[str, str]] = []  # what updates on their way were taken from and will leave behind
 _last_send_at = 0.0
 _last_sent_wall: float | None = None   # wall-clock time of the last delivered diff, for the "Rodin is reading" indicator
 _sent = 0
@@ -244,22 +245,29 @@ def _flush(now: bool = False):
             return
         batch = dict(_pending)
         _pending.clear()
-        vfs = _vfs
-    current = {}
-    for path in batch:
-        try:
-            current[path] = (vfs.read(path) or {}).get("content", "")
-        except OSError as e:      # left out, with what was last sent of it kept: it has not been emptied
-            log.warning("listening passed over %r: %s", path, e)
-    sections = [_section(path, batch[path], text) for path, text in current.items()]
-    sections = [s for s in sections if s]
-    if not sections:
-        with _lock:
+        # read with the lock held, so that no rename is carried over between the taking and the reading
+        current = {}
+        for path in list(batch):
+            try:
+                doc = _vfs.read(path)
+            except OSError as e:      # left out, with what was last sent of it kept: it has not been emptied
+                log.warning("listening passed over %r: %s", path, e)
+                continue
+            if doc is None:      # just renamed, and not yet said to be: it waits for that
+                _pending[path] = batch.pop(path)
+            else:
+                current[path] = doc["content"]
+        sections = [_section(path, batch[path], text) for path, text in current.items()]
+        sections = [s for s in sections if s]
+        if not sections:
             _last_sent.update(current)
             _persist_locked()
-        return
-    ok, error, permanent = _send(_message(sections))
+            return
+        _sending.extend((batch, current))      # a rename from here on changes their names too
+        message = _message(sections)
+    ok, error, permanent = _send(message)
     with _lock:
+        _sending[:] = [held for held in _sending if held is not batch and held is not current]
         _last_send_at = time.monotonic()
         if ok:
             _sent += 1
@@ -397,13 +405,34 @@ def _on_assistant_edit(path=None, rebase=None, **_):
             _persist_locked()
 
 
-def _on_repath(documents: dict, **_):
-    """The baselines follow their documents, or the whole of each would be sent again as new."""
+def _carry(moves: dict[str, str]):
+    """The baselines follow their documents (old -> new), or each would be told as emptied under its old name and
+    as new under the other. What was held for a new name was another document's, and is dropped."""
     with _lock:
-        held = [(baselines, old) for baselines in (_pending, _last_sent) for old in documents if old in baselines]
-        for baselines, old in held:
-            baselines[documents[old]] = baselines.pop(old)
-        if held:
+        for baselines in (_pending, _last_sent, *_sending):
+            moved = {new: baselines.pop(old) for old, new in moves.items() if old in baselines}
+            for new in moves.values():
+                baselines.pop(new, None)
+            baselines.update(moved)
+        if _listening:
+            if _pending and _timer is None:
+                _arm_locked()
+            _persist_locked()
+
+
+def _on_move(old=None, new=None, **_):
+    _carry({old: new})
+
+
+def _on_repath(documents: dict, **_):
+    _carry(documents)
+
+
+def _on_purge(path=None, **_):
+    """A purged document is not an emptied one, and whatever has its name next starts afresh."""
+    with _lock:
+        held = [baselines.pop(path) for baselines in (_pending, _last_sent, *_sending) if path in baselines]
+        if held and _listening:
             _persist_locked()
 
 
@@ -412,5 +441,7 @@ def _on_repath(documents: dict, **_):
 # settle timer even started.
 registry.on("on_change", _on_save)
 registry.on("on_assistant_edit", _on_assistant_edit)
+registry.on("on_move", _on_move)
 registry.on("on_repath", _on_repath)
+registry.on("on_purge", _on_purge)
 registry.route(router)

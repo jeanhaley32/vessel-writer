@@ -362,10 +362,13 @@ class _Sink:
         import http.server
         import threading
         received = self.received = []
+        gate = self.gate = threading.Event()      # cleared, it holds back the answer
+        gate.set()
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 received.append(json.loads(self.rfile.read(int(self.headers["content-length"])))["text"])
+                gate.wait(4)
                 self.send_response(200)
                 self.end_headers()
 

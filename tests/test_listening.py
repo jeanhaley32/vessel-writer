@@ -5,6 +5,7 @@ import sys
 import subprocess
 import os
 import json
+import threading
 import time
 import unittest
 
@@ -89,6 +90,79 @@ class WhenToSendTest(unittest.TestCase):
         self.assertTrue(self.set({"every": 30})["listening"])
         self.assertEqual(self.set({"listening": False})["every"], 30)
         self.assertEqual(self.send()[0], 409)
+
+
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+class RenamedTest(unittest.TestCase):
+    """What is waiting to be sent, and what was last sent, go where their document goes."""
+
+    def setUp(self):
+        self.sink = _Sink()
+        self.server = Server(env_extra={"LISTEN_INJECT_URL": self.sink.url})
+        self.call("PUT", "/api/listening", {"listening": True, "every": "ask"})
+
+    def tearDown(self):
+        self.server.stop()
+        self.sink.http.shutdown()
+
+    def call(self, method, path, body=None):
+        status, text, _ = self.server.request(method, path, body)
+        self.assertEqual(status, 200, f"{method} {path}: {text}")
+        return json.loads(text)
+
+    def write(self, path, *lines):
+        self.call("PUT", "/api/doc", {"path": path, "content": "".join(f"{line}\n" for line in lines)})
+
+    def send(self):
+        self.call("POST", "/api/listening/send", {})
+        return self.sink.received[-1]
+
+    def changes(self, message):
+        return [line for line in message.split("```diff\n", 1)[1].splitlines() if line[0] in "+-"]
+
+    def test_a_document_renamed_with_an_edit_waiting(self):
+        self.write("draft.md", "one", "two")
+        self.send()
+        self.write("draft.md", "one", "two", "three")
+        self.call("POST", "/api/move", {"old": "draft.md", "new": "final.md"})
+        message = self.send()
+        self.assertIn('## "final.md"', message)
+        self.assertNotIn("draft.md", message)
+        self.assertEqual(self.changes(message), ["+three"])
+
+    def test_a_moved_folder_takes_what_was_last_sent_with_it(self):
+        self.write("old/a.md", "one")
+        self.send()
+        self.call("POST", "/api/move", {"old": "old", "new": "new", "kind": "folder"})
+        self.write("new/a.md", "one", "two")
+        self.assertEqual(self.changes(self.send()), ["+two"])
+
+    def test_a_name_that_was_used_before_keeps_nothing_of_the_document_that_had_it(self):
+        self.write("kept.md", "of the first")
+        self.send()
+        self.write("kept.md", "of the first", "still waiting")
+        self.call("POST", "/api/delete", {"path": "kept.md"})
+        self.call("POST", "/api/reap?grace_days=0")
+        self.write("other.md", "of the second")
+        self.send()
+        self.assertNotIn("kept.md", self.sink.received[-1])
+        self.write("other.md", "of the second", "more")
+        self.call("POST", "/api/move", {"old": "other.md", "new": "kept.md"})
+        self.assertEqual(self.changes(self.send()), ["+more"])
+
+    def test_a_document_renamed_while_its_update_is_on_the_way(self):
+        self.write("draft.md", "one")
+        self.send()
+        self.write("draft.md", "one", "two")
+        self.sink.gate.clear()
+        sending = threading.Thread(target=self.send)
+        sending.start()
+        self.assertEqual(len(self.sink.wait(2)), 2)
+        self.call("POST", "/api/move", {"old": "draft.md", "new": "final.md"})
+        self.sink.gate.set()
+        sending.join(10)
+        self.write("final.md", "one", "two", "three")
+        self.assertEqual(self.changes(self.send()), ["+three"])
 
 
 class WhatTheAssistantIsTold(unittest.TestCase):

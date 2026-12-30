@@ -125,6 +125,9 @@ What each part does and the rules it follows. The [README](../README.md) is the 
   (`PUT /api/doc` with `"author": "assistant"`, to create a document, say) is
   also kept out of what listening reports. Tinting lasts as long as the live
   session; after a restart the document reloads untinted.
+- **Listening and renames.** What is waiting to be sent, and what was last
+  sent, go with a document that is renamed or moved, alone or with its folder.
+  A purged document is dropped from both, not reported as emptied.
 - **Being shown a passage** (the `/next` page). While you are in the chat, the assistant can put a document in front of
   you, scroll to a section or to passages, leave them bright while the rest dims, and number them, with a few words beside
   each number. It only happens while your focus is in the chat (on a phone, while the chat is up, which the document then
