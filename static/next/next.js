@@ -44,7 +44,7 @@ import { Reading, versionRows } from "./reading.js?v=n19";
 import { Ruler } from "./ruler.js?v=n3";
 import { SlidingPane } from "./slide.js?v=n6";
 import { showExtension } from "./show-marks.js?v=n3";
-import { answerAsPart, Show } from "./show.js?v=n11";
+import { answerAsPart, Show } from "./show.js?v=n12";
 import { SidePane } from "./side.js?v=n7";
 import { SmallScreen } from "./small.js?v=s4";
 import { DocumentState } from "./state.js?v=n1";
@@ -127,6 +127,8 @@ function extensions(path, text, authorship) {
 // ---- documents ----
 let small = null;      // the phone's and the upright tablet's layout, once the parts are there
 let morning = null;      // the Morning page (morning.js), where it is switched on
+let code = null;      // VS Code and its tours (code-tour.js), likewise
+const stay = () => { morning?.still(); code?.still(); };      // either covers the document
 let show = null;         // the assistant pointing at a passage (show.js), in a window that has a document
 function showTitle(path) {
   $("#title button").textContent = path ? titleOf(path) : "No document open";
@@ -148,6 +150,7 @@ const documents = new Documents({
   onOpening(path) {
     show?.opening(path);
     if (show?.taking !== path) morning?.opening(path);      // a show closes it itself, once the document is there
+    code?.opening(path);
     small?.away(); showTitle(path); files.showCurrent(path); docState.opening(path); showStatus("opening…", "saving"); $("#editor").classList.add("opening");
   },
   onOpened(path, reopened) {
@@ -158,23 +161,23 @@ const documents = new Documents({
     reading.opened(!reopened);
     show?.attach(documents.active?.view ?? null, reopened);
     bookBar.show(path);
-    if (!path) return morning?.still();
+    if (!path) return stay();
     countWords(documents.active.view.state);
     localStorage.setItem(LAST_KEY, path);
     localStorage.setItem(RECENT_KEY, JSON.stringify([path, ...recent().filter((p) => p !== path)].slice(0, RECENT)));
     workspaces.opened(path);
     history.replaceState(null, "", "?doc=" + encodeURIComponent(path));
     files.sync();
-    morning?.still();      // it stays over a document that opened again underneath
+    stay();      // it stays over a document that opened again underneath
   },
   onFailed(path, message) { docState.failed(path, message); },
-  onChosen() { morning?.opening(documents.active.path); docState.chosen(); },
+  onChosen() { morning?.opening(documents.active.path); code?.opening(documents.active.path); docState.chosen(); },
   onClosed() {
     commentStore.open(null); marks.attach(null); show?.attach(null);
     reading.opened(); showTitle(null); files.showCurrent(null); showStatus("", "saved"); $("#words").textContent = "";
     bookBar.show(null);
     history.replaceState(null, "", location.pathname);
-    morning?.still();
+    stay();
   },
 });
 const docState = new DocumentState({ saved: $("#save"), slow: $("#still-opening"), failed: $("#open-failed"), unsaved: $("#not-saved") },
@@ -489,7 +492,7 @@ $("#palette").addEventListener("openchange", (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
-  const covered = morning?.shown;      // the document is under the Morning page: nothing is done to it unseen
+  const covered = morning?.shown || code?.shown;      // the document is under the Morning page or VS Code: nothing is done to it unseen
   // Escape leaves an earlier version, when nothing nearer wants the key: an open menu or dialog, a pane that is out, the page alone.
   if (e.key === "Escape" && reading.version && !covered && !document.querySelector('[data-slot$="-content"][data-open]')
     && !["full", "slide-out", "slide-right-out"].some((c) => document.body.classList.contains(c))) { e.preventDefault(); reading.back(); return; }
@@ -523,7 +526,7 @@ window.vesselWriter = {
   // where there is nowhere to put it: nothing open, or an earlier version on show.
   insertBlock(text) {
     const session = documents.active;
-    if (!session || reading.version || morning?.shown || session.view.dom.inert) return false;
+    if (!session || reading.version || morning?.shown || code?.shown || session.view.dom.inert) return false;
     const { state } = session.view, { from, to } = state.selection.main;
     const insert = (from > state.doc.lineAt(from).from ? "\n" : "") + text.replace(/\n*$/, "\n");
     session.view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true });
@@ -591,14 +594,25 @@ if (!OFF.has("morning") && (!solo || solo === "documents")) {
   try {
     const { setUpMorning } = await import("./morning.js?v=n30");
     morning = await setUpMorning({ bar: $(".ws-bar"), main: solo ? null : $("main"), stream: commentStore, keys: $("#keys dl"), documents, files, notice,
-      arrivals, assistant: CONFIG.assistant || "Assistant", ask, choose, tell: async (text, quote) => !!await chat?.say(text, quote), elsewhere: () => parts.openMorning(), onShow: () => small?.away(),
+      arrivals, assistant: CONFIG.assistant || "Assistant", ask, choose, tell: async (text, quote) => !!await chat?.say(text, quote), elsewhere: () => parts.openMorning(), onShow: () => { small?.away(); code?.leave(); },
       onClose() { show?.left(); showTitle(documents.path); files.showCurrent(documents.path); } });
     if (!solo) Object.assign(COMMANDS, { Morning: () => morning.show(), "Hide or show private": () => morning.togglePrivate() });
   } catch (e) { clientLog("error", `next: the Morning page did not load: ${e.message}`); }
+}
+// VS Code and the tours of a change, where this installation has a VS Code and the part is on. Not in a window of one part.
+if (CONFIG.vscode && !OFF.has("code") && !solo) {
+  try {
+    const { setUpCode } = await import("./code-tour.js?v=ct1");
+    code = await setUpCode({ bar: $(".ws-bar"), main: $("main"), url: CONFIG.vscode, stream: commentStore, documents, files, notice,
+      onShow() { small?.away(); morning?.leave(); },
+      onClose() { show?.left(); showTitle(documents.path); files.showCurrent(documents.path); } });
+    code.offered((there) => { if (there) COMMANDS.Code = () => code.show(); else delete COMMANDS.Code; });
+  } catch (e) { clientLog("error", `next: the Code view did not load: ${e.message}`); }
 }
 await Promise.all([files.sync(), Promise.race([workspaces.refresh(), new Promise((ok) => setTimeout(ok, 4000))])]);
 const address = new URLSearchParams(location.search);      // as it was asked for: opening a document rewrites it
 const wanted = [address.get("doc"), workspaces.opening(), localStorage.getItem(LAST_KEY)].find((path) => path && files.has(path));
 if (wanted && !solo) documents.open(wanted);
 if (address.has("morning") && !solo) morning?.show(address.get("morning"), { push: false });
+if (address.has("code")) code?.show({ push: false });
 window.vesselNext = { documents, files, parts, figureView, kits };      // for the browser tests

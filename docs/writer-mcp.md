@@ -7,7 +7,7 @@ to the writer. Build it with `go build -o bin/writer-mcp ./cmd/writer-mcp` and
 register it with your MCP client. Pass `-base` for the writer's URL and
 `-token-file` (or `WRITER_TOKEN`) when auth is on.
 
-It has forty-four tools: `doc_read`, `doc_list`, `doc_edit`, `doc_create`,
+It has fifty-one tools: `doc_read`, `doc_list`, `doc_edit`, `doc_create`,
 `doc_delete`, `doc_move`,
 `doc_replace`, `doc_restore`, `deleted_list`, `doc_search`, `doc_history`, `doc_version`,
 `folder_create`, `folder_move`, `folder_delete`, `doc_show`,
@@ -24,6 +24,7 @@ the second reads it with every row's id, the owner's ticks and the conversations
 on the rows, private things included, and under `unanswered` those the owner
 spoke last in. The third writes on any row, by `part` and `id` (`part` left out
 means `needs`), and with `handled` says the row is dealt with. The last three keep up one of today's three, suggest which they should be, and keep the links at the top.
+`code_tour`, `code_tour_go`, `code_tour_reply` and `code_tour_get` run a [guided tour of a code change](code-tour.md).
 `doc_show` points the owner at a document, a section or up to eight passages in it (`path`, `heading`, `quote`,
 `passages` of `quote`, `note`, `before`, `occurrence`; or `clear`). Their page acts on it only while they are in its chat, or in a conversation on a row of the Morning page, which then makes way.
 With `morning` true, and optionally `date` and `row` (a row's id), it is the Morning page that is put in front.

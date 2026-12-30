@@ -1,0 +1,79 @@
+# Guided tours of code changes
+
+The assistant leads the owner through a change it made to some code: VS Code, inside the writer's page, with a strip
+over it that says where they are (3 of 8, the stop's title) and has Back, Next, the list of stops and End. Each stop is
+some lines of one file with a short note, and what the two of them write about it.
+
+It is for a computer with a mouse and keyboard: in a window narrower than 900 px, or on a touch screen, there is no
+button. A guest or a school instance does not have it.
+
+## Setting it up
+
+1. Run a VS Code that a browser can open, such as [code-server](https://github.com/coder/code-server) or
+   `code serve-web`, on the machine that has the repositories.
+2. Start the writer with `WRITER_VSCODE_URL` set to where the browser finds it: a whole URL
+   (`http://127.0.0.1:8080`), or a path on the writer's own address (`/code/`) behind a proxy. The page opens it as
+   `<url>?folder=<repo>` in a frame, so it must allow being framed by the writer, and a writer served over HTTPS needs
+   an HTTPS address for it too.
+3. Switch the part on: View, Features, Code (or `WRITER_FEATURES_ON=code`).
+4. Install the extension in `clients/vscode` in that VS Code. Its setting `writerTour.url` is where it finds the writer,
+   by default `http://127.0.0.1:8791`.
+
+VS Code has its own login and its own rules about who reaches it: the writer adds none, and anyone who reaches it can
+run commands on that machine. Keep it where only the owner can get to it.
+
+## Using it
+
+**Code**, beside Morning, shows VS Code where a document shows; the address is `?code`. The document underneath stays
+open, and the chat stays beside it. VS Code is loaded the first time and kept while hidden. When a tour of another
+folder starts, the frame opens that folder.
+
+The assistant starts a tour with the `code_tour` tool and then waits. **Next**, **Back** and **Stops** move through it,
+from the page or from VS Code. Write on a stop in VS Code and the assistant is told, with the stop and its note, and
+answers there (`code_tour_reply`). Where VS Code could not show a stop, or did not answer, a line under the strip says so.
+
+There is one tour at a time. The writer never reads the repository: it keeps what it is told, in `<state>/tour.json`.
+
+## The tour
+
+```json
+{
+  "id": "widget-cache",
+  "title": "The widget cache",
+  "repo": "/home/you/projects/widgets",
+  "base": "main",
+  "head": null,
+  "stops": [
+    {"title": "Where the cache is made", "note": "New. `make_cache` keeps one entry for each widget.",
+     "file": "src/cache.py", "lines": [1, 24]},
+    {"title": "What it replaces", "note": "Every read went to disk here.",
+     "file": "src/read.py", "lines": [10, 18], "side": "before"}
+  ]
+}
+```
+
+`base` is a git revision, and `head` another, or null for the files as they are now. `side` is `after` unless given. A
+tour has 1 to 60 stops; titles are at most 100 characters and notes 1500, in plain text with code in backticks. As read
+back it also has `at` (the stop it is on, from 1), `state` (`open` or `ended`) and each stop's `messages`.
+
+## Routes
+
+| Route | Whose | What it does |
+|---|---|---|
+| `POST /api/tour` | the assistant | puts a tour (as above). A fault is a 422 that lists every problem. The same `id` again keeps `at`, and the messages of stops with the same file and title |
+| `GET /api/tour` | | `{"tour": ...}`, or `{"tour": null}` |
+| `GET /api/tour/stream` | VS Code | server-sent events, `event: tour`: once on connecting, then at each change |
+| `POST /api/tour/go` | page, VS Code, assistant | `{"n": 3}` or `{"to": "next"}` (or `"back"`). Waits up to 6 s for VS Code: `{"ok", "at", "shown", "why"?}`. Past an end is a 409 |
+| `POST /api/tour/shown` | VS Code | `{"id", "n", "ok", "why"?}` |
+| `POST /api/tour/say` | the owner | `{"n", "text", "line"?}`: kept, and sent to the assistant |
+| `POST /api/tour/reply` | the assistant | `{"n", "text"}` |
+| `POST /api/tour/end` | | ends it; it can still be read |
+
+They ask for the same login as the rest of the writer, and answer 404 while the part is off.
+
+```sh
+curl -s -X POST http://127.0.0.1:8791/api/tour -H "Content-Type: application/json" -d '{
+  "id": "widget-cache", "title": "The widget cache", "repo": "/home/you/projects/widgets", "base": "HEAD~1",
+  "stops": [{"title": "The cache", "note": "New.", "file": "src/cache.py", "lines": [1, 24]}]}'
+curl -s -X POST http://127.0.0.1:8791/api/tour/go -H "Content-Type: application/json" -d '{"to": "next"}'
+```

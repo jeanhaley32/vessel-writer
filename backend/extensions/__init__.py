@@ -68,6 +68,7 @@ from . import resources  # noqa: E402,F401
 from . import comments  # noqa: E402,F401
 from . import listening  # noqa: E402,F401
 from . import morning  # noqa: E402,F401
+from . import tour  # noqa: E402,F401
 from . import show  # noqa: E402,F401
 from . import uploads  # noqa: E402,F401
 from . import board  # noqa: E402,F401

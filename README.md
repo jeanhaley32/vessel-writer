@@ -68,6 +68,7 @@ Documents open rendered, and you can add to them right there or switch to plain 
 - **Code files.** Colours and line numbers for some twenty languages.
 - **Tickets.** Your [beads](https://github.com/gastownhall/beads) tracker beside the page.
 - **Books.** Read a folder as a book and export it as an EPUB.
+- **Code tours.** The model walks you through a change it made, in VS Code inside the page ([how](docs/code-tour.md)).
 - **Phone and tablet.** The same page, laid out for a small screen.
 
 <p align="center"><img src="docs/images/phone.png" alt="Comments on a phone" width="300"></p>

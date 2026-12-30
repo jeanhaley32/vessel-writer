@@ -58,6 +58,7 @@ REASONS = {
     "missing": "nothing that was asked for could be lit in the document",
     "sight": "it could not be brought into sight",
     "unloaded": "that window was opened without the Morning page: a reload brings it",
+    "code": "the Code view was up, over the document",
     "unread": "the Morning page came up, but that day could not be read",
     "row": "the Morning page came up, but the row was not on it",
 }

@@ -121,9 +121,16 @@ SECURE_ORIGIN = os.environ.get("WRITER_SECURE_ORIGIN", "").strip().rstrip("/")
 ALLOWED_HOSTS = os.environ.get("WRITER_ALLOWED_HOSTS", "")
 
 
+# Where the browser finds VS Code: a path on this writer's own address ("/code/") or a whole URL. With it the Code part
+# (guided tours of code changes) is offered; never on a guest or a school instance.
+VSCODE_URL = "" if GUEST or os.environ.get("SCHOOL_MODE") == "1" else os.environ.get("WRITER_VSCODE_URL", "").strip()
+
+
 def browser_config() -> dict:
     """What the page needs to know, injected into index.html."""
     shown = {"owner": OWNER_NAME, "assistant": ASSISTANT_NAME, "relay": RELAY_CHAT}
     if TICKETS:
         shown["tickets"] = True      # only present when on, so every other instance's page is unchanged
+    if VSCODE_URL:
+        shown["vscode"] = VSCODE_URL      # likewise
     return shown
