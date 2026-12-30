@@ -129,23 +129,6 @@ export class Splits {
     this.#lay();
   }
 
-  // The page's own pane trades documents with the frame `win`, and places too, so nothing moves on the screen: comments, and
-  // what the assistant points at, are the page's own pane's.
-  async bring(win) {
-    const id = this.#of(win), was = this.#home.path(), had = [...this.#tabs(HOME).list];
-    if (!id || !await this.#take(id)) return false;
-    this.#tabs(HOME).list = had;
-    const [mine, theirs] = [this.#panes.get(HOME), this.#panes.get(id)];
-    [mine.tabs, theirs.tabs] = [theirs.tabs, mine.tabs];
-    for (const { key, cover } of [...theirs.tabs.list]) if (cover) theirs.tabs.take(key);      // a frame has documents only
-    this.#tree = swap(this.#tree, HOME, id);
-    if (was) this.#show(id, was);
-    else { this.#tree = remove(this.#tree, id); this.#drop(id); }
-    this.#use(HOME);
-    this.#lay();
-    return true;
-  }
-
   // ---- what a frame says of itself (next.js) ----
   here(win, page) {
     const pane = this.#panes.get(this.#of(win));
@@ -159,8 +142,10 @@ export class Splits {
       const at = pane.frame.getBoundingClientRect();
       document.dispatchEvent(new PointerEvent("pointermove", { clientX: at.left + e.clientX, clientY: at.top + e.clientY, buttons: e.buttons, pointerType: e.pointerType, bubbles: true }));
     }, { passive: true });
+    if (this.#of(win) === this.#active) queueMicrotask(() => this.#onActive(pane.path));
     return pane.path;
   }
+  use(win) { this.#use(this.#of(win)); }
   opened(win, path) {
     const id = this.#of(win), pane = this.#panes.get(id);
     if (!pane) return;

@@ -39,7 +39,7 @@ try {
   browser = await chromium.launch({ executablePath: chromiumPath });
   const context = await browser.newContext({ viewport: { width: 1700, height: 900 } }), page = await context.newPage(), errors = [];
   page.setDefaultTimeout(10000);
-  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("pageerror", (e) => { errors.push(e.message); console.log("PAGE", e.message, (e.stack || "").split("\n")[1]); });
   const shot = async (name) => { if (shots) await page.screenshot({ path: path.join(shots, name + ".png") }); };
   // The protocol decides how many panes there may be; this server only has the old one.
   await page.addInitScript(() => { const real = performance.getEntriesByType.bind(performance); performance.getEntriesByType = (type) => (type === "navigation" && !window.oldHttp ? [{ nextHopProtocol: "h2" }] : real(type)); });
@@ -246,13 +246,33 @@ try {
   await go("next?doc=One.md");
   same("a layout from before there were tabs comes back", await until(async () => Object.keys(await panes()), ["One", "Three", "Two"]), ["One", "Three", "Two"]);
 
-  // ---- comments, and closing ----
+  // ---- comments follow the pane in use ----
+  const threads = () => page.locator(".comments:visible .threads > *").allInnerTexts().then((all) => all.map((t) => /about \w+/.exec(t)?.[0]));
   await until(() => frame("Three").locator("#editor .cm-line").count().then((n) => n > 0), true);
-  await frame("Three").locator("#editor .cm-line").last().click();
-  await frame("Three").locator("#editor .cm-content").press("Control+a");
-  await frame("Three").locator("#editor .cm-content").press("Control+Alt+m");
-  await frame("Three").getByText("Show this document there").click();
-  same("for its comments a document goes to the page's own pane", await until(() => page.evaluate(() => window.vesselNext.documents.path), "Three.md"), "Three.md");
+  const say = async (where, text, keys = "Control+Alt+m") => {
+    await where.locator("#editor .cm-line").first().dblclick();
+    await page.keyboard.press(keys);
+    await page.locator(".comments:visible .composer textarea").first().fill(text);
+    await page.locator('.comments:visible .composer [type="submit"]').click();
+  };
+  await say(frame("Three"), "Something about Three");
+  same("a comment is written in any pane, and is on its document", await until(async () => (await send("GET", "api/comments?path=Three.md")).comments.map((c) => c.text), ["Something about Three"]), ["Something about Three"]);
+  same("the side shows it", await until(threads, ["about Three"]), ["about Three"]);
+  await page.locator("main #editor .cm-content").click();
+  same("in another pane the side shows that one's", await until(async () => [await threads(), await page.locator('.top [data-part="comments"] .count').isVisible()], [[], false]), [[], false]);
+  await say(page.locator("main"), "Something about One");
+  same("each its own", await until(threads, ["about One"]), ["about One"]);
+  await frame("Three").locator("#editor .cm-content").click();
+  same("and back", await until(async () => [await threads(), await page.locator('.top [data-part="comments"] .count').innerText()], [["about Three"], "1"]), [["about Three"], "1"]);
+  if (!await page.locator(".comments:visible .threads textarea").first().isVisible()) await page.locator(".comments:visible .threads .fold").first().click();
+  await page.locator(".comments:visible .threads textarea").first().fill("An answer about it");
+  await page.locator(".comments:visible .threads textarea").first().press("Control+Enter");
+  await pause(300);
+  if (!(await send("GET", "api/comments?path=Three.md")).comments[0].replies?.length) await page.locator(".comments:visible .threads textarea").first().press("Enter");
+  same("a thread is answered there", await until(async () => (await send("GET", "api/comments?path=Three.md")).comments[0].replies?.length, 1), 1);
+  await shot("comments");
+
+  // ---- closing ----
   await tab("One").locator(".split-close").click();
   same("a pane that is closed gives its room away", await until(async () => Object.keys(await panes()), ["Three", "Two"]), ["Three", "Two"]);
   await tab("Three").locator(".split-close").click();

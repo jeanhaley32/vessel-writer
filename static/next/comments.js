@@ -1,6 +1,7 @@
 // The comments pane: the threads in document order, the box for a new comment, the resolved ones and the assistant's notes.
 // What the comments are is in comment-store.js, where they are in the text in comment-marks.js. Comments, replies and notes
-// are other people's text and go in as text. Only what you do here takes the focus; nothing that arrives does.
+// are other people's text and go in as text. For a pane in a frame (splits.js) the pane stands in the page around it, so its
+// own document is asked for the focus and the selection. Only what you do here takes the focus; nothing that arrives does.
 import { drawFigures } from "./figures.js?v=n4F";
 import { cutQuote, inSource, markRendered } from "./comment-marks.js?v=cq1";
 
@@ -29,7 +30,7 @@ function make(tag, props = {}, ...children) {
 function arrange(box, nodes) {
   for (const child of [...box.children]) if (!nodes.includes(child)) child.remove();
   if (!nodes.length) return;
-  const focused = nodes.findIndex((n) => n.contains(document.activeElement)), still = Math.max(0, focused);
+  const focused = nodes.findIndex((n) => n.contains(box.ownerDocument.activeElement)), still = Math.max(0, focused);
   if (focused < 0 && box.firstChild !== nodes[0]) box.prepend(nodes[0]);
   for (let i = still - 1; i >= 0; i--) if (nodes[i].nextSibling !== nodes[i + 1]) nodes[i + 1].before(nodes[i]);
   for (let i = still + 1; i < nodes.length; i++) if (nodes[i - 1].nextSibling !== nodes[i]) nodes[i - 1].after(nodes[i]);
@@ -164,7 +165,7 @@ export class CommentsPane {
     reply.onclick = () => this.#reply(id, box);
     resolve.onclick = () => this.#store.resolve(id).catch(() => this.#options.notice("Not resolved: the server could not be reached."));
     card.addEventListener("click", (e) => {
-      if (!e.target.closest("button:not(.quote), textarea") && !getSelection().toString()) { this.#options.onReach?.(); this.#reveal(id); }
+      if (!e.target.closest("button:not(.quote), textarea") && !this.#root.ownerDocument.getSelection().toString()) { this.#options.onReach?.(); this.#reveal(id); }
     });
     // Resting the mouse on a thread shows where it is in the document. Not at once, or the page would jump as the mouse crosses the list.
     let resting = 0;
@@ -414,7 +415,7 @@ export class CommentsPane {
   }
 
   #cancel() {
-    const back = this.#root.querySelector(".composer").contains(document.activeElement), rendered = this.#composing.rendered;
+    const back = this.#root.querySelector(".composer").contains(this.#root.ownerDocument.activeElement), rendered = this.#composing.rendered;
     this.#composing = null;
     this.#fillComposer();
     this.draw();

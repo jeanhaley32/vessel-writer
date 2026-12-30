@@ -104,8 +104,8 @@ tab is double-clicked. A middle press or Delete closes a tab; Alt and an arrow o
 dragged, and a double press makes two equal. What the list and Ctrl K open goes to the pane used last. The layout is kept
 in the browser.
 
-The page's own pane can also hold Code or the Morning page. Comments, the word count and
-what the assistant points at are that pane's; from another, a comment offers to bring its document there. Six panes at
+The page's own pane can also hold Code or the Morning page, each with a tab. Comments are those of the pane in use, and a
+comment can be written in any. The word count and what the assistant points at are the page's own pane's. Six panes at
 most, or two over plain HTTP, where a browser has six connections for a site and each pane keeps one. It takes a window at
 least 900 px wide and a mouse.
 

@@ -19,8 +19,8 @@ import { Arrivals } from "./arrivals.js?v=n3";
 import { ChatPane } from "./chat.js?v=cs1";
 import { CommentMarks } from "./comment-marks.js?v=cq1";
 import { CommentStore } from "./comment-store.js?v=n5";
-import { CommentsPane, proposes } from "./comments.js?v=cq1";
-import { CommentPeek } from "./comment-peek.js?v=cq1";
+import { CommentsPane, proposes } from "./comments.js?v=cq2";
+import { CommentPeek } from "./comment-peek.js?v=cq2";
 import { Conversation } from "./conversation.js?v=cs1";
 import { Documents } from "./documents.js?v=n9";
 import { download } from "./download.js?v=n1";
@@ -45,7 +45,7 @@ import { Ruler } from "./ruler.js?v=n5";
 import { SlidingPane } from "./slide.js?v=n6";
 import { showExtension } from "./show-marks.js?v=n3";
 import { answerAsPart, Show } from "./show.js?v=n14";
-import { Splits } from "./splits.js?v=sp5";
+import { Splits } from "./splits.js?v=sp6";
 import { Spread } from "./spread.js?v=sr2";
 import { Trail } from "./trail.js?v=tr2";
 import { SidePane } from "./side.js?v=n7";
@@ -339,26 +339,41 @@ const beside = (name, hooks = {}) => {
 // ---- comments ----
 const commentStore = new CommentStore(outer?.events);
 const marks = new CommentMarks(commentStore, { onOpen: (id) => comments.open(id), onChange: () => comments.draw() });
-// In a pane's frame: comments are read and written beside the page's own pane, so the document goes there.
-const toHome = () => notice("Comments are beside the main pane.", "Show this document there", () => outer.bring(window));
-const comments = new CommentsPane($(".comments"), {
+// Each pane has its comments in the side of the page around it, which shows those of the pane in use: `outer.commentsFor` gives
+// a frame its own copy of the section, made here before anything is in it.
+const unusedComments = $(".comments").cloneNode(true);
+const commentsBy = new Map([[null, { root: $(".comments"), count: 0, pane: null }]]);      // by the frame's window, null for this page
+const comments = new CommentsPane(outer ? outer.commentsFor(window) : $(".comments"), {
   store: commentStore, marks, reading, documents, preview: $("#preview"), assistant: CONFIG.assistant || "Assistant", notice,
-  onShow: () => { if (outer) toHome(); else side.show("comments"); },
+  onShow: () => { if (outer) outer.showComments(window); else side.show("comments"); },
   onReach() { if (isFigure(documents.active?.path)) figureView.showSource(true); },
   onCount(count) {
-    const badge = $('.top [data-part="comments"] .count');
-    badge.textContent = count; badge.hidden = !count;
-    files.countComments();
+    if (outer) outer.countComments(window, count); else countComments(null, count);
   },
 });
+commentsBy.get(null).pane = comments;
+function commentsNow() { return commentsBy.get(splits?.pane?.window ?? null) ?? commentsBy.get(null); }
+function countComments(win, count) {
+  if (win && commentsBy.has(win)) commentsBy.get(win).count = count;
+  else if (!win) commentsBy.get(null).count = count;
+  drawComments();
+  files.countComments();
+}
+function drawComments() {
+  const now = commentsNow(), badge = $('.top [data-part="comments"] .count');
+  for (const each of commentsBy.values()) each.root.hidden = each !== now;
+  badge.textContent = now.count; badge.hidden = !now.count;
+}
 const arrivals = new Arrivals($("#arrival"));
-commentStore.addEventListener("news", ({ detail }) => {
-  side.mark("comments");
-  if (detail && !side.shows("comments") && !solo) {
+commentStore.addEventListener("news", ({ detail }) => { if (outer) outer.commentNews(window, detail); else if (!solo) commentNews(null, detail); });
+function commentNews(win, detail) {
+  const seen = side.shows("comments") && commentsNow() === commentsBy.get(win);
+  if (!seen) side.mark("comments");
+  if (detail && !seen) {
     const said = detail.proposal === undefined ? { text: detail.text, quote: detail.quote } : { text: proposes(detail, 60) };
-    arrivals.tell({ from: "comments", who: CONFIG.assistant || "Assistant", ...said, open: () => comments.open(detail.id) });
+    arrivals.tell({ from: "comments", who: CONFIG.assistant || "Assistant", ...said, open: () => commentsBy.get(win)?.pane.open(detail.id) });
   }
-});
+}
 new CommentPeek([$("#editor"), $("#preview")], { store: commentStore, assistant: CONFIG.assistant || "Assistant" });
 
 // ---- the way back ----
@@ -373,8 +388,18 @@ if (!solo) {
     home: { path: () => documents.path ?? documents.opening, open: (path) => documents.open(path), back: (path) => trail.back(path), covered: () => (morning?.shown ? "Morning" : code?.shown ? "Code" : null),
       cover: (name) => { if (name === "Code") { if (!code?.shown) code?.show(); } else if (!morning?.shown) morning?.show(); },
       uncover: () => $(morning?.shown ? "#morning-btn" : "#code-btn").click() },
-    onActive: (path) => files.showCurrent(morning?.shown || code?.shown ? null : path),
-    outer: { ask: askInChat, key(key) { if (key === "k") $("#palette").open = true; else if (key === "j" && chat) side.toggle("chat"); else if (key === "\\") toggleList(); else if (key === "f") view.toggle("focus"); } } });
+    onActive(path) { files.showCurrent((morning?.shown || code?.shown) && !splits.pane ? null : path); drawComments(); },
+    outer: { ask: askInChat, countComments, commentNews,
+      commentsFor(win) {
+        const root = unusedComments.cloneNode(true);
+        root.hidden = true;
+        $(".comments").after(root);
+        commentsBy.set(win, { root, count: 0, pane: null });
+        win.addEventListener("pagehide", () => { root.remove(); commentsBy.delete(win); drawComments(); });
+        return root;
+      },
+      commentsReady(win, pane) { commentsBy.get(win).pane = pane; },
+      showComments(win) { splits.use(win); drawComments(); side.show("comments"); }, key(key) { if (key === "k") $("#palette").open = true; else if (key === "j" && chat) side.toggle("chat"); else if (key === "\\") toggleList(); else if (key === "f") view.toggle("focus"); } } });
   window.vesselSplits = Object.assign(splits, splits.outer);
 }
 
@@ -438,7 +463,7 @@ function setUpPassageMenu() {
   });
   menu.addEventListener("action", ({ detail: { value } }) => {
     const { passage, selected, comment, rendered } = menu.api.getPayload();
-    if (value === "comment") { if (outer) toHome(); else comments.compose(comment); }
+    if (value === "comment") comments.compose(comment);
     else if (value === "ask") askInChat(passage);
     else {      // the clipboard API needs https, which the tailnet address is not
       if (rendered) document.addEventListener("copy", (e) => { e.clipboardData.setData("text/plain", selected); e.preventDefault(); }, { once: true });
@@ -558,7 +583,7 @@ document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.code === "KeyN") { e.preventDefault(); files.create("document"); }
   if (e.code === "KeyM" && e.altKey && (e.ctrlKey || e.metaKey)) {
     const selected = !covered && comments.selected();
-    if (selected) { e.preventDefault(); if (outer) toHome(); else comments.compose(selected); }
+    if (selected) { e.preventDefault(); comments.compose(selected); }
   }
   if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
   if (e.key === "s") { e.preventDefault(); documents.active?.save(); }
@@ -606,7 +631,7 @@ if (solo) {      // one part alone: it has the window, and nothing else is set u
 }
 if (hasChat && (!solo || solo === "chat")) setUpChat();
 if (CONFIG.relay && !solo) setUpStatus();      // each of its parts hides itself where the server does not answer for it
-beside("comments", { onShow: () => arrivals.seen("comments"), focus: () => comments.focus() });
+beside("comments", { onShow: () => arrivals.seen("comments"), focus: () => commentsNow().pane.focus() });
 $('.top [data-part="comments"]').title = "Comments (to write one, select text and press Ctrl Alt M)";
 setUpPassageMenu();
 if (hasTickets && (!solo || solo === "tickets")) setUpTickets();
@@ -675,8 +700,9 @@ if (address.has("morning") && !solo) morning?.show(address.get("morning"), { pus
 if (address.has("code")) code?.show({ push: false });
 splits?.start((path) => files.has(path));
 if (outer) {
-  const page = { open: (path) => documents.open(path), back: (path) => trail.back(path), settle: async () => (documents.active ? documents.active.settle() : true),
+  const page = { window, open: (path) => documents.open(path), back: (path) => trail.back(path), settle: async () => (documents.active ? documents.active.settle() : true),
     flash: () => ruler.flash(), width: widthOf };
+  outer.commentsReady(window, comments);
   documents.open(outer.here(window, page) ?? address.get("doc"));
 }
 window.vesselNext = { documents, files, parts, figureView, kits };      // for the browser tests
