@@ -29,7 +29,7 @@ export class Trail {
   opening() { this.#from = this.#place(); if (this.#from) this.#left.set(this.#from.path, this.#from); }
 
   // Opens a document where it was left, as a tab is gone back to.
-  back(path) { this.#back = path; return this.#documents.open(path); }
+  back(path, how) { this.#back = path; return this.#documents.open(path, how); }
 
   opened(path) {
     const from = this.#from, going = this.#going;

@@ -588,6 +588,7 @@ func registerTools(s *mcp.Server, c *Client, snap *Snapshotter) []string {
 	registerMorningTools(s, c, add)
 	registerShowTools(s, c, add)
 	registerTourTools(s, c, add)
+	registerPanesTools(s, c, add)
 
 	return registered
 }

@@ -24,14 +24,14 @@ const percent = (share) => +(share * 100).toFixed(4) + "%";
 export class Splits {
   #stage; #main; #home; #notice; #titleOf; #most; #onActive;
   #tree = { pane: HOME }; #panes = new Map(); #active = HOME; #count = 0;
-  #over; #lit; #dividers = []; #dragged = null; #pressed = null; #room = matchMedia(ROOMY);
+  #over; #lit; #dividers = []; #dragged = null; #pressed = null; #quiet = false; #toasts = 0; #said = ""; #room = matchMedia(ROOMY);
 
   // `stage` holds `main`. `home` is main's side of things: { path(), open(path), back(path) opens one where it was left,
   // covered() → "Code", "Morning" or null, cover(name) and uncover() }.
   // `list` is where documents are dragged from, `most` how many panes there may be, and `onActive(path)` is told what the
   // pane in use shows. `events` are the comments' (comment-store.js), which the frames hear through this page.
   constructor({ stage, main, home, list, notice, titleOf, most, onActive, events, outer }) {
-    this.#stage = stage; this.#main = main; this.#home = home; this.#notice = notice; this.#titleOf = titleOf; this.#most = most; this.#onActive = onActive;
+    this.#stage = stage; this.#main = main; this.#home = home; this.#notice = (text) => { this.#toasts++; this.#said = text; notice(text); }; this.#titleOf = titleOf; this.#most = most; this.#onActive = onActive;
     this.events = events; this.outer = outer;
     this.#panes.set(HOME, { body: main, row: this.#row(HOME), tabs: new TabList() });
     this.#lit = make("div", { className: "split-lit" });
@@ -129,6 +129,56 @@ export class Splits {
     this.#lay();
   }
 
+  // ---- for the assistant (next.js, backend/extensions/panes.py) ----
+  // The panes from the top left, each { pane, at: [x, y, width, height] in hundredths, in_use, tabs: [{ tab, on_show, kept }] }. A
+  // pane is named "main" or as here; a tab by its document's path, or "Code" or "Morning".
+  told() {
+    const { panes } = layout(this.#tree), hundredth = (share) => Math.round(share * 100);
+    return [...panes].sort(([, a], [, b]) => a.y - b.y || a.x - b.x).map(([id, { x, y, w, h }]) => {
+      const { tabs } = this.#panes.get(id);
+      return { pane: id === HOME ? "main" : id, at: [x, y, w, h].map(hundredth), in_use: id === this.#active,
+        tabs: tabs.list.map((tab) => ({ tab: tab.path ?? tab.cover, on_show: tab.key === tabs.now, kept: tab.kept })) };
+    });
+  }
+  // The page object of each pane in a frame, by its name.
+  get frames() { return new Map([...this.#panes].filter(([, { page }]) => page).map(([id, { page }]) => [id, page])); }
+
+  // Does one thing, and gives why it could not, or null: { do: "open", path, pane, side }, { do: "move", tab, pane, to, side },
+  // { do: "close", tab, pane } or { do: "use", pane }.
+  // The keyboard stays where it is.
+  async act(asked) {
+    this.#quiet = true;
+    try { return await this.#act(asked); } finally { this.#quiet = false; }
+  }
+  async #act({ do: what, path, tab, pane, to, side }) {
+    if (!this.#room.matches) return "that window has room for one pane only";
+    const named = (name) => (name === "main" ? HOME : this.#panes.has(name) ? name : null), key = tab && (["Code", "Morning"].includes(tab) ? coverKey(tab) : keyOf(tab));
+    const from = pane ? named(pane) : key ? [...this.#panes].find(([, { tabs }]) => tabs.has(key))?.[0] : this.#active;
+    if (!from) return pane ? `there is no pane ${pane}` : `${tab} is not open in a tab`;
+    const before = this.#toasts;
+    if (what === "use") this.#use(from);
+    else if (what === "open" && side && side !== "middle") { this.beside(path, side, from); if (this.#toasts !== before) return this.#said; await this.#loaded(this.#active); }
+    else if (what === "open") {
+      this.#use(from);
+      const tabs = this.#tabs(from), wanted = keyOf(path);
+      tabs.keep();      // what the owner was reading is not taken over by something they did not open
+      if (tabs.has(wanted)) await this.#select(from, wanted); else { await this.#loaded(from); await this.#show(from, path); }
+      if (this.#pathOf(from) !== path) return this.#toasts !== before ? this.#said : "it did not open";
+    } else {
+      if (!this.#tabs(from).has(key)) return `${tab} is not in that pane`;
+      if (what === "close") { await this.close(from, key); if (this.#panes.get(from)?.tabs.has(key)) return "it could not be closed: it is the only one, or not saved yet"; }
+      else {
+        const target = named(to);
+        if (!target) return `there is no pane ${to}`;
+        await this.#land(from, key, { id: target, side });
+        if (this.#toasts !== before) return this.#said;
+      }
+    }
+    return null;
+  }
+  // A frame that is only loading is waited for.
+  async #loaded(id) { for (let i = 0; i < 60 && id !== HOME && this.#panes.has(id) && !this.#panes.get(id).page; i++) await new Promise((ok) => setTimeout(ok, 100)); }
+
   // ---- what a frame says of itself (next.js) ----
   here(win, page) {
     const pane = this.#panes.get(this.#of(win));
@@ -210,8 +260,8 @@ export class Splits {
   // `left`: where it was left, as a tab is gone back to.
   #show(id, path, left = false) {
     const pane = this.#panes.get(id);
-    if (id === HOME) return left ? this.#home.back(path) : this.#home.open(path);
-    if (pane.page) return left ? pane.page.back(path) : pane.page.open(path);
+    const page = id === HOME ? this.#home : pane.page, how = this.#quiet ? { quietly: true } : {};
+    if (page) return left ? page.back(path, how) : page.open(path, how);
     pane.path = path;      // it is still loading, and asks for this when it is there
     pane.tabs.show(path);
     this.#draw(id);
@@ -250,7 +300,7 @@ export class Splits {
   async #take(id) {
     if (!await this.#stored(id)) return false;
     const path = this.#pathOf(id);
-    await this.#home.open(path);
+    await this.#show(HOME, path);
     return this.#home.path() === path;
   }
 

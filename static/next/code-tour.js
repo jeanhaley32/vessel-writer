@@ -5,7 +5,7 @@
 // is loaded again only for a tour of another folder, never for another stop, which VS Code's extension sees to.
 // Loaded only where the part is on.
 import { api } from "./api.js?v=n2";
-import { answer, focusedIn } from "./show.js?v=n14";
+import { answer, focusedIn } from "./show.js?v=n15";
 
 const STYLE = "static/next/code-tour.css?v=ct3";
 const NO_ROOT = "This workspace has no code folder yet.";

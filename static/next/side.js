@@ -35,6 +35,7 @@ export class SidePane {
   // Folded into the side, it is open while it is out.
   get open() { return this.fold?.on ? this.fold.out : !this.#panes.api.isCollapsed(this.#place); }
   foldWith(fold) { this.fold = fold; fold.addEventListener("change", () => this.#settle()); }
+  get showing() { return [...this.#parts.keys()].find((name) => this.shows(name)) ?? null; }
   shows(name) { return this.open && this.#tabs.value === name && !this.#parts.get(name)?.out; }
 
   // The part went to a window of its own, or came back.

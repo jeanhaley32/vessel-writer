@@ -105,7 +105,7 @@ dragged, and a double press makes two equal. What the list and Ctrl K open goes 
 in the browser.
 
 The page's own pane can also hold Code or the Morning page, each with a tab. Comments are those of the pane in use, and a
-comment can be written in any. The word count and what the assistant points at are the page's own pane's. Six panes at
+comment can be written in any. The word count is the page's own pane's. Six panes at
 most, or two over plain HTTP, where a browser has six connections for a site and each pane keeps one. It takes a window at
 least 900 px wide and a mouse.
 
@@ -128,3 +128,11 @@ document. Where a book was left is kept in the browser. With less than about 700
 
 The arrow at the left of the page's bar goes back to what the page showed before, at the place it was left, and so does
 Backspace where nothing is being typed or chosen. Shift Backspace goes on again. Each pane has its own way back.
+
+## The assistant and the panes
+
+Asked (`panes_get`, `GET /api/panes`), each window says what it has: its panes, their tabs, which is in use, and where in
+each document the owner is, with what is selected. The assistant can open, move and close tabs (`panes_do`,
+`POST /api/panes/do`), and what it points at (`doc_show`) is lit in the pane that has the document. It does so only while the
+owner is in the chat with **Follow** on, and the cursor stays there. With Follow off it can see the layout, but not where the
+owner is in a document. Nothing of this is kept.

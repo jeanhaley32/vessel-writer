@@ -11,7 +11,7 @@ import { Activity } from "./activity.js?v=n1";
 import { renameWidth, resizeText, setUpAppearance, widthOf, widthFor } from "./appearance.js?v=n6R";
 import { AssistantStatus } from "./assistant-status.js?v=n1";
 import { Assistant } from "./assistant.js?v=n1";
-import { clientLog } from "./api.js?v=n2";
+import { api, clientLog } from "./api.js?v=n2";
 import { asker, chooser } from "./ask.js?v=n5";
 import { Books } from "./book-store.js?v=n1";
 import { BookBar } from "./books.js?v=cq2";
@@ -44,11 +44,11 @@ import { Reading, versionRows } from "./reading.js?v=n21";
 import { Ruler } from "./ruler.js?v=n5";
 import { SlidingPane } from "./slide.js?v=n6";
 import { showExtension } from "./show-marks.js?v=n3";
-import { answerAsPart, Show } from "./show.js?v=n14";
-import { Splits } from "./splits.js?v=sp6";
+import { answerAsPart, focusedIn, Show } from "./show.js?v=n15";
+import { Splits } from "./splits.js?v=sp8";
 import { Spread } from "./spread.js?v=sr2";
-import { Trail } from "./trail.js?v=tr2";
-import { SidePane } from "./side.js?v=n7";
+import { Trail } from "./trail.js?v=tr3";
+import { SidePane } from "./side.js?v=n8";
 import { SmallScreen } from "./small.js?v=s4";
 import { DocumentState } from "./state.js?v=n1";
 import { TerminalPane } from "./terminal.js?v=n1";
@@ -380,12 +380,27 @@ new CommentPeek([$("#editor"), $("#preview")], { store: commentStore, assistant:
 const trail = new Trail($("#go-back"), { documents, reading, titleOf, has: (path) => files.has(path), blocked: () => morning?.shown || code?.shown || spread.shown });
 commentStore.addEventListener("stream", ({ detail }) => { if (detail.type === "moved") { trail.moved(detail.old, detail.path); renameWidth(detail.old, detail.path); } });
 
+// Where in the open document the owner is: the lines on the screen, and what is selected or where the caret is.
+const PANES_PAGE = Math.random().toString(36).slice(2), SELECTED_MOST = 600;
+function place() {
+  const session = documents.active;
+  if (!session) return null;
+  const { view } = session, { doc, selection } = view.state, line = (pos) => doc.lineAt(pos).number;
+  if (reading.preview) {
+    const box = $("#preview").getBoundingClientRect(), seen = [...$("#preview").querySelectorAll(":scope > [data-from]")].filter((el) => { const r = el.getBoundingClientRect(); return r.bottom > box.top && r.top < box.bottom; });
+    const picked = getSelection(), text = $("#preview").contains(picked.anchorNode) ? picked.toString().trim().slice(0, SELECTED_MOST) : "";
+    return { view: "preview", ...(seen.length && { lines: [Number(seen[0].dataset.from), Number(seen.at(-1).dataset.to)] }), ...(text && { selected: text }) };
+  }
+  const box = view.scrollDOM.getBoundingClientRect(), at = (y) => line(view.lineBlockAtHeight(y - view.documentTop).from), { from, to } = selection.main;
+  return { view: "editor", lines: [at(box.top), at(box.bottom)], caret: line(selection.main.head), ...(from !== to && { selected: doc.sliceString(from, to).slice(0, SELECTED_MOST), selected_lines: [line(from), line(to)] }) };
+}
+
 // ---- panes beside each other ----
 if (!solo) {
   // Each pane holds a stream of its document open, and over plain HTTP a browser has six connections for all of a site.
   const [entry] = performance.getEntriesByType("navigation"), many = !!entry && entry.nextHopProtocol !== "http/1.1";
   splits = new Splits({ stage: $("#stage"), main: $("main"), list: $("#tree"), notice, titleOf, most: many ? 6 : 2, events: commentStore,
-    home: { path: () => documents.path ?? documents.opening, open: (path) => documents.open(path), back: (path) => trail.back(path), covered: () => (morning?.shown ? "Morning" : code?.shown ? "Code" : null),
+    home: { path: () => documents.path ?? documents.opening, open: (path, how) => documents.open(path, how), back: (path, how) => trail.back(path, how), covered: () => (morning?.shown ? "Morning" : code?.shown ? "Code" : null),
       cover: (name) => { if (name === "Code") { if (!code?.shown) code?.show(); } else if (!morning?.shown) morning?.show(); },
       uncover: () => $(morning?.shown ? "#morning-btn" : "#code-btn").click() },
     onActive(path) { files.showCurrent((morning?.shown || code?.shown) && !splits.pane ? null : path); drawComments(); },
@@ -647,8 +662,33 @@ if (figureActions && (!solo || solo === "figures")) {
 }
 side.finish();
 if (!solo) watchForUpdate($("#updated"), { build: CONFIG.build, stream: commentStore, documents, notice });
-if (solo) answerAsPart(commentStore);
-else show = new Show({ stream: commentStore, documents, reading, preview: $("#preview"), button: $("#show-back"), notice, morning: () => morning,
+// Another pane's Show, where the document has a tab there, or is not open and that pane was used last; without a path, all of them.
+function elsewhere(path) {
+  const frames = splits?.frames;
+  if (!frames?.size) return null;
+  if (!path) return [...frames.values()].map((page) => page.show());
+  const panes = splits.told(), has = (pane) => pane.tabs.some((t) => t.tab === path), open = panes.filter(has);
+  const pane = open.find((p) => p.in_use) ?? open.find((p) => p.tabs.some((t) => t.tab === path && t.on_show)) ?? open[0] ?? panes.find((p) => p.in_use);
+  return pane && pane.pane !== "main" ? frames.get(pane.pane)?.show() ?? null : null;
+}
+// The panes and tabs, told to the assistant when it asks, and changed for it while the owner is in the chat (panes.py).
+if (!solo) commentStore.addEventListener("stream", async ({ detail: { type, id, closely, ...asked } }) => {
+  if (type !== "panes_ask" && type !== "panes_do") return;
+  const say = (said) => api("POST", "api/panes/answer", { id, page: PANES_PAGE, ...said }).catch(() => {});
+  if (type === "panes_do") {
+    const why = !document.hasFocus() ? "away" : focusedIn() ?? await splits.act(asked);
+    say(why ? { done: false, reason: why } : { done: true, panes: splits.told() });
+    return;
+  }
+  const { frames } = splits, places = (pane) => (pane === "main" ? (morning?.shown || code?.shown || spread.shown ? null : place()) : frames.get(pane)?.place());
+  say({ in_use: document.hasFocus() && !document.hidden, side: side.open ? side.showing : null,
+    workspace: workspaces.current?.name ?? null, reading: spread.shown || undefined,
+    panes: splits.told().map((pane) => ({ ...pane, ...(closely && { here: places(pane.pane) ?? undefined }) })) });
+});
+if (solo && !outer) answerAsPart(commentStore);
+if (outer) show = new Show({ hosted: true, stream: commentStore, documents, reading, preview: $("#preview"), button: $("#show-back"), notice, morning: () => null, small: () => null,
+  figure: (path) => { if (isFigure(path)) figureView.wantSource(path); }, toChat() {} });
+else if (!solo) show = new Show({ elsewhere, stream: commentStore, documents, reading, preview: $("#preview"), button: $("#show-back"), notice, morning: () => morning,
   small: () => small, figure: (path) => { if (isFigure(path)) figureView.wantSource(path); }, toChat: () => { if (hasChat && side.shows("chat")) chat?.focus(); } });
 if (show) show.ready.then((there) => {
   if (there) view.add("follow", { label: `Follow ${CONFIG.assistant || "Assistant"}`, is: () => show.follows, set: (on) => show.setFollow(on) });
@@ -685,7 +725,7 @@ if (!OFF.has("morning") && (!solo || solo === "documents")) {
 // VS Code and the tours of a change, where this installation has a VS Code and the part is on. Not in a window of one part.
 if (CONFIG.vscode && !OFF.has("code") && !solo) {
   try {
-    const { setUpCode } = await import("./code-tour.js?v=ct7");
+    const { setUpCode } = await import("./code-tour.js?v=ct8");
     code = await setUpCode({ bar: $(".ws-bar"), main: $("main"), url: CONFIG.vscode, stream: commentStore, documents, files, notice, workspaces, setRoot: () => picker.setRoot(), ask: askInChat,
       onShow() { spread.close({ follow: false }); small?.away(); morning?.leave(); },
       onClose() { show?.left(); showTitle(documents.path); files.showCurrent(documents.path); } });
@@ -700,9 +740,9 @@ if (address.has("morning") && !solo) morning?.show(address.get("morning"), { pus
 if (address.has("code")) code?.show({ push: false });
 splits?.start((path) => files.has(path));
 if (outer) {
-  const page = { window, open: (path) => documents.open(path), back: (path) => trail.back(path), settle: async () => (documents.active ? documents.active.settle() : true),
-    flash: () => ruler.flash(), width: widthOf };
+  const page = { window, open: (path, how) => documents.open(path, how), back: (path, how) => trail.back(path, how), settle: async () => (documents.active ? documents.active.settle() : true),
+    flash: () => ruler.flash(), width: widthOf, show: () => show, place };
   outer.commentsReady(window, comments);
-  documents.open(outer.here(window, page) ?? address.get("doc"));
+  documents.open(outer.here(window, page) ?? address.get("doc"), { quietly: true });      // it may have been the assistant's doing, while the owner types elsewhere
 }
 window.vesselNext = { documents, files, parts, figureView, kits };      // for the browser tests
