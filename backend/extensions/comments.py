@@ -573,11 +573,12 @@ def inbox(ident: str) -> list[dict]:
         for c in comments:
             said = [c, *c.get("replies", [])]
             about = {"path": path, "id": c["id"], "quote": c.get("quote"), "line": c.get("line"), **({"anchor": c["anchor"]} if "anchor" in c else {})}
-            if c.get("untold") == ident:
-                waiting.append({**about, "kind": "decision", "decision": c.get("decision"), "proposal": c.get("proposal"), "at": c.get("decided_at") or c["at"]})
+            thread = [{"who": _name(e), "text": e["text"], "at": e["at"]} for e in said if e["text"]]
+            if c.get("untold") == ident:      # with the thread where the owner wrote in it and then decided: that was not answered
+                waiting.append({**about, **({"thread": thread, "unanswered": True} if said[-1]["author"] == "jean" else {}), "kind": "decision", "decision": c.get("decision"), "proposal": c.get("proposal"), "at": c.get("decided_at") or c["at"]})
             elif not c.get("archived") and c.get("to") == ident and said[-1]["author"] == "jean":
                 waiting.append({**about, "kind": "comment", "at": said[-1]["at"], **({"proposal": c["proposal"]} if "proposal" in c else {}),
-                                "thread": [{"who": _name(e), "text": e["text"], "at": e["at"]} for e in said if e["text"]]})
+                                "thread": thread})
     return sorted(waiting, key=lambda w: w["at"])
 
 

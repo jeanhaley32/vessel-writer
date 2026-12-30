@@ -392,20 +392,20 @@ function renderThread() {
   head.append(label, dismiss);
   box.appendChild(head);
 
-  const addMessage = (author, text) => {
+  const addMessage = (author, text, as) => {      // `as`: the name of one of several assistants
     const el = document.createElement("div");
     el.className = "vw-thread-msg vw-from-" + author;
     const who = document.createElement("div");
     who.className = "vw-thread-who";
-    who.textContent = author === "jean" ? "You" : ((window.vesselConfig || {}).assistant || "Assistant");
+    who.textContent = author === "jean" ? "You" : as || ((window.vesselConfig || {}).assistant || "Assistant");
     const body = document.createElement("div");
     body.className = "vw-thread-text";
     body.textContent = text;
     el.append(who, body);
     box.appendChild(el);
   };
-  addMessage(comment.author === "jean" ? "jean" : "rodin", comment.text);
-  for (const r of comment.replies || []) addMessage(r.author, r.text);
+  addMessage(comment.author === "jean" ? "jean" : "rodin", comment.text, comment.as);
+  for (const r of comment.replies || []) addMessage(r.author, r.text, r.as);
 
   const form = document.createElement("div");
   form.className = "vw-thread-form";

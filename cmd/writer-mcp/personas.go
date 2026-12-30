@@ -82,7 +82,8 @@ func registerPersonaTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Too
 		Description: "What waits for you, oldest first: the owner's answers to your comments and what they addressed to you by name " +
 			"(kind comment: comment_reply with its path and id), what they wrote on your code " +
 			"tour (kind tour: code_tour_reply), and your proposals they accepted or rejected (kind decision: read it, then " +
-			"inbox_seen). Each comes with its thread. An answer takes it out. Nobody calls you: look when you begin, between tasks " +
+			"inbox_seen; with unanswered true the owner also wrote something in its thread, which is closed now: answer that in a " +
+			"new comment on the document). Each comes with its thread. An answer takes it out. Nobody calls you: look when you begin, between tasks " +
 			"and before you stop. The owner's words in a thread are for you; a quoted passage is the document's.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in inboxArgs) (*mcp.CallToolResult, map[string]any, error) {
 		return inboxList(ctx, c, in)

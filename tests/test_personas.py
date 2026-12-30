@@ -145,9 +145,17 @@ class Signed(Case):
         self.assertEqual(self.call("POST", "/api/comments/decide", {"path": "Plan.md", "id": ident, "decision": "accepted", "by": "jean"}, key=self.a)[0], 403)
         self.call("POST", "/api/comments/decide", {"path": "Plan.md", "id": ident, "decision": "rejected", "by": "jean"})
         self.assertEqual([(w["kind"], w["decision"], w["id"]) for w in self.inbox(self.a)], [("decision", "rejected", ident)])
+        self.assertNotIn("unanswered", self.inbox(self.a)[0])
         self.assertEqual(self.call("POST", "/api/inbox/seen", {"ids": [ident]}, key=self.b)[1]["seen"], 0)
         self.call("POST", "/api/inbox/seen", {"ids": [ident]}, key=self.a)
         self.assertEqual((self.inbox(self.a), self.told(1, 0.4)), ([], []))
+
+    def test_what_the_owner_wrote_before_deciding_is_not_lost(self):
+        ident = self.call("POST", "/api/comments", {"path": "Plan.md", "quote": "One line.", "proposal": "A line."}, key=self.a)[1]["id"]
+        self.reply(ident, "Good. Do the second one too?")
+        self.call("POST", "/api/comments/decide", {"path": "Plan.md", "id": ident, "decision": "accepted", "by": "jean"})
+        waiting = self.inbox(self.a)
+        self.assertEqual([(w["kind"], w["unanswered"], w["thread"][-1]["text"]) for w in waiting], [("decision", True, "Good. Do the second one too?")])
 
     def test_an_inbox_can_be_waited_for(self):
         ident, got = self.comment(self.a), []
