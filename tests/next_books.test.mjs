@@ -66,7 +66,7 @@ try {
   const entry = (label) => page.locator("#row-menu .more-entries ui-menu-item", { hasText: label }).click();
   const esc = async () => { await page.keyboard.press("Escape"); await pause(250); };
   const open = (p) => page.waitForFunction((want) => window.vesselNext.documents.path === want, p, { timeout: 8000 }).then(() => p, () => page.evaluate(() => window.vesselNext.documents.path));
-  const bar = async () => (await page.locator(".book-bar").isVisible()) ? page.locator(".book-bar > .tool, .book-bar .where").allInnerTexts() : null;
+  const bar = async () => (await page.locator(".book-bar").isVisible()) ? page.locator(".book-bar > .tool:not(.read), .book-bar .where").allInnerTexts() : null;
   const listed = () => page.locator("#tree ui-tree-item").evaluateAll((els) => els.map((el) => el.getAttribute("value")));
   const contents = () => page.locator(".book-menu li .page").allInnerTexts();
   const exported = async (folder) => {
@@ -95,7 +95,7 @@ try {
   same("the bar: the page before, where this is, the page after", await bar(), ["‹ First page", "1 of 4", "1 ›"]);
   same("the list shows it as the folder it is, in name order", await listed(), before);
   await menu("d:tales/novel");
-  same("its menu now", await entries(), ["Open the book", "Title and author…", "Export as EPUB", "Stop being a book"]);
+  same("its menu now", await entries(), ["Open the book", "Read it", "Title and author…", "Export as EPUB", "Stop being a book"]);
   await esc();
   await shot("book");
 

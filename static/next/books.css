@@ -1,6 +1,6 @@
 /* The next page's books (books.js): the page bar under a book's documents, and its contents. And the journal's Today button
    (journal.js), which shares the workspace picker's line; its own look is wren/m17-journal.css. */
-.book-bar { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: var(--s-2);
+.book-bar { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 1fr); align-items: center; gap: var(--s-2);
   padding: var(--s-1) var(--s-3); border-top: 1px solid var(--rule); background: var(--surface); }
 .book-bar .tool { display: block; min-height: 32px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .book-bar > .before { text-align: left; }

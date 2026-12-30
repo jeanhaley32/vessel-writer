@@ -1,0 +1,40 @@
+/* A book read as an open book (spread.js). */
+.next .spread { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; background: var(--bg); outline: 0; }
+.next .spread[hidden] { display: none; }
+.spread-bar { flex: none; display: flex; align-items: center; gap: var(--s-3); min-height: 40px; padding: 0 var(--s-4); border-bottom: 1px solid var(--rule); font: var(--fs-2) var(--ui); }
+.spread-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spread-foot select { min-width: 0; max-width: 60%; padding: var(--s-1); border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); color: var(--ink); font: inherit; }
+.spread-count { margin-left: auto; padding-right: var(--s-2); color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.spread-book { position: relative; flex: 1; min-height: 0; margin: var(--s-4) auto; width: calc(100% - 2 * var(--s-4)); max-width: 1440px; display: flex; justify-content: center; padding: 36px 0 0; background: var(--surface);
+  border: 1px solid var(--rule); border-radius: var(--r); box-shadow: 0 6px 28px var(--shadow); }
+/* the fold */
+.spread.two .spread-book::before { content: ""; position: absolute; z-index: 1; top: 0; bottom: 0; left: calc(50% - 32px); width: 64px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ink) 9%, transparent) 49%, color-mix(in srgb, var(--ink) 16%, transparent) 50%, color-mix(in srgb, var(--ink) 9%, transparent) 51%, transparent); }
+.spread-leaf { display: flex; flex-direction: column; min-width: 0; height: 100%; }
+.spread-leaf[hidden] { display: none; }
+.spread-leaf.blank .spread-paper { visibility: hidden; }
+.spread-paper { flex: 1; min-height: 0; overflow: hidden; }
+/* under each page: its contents and number, and the way on and back for that page alone */
+.spread-foot { flex: none; display: flex; align-items: center; justify-content: center; gap: var(--s-2); height: 48px; color: var(--ink-3); font: var(--fs-1) var(--ui); }
+.spread-foot .tool:disabled { opacity: .3; cursor: default; }
+.spread-number { min-width: 2.5em; text-align: center; font-variant-numeric: tabular-nums; }
+.spread-flow { column-fill: auto; transition: transform .28s ease; color: var(--ink); font-family: var(--editor-font); font-size: var(--page-fs); line-height: 1.6; }
+.spread-chapter { break-before: column; }
+.spread-chapter:first-child { break-before: auto; }
+.spread-chapter > :first-child { margin-top: 0; }
+.spread-chapter :is(h1, h2, h3, h4) { break-after: avoid; }
+.spread-chapter p { orphans: 2; widows: 2; }
+.spread-chapter :is(img, .next-figure, svg) { max-width: 100%; max-height: calc(var(--page-h) - 3em); break-inside: avoid; }
+.spread-chapter img { object-fit: contain; }
+.spread-chapter pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.spread-chapter table { display: block; max-width: 100%; overflow-x: auto; }
+.spread-chapter { overflow-wrap: break-word; }
+
+/* the outer edges turn the pages */
+.spread-turn { position: absolute; z-index: 2; top: 0; bottom: 0; width: 38px; border: 0; background: none; color: var(--ink-3); font: 28px/1 var(--ui); cursor: pointer; opacity: .45; }
+.spread-turn.before { left: 0; } .spread-turn.after { right: 0; }
+.spread-turn:enabled:is(:hover, :focus-visible) { opacity: 1; color: var(--accent); background: color-mix(in srgb, var(--ink) 4%, transparent); outline: 0; }
+.spread-turn:disabled { opacity: 0; cursor: default; }
+@media (max-width: 760px) { .spread-title { display: none; } .spread-book { margin: 0; width: 100%; border: 0; } }
+@media (prefers-reduced-motion: reduce) { .spread-flow { transition: none; } }

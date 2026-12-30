@@ -58,6 +58,7 @@ REASONS = {
     "missing": "nothing that was asked for could be lit in the document",
     "sight": "it could not be brought into sight",
     "unloaded": "that window was opened without the Morning page: a reload brings it",
+    "reading": "a book was open to be read, over the document",
     "code": "the Code view was up, over the document",
     "editor": "the cursor was in VS Code, not the chat",
     "no_code": "that window has no Code view: it is too small, or was opened before it was there",

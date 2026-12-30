@@ -15,7 +15,7 @@ are in the text, the pane), `comment-peek.js` the card under a resting pointer, 
 comments: where they are in a text, Ctrl / and the greying in the editor), `source-map.js` which lines each block of the rendered view came from and
 `preview-notes.js` the notes shown, added and edited there, `state.js` what is said about the open document (slow or failed to open, not saved, when it
 was saved), `rebase.js` carrying typing from one copy
-of a text to another, `side.js` the pane beside the document, `splits.js` and `split-tree.js` the panes beside each other, `workspace-store.js` and `workspaces.js` the workspaces and
+of a text to another, `side.js` the pane beside the document, `spread.js` a book read two pages at a time, `splits.js` and `split-tree.js` the panes beside each other, `workspace-store.js` and `workspaces.js` the workspaces and
 their picker, `ask.js` the dialog that asks for a name, `book-store.js`, `books.js` and `book-epub.js` books (which folders
 are one and the order of their pages, the page bar and row menu entries, the EPUB), `journal.js` the Today button,
 `morning-store.js`, `morning-draw.js` and `morning.js` the Morning page ([morning.md](morning.md): what the server
@@ -112,3 +112,12 @@ least 900 px wide and a mouse.
 The two marks over the page are where the text ends. Each is dragged by itself; with Shift both move alike and the text
 stays in the middle; a double press goes back to the usual width. A margin of its own at a side is kept as a share of the
 page, so a narrower pane has it in proportion, and the text is never under 320 px wide.
+
+## Reading a book
+
+**Read** in the bar under a book's documents, or **Read it** in its folder's menu, opens it as an open book: two pages
+beside each other, with nothing to scroll. Every document begins on a new page and runs on over as many as it needs; an
+empty one and a figure are left out. The arrow keys, Space, the wheel and the outer edges turn both pages. Under each page
+is the document it is of, to go to another, and arrows for that page alone: the other stays, and the keys then turn the one
+used last. **Back in order** puts the right page after the left one again. Escape closes the book on the left page's
+document. Where a book was left is kept in the browser. With less than about 700 px there is one page.

@@ -14,11 +14,14 @@ function make(tag, props = {}, ...children) {
 }
 
 export class BookBar {
-  #store; #bar; #contents; #documents; #ask; #notice; #onAdded;
+  #store; #bar; #contents; #documents; #ask; #notice; #onAdded; #read;
   #path = null;      // the open document
 
-  // `bar` is the nav under the document; `onAdded()` is told that a page was made, for the list to show it.
-  constructor(store, bar, { documents, ask, notice, onAdded }) {
+  // `bar` is the nav under the document; `onAdded()` is told that a page was made, for the list to show it, and
+  // `read(folder, path)` opens a book to be read (spread.js), at a document or where it was left.
+  constructor(store, bar, { documents, ask, notice, onAdded, read }) {
+    this.#read = read;
+    bar.querySelector(".read").onclick = () => read(this.#here().folder, this.#path);
     this.#store = store; this.#bar = bar; this.#documents = documents;
     this.#ask = ask; this.#notice = notice; this.#onAdded = onAdded;
     this.#contents = bar.querySelector("ui-popover");
@@ -121,6 +124,7 @@ export class BookBar {
     if (!this.#store.get(folder)) return [changing("Make this a book", () => this.#makeBook(folder)), exporting];
     return [
       changing("Open the book", async () => { const [first] = this.#store.pages(folder); if (first) await this.#documents.open(first.path); }),
+      { label: "Read it", run: () => this.#read(folder) },
       changing("Title and author…", () => this.#details(folder)),
       exporting,
       changing("Stop being a book", () => this.#store.remove(folder)),

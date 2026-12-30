@@ -14,7 +14,7 @@ import { Assistant } from "./assistant.js?v=n1";
 import { clientLog } from "./api.js?v=n2";
 import { asker, chooser } from "./ask.js?v=n5";
 import { Books } from "./book-store.js?v=n1";
-import { BookBar } from "./books.js?v=cq1";
+import { BookBar } from "./books.js?v=cq2";
 import { Arrivals } from "./arrivals.js?v=n3";
 import { ChatPane } from "./chat.js?v=cs1";
 import { CommentMarks } from "./comment-marks.js?v=cq1";
@@ -44,8 +44,9 @@ import { Reading, versionRows } from "./reading.js?v=n21";
 import { Ruler } from "./ruler.js?v=n4";
 import { SlidingPane } from "./slide.js?v=n6";
 import { showExtension } from "./show-marks.js?v=n3";
-import { answerAsPart, Show } from "./show.js?v=n13";
+import { answerAsPart, Show } from "./show.js?v=n14";
 import { Splits } from "./splits.js?v=sp2";
+import { Spread } from "./spread.js?v=sr2";
 import { SidePane } from "./side.js?v=n7";
 import { SmallScreen } from "./small.js?v=s4";
 import { DocumentState } from "./state.js?v=n1";
@@ -152,6 +153,7 @@ const documents = new Documents({
   onStatus: showStatus,
   onNotice: notice,
   onOpening(path) {
+    spread.close({ follow: false });
     show?.opening(path);
     if (show?.taking !== path) morning?.opening(path);      // a show closes it itself, once the document is there
     code?.opening(path);
@@ -177,7 +179,7 @@ const documents = new Documents({
     stay();      // it stays over a document that opened again underneath
   },
   onFailed(path, message) { docState.failed(path, message); },
-  onChosen() { morning?.opening(documents.active.path); code?.opening(documents.active.path); docState.chosen(); },
+  onChosen() { spread.close({ follow: false }); morning?.opening(documents.active.path); code?.opening(documents.active.path); docState.chosen(); },
   onClosed() {
     commentStore.open(null); marks.attach(null); show?.attach(null);
     reading.opened(); showTitle(null); files.showCurrent(null); showStatus("", "saved"); $("#words").textContent = "";
@@ -284,7 +286,9 @@ const picker = new WorkspacePicker(workspaces, { bar: $(".ws-bar"), menu: $("#ws
   confirm: $("#ws-delete"), addMenu: $("#ws-add") }, { ask, notice, tickets: !!CONFIG.tickets && !(CONFIG.off || []).includes("tickets"),
   code: !!CONFIG.vscode && !(CONFIG.off || []).includes("code") });
 const books = new Books();
-const bookBar = new BookBar(books, $(".book-bar"), { documents, ask, notice, onAdded: () => files.sync() });
+const bookBar = new BookBar(books, $(".book-bar"), { documents, ask, notice, onAdded: () => files.sync(), read: (folder, path) => { morning?.leave(); code?.leave(); small?.away(); spread.open(folder, path); } });
+// A book read two pages at a time, over the document it was opened from.
+const spread = new Spread(books, $("main"), { documents, embeds, notice, onLeave: () => reading.setPreview(true) });
 const linkMoves = new LinkMoves($("#link-moves"), { notice });
 const files = new Files({ tree: $("#tree"), menu: $("#row-menu"), documents, askName, choose, notice, workspaces, onMoved: (move) => linkMoves.moved(move),
   entry: (row) => picker.entryFor(row), open: (path) => (splits ?? documents).open(path), leave: async (match) => !splits || splits.stored(match),
@@ -532,7 +536,7 @@ if (outer) window.addEventListener("keydown", (e) => {
   outer.key(e.key.toLowerCase());
 }, true);
 document.addEventListener("keydown", (e) => {
-  const covered = morning?.shown || code?.shown;      // the document is under the Morning page or VS Code: nothing is done to it unseen
+  const covered = morning?.shown || code?.shown || spread.shown;      // the document is under the Morning page, VS Code or an open book: nothing is done to it unseen
   // Escape leaves an earlier version, when nothing nearer wants the key: an open menu or dialog, a pane that is out, the page alone.
   if (e.key === "Escape" && reading.version && !covered && !document.querySelector('[data-slot$="-content"][data-open]')
     && !["full", "slide-out", "slide-right-out"].some((c) => document.body.classList.contains(c))) { e.preventDefault(); reading.back(); return; }
@@ -566,7 +570,7 @@ window.vesselWriter = {
   // where there is nowhere to put it: nothing open, or an earlier version on show.
   insertBlock(text) {
     const session = documents.active;
-    if (!session || reading.version || morning?.shown || code?.shown || session.view.dom.inert) return false;
+    if (!session || reading.version || morning?.shown || code?.shown || spread.shown || session.view.dom.inert) return false;
     const { state } = session.view, { from, to } = state.selection.main;
     const insert = (from > state.doc.lineAt(from).from ? "\n" : "") + text.replace(/\n*$/, "\n");
     session.view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true });
@@ -635,7 +639,7 @@ if (!OFF.has("morning") && (!solo || solo === "documents")) {
   try {
     const { setUpMorning } = await import("./morning.js?v=n30");
     morning = await setUpMorning({ bar: $(".ws-bar"), main: solo ? null : $("main"), stream: commentStore, keys: $("#keys dl"), documents, files, notice,
-      arrivals, assistant: CONFIG.assistant || "Assistant", ask, choose, tell: async (text, quote) => !!await chat?.say(text, quote), elsewhere: () => parts.openMorning(), onShow: () => { small?.away(); code?.leave(); },
+      arrivals, assistant: CONFIG.assistant || "Assistant", ask, choose, tell: async (text, quote) => !!await chat?.say(text, quote), elsewhere: () => parts.openMorning(), onShow: () => { spread.close({ follow: false }); small?.away(); code?.leave(); },
       onClose() { show?.left(); showTitle(documents.path); files.showCurrent(documents.path); } });
     if (!solo) Object.assign(COMMANDS, { Morning: () => morning.show(), "Hide or show private": () => morning.togglePrivate() });
   } catch (e) { clientLog("error", `next: the Morning page did not load: ${e.message}`); }
@@ -643,9 +647,9 @@ if (!OFF.has("morning") && (!solo || solo === "documents")) {
 // VS Code and the tours of a change, where this installation has a VS Code and the part is on. Not in a window of one part.
 if (CONFIG.vscode && !OFF.has("code") && !solo) {
   try {
-    const { setUpCode } = await import("./code-tour.js?v=ct6");
+    const { setUpCode } = await import("./code-tour.js?v=ct7");
     code = await setUpCode({ bar: $(".ws-bar"), main: $("main"), url: CONFIG.vscode, stream: commentStore, documents, files, notice, workspaces, setRoot: () => picker.setRoot(), ask: askInChat,
-      onShow() { small?.away(); morning?.leave(); },
+      onShow() { spread.close({ follow: false }); small?.away(); morning?.leave(); },
       onClose() { show?.left(); showTitle(documents.path); files.showCurrent(documents.path); } });
     code.offered((there) => { if (there) COMMANDS.Code = () => code.show(); else delete COMMANDS.Code; });
   } catch (e) { clientLog("error", `next: the Code view did not load: ${e.message}`); }

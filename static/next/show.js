@@ -118,6 +118,7 @@ export class Show {
     const documents = this.#documents;
     if (!document.hasFocus()) return "away";
     if (document.querySelector("main.tour-on")) return "code";      // VS Code is over the document (code-tour.js)
+    if (document.querySelector("main.spread-on")) return "reading";      // an open book is (spread.js)
     const small = this.#small(), morning = this.#morning();
     if (!small?.chatInFront && !morning?.talking) {      // a phone with its chat up: nothing is under anyone's hands
       if (small?.covered) return "covered";
