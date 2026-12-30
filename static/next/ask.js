@@ -23,7 +23,7 @@ export function asker(dialog) {
     dialog.open = true;
     requestAnimationFrame(() => {      // the dialog focuses and selects it as it opens; again would select what is typed by now
       const [first] = fields.children;
-      if (document.activeElement !== first) { first.focus(); first.select(); }
+      if (!fields.contains(document.activeElement)) { first.focus(); first.select(); }
     });
     return new Promise((resolve) => { answer = resolve; });
   };
