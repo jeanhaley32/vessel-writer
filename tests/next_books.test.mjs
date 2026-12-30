@@ -79,7 +79,7 @@ try {
 
   // the row menu
   await menu("f:Loose.md");
-  same("a document's menu says nothing of books", await entries(), []);
+  same("a document's menu says nothing of books", await entries(), ["Open beside"]);
   await esc();
   await menu("d:tales/novel");
   same("a folder's offers to make one, and to export it", await entries(), ["Make this a book", "Export as EPUB"]);
