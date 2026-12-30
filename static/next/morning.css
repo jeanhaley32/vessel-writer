@@ -59,6 +59,14 @@
 .mo-off .mo-why { display: none; }
 .mo-is-handled .mo-what { color: var(--ink-3); }
 
+/* ---- open pull requests ---- */
+.mo-prs h3:first-of-type { margin-top: 0; }
+.mo-pulls { display: flex; flex-wrap: wrap; gap: 0 var(--s-3); }
+.mo-pulls span { min-width: 0; }
+.mo-prs .mo-rows .mo-step { color: var(--ink); }
+.mo-prs .mo-acts { margin-top: var(--s-1); }
+.mo-prs .mo-is-done .mo-head b { color: var(--ink-3); }
+
 /* ---- today's three ---- */
 .mo-chosen { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }
 .mo-chosen li { display: grid; align-content: start; gap: var(--s-1); min-width: 0; padding: var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); background: var(--bg); }
@@ -110,7 +118,7 @@
 /* ---- one column, the calendar second; two where there is room ---- */
 .mo-pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); align-items: start; }
 .mo-stack { display: contents; }
-.mo-three, .mo-needs { order: 1; }
+.mo-three, .mo-needs, .mo-prs { order: 1; }
 .mo-today { order: 2; }
 .mo-alerts { order: 3; }
 .mo-waiting, .mo-handed { order: 4; }
@@ -189,4 +197,4 @@
 }
 .next .mo .mo-filter { display: flex; flex-wrap: wrap; gap: var(--s-2); }
 .next .mo .mo-filter:empty { display: none; }
-.next .mo .mo-filter button[aria-pressed="true"] { color: var(--ink); border-color: var(--accent); }
+.next .mo :is(.mo-filter button[aria-pressed="true"], .mo-prs h3 button[aria-expanded="true"]) { color: var(--ink); border-color: var(--accent); }

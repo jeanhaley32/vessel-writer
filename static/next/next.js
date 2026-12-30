@@ -589,7 +589,7 @@ parts.addEventListener("morning", () => { morning?.show(); window.focus(); });
 // The Morning page. Nothing of it is loaded while it is switched off.
 if (!OFF.has("morning") && (!solo || solo === "documents")) {
   try {
-    const { setUpMorning } = await import("./morning.js?v=n27");
+    const { setUpMorning } = await import("./morning.js?v=n28");
     morning = await setUpMorning({ bar: $(".ws-bar"), main: solo ? null : $("main"), stream: commentStore, keys: $("#keys dl"), documents, files, notice,
       arrivals, assistant: CONFIG.assistant || "Assistant", ask, choose, tell: async (text, quote) => !!await chat?.say(text, quote), elsewhere: () => parts.openMorning(), onShow: () => small?.away(),
       onClose() { show?.left(); showTitle(documents.path); files.showCurrent(documents.path); } });

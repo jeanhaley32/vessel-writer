@@ -4,9 +4,9 @@ One page a day of what needs the owner, filled in by the assistant. It is off un
 Morning; or `WRITER_FEATURES_ON=morning`), and a guest or school instance does not have it. Open it with the Morning
 button beside Today, from the palette, or at `?morning` and `?morning=2026-01-15`.
 
-The assistant reads the owner's calendar, mail, messages, tickets and alerts by whatever means it has, ranks what needs
-them and sends the page with the `morning_put` tool ([writer-mcp.md](writer-mcp.md)). The writer itself reads none of
-those.
+The assistant reads the owner's calendar, mail, messages, tickets, alerts and pull requests by whatever means it has,
+ranks what needs them and sends the page with the `morning_put` tool ([writer-mcp.md](writer-mcp.md)). The writer itself
+reads none of those, and never talks to where the code is hosted.
 
 ## What the owner can do
 
@@ -31,12 +31,19 @@ those.
   latest morning only. Done belongs to its day: a thing listed again on a later one is open again.
 - What is done or put off is left out of the list. Above it are **Done** and **Tomorrow** with how many there are of each: pressed,
   they are listed too. The browser remembers which. One whose conversation is open, or that the assistant points at, stays in sight.
-- **Talk** opens the conversation on one row, under the row: a need, an alert, a meeting (under the timeline, with its
-  name), a person waiting or a ticket. Outside the needs the control shows when the row is pointed at or has the focus,
+- **Open PRs**, under the needs, is the owner's open pull requests in four groups: **Comments to address**, **Ready to
+  merge**, **Waiting on review** and **Drafts**, each with the oldest first and those of no known age last. A row says
+  what the change is, how it stands, the next step and whose move it is, and each repository and number is a link. The
+  drafts are one line with their number until pressed, which the browser remembers. A row that is the same work as a
+  need has that need's **One of today's three**, which marks the need, and says when the need is one of the three, done
+  or put off. A row stays when its need is done, marked **Done**: the pull request may still be open.
+- **Talk** opens the conversation on one row, under the row: a need, a pull request, an alert, a meeting (under the
+  timeline, with its name), a person waiting or a ticket. Outside the needs the control shows when the row is pointed at or has the focus,
   and always on a touch screen. Enter sends, Shift Enter makes a line, Escape folds it; what is written and not sent is
   kept. See [Conversations](#conversations).
-- **Hide private** takes everything marked private off the page, on every device: needs, alerts, people waiting and
-  tickets go, a meeting keeps its time under the word "Private", and only the number hidden is said. Also `Ctrl Alt P`
+- **Hide private** takes everything marked private off the page, on every device: needs, pull requests, alerts, people
+  waiting and tickets go, a meeting keeps its time under the word "Private", and only the number hidden is said. A pull
+  request that is not private and belongs to a private need stays, without anything of the need. Also `Ctrl Alt P`
   and the palette. It hides from a screen and is not access control: anyone who can use the writer can show it all
   again, and `GET /api/morning/latest?all=1` answers with all of it.
 
@@ -56,10 +63,10 @@ row and the Morning button until the owner has had the conversation unfolded on 
 morning is not on show it is also said at the foot of the page. With `handled: true` the row shows **Handled**, a need
 no longer counts as left, and **Undo** takes it off. Like Done it belongs to its day.
 
-A row is addressed by its part (`needs`, `calendar`, `alerts`, `waiting`, `tickets`, `handed`) and an id:
+A row is addressed by its part (`needs`, `calendar`, `alerts`, `waiting`, `tickets`, `handed`, `prs`) and an id:
 
-- needs, alerts and tickets have one. No two rows of a part may share it, and a ticket is listed once, under changed or
-  under stuck.
+- needs, pull requests, alerts and tickets have one. No two rows of a part may share it, and a ticket is listed once,
+  under changed or under stuck.
 - meetings, people waiting and things handed to others may be given one, which is best: the calendar's or the mailbox's
   own. Without it one is made from the meeting's title and the clock time it starts, from who is waiting, where and since
   when, or from who has what. A meeting
@@ -83,8 +90,12 @@ conversation off it: a row left out is kept, marked "No longer listed".
 | `waiting[]` | `from`, `where`, `asks`, `since`; `id`, `link` |
 | `handed[]` | "Waiting on others", what the owner waits for: `who`, `what`, `since`; `id`, `expected` (in words), `link`. May be left out, and shows only when there is something |
 | `tickets` | `changed[]`: `id`, `title`, `change`; `stuck[]`: `id`, `title`, `why`, `days`; both may have `link` |
+| `prs[]` | "Open PRs", 60 at most: `id`, `title`, `group` (`comments`, `ready`, `review` or `draft`), `status` and `next` (in words); `who` (whose move it is), `since`, `need`. The pull request is `repo`, `number` and `link`, or, for a row that stands for several, `prs[]` of those three (1 to 12) in their place. May be left out, and shows only when there is something |
 
-Every need, meeting, alert, person waiting, thing handed to others and ticket may carry `"private": true`. Times are ISO 8601 with their zone.
+A pull request's `need` is the `id` of a need of that morning, listed or carried onto it, that is the same piece of work.
+Its links are `http` or `https` only.
+
+Every need, meeting, alert, person waiting, thing handed to others, pull request and ticket may carry `"private": true`. Times are ISO 8601 with their zone.
 A link is `http`, `https`, `slack`, `mailto`, or `doc:folder/name.md` for a document of this writer. A `need`'s `id`
 stays the same from day to day, which is how one put off is not listed twice.
 
@@ -129,6 +140,15 @@ Everything here is invented.
   ],
   "handed": [
     {"who": "Bo Sample", "what": "The signed form.", "since": "2026-01-13T10:00:00+00:00", "expected": "Friday"}
+  ],
+  "prs": [
+    {"id": "disk-cleanup", "title": "Clear old build output every night", "group": "comments",
+     "status": "2 comments since yesterday", "next": "Say how long output is kept", "who": "You",
+     "since": "2026-01-14T11:00:00+00:00", "need": "disk",
+     "repo": "example/builder", "number": 41, "link": "https://example.com/example/builder/pull/41"},
+    {"id": "rename", "title": "Rename the queue", "group": "draft", "status": "Unfinished", "next": "Change both sides",
+     "prs": [{"repo": "example/sender", "number": 7, "link": "https://example.com/example/sender/pull/7"},
+             {"repo": "example/reader", "number": 12, "link": "https://example.com/example/reader/pull/12"}]}
   ],
   "tickets": {
     "changed": [{"id": "T-12", "title": "Shorten the deploy", "change": "Merged last night.", "link": "doc:plans/deploy.md"}],

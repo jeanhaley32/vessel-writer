@@ -31,7 +31,7 @@ export const left = (page) => [...three(page), ...things(page)].filter((t) => !t
 // A row's own words for itself, wherever it is on the page.
 export function wordsOf(page, part, id) {
   const { morning } = page;
-  const rows = { needs: [...morning.needs, ...page.carried, ...three(page).map((t) => t.item)], calendar: morning.calendar, alerts: morning.alerts.items, waiting: morning.waiting, handed: morning.handed ?? [],
+  const rows = { needs: [...morning.needs, ...page.carried, ...three(page).map((t) => t.item)], calendar: morning.calendar, alerts: morning.alerts.items, waiting: morning.waiting, handed: morning.handed ?? [], prs: morning.prs ?? [],
     tickets: [...morning.tickets.changed, ...morning.tickets.stuck] }[part] ?? [];
   const row = [...rows, ...(page.kept[part] ?? [])].find((r) => r.id === id);
   return row?.what ?? row?.name ?? row?.title ?? row?.from ?? "";

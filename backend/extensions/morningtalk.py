@@ -15,9 +15,10 @@ from datetime import datetime, timezone
 
 from . import comments
 
-PARTS = ("needs", "calendar", "alerts", "waiting", "tickets", "handed")
+PARTS = ("needs", "calendar", "alerts", "waiting", "tickets", "handed", "prs")
 KINDS = {"needs": "thing that needs them", "calendar": "meeting", "alerts": "alert", "waiting": "person waiting",
-         "tickets": "ticket", "handed": "thing somebody else has"}
+         "tickets": "ticket", "handed": "thing somebody else has", "prs": "open pull request of theirs"}
+GROUPS = {"comments": "Comments to address", "ready": "Ready to merge", "review": "Waiting on review", "draft": "Drafts"}
 EARLIER = 6      # messages before the newest that go to the assistant with it
 
 
@@ -206,6 +207,11 @@ def _about(part: str, row: dict) -> list[str]:
         "waiting": lambda: ([f"{row['from']} asks: {row['asks']}", row["where"], f"since {row['since']}"], []),
         "handed": lambda: ([f"{row['who']} has: {row['what']}", f"since {row['since']}",
                             f"expected {row['expected']}" if row.get("expected") else ""], []),
+        "prs": lambda: ([row["title"], *(f"{one['repo']}#{one['number']} {one['link']}" for one in row.get("prs", [row])),
+                         row["status"], f"Next: {row['next']}", f"Whose move: {row['who']}" if row.get("who") else "",
+                         f"since {row['since']}" if row.get("since") else ""],
+                        [f"It is listed under {GROUPS[row['group']]}."]
+                        + ([f"It is the same work as the need {comments._shown(row['need'])}."] if row.get("need") else [])),
         "tickets": lambda: ([f"{row['id']} {row['title']}", row.get("change") or row.get("why", "")],
                             [f"Stuck for {row['days']} days."] if "days" in row else []),
     }[part]()

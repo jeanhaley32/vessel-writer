@@ -12,7 +12,7 @@ from pathlib import Path
 
 from test_auth import Server, auth
 from test_edit import _Sink
-from test_morning import Case, day, morning, need
+from test_morning import Case, day, morning, need, pr, pull
 
 # What the server at a2c5935 stored, written by it: two days with ticks, notes, their answers and two alerts of one id.
 STORED = Path(__file__).resolve().parent / "morning_a2c5935.json"
@@ -331,11 +331,11 @@ class FollowTest(TalkCase):
         # listed again, it is the row it was, once
         self.put(value)
         page = self.get()
-        self.assertEqual(page["kept"], {"calendar": [], "alerts": [], "waiting": [], "tickets": [], "handed": []})
+        self.assertEqual(page["kept"], {"calendar": [], "alerts": [], "waiting": [], "tickets": [], "handed": [], "prs": []})
         self.assertEqual([self.idents(page, "alerts"), self.idents(page, "tickets")], [["a1"], ["T-1", "T-2"]])
         # and on the next day what it does not list stays behind
         self.put(full(day(-1), needs=()))
-        self.assertEqual(self.get()["kept"], {"calendar": [], "alerts": [], "waiting": [], "tickets": [], "handed": []})
+        self.assertEqual(self.get()["kept"], {"calendar": [], "alerts": [], "waiting": [], "tickets": [], "handed": [], "prs": []})
 
     def test_a_row_dropped_the_same_day_keeps_what_was_said_the_day_before(self):
         rows = self.everywhere(full(day(1)))
@@ -566,6 +566,50 @@ class MessageTest(TalkCase):
         self.assertIn("Helper wrote:", message)
         self.assertIn("morning_reply tool", message)
         self.assertTrue(message.rstrip().endswith("'"), "the way to answer is not cut")
+
+
+@unittest.skipIf(auth is None, NEEDS_APP)
+class PrTalkTest(TalkCase):
+    """The conversation on a pull request's row."""
+
+    def setUp(self):
+        self.sink = _Sink()
+        self.addCleanup(self.sink.http.shutdown)
+        self.env = {"LISTEN_INJECT_URL": self.sink.url}
+        super().setUp()
+
+    def with_prs(self, on, *prs):
+        return {**morning(on), "prs": list(prs)}
+
+    def test_it_says_which_one_and_follows_the_row(self):
+        several = pr("p2", prs=[pull(1), pull(2, "example/levers")])
+        self.put(self.with_prs(day(1), pr("p1", "comments", who="Ada Example", need="review"), several))
+        self.say("prs", "p1", "what did they say?", on=day(1))
+        self.say("prs", "p2", "and these?", on=day(1))
+        first, second = sorted(self.sink.wait(2), key=lambda m: 'id "p2"' in m)      # they may arrive either way round
+        for words in ('morning_reply tool (part "prs", id "p1")', "pull request", "Change p1", "example/widgets#12", "https://example.com/widgets/12",
+                      "Nobody has looked yet", "Ask for a look", "Ada Example", "Comments to address", "review"):
+            self.assertIn(words, first)
+        for words in ("example/gears#1", "example/levers#2", "Waiting on review"):
+            self.assertIn(words, second)
+        self.answer("prs", "p1", "Two questions about names.", handled=True)
+        self.put(self.with_prs(day(), pr("p1", "ready")))
+        page = self.get()
+        self.assertEqual(self.texts(page, "prs", "p1"), ["what did they say?", "Two questions about names."])
+        self.assertEqual(self.texts(page, "prs", "p2"), [])
+        self.assertEqual(self.texts(self.get(day(1)), "prs", "p2"), ["and these?"])
+        self.assertIn("Change p2", [u["what"] for u in page["unanswered"]])
+
+    def test_a_row_dropped_the_same_day_keeps_what_was_said(self):
+        self.put(self.with_prs(day(), pr("p1")))
+        self.say("prs", "p1", "hold this")
+        self.put(morning(day()))
+        page = self.get()
+        self.assertNotIn("prs", page["morning"])
+        self.assertEqual([row["id"] for row in page["kept"]["prs"]], ["p1"])
+        self.assertEqual(self.texts(page, "prs", "p1"), ["hold this"])
+        self.call("POST", "/api/morning/private", {"hide": True})
+        self.assertEqual(self.get()["kept"]["prs"][0]["title"], "Change p1")
 
 
 @unittest.skipIf(auth is None, NEEDS_APP)

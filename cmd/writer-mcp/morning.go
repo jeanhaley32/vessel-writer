@@ -81,6 +81,30 @@ type morningHanded struct {
 	Private bool `json:"private,omitempty"`
 }
 
+type morningPull struct {
+	Repo   string `json:"repo" jsonschema:"the repository, e.g. owner/name"`
+	Number int    `json:"number" jsonschema:"the pull request's number"`
+	Link   string `json:"link" jsonschema:"http or https"`
+}
+
+type morningPR struct {
+	ID     string `json:"id" jsonschema:"stable from day to day, and no other row's under prs"`
+	Title  string `json:"title" jsonschema:"what it is, in plain words"`
+	Group  string `json:"group" jsonschema:"comments (there are comments to address), ready (to merge), review (waiting on a reviewer) or draft"`
+	Status string `json:"status" jsonschema:"how it stands, in words, e.g. 2 comments since yesterday"`
+	Next   string `json:"next" jsonschema:"the next step, in words"`
+	Who    string `json:"who,omitempty" jsonschema:"whose move it is"`
+	Since  string `json:"since,omitempty" jsonschema:"since when it has stood so; the oldest are listed first"`
+
+	Repo   string        `json:"repo,omitempty" jsonschema:"with number and link: the pull request; leave out all three when prs is given"`
+	Number int           `json:"number,omitempty"`
+	Link   string        `json:"link,omitempty" jsonschema:"http or https"`
+	PRs    []morningPull `json:"prs,omitempty" jsonschema:"only where one row stands for several pull requests, 1 to 12, in place of repo, number and link"`
+
+	Need    string `json:"need,omitempty" jsonschema:"the id of the need that is the same piece of work, so that it can be made one of today's three from this row"`
+	Private bool   `json:"private,omitempty"`
+}
+
 type morningChanged struct {
 	ID     string `json:"id" jsonschema:"the ticket's id; a ticket is listed once, here or under stuck"`
 	Title  string `json:"title"`
@@ -116,6 +140,7 @@ type morning struct {
 	Waiting   []morningWaiting `json:"waiting" jsonschema:"people waiting for an answer from the owner"`
 	Handed    []morningHanded  `json:"handed,omitempty" jsonschema:"the reverse of waiting: what the owner waits for from others; leave out when there is nothing"`
 	Tickets   morningTickets   `json:"tickets"`
+	PRs       []morningPR      `json:"prs,omitempty" jsonschema:"the owner's open pull requests, at most 60; leave out when there are none"`
 }
 
 type morningPutArgs struct {
@@ -127,7 +152,7 @@ type morningGetArgs struct {
 }
 
 type morningReplyArgs struct {
-	Part    string `json:"part,omitempty" jsonschema:"needs (the default), calendar, alerts, waiting, tickets or handed"`
+	Part    string `json:"part,omitempty" jsonschema:"needs (the default), calendar, alerts, waiting, tickets, handed or prs"`
 	ID      string `json:"id" jsonschema:"the row's id, as morning_get gives it"`
 	Text    string `json:"text" jsonschema:"your message, plain text, at most 2000 characters"`
 	Handled bool   `json:"handled,omitempty" jsonschema:"true when the row is dealt with: the page shows Handled, and the owner can take it off"`
@@ -195,7 +220,7 @@ func morningGet(ctx context.Context, c *Client, in morningGetArgs) (*mcp.CallToo
 	return nil, out, err
 }
 
-var morningParts = map[string]bool{"": true, "needs": true, "calendar": true, "alerts": true, "waiting": true, "tickets": true, "handed": true}
+var morningParts = map[string]bool{"": true, "needs": true, "calendar": true, "alerts": true, "waiting": true, "tickets": true, "handed": true, "prs": true}
 
 func morningReply(ctx context.Context, c *Client, in morningReplyArgs) (*mcp.CallToolResult, morningReplyOut, error) {
 	if in.Date != "" {
@@ -204,7 +229,7 @@ func morningReply(ctx context.Context, c *Client, in morningReplyArgs) (*mcp.Cal
 		}
 	}
 	if !morningParts[in.Part] {
-		return nil, morningReplyOut{}, fmt.Errorf("part must be needs, calendar, alerts, waiting, tickets or handed, got %q", in.Part)
+		return nil, morningReplyOut{}, fmt.Errorf("part must be needs, calendar, alerts, waiting, tickets, handed or prs, got %q", in.Part)
 	}
 	if in.ID == "" || in.Text == "" {
 		return nil, morningReplyOut{}, fmt.Errorf("id and text are required")
@@ -242,7 +267,7 @@ func morningLink(ctx context.Context, c *Client, in morningLinkArgs) (*mcp.CallT
 }
 
 const morningPutDescription = "Fill in the owner's Morning page for one day. It is one page they read first thing: what " +
-	"needs them, today's meetings, the alerts, who is waiting on them, what they wait for from others and their tickets. Send the whole morning; " +
+	"needs them, today's meetings, the alerts, who is waiting on them, what they wait for from others, their tickets and their open pull requests. Send the whole morning; " +
 	"sending the same date again replaces it and keeps what the owner ticked and wrote. First call morning_get to " +
 	"see what they marked done or put off and which conversations wait for you.\n" +
 	"Every row has a conversation the owner can write in, and it follows the row to the next morning that lists " +
@@ -257,7 +282,10 @@ const morningPutDescription = "Fill in the owner's Morning page for one day. It 
 	"sources: calendar, email, tickets and alerts must all be listed, and any other place such as slack. One you " +
 	"could not read or did not check is ok false with a note saying why. Never guess what it holds and put nothing " +
 	"from it on the page; the page tells the owner it was not checked.\n" +
-	"private: mark a thing, meeting, alert, person waiting, thing handed to others or ticket true when it should not show while the owner " +
+	"prs: the owner's open pull requests that they may have to work on, one row each, or one for several that are one " +
+	"piece of work. Read them where they are hosted; if you could not, list that place under sources with ok false. " +
+	"Give need where the row is the same work as one of the needs.\n" +
+	"private: mark a thing, meeting, alert, person waiting, thing handed to others, ticket or pull request true when it should not show while the owner " +
 	"shares their screen, such as health, money, hiring or anything personal. They hide these with one button. " +
 	"summary cannot be hidden, so keep private matters out of it.\n" +
 	"Times are ISO 8601 with offset. Text is plain: no markdown or HTML. Put in no secrets: no passwords, keys, " +

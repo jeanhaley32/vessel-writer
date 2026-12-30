@@ -53,6 +53,7 @@ MESSAGES_MAX = 100           # messages on one row in one day
 DAY_MESSAGES_MAX = 600       # and on all the rows of a day
 PROBLEMS_SHOWN = 30
 REQUIRED_SOURCES = ("calendar", "email", "tickets", "alerts")
+GROUPS = ("comments", "ready", "review", "draft")      # of the owner's open pull requests, as the page lists them
 MARKS = ("done", "tomorrow")
 REPLY_URL = f"http://127.0.0.1:{os.environ.get('WRITER_PORT') or 8791}/api/morning/reply"
 
@@ -60,6 +61,7 @@ DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 TIME = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?)(?:\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})")
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:#/-]{0,63}")
 LINK = re.compile(r"(?:https?:|slack:|mailto:)[^\s\x00-\x1f\x7f]+|doc:[^\x00-\x1f\x7f]+", re.IGNORECASE)
+WEB = re.compile(r"https?:[^\s\x00-\x1f\x7f]+", re.IGNORECASE)
 
 router = APIRouter()
 _sending: set[str] = set()      # ids of the messages that are on their way to the assistant
@@ -123,6 +125,14 @@ def _link(value):
         return "must start with http:, https:, slack:, mailto: or doc: (a document of this writer)"
 
 
+def _web(value):
+    wrong = _text(2000)(value)
+    if wrong:
+        return wrong
+    if not WEB.fullmatch(value):
+        return "must start with http: or https:"
+
+
 _row_id = _text(200)      # a calendar's or a mailbox's own id, for the rows that need not have one
 
 
@@ -141,6 +151,21 @@ def _count(value):
 def _severity(value):
     if value not in ("critical", "warning"):
         return "must be critical or warning"
+
+
+def _group(value):
+    if value not in GROUPS:
+        return f"must be {', '.join(GROUPS[:-1])} or {GROUPS[-1]}"
+
+
+def _number(value):
+    if value is None:
+        return "is missing"
+    if type(value) is not int or not 1 <= value <= 10**9:
+        return "must be a whole number, from 1"
+
+
+PULL = {"repo": _text(200), "number": _number, "link": _web}      # one pull request
 
 
 class _Check:
@@ -202,13 +227,29 @@ def _once(c: _Check, where: str, thing: dict, taken: set, say: str):
         taken.add(thing["id"])
 
 
+def _pr(c: _Check, where: str, value) -> dict:
+    """One row of the open pull requests: its own repo, number and link, or several of them in `prs`."""
+    row = c.record(where, value, {"id": _row_id, "title": _text(300), "group": _group, "status": _text(300), "next": _text(500)},
+                   {"who": _text(200), "since": _time, "need": _ident, "private": _flag}, parts=(*PULL, "prs"))
+    if not isinstance(value, dict):
+        return row
+    if value.get("prs") is None:
+        return {**row, **c.record(where, {key: value[key] for key in PULL if key in value}, PULL)}
+    if any(value.get(key) not in (None, "") for key in PULL):
+        c.no(f"{where}: give repo, number and link, or prs, not both")
+    if value["prs"] == []:
+        c.no(f"{where}: prs is empty")
+    row["prs"] = [c.record(f"{where}: prs {n}", one, PULL) for n, one in enumerate(c.items(f"{where}: ", value, "prs", 12), 1)]
+    return row
+
+
 def check(sent, date: str) -> tuple[dict, list[str]]:
     """(the morning as it is stored, what is wrong with it). Nothing is stored when anything is."""
     c = _Check()
     if not isinstance(sent, dict):
         return {}, ["the morning must be a JSON object"]
     morning = c.record("the morning", sent, {"date": _text(10), "summary": _text(1000), "generated": _time},
-                       parts=("sources", "needs", "calendar", "alerts", "waiting", "tickets", "handed"))
+                       parts=("sources", "needs", "calendar", "alerts", "waiting", "tickets", "handed", "prs"))
     day = _day(date)
     if morning.get("date") not in (None, date):
         c.no(f"date is {morning['date']}, and this is being put as the morning of {date}")
@@ -302,6 +343,18 @@ def check(sent, date: str) -> tuple[dict, list[str]]:
                              {"id": _row_id, "expected": _text(100), "link": _link, "private": _flag})
             _once(c, where, thing, handed_ids, "two of these share this id; give each its own")
             morning["handed"].append(thing)
+
+    if sent.get("prs") is not None:
+        morning["prs"], pr_ids, on_it = [], set(), None
+        for n, value in enumerate(c.items("", sent, "prs", 60), 1):
+            where = _named("prs", n, value, "id", "title")
+            row = _pr(c, where, value)
+            _once(c, where, row, pr_ids, "two of these share this id; give each its own")
+            if "need" in row and row["need"] not in ids:      # one not listed may still be carried onto the morning
+                on_it = _carried_ids(date, morning) if on_it is None else on_it
+                if row["need"] not in on_it:
+                    c.no(f"{where}: need {row['need']} is not one of the needs of this morning")
+            morning["prs"].append(row)
 
     tickets = sent.get("tickets")
     c.record("tickets", tickets, {}, parts=("changed", "stuck"))
@@ -436,6 +489,20 @@ def _carried(date: str, morning: dict, book: talk.Book, same_day: dict | None) -
     return carried
 
 
+def _back(date: str, book: talk.Book) -> list[dict]:
+    """What was being worked on before there were three, which goes back to the list of the latest morning."""
+    if book.dates and date < book.dates[0]:
+        return []
+    done = {key for key, mark in (book.day(book.dates[0]) or {"marks": {}})["marks"].items() if mark == "done"} if book.dates else set()
+    return [item for item in desk.earlier() if item["id"] not in done]
+
+
+def _carried_ids(date: str, morning: dict) -> set[str]:
+    """The needs that putting this morning adds to those it lists."""
+    book, listed = _book(), {"needs": [need for need in morning["needs"] if "id" in need]}
+    return {item["id"] for item in [*_carried(date, listed, book, book.day(date)), *_back(date, book)]}
+
+
 def _kept(date: str, morning: dict, book: talk.Book, same_day: dict | None) -> dict[str, list[dict]]:
     """As _carried, for the other parts: rows this put does not list and that have a conversation to stay with."""
     now = talk.listed({"morning": morning, "carried": [], "kept": {}})
@@ -561,7 +628,7 @@ def _view(date: str, book: talk.Book) -> dict:
     morning = {**morning, "needs": listed(rows["needs"][:needs]), "calendar": rows["calendar"], "waiting": rows["waiting"],
                "alerts": {**morning["alerts"], "items": rows["alerts"]},
                "tickets": {"changed": rows["tickets"][:changed], "stuck": rows["tickets"][changed:]},
-               **({"handed": rows["handed"]} if "handed" in morning else {})}
+               **{part: rows[part] for part in ("handed", "prs") if part in morning}}
     return {"date": date, "latest": date == book.dates[0], "dates": book.dates, "morning": morning,
             "carried": listed(rows["needs"][needs:]), **chosen, "links": links, "damaged": damaged, "kept": kept, "marks": record["marks"], "numbers": _numbers(date, book), "talk": said_on,
             "elsewhere": _elsewhere(book), "unanswered": _unanswered(book), "hide_private": _hiding(),
@@ -593,6 +660,13 @@ def _without_private(view: dict) -> dict:
     hidden += sum(bool(e.get("private")) for e in morning["calendar"])
     there["calendar"].update(e["id"] for e in morning["calendar"] if not e.get("private"))
     kept = {part: open_(part, rows) for part, rows in view["kept"].items()}
+
+    def shy(row):      # a row that is not private does not give a private need away
+        return {k: v for k, v in row.items() if k != "need" or v in there["needs"]}
+
+    kept["prs"] = [shy(row) for row in kept["prs"]]
+    if "prs" in morning:
+        morning = {**morning, "prs": [shy(row) for row in open_("prs", morning["prs"])]}
     morning = {**morning, "needs": needs, "calendar": calendar, "waiting": open_("waiting", morning["waiting"]),
                "alerts": {**morning["alerts"], "items": open_("alerts", morning["alerts"]["items"])},
                "tickets": {key: open_("tickets", rows) for key, rows in morning["tickets"].items()},
@@ -685,9 +759,8 @@ async def put_morning(date: str, request: Request):
               "focus": same_day.get("focus") if same_day else None,
               "talk": same_day["talk"] if same_day else {}, "notes": {}}
     if not book.dates or date >= book.dates[0]:      # from when they were kept apart from the days: back to the list
-        done = {key for key, mark in (book.day(book.dates[0]) or {"marks": {}})["marks"].items() if mark == "done"} if book.dates else set()
         have = talk.listed(record)["needs"]
-        back = [item for item in desk.earlier() if item["id"] not in done]
+        back = _back(date, book)
         record["carried"] += [item for item in back if item["id"] not in have]
         record["returned"] = [*record["returned"], *(item["id"] for item in back)]
     _save(date, record)

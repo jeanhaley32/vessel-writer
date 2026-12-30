@@ -19,6 +19,8 @@ const sentMorning = `{"date":"2026-12-29","summary":"Quiet.","generated":"2026-1
 "alerts":{"from":"2026-12-28T08:00:00Z","to":"2026-12-29T08:00:00Z","items":[{"id":"a","name":"Disk","severity":"critical","fired":[["2026-12-29T03:00:00Z",null]],"note":"Rising.","week":2,"link":"https://example.com/a","private":true}]},
 "waiting":[{"id":"message-1","from":"Ada","where":"email","asks":"The date?","since":"2026-12-28T15:00:00Z","link":"mailto:ada@example.com","private":true}],
 "handed":[{"id":"form","who":"Bo","what":"The form.","since":"2026-12-28T09:00:00Z","expected":"Thursday","link":"https://example.com/f","private":true}],
+"prs":[{"id":"pr-1","title":"Cache","group":"comments","status":"2 comments","next":"Answer them","who":"You","since":"2026-12-28T09:00:00Z","repo":"example/widgets","number":12,"link":"https://example.com/p/12","need":"disk","private":true},
+{"id":"pr-2","title":"Pair","group":"draft","status":"Unfinished","next":"Finish","prs":[{"repo":"example/gears","number":1,"link":"https://example.com/g/1"},{"repo":"example/levers","number":2,"link":"https://example.com/l/2"}]}],
 "tickets":{"changed":[{"id":"T-1","title":"Move","change":"In review.","link":"slack://channel","private":true}],"stuck":[{"id":"T-2","title":"Secrets","days":9,"why":"Access.","link":"https://example.com/t","private":true}]}}`
 
 // What the model sends reaches the writer unchanged: a field the types left out would vanish on the way, and the
@@ -111,6 +113,7 @@ func TestMorningReplyPosts(t *testing.T) {
 		// the arguments there were before there were conversations, and nothing added to them
 		{morningReplyArgs{Date: "2026-12-29", ID: "disk", Note: "n1", Text: "Done."}, `{"id":"disk","text":"Done.","date":"2026-12-29","note":"n1"}`},
 		{morningReplyArgs{Part: "alerts", ID: "a1", Text: "Fixed.", Handled: true}, `{"part":"alerts","id":"a1","text":"Fixed.","handled":true}`},
+		{morningReplyArgs{Part: "prs", ID: "pr-1", Text: "Answered."}, `{"part":"prs","id":"pr-1","text":"Answered."}`},
 	} {
 		_, out, err := morningReply(context.Background(), c, tc.in)
 		if err != nil || out.ID != "r1" || out.Date != "2026-12-30" {

@@ -558,6 +558,116 @@ class HandedTest(Case):
                          ["handed 1 (Bo Sample): what is missing", "handed 1 (Bo Sample): since must be a time with its zone, like 2026-12-29T09:30:00-05:00"])
 
 
+def pr(ident, group="review", **more):
+    """An open pull request of one row. Given `prs`, it stands for several and has no repo of its own."""
+    one = {} if "prs" in more else {"repo": "example/widgets", "number": 12, "link": "https://example.com/widgets/12"}
+    return {"id": ident, "title": f"Change {ident}", "group": group, "status": "Nobody has looked yet", "next": "Ask for a look", **one, **more}
+
+
+def pull(number, repo="example/gears"):
+    return {"repo": repo, "number": number, "link": f"https://example.com/{repo}/{number}"}
+
+
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+class PrsTest(Case):
+    """The owner's open pull requests."""
+
+    def with_prs(self, prs, on=None, **more):
+        return {**morning(on or day(), **more), "prs": prs}
+
+    def test_they_may_be_left_out_and_are_stored_as_sent(self):
+        self.put(morning(day(1)))
+        self.assertNotIn("prs", self.get()["morning"])
+        sent = [pr("p1", "comments", who="Ada Example", since=f"{day(1)}T09:00:00Z", need="review"),
+                pr("p2", "draft", prs=[pull(1), pull(2, "example/levers")], private=False),
+                pr("p3", "ready", number=130000, link="HTTP://example.com/big")]
+        self.put(self.with_prs(sent))
+        self.assertEqual(self.get()["morning"]["prs"], sent)
+        self.put(morning(day()))
+        self.assertNotIn("prs", self.get()["morning"])
+
+    def test_what_does_not_fit_is_said_and_nothing_is_changed(self):
+        self.put(self.with_prs([pr("p1")]))
+        before = self.get()
+
+        def without(*keys, **more):
+            return {k: v for k, v in {**pr("p1"), **more}.items() if k not in keys}
+
+        where = "prs 1 (p1)"
+        for prs, said in [
+            ([without("id")], "id is missing"),
+            ([without("title")], f"{where}: title is missing"),
+            ([without("group")], f"{where}: group must be comments, ready, review or draft"),
+            ([without(group="merged")], f"{where}: group must be comments, ready, review or draft"),
+            ([without(group=["draft"])], f"{where}: group must be comments, ready, review or draft"),
+            ([without("status")], f"{where}: status is missing"),
+            ([without("next")], f"{where}: next is missing"),
+            ([without(since="yesterday")], f"{where}: since must be a time with its zone"),
+            ([without(private="yes")], f"{where}: private must be true or false"),
+            ([without(state="open")], f"{where}: 'state' is not a field"),
+            ([without("repo")], f"{where}: repo is missing"),
+            ([without("number")], f"{where}: number is missing"),
+            ([without("link")], f"{where}: link is missing"),
+            ([without("repo", "number", "link")], f"{where}: repo is missing"),
+            ([without(number=0)], f"{where}: number must be a whole number"),
+            ([without(number="12")], f"{where}: number must be a whole number"),
+            ([without(number=True)], f"{where}: number must be a whole number"),
+            ([without(link="mailto:ada@example.com")], f"{where}: link must start with http: or https:"),
+            ([without(link="doc:plans/a.md")], f"{where}: link must start with http: or https:"),
+            ([without(prs=[pull(1)])], f"{where}: give repo, number and link, or prs, not both"),
+            ([without("number", "link", prs=[pull(1)])], f"{where}: give repo, number and link, or prs, not both"),
+            ([pr("p1", prs=[])], f"{where}: prs is empty"),
+            ([pr("p1", prs=[pull(n) for n in range(1, 14)])], f"{where}: prs: 13 things, 12 at most"),
+            ([pr("p1", prs="one")], f"{where}: prs must be a list"),
+            ([pr("p1", prs=["one"])], f"{where}: prs 1: must be an object"),
+            ([pr("p1", prs=[{**pull(1), "title": "x"}])], f"{where}: prs 1: 'title' is not a field"),
+            ([pr("p1", prs=[pull(1), {"repo": "example/gears", "number": 2}])], f"{where}: prs 2: link is missing"),
+            ([pr("p1"), pr("p1")], "two of these share this id"),
+            ([pr(f"p{i}") for i in range(61)], "prs: 61 things, 60 at most"),
+            ([pr("p1", need="gone")], f"{where}: need gone is not one of the needs of this morning"),
+            ([pr("p1", need="has a space")], f"{where}: need must be 1 to 64"),
+            ("none", "prs must be a list"),
+            (["one"], "prs 1: must be an object"),
+        ]:
+            out = self.put(self.with_prs(prs), expect=422)
+            self.assertIn(said, "\n".join(out["problems"]), prs)
+        self.assertEqual(self.get(), before)
+
+    def test_a_need_may_be_one_carried_onto_the_morning(self):
+        self.put(morning(day(1), needs=("disk", "later", "gone")))
+        self.mark(day(1), "later", "tomorrow")
+        self.put(self.with_prs([pr("p1", need="later")], needs=("disk",)))
+        self.assertEqual(self.ids(self.get()), (["disk"], ["later"]))
+        self.put(self.with_prs([pr("p1", need="gone")], needs=("disk",)), expect=422)
+
+    def test_it_is_still_listed_when_its_need_is_done(self):
+        self.put(self.with_prs([pr("p1", need="review")]))
+        self.mark(day(), "review", "done")
+        page = self.get()
+        self.assertEqual((page["marks"], page["morning"]["prs"][0]["need"]), ({"review": "done"}, "review"))
+
+    def test_private_ones_are_hidden_and_counted_and_no_row_gives_a_private_need_away(self):
+        needs = ["disk", need("hush-need", "SECRET need", private=True), need("hush-three", "SECRET chosen", private=True)]
+        value = self.with_prs([pr("p1", need="hush-need"), pr("p2", need="hush-three"), pr("p3", need="disk"),
+                               pr("SECRET-pr", title="SECRET change", private=True)], needs=needs)
+        self.put(value)
+        self.assertEqual(self.call("POST", "/api/morning/three", {"id": "hush-three"})[0], 200)
+        self.assertEqual([row.get("need") for row in self.get()["morning"]["prs"]], ["hush-need", "hush-three", "disk", None])
+        self.call("POST", "/api/morning/private", {"hide": True})
+        page = self.get()
+        self.assertNotIn("SECRET", json.dumps(page))
+        self.assertNotIn("hush", json.dumps(page))
+        self.assertEqual([(row["id"], row.get("need")) for row in page["morning"]["prs"]], [("p1", None), ("p2", None), ("p3", "disk")])
+        self.assertEqual(page["private_hidden"], 3)
+        self.assertIn("hush-need", json.dumps(self.get("latest?all=1")))
+
+    def test_the_page_can_be_pointed_at_one(self):
+        self.put(self.with_prs([pr("p1")]))
+        status, out = self.call("POST", "/api/show", {"morning": True, "row": "p1"})
+        self.assertEqual(status, 200, out)
+        self.assertEqual(self.call("POST", "/api/show", {"morning": True, "row": "p9"})[0], 404)
+
+
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
 class LinkTest(Case):
     """The strip of links at the top."""

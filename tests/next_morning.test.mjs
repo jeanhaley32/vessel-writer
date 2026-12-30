@@ -199,6 +199,133 @@ try {
   await put(morning(TODAY));
   await page.waitForSelector(".mo-handed", { state: "detached" });
 
+  // ---- the owner's open pull requests ----
+  const pulls = await open(wide, "next?morning");
+  await pulls.waitForSelector(".mo-things li");
+  same("with no pull requests there is no word of them", await pulls.locator(".mo-prs").count(), 0);
+  const pull = (number, repo = "example/widgets") => ({ repo, number, link: `https://example.com/${repo}/pull/${number}` });
+  const pr = (id, group, title, more = {}) => ({ id, group, title, status: "Nobody has looked yet", next: "Ask for a look", ...(more.prs ? {} : pull(1)), ...more });
+  const prs = [
+    pr("d1", "draft", "Try a smaller image", { status: "Unfinished", next: "Measure the build again", ...pull(31), since: at(YESTERDAY, 9) }),
+    pr("r2", "review", "Retry the upload when it drops", { status: "Waiting 1 day", next: "Nudge Bo on Thursday", who: "Bo Sample", ...pull(27), since: at(YESTERDAY, 8) }),
+    pr("m1", "ready", "Pin the runner image", { status: "Approved, checks pass", next: "Merge it", who: "You", ...pull(19), since: at(YESTERDAY, 10), need: "retro" }),
+    pr("c2", "comments", "Raise the queue limit", { status: "1 comment this morning", next: "Say why it is 500", who: "You", ...pull(22), since: at(TODAY, 7, 45) }),
+    pr("c1", "comments", "Move staging to the new network", { status: "2 comments since yesterday", next: "Answer them, then ask again", who: "You",
+      since: at(YESTERDAY, 9), need: "review", prs: [pull(14), pull(3, "example/levers")] }),
+    pr("c3", "comments", "Tidy the alert names", { ...pull(8) }),
+    pr("r1", "review", "Read the config once", { ...pull(9), since: at(YESTERDAY, 2), need: "quote" }),
+    pr("d2", "draft", "Sketch of the new dashboard", { ...pull(33) })];
+  await put(morning(TODAY, { prs }));
+  await pulls.waitForSelector(".mo-prs");
+  const prRow = (id) => `.mo-prs li[data-row="prs:${id}"]`;
+  const inGroups = () => pulls.$$eval(".mo-prs h3", (all) => all.map((h) => [h.textContent, [...(h.nextElementSibling?.matches("ul") ? h.nextElementSibling.children : [])].map((li) => li.dataset.row.slice(4))]));
+  same("directly under the needs", await pulls.evaluate(() => document.querySelector(".mo-needs").nextElementSibling.classList.contains("mo-prs")), true);
+  same("in their groups, the oldest first, those with no time last, and the drafts folded", await inGroups(),
+    [["Comments to address", ["c1", "c2", "c3"]], ["Ready to merge", ["m1"]], ["Waiting on review", ["r1", "r2"]], ["Drafts 2", []]]);
+  same("a row says what it is, where, how it stands, what is next and whose move it is", (await text(pulls, prRow("c2")))[0],
+    "Raise the queue limit 1 h example/widgets#22 1 comment this morning Next: Say why it is 500 Whose move: You Talk");
+  same("each pull request is its own link, in a new tab", await pulls.$$eval(`${prRow("c1")} a`, (all) => all.map((a) => [a.textContent, a.getAttribute("href"), a.target])),
+    [["example/widgets#14", "https://example.com/example/widgets/pull/14", "_blank"], ["example/levers#3", "https://example.com/example/levers/pull/3", "_blank"]]);
+
+  // ---- the drafts ----
+  const fold = '[data-key="fold:drafts"]';
+  await pulls.focus(fold);
+  await pulls.keyboard.press("Enter");
+  await pulls.waitForSelector(prRow("d1"));
+  same("the drafts open from the keyboard, which keeps the focus", [(await inGroups())[3], await pulls.getAttribute(fold, "aria-expanded"),
+    await pulls.evaluate(() => document.activeElement.dataset.key)], [["Drafts 2", ["d1", "d2"]], "true", "fold:drafts"]);
+  await pulls.reload({ waitUntil: "load" });
+  await pulls.waitForSelector(prRow("d1"));
+  await pulls.click(fold);
+  await pulls.waitForSelector(prRow("d1"), { state: "detached" });
+  await pulls.reload({ waitUntil: "load" });
+  await pulls.waitForSelector(".mo-prs");
+  same("the browser remembers them open and folded", [await pulls.locator(prRow("d1")).count(), await pulls.getAttribute(fold, "aria-expanded")], [0, "false"]);
+  await send("POST", "api/morning/reply", { part: "prs", id: "d2", text: "Want me to finish it?" });
+  await pulls.waitForSelector(`${fold}:has-text('1 new')`);
+  await pulls.click(fold);
+  await pulls.click(`${prRow("d2")} [data-key="count:prs:d2"]`);
+  await pulls.click(fold);
+  await pulls.waitForSelector(prRow("d1"), { state: "detached" });
+  same("a draft with its conversation open stays in sight", [await pulls.locator(prRow("d2")).count(), await pulls.locator(".mo-orphan").count()], [1, 0]);
+  await pulls.click(`${prRow("d2")} [data-key="close:prs:d2"]`);
+
+  // ---- talking about one ----
+  const got = relay.got.length;
+  await pulls.click('[data-key="talk:prs:m1"]');
+  await pulls.keyboard.type("merge it after lunch");
+  await pulls.keyboard.press("Enter");
+  await pulls.waitForSelector(`${prRow("m1")} .mo-msg`);
+  same("a row can be talked about", [await text(pulls, `${prRow("m1")} .mo-msg`), await until(() => relay.got.length, got + 1)], [["You merge it after lunch"], got + 1]);
+  await pulls.click('[data-key="close:prs:m1"]');
+
+  // ---- one of today's three, from the row ----
+  const pickOn = (id) => `${prRow(id)} [data-key="pr-pick:${id}"]`;
+  const marked = (id) => text(pulls, `${prRow(id)} .mo-meta b`);
+  same("only a row that names a need can make it one of the three",
+    await pulls.$$eval(".mo-prs li", (all) => all.filter((li) => li.querySelector('[data-key^="pr-pick:"]')).map((li) => li.dataset.row.slice(4))), ["c1", "m1", "r1"]);
+  await pulls.click(pickOn("c1"));
+  await pulls.waitForSelector(`.mo-three li[data-row="needs:review"]`);
+  same("picked from the row, it is the need that is one of them, and both say so",
+    [await text(pulls, ".mo-chosen .mo-what"), await marked("c1"), await pulls.locator(pickOn("c1")).count(), (await read()).three.map((n) => n.id)],
+    [["2Review the network change"], ["Whose move:", "Next:", "One of today's three"].slice(2), 0, ["review"]]);
+  await pulls.click('.mo-three [data-key="done:review"]');
+  await pulls.waitForSelector(`${prRow("c1")}.mo-is-done`);
+  same("done there, the row is still listed and marked done", [await marked("c1"), await text(pulls, `${prRow("c1")} .mo-handled`), await pulls.locator(pickOn("c1")).count()],
+    [["One of today's three"], ["Done"], 0]);
+  await pulls.click('.mo-three [data-key="done:review"]');      // undone
+  await pulls.waitForSelector(`${prRow("c1")}:not(.mo-is-done)`);
+  await pulls.click('.mo-three [data-key="back:review"]');
+  await pulls.waitForSelector(pickOn("c1"));
+  same("back in the list, the row offers it again", [await marked("c1"), await pulls.locator(`.mo-three li[data-row="needs:review"]`).count()], [[], 0]);
+  await act(pulls, "review", "done");
+  await pulls.waitForSelector(`${prRow("c1")}.mo-is-done`);
+  same("done in the list, the row says so too", [await marked("c1"), await text(pulls, `${prRow("c1")} .mo-handled`), await pulls.locator(pickOn("c1")).count()], [[], ["Done"], 0]);
+  await act(pulls, "review", "done");
+  await pulls.waitForSelector(pickOn("c1"));
+  await act(pulls, "quote", "tomorrow");
+  await pulls.waitForSelector(`${thing("quote")}.mo-off`);
+  same("a need put off is said to be, on the row too", [await marked("r1"), await pulls.locator(pickOn("r1")).count()], [["Tomorrow"], 0]);
+  await act(pulls, "quote", "tomorrow");
+  await pulls.waitForSelector(pickOn("r1"));
+  await pulls.click('[data-key="earlier"]');
+  await pulls.waitForSelector(".mo-things button[disabled]");
+  await pulls.click('[data-key="later"]');
+  await pulls.waitForSelector(pickOn("r1"));
+  await shot(pulls, "morning-prs");
+
+  // ---- private ones ----
+  const hush = morning(TODAY, { prs: [pr("open", "review", "An open change", { need: "SECRET-need" }), pr("SECRET-pr", "comments", "SECRET change", { private: true, ...pull(5, "SECRET/repo") }),
+    pr("SECRET-d", "draft", "SECRET draft", { private: true })] });
+  hush.needs.push({ id: "SECRET-need", what: "SECRET need", why: "SECRET why", source: "email", private: true });
+  fs.rmSync(`${root}/state/mornings/${TODAY}.json`);
+  await put(hush);
+  await pulls.waitForSelector(prRow("open"));
+  same("shown, a private need can be picked from its row", await pulls.locator(pickOn("open")).count(), 1);
+  await pulls.click('.mo [data-key="private"]');
+  await pulls.waitForSelector(".mo-hidden");
+  await pulls.waitForSelector(prRow("open"));
+  same("hidden, the private rows go and are counted, and no row gives the need away", [await text(pulls, ".mo-hidden"), await inGroups(), await pulls.locator(pickOn("open")).count(),
+    await pulls.evaluate(() => document.documentElement.outerHTML.includes("SECRET"))], [["3 private hidden"], [["Waiting on review", ["open"]]], 0, false]);
+  await pulls.click('.mo [data-key="private"]');
+  await pulls.waitForSelector(prRow("SECRET-pr"));
+  await pulls.close();
+
+  // ---- on a phone ----
+  await put(morning(TODAY, { prs: [...prs, pr("long", "comments", "a".repeat(120), { who: "b".repeat(80), prs: [pull(1, "example/" + "c".repeat(90)), pull(2, "example/" + "d".repeat(60))] })] }));
+  const hand = await context({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const small = await open(hand, "next?morning");
+  await small.waitForSelector(".mo-prs");
+  await small.click(fold);
+  await small.waitForSelector(prRow("d1"));
+  same("on a phone they are under the needs, above the calendar", await small.evaluate(() => [".mo-needs", ".mo-prs", ".mo-today"]
+    .map((s) => document.querySelector(s).getBoundingClientRect().top).every((top, i, all) => !i || top > all[i - 1])), true);
+  same("and nothing of them is wider than the screen", await small.evaluate(() => { const mo = document.querySelector(".mo"); return [mo.scrollWidth <= mo.clientWidth,
+    [...mo.querySelectorAll(".mo-prs, .mo-prs *")].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).map((e) => e.className)]; }), [true, []]);
+  await hand.close();
+  await put(morning(TODAY));
+  relay.got.length = 0;      // what follows counts what it is sent
+
   // ---- the links at the top ----
   const strip = () => page.$$eval(".mo-links a", (all) => all.map((a) => [a.textContent, a.getAttribute("href"), a.target]));
   same("with no links there is only a way to add one", await text(page, ".mo-links > *"), ["Add link"]);

@@ -1,7 +1,7 @@
-// Draws one morning: what needs the owner, the alerts and who is waiting beside the day's meetings and the tickets.
+// Draws one morning: what needs the owner, their open pull requests, the alerts and who is waiting beside the day's meetings and the tickets.
 // Everything in a morning came through the assistant from mail, chat and tickets, so text is only ever set as text,
 // and a link is followed only when it is http, https, slack, mailto, a document of this writer or a path on its address.
-import { allDone, isDone, talkOf, things, three, unseen } from "./morning-store.js?v=n12";
+import { allDone, isDone, talkOf, things, three, unseen } from "./morning-store.js?v=n13";
 
 const DAY_PX = 58, HOUR = 36e5, SHORT = 45 * 6e4, DRAWN_AT_LEAST = 27 * 6e4;      // the last: what a meeting's box covers
 const WEB = /^(https?:|slack:|mailto:)/i, DOC = /^doc:/i, HERE = /^\/(?![/\\])/;      // the last: a path on this address
@@ -110,10 +110,10 @@ function talkable(node, page, how, part, id, name) {
 }
 
 // Rows the latest listing left out, kept for what was said on them.
-function gone(page, how, part, name) {
+function gone(page, how, part, name, body = (item) => [el("div", "mo-head", el("b", "", link(name(item), item.link, how.openDoc)))]) {
   const list = page.kept[part] ?? [];
   return list.length ? [el("h3", "", "No longer listed"), el("ul", "mo-rows", ...list.map((item) =>
-    talkable(el("li", "", el("div", "mo-head", el("b", "", link(name(item), item.link, how.openDoc)))), page, how, part, item.id, name(item))))] : [];
+    talkable(el("li", "", ...body(item)), page, how, part, item.id, name(item))))] : [];
 }
 
 // While some are hidden, an empty list is not said to be empty: what is private may be all there is.
@@ -167,6 +167,45 @@ function filter(some, kind, name, how) {
   node.setAttribute("aria-pressed", String(on));
   node.title = `${on ? "Hide" : "Show"} these`;
   return node;
+}
+
+// ---- the owner's open pull requests ----
+const PR_GROUPS = [["comments", "Comments to address"], ["ready", "Ready to merge"], ["review", "Waiting on review"], ["draft", "Drafts"]];
+
+const pullsOf = (item) => item.prs ?? [item];      // one row may stand for several
+
+const pullLinks = (how, item) => el("p", "mo-pulls", ...pullsOf(item).map((p) => el("span", "mo-num", link(`${p.repo}#${p.number}`, p.link, how.openDoc))));
+
+// Where a row is the same work as a need, it says how that need stands and can make it one of today's three.
+function prRow(page, how, item) {
+  const need = item.need && [...three(page), ...things(page)].find((t) => t.item.id === item.need);
+  const chosen = !!need && page.three.some((n) => n.id === item.need), done = need?.mark === "done", off = need?.mark === "tomorrow";
+  const meta = el("p", "mo-meta", off && el("b", "", "Tomorrow"), chosen && el("b", "", "One of today's three"), done && el("span", "mo-handled", "Done"),
+    item.who && el("span", "", `Whose move: ${item.who}`));
+  return talkable(el("li", done ? "mo-is-done" : "",
+    el("div", "mo-head", el("b", "", item.title), item.since && el("span", "mo-num mo-quiet", long(Date.parse(page.morning.generated) - Date.parse(item.since)))),
+    pullLinks(how, item), el("p", "", item.status), el("p", "mo-step", el("b", "", "Next: "), item.next), meta.childNodes.length > 0 && meta,
+    need && !chosen && !done && !off && page.latest && el("div", "mo-acts", button("One of today's three", "pr-pick:" + item.id, () => how.pick(item.need)))),
+  page, how, "prs", item.id, item.title);
+}
+
+function pullRequests(page, how) {
+  const list = page.morning.prs ?? [], left = gone(page, how, "prs", (i) => i.title, (i) => [el("div", "mo-head", el("b", "", i.title)), pullLinks(how, i)]);
+  if (!list.length && !left.length) return null;
+  const since = (i) => (i.since ? Date.parse(i.since) : Number.MAX_SAFE_INTEGER);
+  const ul = (items) => items.length > 0 && el("ul", "mo-rows", ...items.map((item) => prRow(page, how, item)));
+  const groups = PR_GROUPS.flatMap(([group, title]) => {
+    const some = list.filter((i) => i.group === group).sort((a, b) => since(a) - since(b));
+    if (!some.length) return [];
+    if (group !== "draft") return [el("h3", "", title), ul(some)];
+    // Drafts are one line until asked for. One whose conversation is open, or that the assistant points at, stays in sight.
+    const on = how.showing.has("drafts"), fresh = some.filter((i) => talkOf(page, "prs", i.id)?.messages.some(unseen)).length;
+    const fold = button(`${title} ${some.length}${fresh ? `, ${fresh} new` : ""}`, "fold:drafts", () => how.show("drafts", !on));
+    fold.setAttribute("aria-expanded", String(on));
+    return [el("h3", "", fold), ul(some.filter((i) => on || how.open.has("prs:" + i.id) || how.brought === "prs:" + i.id))];
+  });
+  const count = list.reduce((n, i) => n + pullsOf(i).length, 0);
+  return el("section", "mo-panel mo-prs", heading("Open PRs", count ? `${count} open` : "nothing"), ...groups, ...left);
 }
 
 // The owner's own links. With `how.editing` each has its controls beside it.
@@ -354,7 +393,7 @@ export function drawMorning(page, how) {
   const old = page.latest && date < how.today, days = (noon(how.today) - noon(date)) / 864e5;
   const hide = button(page.hide_private ? "Show private" : "Hide private", "private", () => how.hide(!page.hide_private));
   hide.setAttribute("aria-pressed", String(page.hide_private));
-  const columns = el("div", "mo-pair", el("div", "mo-stack", todaysThree(page, how), needs(page, how), alerts(page, how), waiting(page, how), handed(page, how)),
+  const columns = el("div", "mo-pair", el("div", "mo-stack", todaysThree(page, how), needs(page, how), pullRequests(page, how), alerts(page, how), waiting(page, how), handed(page, how)),
     el("div", "mo-stack", calendar(page, how), tickets(page, how)));
   // what was being written about may have left the page with a newer morning; the words are not thrown away. Hidden is not gone.
   const lost = page.hide_private ? [] : [...how.open].filter((ref) => how.drafting(ref) && !how.drawn.has(ref));
