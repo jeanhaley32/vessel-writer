@@ -117,14 +117,19 @@ function outboxOver(l, extra = {}) {
 
 // ---- server trouble is retried; a refusal is not ----
 {
-  for (const status of [502, 503, 504, 408, 429]) {
+  for (const status of [500, 502, 503, 504, 520, 408, 429]) {
     const l = link([status]);
     const { box, events, clk } = outboxOver(l);
     box.push("a"); await settle();
     expect(`${status} is waited out, and the tab is told which kind of wait it is`, [box.pending(), clk.waits(), events], [true, [500], ["waiting " + status]]);
   }
+  // a 500 may be the update's own fault: a few times, and then it is handed over another way
+  const l = link([500, 500, 500, 500, 500, 500]), { box, events, clk } = outboxOver(l);
+  box.push("a"); await settle();
+  for (let i = 0; i < 5; i++) await clk.fire();
+  expect("a 500 is not tried for ever", [l.sent.length, box.pending(), events.at(-1), clk.waits()], [6, false, "refused 500", []]);
   // 507 is a full guest, which only a rejoin settles; the rest are the server saying no to this update
-  for (const status of [400, 401, 409, 413, 500, 507]) {
+  for (const status of [400, 401, 409, 413, 507]) {
     const l = link([status]);
     const { box, events, clk } = outboxOver(l);
     box.push("a"); await settle();

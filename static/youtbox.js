@@ -10,15 +10,18 @@
 //   onWaiting(status)  an update did not get through and will be sent again; the status is null for a network failure
 //   onDelivered() the updates held back by a failure have now got through
 // A paused outbox sends nothing and calls nothing back, and what it holds stays held: the session it was for is over.
+const FAULTS_MOST = 6;      // about half a minute, as the wait between them grows
+
 export function updateOutbox({ post, merge, onRefused, onWaiting, onDelivered, firstRetryMs = 500, lastRetryMs = 8000,
   maxBatchBytes = 700_000, schedule = setTimeout, cancel = clearTimeout }) {
   let queue = [];          // oldest first; the first `inFlight` of them are in the request that is out
   let inFlight = 0;
-  let timer = null, delay = 0;
+  let timer = null, delay = 0, faults = 0;      // `faults`: the 500s in a row
   let failing = false, paused = false, closed = false;
   let drainWaiters = [];
 
-  const transient = (status) => status === 408 || status === 429 || status === 502 || status === 503 || status === 504;
+  // 507 is a full writer, which says no and means it. A 500 may be this very update's fault, so it is tried a few times only.
+  const transient = (status) => status === 408 || status === 429 || (status > 500 && status < 600 && status !== 507) || (status === 500 && faults < FAULTS_MOST);
   const releaseDrained = (answer) => { const waiters = drainWaiters; drainWaiters = []; waiters.forEach((ok) => ok(answer)); };
 
   async function flush() {
@@ -31,6 +34,7 @@ export function updateOutbox({ post, merge, onRefused, onWaiting, onDelivered, f
     try { status = await post(body); } catch (_) { /* the network failed: status stays null */ }
     if (closed) return;
     inFlight = 0;
+    faults = status === 500 ? faults + 1 : 0;
     if (status !== null && !transient(status)) {
       const delivered = status >= 200 && status < 300;
       if (paused && !delivered) return;   // a refusal is not an update the server has: it stays held, for whoever hands the text over

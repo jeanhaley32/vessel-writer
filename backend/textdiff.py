@@ -466,12 +466,31 @@ def _widen(base: str, cluster: _Cluster) -> None:
     cluster.end = end
 
 
+def _older(seed: str, base: str, theirs: str, max_chars: int | None) -> bool:
+    """Whether `seed` is a text from before `base`: it lacks something of `base`, and `theirs` has all of that."""
+    lacks = [(at, at + delete) for at, delete, _ in minimal_splices(base, seed, max_chars) if delete]
+    gone = [(at, at + delete) for at, delete, _ in minimal_splices(base, theirs, max_chars) if delete]
+    n = 0
+    for start, end in lacks:
+        while n < len(gone) and gone[n][1] <= start:
+            n += 1
+        if n < len(gone) and gone[n][0] < end:
+            return False
+    return bool(lacks)
+
+
 def rejoin_merge(base: str, ours: str, seed: str | None, theirs: str, max_chars: int | None = MAX_CHARS) -> str:
     """`ours`, a tab's text, written into `theirs`, the document as it is now, where `base` is what the tab last
     saved or opened. The tab has since been sent what others wrote, which is in `ours` but not in `base`; if the
     document was started from `seed` (the text the new session was seeded from, or the stored text) and `ours`
     already has every change that `seed` has over `base`, then `seed` is what the tab and the document share, and
-    the tab's own typing is `ours`'s difference from it. Otherwise it is `ours`'s difference from `base`."""
+    the tab's own typing is `ours`'s difference from it. Otherwise it is `ours`'s difference from `base`.
+
+    A session that is still the one the tab was in was seeded from a text older than `base`: that one lacks what the tab
+    has saved since, which `theirs` has. Taking it for the shared text would put those lines in twice."""
+    if theirs == base:
+        return ours      # nobody wrote anything meanwhile
     if seed is not None and seed != base and merge3(base, ours, seed, max_chars) == ours:
-        base = seed
+        if ours == seed or not _older(seed, base, theirs, max_chars):
+            base = seed
     return merge3(base, ours, theirs, max_chars)

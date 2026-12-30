@@ -17,7 +17,7 @@
 // - an empty text never replaces one that had content.
 import { Y, EditorView, EditorState, keymap, defaultKeymap, history, historyKeymap, indentWithTab, yCollab, Awareness,
   encodeAwarenessUpdate, applyAwarenessUpdate } from "../vendor/editor/vessel-editor.bundle.mjs?v=ed2";
-import { updateOutbox } from "../youtbox.js?v=yob5";
+import { updateOutbox } from "../youtbox.js?v=yob6";
 import { api, clientLog } from "./api.js?v=n2";
 
 const SAVE_AFTER_MS = 1200, SETTLE_WAIT_MS = 5000, POST_TIMEOUT_MS = 10000, WRITE_TIMEOUT_MS = 30000, LAST_RETRY_MS = 30000;

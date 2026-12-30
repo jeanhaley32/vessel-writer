@@ -206,6 +206,17 @@ class ProseTest(unittest.TestCase):
         ours = "one\nTYPED\nthree\n"
         self.assertEqual(textdiff.rejoin_merge(base, ours, seed, seed), "one\nTYPED\nthree\nsaved by someone\n")
 
+    def test_a_session_that_never_ended_was_seeded_from_an_older_text(self):
+        """A write the server failed ends the tab's session, not the server's. What the tab saved since that began is in
+        the document already, and is not put in again."""
+        seed = "# Note\n\nThe first line.\n"
+        base = seed + "Typed and left. And on."
+        ours = base + " Held."
+        self.assertEqual(textdiff.rejoin_merge(base, ours, seed, base), ours)
+        self.assertEqual(textdiff.rejoin_merge(base, seed, seed, base), seed)      # taken out again by the tab
+        self.assertEqual(textdiff.rejoin_merge(base, ours, seed, "Theirs.\n\n" + base), "Theirs.\n\n" + ours)
+        self.assertEqual(textdiff.rejoin_merge("a b c\nd\n", "a b c\nd!\n", "a c\n", "a b c\nd\n"), "a b c\nd!\n")
+
     def test_a_big_document_merges_in_linear_time(self):
         base = "".join(f"para {n} lorem ipsum dolor sit amet\n" for n in range(16000))
         theirs, ours = base.replace("dolor", "DOLOR COLLAB"), "TAB\n" + base.upper()

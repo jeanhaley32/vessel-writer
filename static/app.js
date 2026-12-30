@@ -12,7 +12,7 @@ import { drawLinks, linkExtensions } from "./doclinks.js?v=cf1";
 import { codeBlock, codeExtensions, codeLanguage, documentName } from "./code.js?v=cf1F";
 import { authorshipExtension } from "./authorship.js?v=cf1";
 import { latestWins, wasAborted } from "./latest.js?v=slow1";
-import { updateOutbox } from "./youtbox.js?v=yob5";
+import { updateOutbox } from "./youtbox.js?v=yob6";
 
 const $ = (s) => document.querySelector(s);
 
@@ -316,7 +316,8 @@ function render() {
 // --- ops ---
 async function createFolder(path) { await api("POST", "api/mkdir", { path }); workspaces?.created(path, true); expanded.add(path); persistExpanded(); render(); }
 async function createFile(path) {
-  await api("PUT", "api/doc", { path, content: "" });
+  try { await api("PUT", "api/doc", { path, content: "", create: true }); }      // never over one made since this list was read
+  catch (e) { toast(e.status === 409 ? "There is already a document with that name." : `Not created: ${e.message}`); render(); return; }
   workspaces?.created(path, false);
   render(); openDoc(path);
 }
@@ -351,10 +352,12 @@ async function deleteNode(child) {
     });
   } else {
     await api("POST", "api/delete", { path: child.path });
-    if (current === child.path) { current = null; teardownEditor(); editor.innerHTML = ""; pathInput.value = ""; lastSaved = ""; }
+    if (current === child.path) closeDeleted();
     toast(`Deleted “${child.name}”`, "Undo", async () => { await api("POST", "api/undelete", { path: child.path }); render(); });
   }
 }
+
+function closeDeleted() { current = null; teardownEditor(); editor.innerHTML = ""; pathInput.value = ""; lastSaved = ""; }
 
 // --- opening a document ---
 // A tap is answered before anything is asked of the network: the row lights, the header names the document and the
@@ -690,7 +693,7 @@ function updateRefused(status) {
 // Other refusals can pass (an expired login is a 401), so those are retried.
 // A full guest (507) is asked again when the writer edits, which may have made room, and not before.
 let rejoinRefused = null, rejoinRefusedFull = false;
-async function rejoinSession(movedTo = null) {
+async function rejoinSession(movedTo = null, ended = false) {
   if (movedTo && !navBusy) { current = movedTo; pathInput.value = movedTo; }     // renamed or moved elsewhere: its text goes to the new path, never back to the old one
   if (rejoining || !current || navBusy) return;
   if (rejoinRefused === current || Date.now() < rejoinBackoffUntil) {
@@ -700,6 +703,13 @@ async function rejoinSession(movedTo = null) {
   }
   rejoining = true;
   try {
+    if (ended && !dirty && !yOutbox?.pending()) {
+      // Deleted elsewhere, with nothing of this tab's own unsaved: what others wrote since its last save is no reason to
+      // write the document back.
+      const gone = current;
+      const missing = await fetch("api/doc?live=1&path=" + encodeURIComponent(gone)).then((r) => r.status === 404 || r.status === 410, () => false);
+      if (missing && current === gone && !navBusy && !dirty) { closeDeleted(); setStatus("deleted"); toast(`“${nameOf(gone)}” was deleted.`); render(); return; }
+    }
     const path = current, content = getContent();
     if ((content !== lastSaved || resaveNeeded || yOutbox?.pending()) && content.trim() !== "") {
       // Reopening replaces this tab's text, so it is only safe once the server has it.
@@ -802,7 +812,7 @@ async function buildEditor(path, content, yseed, session, writer) {
     try {
       if (sessionOver) return;   // this tab's text is its own from here on, and goes to the server as text: what the new session sends would be put in a second time
       if (e.data.startsWith("s:")) {
-        if (e.data.slice(2) !== ySession) { sessionOver = true; outbox.pause(); rejoinSession(e.data.startsWith("s:moved:") ? e.data.slice(8) : null); }   // what is held belongs to a session that is over
+        if (e.data.slice(2) !== ySession) { sessionOver = true; outbox.pause(); rejoinSession(e.data.startsWith("s:moved:") ? e.data.slice(8) : null, e.data === "s:ended"); }   // what is held belongs to a session that is over
       } else if (e.data.startsWith("a:")) {
         applyAwarenessUpdate(awareness, _unb64(e.data.slice(2)), "remote");
       } else {

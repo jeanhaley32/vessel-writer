@@ -3,7 +3,7 @@
 import { latestWins, wasAborted } from "../latest.js?v=slow1";
 import { api, clientLog } from "./api.js?v=n2";
 import { carry, placeIn } from "./rebase.js?v=n2";
-import { DocumentSession } from "./session.js?v=n4";
+import { DocumentSession } from "./session.js?v=n5";
 
 const REOPEN_AFTER_MS = 3000, LOAD_TIMEOUT_MS = 30000;
 const nothingFocused = () => !document.activeElement || document.activeElement === document.body;      // focus is given back only where nothing took it
