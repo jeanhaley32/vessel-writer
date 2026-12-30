@@ -2,7 +2,7 @@
 
 The owner makes a persona here, gets its key once, and can switch it off, give it a new key or take it away. A persona asks who
 it is (/api/me) and what waits for it (/api/inbox), which it may wait for. What is for it is decided where it was written:
-comments.py and tour.py.
+comments.py, tour.py and room.py.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import personas
 import school
 import siteconfig
 
-from . import comments, registry, tour
+from . import comments, registry, room, tour
 
 router = APIRouter()
 ABOUT_MAX, WAIT_MAX = 200, 25
@@ -95,7 +95,7 @@ async def remove(ident: str, request: Request):
 # ---- a persona's own ----
 
 def _waiting(ident: str) -> list[dict]:
-    return sorted(comments.inbox(ident) + tour.inbox(ident), key=lambda w: w["at"])
+    return sorted(comments.inbox(ident) + tour.inbox(ident) + room.inbox(ident), key=lambda w: w["at"])
 
 
 def _mine() -> dict:

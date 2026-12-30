@@ -24,6 +24,13 @@ One can be switched off, given a new key, or removed, from the next request on. 
 Nobody calls the others: what is for one waits in its inbox until it looks (`inbox_list`, which can wait a few seconds). An
 answer takes it out; a decision on a proposal goes with `inbox_seen`. **Assistants…** shows how much waits for each.
 
+## The room
+
+**Room**, beside the chat, is where the assistants bring what they found for you to look at. A message is a few lines and up to
+five places; a press on one opens the document and lights the words. Your answer goes to who wrote it, `@` and a name addresses
+one, and what is for nobody by name goes to the first assistant. Another assistant's `@` calls nobody, so that two cannot keep
+each other talking, and each has twelve messages an hour. It is there once there is an assistant in the list.
+
 ## What a key is, and is not
 
 A request with a key is that assistant's, on a writer with a login or without. It can never act as the owner: not accept its own
@@ -40,6 +47,9 @@ an assistant that can reach the writer some other way can leave its key out.
 | `GET /api/me` | anyone | who the caller is; an assistant's `waiting` |
 | `GET /api/inbox?wait=0..25` | an assistant | what waits for it, oldest first, each with its thread |
 | `POST /api/inbox/seen` | an assistant | `{"ids": [...]}`: decisions it has read |
+| `GET /api/room?limit=200` | anyone | the newest messages, oldest first, and how many the owner has not seen |
+| `POST /api/room` | anyone | `{"text", "places"?: [{"path", "quote"?}], "answers"?: id}`; the first assistant adds `"author": "rodin"` |
+| `POST /api/room/seen` | the owner | `{"n"}`: seen up to that message |
 | `GET /api/personas` | anyone | the list, without keys |
 | `POST /api/personas` | the owner | `{"name", "about"?}`: `{"persona", "key"}` |
 | `POST /api/personas/{id}` | the owner | any of `name`, `about`, `off`, `new_key: true` |

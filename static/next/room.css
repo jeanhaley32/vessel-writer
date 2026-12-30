@@ -1,0 +1,24 @@
+/* The assistants' room (room.js) */
+.room { display: flex; flex-direction: column; height: 100%; background: var(--bg); }
+.room-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-4); overflow: hidden auto; overscroll-behavior: contain; }
+.room-list > * { flex: none; }
+.room .none { margin: 0; color: var(--ink-3); }
+.room-said { padding: var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); }
+.room-said:not(.them) { margin-left: var(--s-6); background: none; }
+.room-said.waiting::after { content: "Waiting for an answer"; color: var(--ink-3); font: var(--fs-1) var(--ui); }
+.room .who { display: flex; align-items: center; gap: var(--s-2); margin-bottom: var(--s-1); color: var(--ink-3); font: var(--fs-1) var(--ui); }
+.room .who b { color: var(--ink); }
+.room .them .who b { color: var(--agent); }
+.room .who .tool { margin: calc(-1 * var(--s-2)) calc(-1 * var(--s-2)) calc(-1 * var(--s-2)) auto; font-size: var(--fs-1); }
+.room-said p { margin: 0; white-space: pre-wrap; }
+.room-said :is(p, .reply) { font: var(--fs-3)/1.45 var(--text); overflow-wrap: anywhere; }
+.room blockquote { display: -webkit-box; margin: 0 0 var(--s-2); padding-left: var(--s-2); border-left: 2px solid var(--rule); color: var(--ink-3); font-size: var(--fs-2); overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.room .places { display: grid; gap: var(--s-1); margin-top: var(--s-2); }
+.room .places button { display: grid; gap: 2px; min-height: 40px; padding: var(--s-1) var(--s-3); border: 1px solid var(--accent); border-radius: var(--r); background: var(--surface); color: var(--ink); font: var(--fs-2)/1.4 var(--ui); text-align: left; cursor: pointer; }
+.room .places button:is(:hover, :focus-visible) { background: var(--bg); }
+.room .places span { overflow: hidden; color: var(--ink-3); text-overflow: ellipsis; white-space: nowrap; }
+.room form { flex: none; display: grid; gap: var(--s-2); padding: var(--s-3) var(--s-4); border-top: 1px solid var(--rule); }
+.room textarea { width: 100%; min-height: 42px; max-height: 12em; padding: var(--s-2) var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); color: var(--ink); font: var(--fs-3)/1.45 var(--text); resize: none; field-sizing: content; }
+.room textarea:focus { border-color: var(--accent); outline: 0; }
+.room .send { display: flex; align-items: center; justify-content: space-between; color: var(--ink-3); font-size: var(--fs-1); }
+.room .failed { margin: 0; color: var(--bad); font-size: var(--fs-1); }

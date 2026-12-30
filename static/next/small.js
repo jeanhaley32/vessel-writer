@@ -7,7 +7,7 @@
 const PHONE = "(max-width: 760px)";      // small.css has the same two
 const UPRIGHT = "(any-pointer: coarse) and (min-width: 761px) and (max-width: 1024px)";
 const UPRIGHT_SIDE = "vwn_side_upright";      // whether the part beside the page is out, kept apart from the computer's panes
-const PARTS = ["comments", "tickets", "figures", "chat", "terminal"];      // as the tabs stand, after the list's
+const PARTS = ["comments", "tickets", "figures", "room", "chat", "terminal"];      // as the tabs stand, after the list's
 const LIST_PX = 240, SIDE_PX = 360;      // next.html's default sizes of the two panes
 const KEYBOARD_PX = 120;      // less than this gone from the height is a browser's own bar
 
@@ -97,12 +97,12 @@ export class SmallScreen {
     };
     // the list's tab goes back to the page from a sheet, and from the page opens or closes the drawer
     tab("documents", "doc", "Documents", () => { if (this.#beside?.out) this.#side.hide(); else this.#list.show(!this.#list.out); });
-    const icons = { comments: "note", tickets: "inbox", figures: "figure", chat: "chat", terminal: "term" };
-    const labels = { comments: "Comments", tickets: "Tickets", figures: "Figures", chat: this.#assistant, terminal: "Terminal" };
+    const icons = { comments: "note", tickets: "inbox", figures: "figure", chat: "chat", room: "room", terminal: "term" };
+    const labels = { comments: "Comments", tickets: "Tickets", figures: "Figures", chat: this.#assistant, room: "Room", terminal: "Terminal" };
     for (const name of PARTS) {
       const top = this.#top(name);
       const press = () => { if (this.#side.shows(name)) this.#side.hide(); else this.#side.show(name, false); };
-      if (top && !top.hidden) tab(name, icons[name], labels[name], press);
+      if (top) tab(name, icons[name], labels[name], press);      // the room's may come later
     }
     const scrim = make("button", { type: "button", className: "scrim", tabIndex: -1, ariaLabel: "Close the document list" });
     scrim.onclick = () => this.#list.show(false);
@@ -118,6 +118,7 @@ export class SmallScreen {
       if (name === "documents") continue;
       const top = this.#top(name), shown = top.getAttribute("aria-pressed") === "true";
       if (shown) sheet = name;
+      tab.hidden = top.hidden;
       tab.setAttribute("aria-pressed", String(shown));
       tab.querySelector(".unread").hidden = top.querySelector(".unread").hidden;
       const count = top.querySelector(".count");
@@ -126,7 +127,7 @@ export class SmallScreen {
     this.#tabs.get("documents").setAttribute("aria-pressed", String(!sheet));
     if (this.#head && sheet) {
       this.#head.querySelector("b").textContent = sheet === "chat" ? `Chat with ${this.#assistant}` : sheet === "comments" ? "Comments"
-        : sheet === "tickets" ? "Tickets" : sheet === "figures" ? "Figures" : "Terminal";
+        : sheet === "tickets" ? "Tickets" : sheet === "figures" ? "Figures" : sheet === "room" ? "Room" : "Terminal";
     }
   }
 

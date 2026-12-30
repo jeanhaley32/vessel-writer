@@ -72,6 +72,7 @@ from . import tour  # noqa: E402,F401
 from . import codeview  # noqa: E402,F401
 from . import panes  # noqa: E402,F401
 from . import assistants  # noqa: E402,F401
+from . import room  # noqa: E402,F401
 from . import show  # noqa: E402,F401
 from . import uploads  # noqa: E402,F401
 from . import board  # noqa: E402,F401

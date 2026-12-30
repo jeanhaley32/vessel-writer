@@ -547,7 +547,7 @@ def _addressed(comment: dict, text: str) -> dict | None:
             return max(named, key=lambda p: len(p["name"]))
         if re.match(re.escape(ASSISTANT.casefold()) + r"(?!\w)", rest):
             return None
-    last = next((e for e in [*reversed(comment.get("replies", [])), comment] if e["author"] == "rodin"), None)
+    last = next((e for e in [*reversed(comment.get("replies", [])), comment] if e.get("author") == "rodin"), None)
     return _persona(last.get("persona") if last else comment.get("to"))
 
 

@@ -44,14 +44,15 @@ import { Reading, versionRows } from "./reading.js?v=n22";
 import { Ruler } from "./ruler.js?v=n5";
 import { SlidingPane } from "./slide.js?v=n6";
 import { showExtension } from "./show-marks.js?v=n3";
-import { answerAsPart, focusedIn, Show } from "./show.js?v=n15";
+import { answerAsPart, focusedIn, Show } from "./show.js?v=n16";
 import { Splits } from "./splits.js?v=sp8";
 import { Spread } from "./spread.js?v=sr2";
 import { Trail } from "./trail.js?v=tr3";
 import { Assistants } from "./assistants.js?v=as1";
+import { Room } from "./room.js?v=rm3";
 import { setUpCopyCode } from "./copy-code.js?v=cc2";
 import { SidePane } from "./side.js?v=n8";
-import { SmallScreen } from "./small.js?v=s4";
+import { SmallScreen } from "./small.js?v=s6";
 import { DocumentState } from "./state.js?v=n1";
 import { TerminalPane } from "./terminal.js?v=n1";
 import { setUpTools } from "./tools.js?v=n3";
@@ -658,6 +659,7 @@ if (hasTerminal && (!solo || solo === "terminal")) {      // where there is an a
   beside("terminal", { onShow: () => terminal.show(), onHide: () => terminal.hide(), focus: () => terminal.focus() });
   $('.top [data-part="terminal"]').title = `${CONFIG.assistant}'s live terminal, to step in when it needs it`;
 }
+if (!solo) setUpRoom();
 if (figureActions && (!solo || solo === "figures")) {
   const gallery = new FigureGallery($(".figures"), figures, figureActions, { onOpen: (path) => { small?.away(); documents.open(path); } });
   beside("figures", { focus: () => gallery.focus() });
@@ -705,6 +707,24 @@ if (!solo) {
 }
 if (!hasTickets) for (const el of document.querySelectorAll(".needs-tickets")) el.remove();
 view.onWindow = (name) => parts.open(name);
+// The assistants' room: there from the start where the server has one and there is somebody for it, else when somebody comes.
+function setUpRoom() {
+  const badge = $('.top [data-part="room"] .count');
+  const room = new Room($(".room"), { stream: commentStore, assistant: CONFIG.assistant || "Assistant", titleOf, shown: () => added && side.shows("room"),
+    open: (place) => show?.go(place),
+    onNews(message) {
+      badge.textContent = room.unseen; badge.hidden = !room.unseen;
+      if (!room.unseen) $('.top [data-part="room"] .unread').hidden = true;      // seen on another device
+      if (message || room.wanted) add();
+      if (!message) return;
+      if (side.shows("room")) return;
+      side.mark("room");
+      arrivals.tell({ from: "room", who: message.as ?? (CONFIG.assistant || "Assistant"), text: message.text, open: () => side.show("room") });
+    } });
+  let added = false;
+  const add = () => { if (!added) { added = true; side.add("room", { onShow: () => { arrivals.seen("room"); room.show(); }, focus: () => room.focus() }); COMMANDS["Show or hide the room"] = () => side.toggle("room"); fillPalette(); } };
+  room.load();
+}
 // The list of assistants, where the server has it: not for a guest or a student.
 if (!solo) fetch("api/personas").then((r) => {
   if (!r.ok) return;
@@ -736,7 +756,7 @@ if (!OFF.has("morning") && (!solo || solo === "documents")) {
 // VS Code and the tours of a change, where this installation has a VS Code and the part is on. Not in a window of one part.
 if (CONFIG.vscode && !OFF.has("code") && !solo) {
   try {
-    const { setUpCode } = await import("./code-tour.js?v=ct8");
+    const { setUpCode } = await import("./code-tour.js?v=ct9");
     code = await setUpCode({ bar: $(".ws-bar"), main: $("main"), url: CONFIG.vscode, stream: commentStore, documents, files, notice, workspaces, setRoot: () => picker.setRoot(), ask: askInChat,
       onShow() { spread.close({ follow: false }); small?.away(); morning?.leave(); },
       onClose() { show?.left(); showTitle(documents.path); files.showCurrent(documents.path); } });

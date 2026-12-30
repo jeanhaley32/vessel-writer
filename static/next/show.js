@@ -13,7 +13,7 @@ import { draw, fit, lights, lightsOf, lit, NONE, undraw } from "./show-marks.js?
 const PAGE = Math.random().toString(36).slice(2);      // this page, among those that answer
 const MOVED_PX = 40;      // a scroll smaller than this has not taken anyone anywhere
 const frame = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
-export const answer = (id, said) => { api("POST", "api/show/answer", { id, page: PAGE, ...said }).catch(() => {}); };      // one that is lost is "no answer"
+export const answer = (id, said) => { if (!id) return; api("POST", "api/show/answer", { id, page: PAGE, ...said }).catch(() => {}); };      // one that is lost is "no answer"
 
 // What has the focus, where that is not the chat: null in the chat.
 export function focusedIn() {
@@ -119,6 +119,7 @@ export class Show {
   // Why this page is not to act on a show, or null. With `there`, it is for another pane, so what covers this one is no matter.
   #why(show, there = false) {
     const documents = this.#documents;
+    if (show.own) return this.#reading.writing && documents.path !== show.path ? "writing" : null;
     if (this.#hosted) return documents.path !== show.path && this.#reading.writing ? "writing" : documents.path === show.path && this.#reading.version ? "version" : null;
     if (!document.hasFocus()) return "away";
     if (there) return focusedIn();
@@ -161,6 +162,9 @@ export class Show {
     view.dispatch({ effects: lights({ passages: carried(passages), sections: carried(sections) }) });
     this.rendered();
   }
+
+  // The owner's own press on a place: { path, quote? }.
+  go({ path, quote }) { return this.#receive({ type: "show", own: true, path, of: quote ? 1 : 0, passages: quote ? [{ n: 1, line: 1, col: 0, quote }] : [] }); }
 
   // One that passed the rules of the page around this pane.
   take(show) { return this.#receive(show); }
@@ -212,7 +216,7 @@ export class Show {
       // a phone's sheet closes as the document opens, and the focus goes to nothing
       // left: the focus has gone somewhere else since (on a phone it may have been on the chat's tab all along)
       const was = document.activeElement;
-      const left = () => !this.#hosted && (!document.hasFocus() || this.#morning()?.unsent
+      const left = () => !this.#hosted && !show.own && (!document.hasFocus() || this.#morning()?.unsent
         || (document.activeElement !== was && !this.#morning()?.talking && !["nowhere", null].includes(focusedIn())));
       const failed = await documents.open(show.path, { quietly: true, unless: () => asked !== this.#asked || touched !== this.#touched || left() });
       if (documents.path !== show.path) { not(asked !== this.#asked ? "replaced" : failed || "left"); return; }
