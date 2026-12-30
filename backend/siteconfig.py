@@ -124,6 +124,8 @@ ALLOWED_HOSTS = os.environ.get("WRITER_ALLOWED_HOSTS", "")
 # Where the browser finds VS Code: a path on this writer's own address ("/code/") or a whole URL. With it the Code part
 # (guided tours of code changes) is offered; never on a guest or a school instance.
 VSCODE_URL = "" if GUEST or os.environ.get("SCHOOL_MODE") == "1" else os.environ.get("WRITER_VSCODE_URL", "").strip()
+# VS Code runs on another machine or in a container: its folders are not here to be looked for
+VSCODE_ELSEWHERE = os.environ.get("WRITER_VSCODE_ELSEWHERE") == "1"
 
 
 def browser_config() -> dict:

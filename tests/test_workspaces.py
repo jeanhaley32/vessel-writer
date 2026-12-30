@@ -64,6 +64,18 @@ class WorkspacesTest(unittest.TestCase):
         with mock.patch.object(workspaces.siteconfig, "VSCODE_URL", ""), self.assertRaises(HTTPException):
             workspaces.change(wid, {"root": "/"})
 
+    def test_a_folder_where_vs_code_runs_elsewhere_is_taken_as_given(self):
+        wid = self.made["id"]
+        with mock.patch.object(workspaces.siteconfig, "VSCODE_URL", "/code/"):
+            with self.assertRaises(HTTPException):
+                workspaces.change(wid, {"root": "/no-such-folder/here"})
+            with mock.patch.object(workspaces.siteconfig, "VSCODE_ELSEWHERE", True):
+                self.assertEqual(workspaces.change(wid, {"root": " /no-such-folder/here "})["root"], "/no-such-folder/here")
+                for bad in ("workspace", "~/workspace", 7, "/a\x00b"):
+                    with self.assertRaises(HTTPException):
+                        workspaces.change(wid, {"root": bad})
+                self.assertIsNone(workspaces.change(wid, {"root": None})["root"])
+
     def test_a_link_is_a_web_address(self):
         for url in ("javascript:alert(1)", "data:text/html,x", ""):
             with self.assertRaises(HTTPException):

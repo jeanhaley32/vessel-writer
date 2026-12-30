@@ -8,6 +8,8 @@ what it changed.
 A workspace can have a folder of code: **Code folder…** in its menu, or the button that Code shows when it has none. VS
 Code then opens there, and follows when another workspace is chosen. A tour borrows the space while it is open. The
 folder is one on the writer's machine (`root` in `POST /api/workspaces/{id}`), and the writer never reads what is in it.
+Where VS Code runs on another machine or in a container, set `WRITER_VSCODE_ELSEWHERE=1`: every path is then the one VS
+Code has, such as `/workspace`, given whole, and the writer does not look for it.
 Where services run from a checkout, give a workspace a copy of its own to work in: VS Code saves as you type if
 `files.autoSave` is on.
 

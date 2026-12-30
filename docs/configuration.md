@@ -68,6 +68,7 @@ once. A reverse proxy must pass on the `Host` the browser sent, port included
 | `WRITER_RELAY_CHAT` | unset | base URL of a chat relay (`<base>/stream` SSE, `<base>/send` POST); unset hides the chat pane and active listening |
 | `WRITER_CLIENTLOG` | `./data/client.log` | browser errors, capped at 2 MB |
 | `WRITER_VSCODE_URL` | unset | where the browser finds VS Code (a whole URL, or a path on the writer's address); with it the Code part, [guided tours of code changes](code-tour.md), is offered |
+| `WRITER_VSCODE_ELSEWHERE` | unset | `1` where that VS Code runs on another machine or in a container: a workspace's code folder is then taken as given, and not looked for here |
 | `INGEST_PG_DSN` | unset | enables recall ingestion |
 | `INGEST_QDRANT_URL`, `INGEST_OLLAMA_URL`, `INGEST_COLLECTION`, `INGEST_EMBED_MODEL` | loopback defaults, `vessel_writing`, `nomic-embed-text` | recall backends |
 | `LISTEN_INJECT_URL`, `LISTEN_CONV_ID` | relay loopback webhook | where listening diffs and comment replies are sent |

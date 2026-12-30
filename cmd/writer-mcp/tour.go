@@ -21,7 +21,7 @@ type tourStop struct {
 type codeTourArgs struct {
 	ID    string     `json:"id" jsonschema:"a short name for this tour, letters, digits and . _ : # / -; send the same one to correct the tour that is running"`
 	Title string     `json:"title" jsonschema:"what the change is, at most 100 characters"`
-	Repo  string     `json:"repo" jsonschema:"the repository's folder, an absolute path, as VS Code is to open it"`
+	Repo  string     `json:"repo" jsonschema:"the repository's folder, an absolute path where VS Code runs"`
 	Base  string     `json:"base" jsonschema:"the git revision from before the change, e.g. main or a commit"`
 	Head  string     `json:"head,omitempty" jsonschema:"the git revision with the change; omit for the files as they are now"`
 	Stops []tourStop `json:"stops" jsonschema:"1 to 60 stops, in the order to read them"`
@@ -71,7 +71,7 @@ func codeTourGet(ctx context.Context, c *Client) (*mcp.CallToolResult, map[strin
 }
 
 type codeShowArgs struct {
-	File  string `json:"file" jsonschema:"the file, an absolute path on the writer's machine"`
+	File  string `json:"file" jsonschema:"the file, an absolute path on the machine or in the container where VS Code runs"`
 	Lines []int  `json:"lines" jsonschema:"[from, to], counted from 1"`
 }
 

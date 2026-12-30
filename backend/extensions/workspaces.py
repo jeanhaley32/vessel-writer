@@ -66,13 +66,18 @@ def _item(value) -> dict:
 
 
 def _root(value) -> str | None:
-    """A folder of code, or None for none. It is only checked to be there; the writer never reads what is in it."""
+    """A folder of code, or None for none, as VS Code has it. It is only checked to be there, and not even that where VS
+    Code runs elsewhere; the writer never reads what is in it."""
     if value is None or value == "":
         return None
     if not siteconfig.VSCODE_URL:      # so never on a guest instance, where asking would tell what folders there are
         raise HTTPException(400, "this writer has no VS Code to open a folder in")
     if not isinstance(value, str) or len(value) > 1000 or "\x00" in value:
-        raise HTTPException(400, "root is a folder on this machine, or null")
+        raise HTTPException(400, "root is the path of a folder, or null")
+    if siteconfig.VSCODE_ELSEWHERE:
+        if not value.strip().startswith("/"):
+            raise HTTPException(400, "give the whole path, as it is where VS Code runs, like /workspace")
+        return value.strip()
     folder = os.path.normpath(os.path.expanduser(value.strip()))
     if not os.path.isabs(folder):
         raise HTTPException(400, "give the whole path, like /home/you/project or ~/project")
