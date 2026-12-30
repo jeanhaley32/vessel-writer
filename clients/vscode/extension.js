@@ -15,6 +15,7 @@ function activate(context) {
   const unsent = new Map();           // "tour id, stop" -> the owner's replies on their way or not sent
   let stream = null;
   let tour = null, lastSeen = null;   // the newest tour heard, and its JSON
+  let roomFor = null;                 // the tour the side bar was closed for
   let shown = null;                   // the stop on screen: { at, folder, thread, mark, decoration, drawn, when }
 
   const base = () => vscode.workspace.getConfiguration('writerTour').get('url');
@@ -141,6 +142,10 @@ function activate(context) {
   async function open(at, folder, superseded) {
     const same = Boolean(shown?.thread) && shown.at.where === at.where;    // asked for again: keep the thread
     if (!same) clear();
+    if (roomFor !== at.id) {      // once a tour: the file tree takes the width the code needs, and can be opened again
+      roomFor = at.id;
+      await vscode.commands.executeCommand('workbench.action.closeSidebar');
+    }
     const { file, before, after, marked, why } = await sides(at, folder);
     if (superseded()) return undefined;
     const look = { preview: true, preserveFocus: true };
@@ -149,8 +154,7 @@ function activate(context) {
       // Alone: a narrow diff is drawn inline, which hides the old side and with it the note.
       await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(before.uri), look);
     } else {
-      const title = `${path.posix.basename(file)} (${at.n} of ${at.count})`;
-      await vscode.commands.executeCommand('vscode.diff', before.uri, after.uri, title, look);
+      await vscode.commands.executeCommand('vscode.diff', before.uri, after.uri, path.posix.basename(file), look);
     }
     const document = await vscode.workspace.openTextDocument(marked.uri);
     if (superseded()) return undefined;
