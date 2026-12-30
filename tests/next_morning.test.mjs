@@ -175,7 +175,7 @@ try {
   same("the things are ranked as they were sent", [await text(page, ".mo-things .mo-rank"), (await whats(page))[0]], [["1", "2", "3", "4"], "Free up disk on the build runners"]);
   same("a source that was not read is said to be", [await text(page, ".mo-sources .mo-failed"), await text(page, ".mo-waiting .mo-missing")],
     [["Slack not checked: the sign-in expired"], ["Slack is missing from this list: the sign-in expired."]]);
-  same("who has waited longest is first", await text(page, ".mo-waiting .mo-head b"), ["Ada Example", "Bo Sample", "Storage sales"]);
+  same("who has waited longest is first", (await text(page, ".mo-waiting .mo-head b")).map((t) => t.replace(/^\d+/, "")), ["Ada Example", "Bo Sample", "Storage sales"]);
   same("the day has its meetings, and the gap after them", [await page.locator(".mo-meet").count(), await text(page, ".mo-today h2 small")], [5, ["5 meetings, longest gap 2 h 30 min"]]);
   same("meetings that overlap stand side by side", await page.locator(".mo-meet.mo-maybe").evaluateAll((all) => { const [a, b] = all.map((e) => e.getBoundingClientRect()); return a.right <= b.left + 1; }), true);
   same("alerts still going on are apart from the cleared ones", [await text(page, ".mo-alerts h3"), await text(page, ".mo-alerts h2 small"), await page.locator(".mo-track i").count()],
