@@ -4,6 +4,9 @@
 // arriving may move focus, and this box takes focus only because Jean asked for
 // it by selecting text and choosing Comment.
 
+// A quote as it is sent: at most 500 long, and no half of an emoji at its end.
+const cutQuote = (text) => text.slice(0, 500).replace(/[\uD800-\uDBFF]$/, "");
+
 // Builds and positions the compose box; `anchorRect` places it (a selection's
 // own bounding rect works for either an editor or a plain rendered view), and
 // `onSubmit(text)` does the actual posting -- the two callers differ only in
@@ -63,7 +66,7 @@ export function openComposer({ view, path, post, onPosted, onClose }) {
   const { from, to } = view.state.selection.main;
   if (from === to) return null;
   const doc = view.state.doc;
-  const quote = doc.sliceString(from, to).slice(0, 500);
+  const quote = cutQuote(doc.sliceString(from, to));
   const line = doc.lineAt(from).number;
   const anchorRect = view.coordsAtPos(to) || view.coordsAtPos(from);
   return buildComposer({
@@ -79,7 +82,7 @@ export function openComposer({ view, path, post, onPosted, onClose }) {
 export function openComposerForSelection({ path, post, onPosted, onClose }) {
   const sel = window.getSelection();
   if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
-  const quote = sel.toString().trim().slice(0, 500);
+  const quote = cutQuote(sel.toString().trim());
   if (!quote) return null;
   const anchorRect = sel.getRangeAt(0).getBoundingClientRect();
   return buildComposer({

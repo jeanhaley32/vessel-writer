@@ -1084,7 +1084,7 @@
   const ARROWS = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
   let formBox = null, toolRow = null, toolStatus = null, flash = null, flashTimer = 0, statusKey = "";
 
-  const clip = (text) => (text.length > BATCH_MAX ? text.slice(0, BATCH_MAX - 1) + "…" : text);
+  const clip = (text) => (text.length > BATCH_MAX ? text.slice(0, BATCH_MAX - 1).replace(/[\uD800-\uDBFF]$/, "") + "…" : text);
   const labelOf = (id) => (current && current.nodes.get(id) || {}).label || id;
   function describe(id) {
     const found = current && findElement(current, id);

@@ -14,6 +14,9 @@ const RUN_LEAST = 3;       // a shorter piece of a selection is found almost any
 const setItems = StateEffect.define(), setFlash = StateEffect.define(), dropItem = StateEffect.define();
 const kindClass = (kind) => "vw-comment-" + (/^[a-z]+$/.test(kind) ? kind : "note");
 
+// A quote as it is sent: at most 500 long, and no half of an emoji at its end.
+export const cutQuote = (text) => text.slice(0, 500).replace(/[\uD800-\uDBFF]$/, "");
+
 // Where `quote` is in `text`, at or after `start` if it is there. A quote taken from the rendered view has its line breaks
 // as single spaces, so when the exact one is not found, one with any run of white space for another will do.
 function findQuote(text, quote, start = 0) {
@@ -275,7 +278,7 @@ export class CommentMarks {
     const { doc, selection: { main } } = this.#view.state, text = doc.sliceString(main.from, main.to), whole = text.trim();
     if (!whole) return null;
     const from = main.from + text.length - text.trimStart().length;
-    return { quote: whole.slice(0, 500), line: doc.lineAt(from).number, span: { from, to: from + whole.length } };
+    return { quote: cutQuote(whole), line: doc.lineAt(from).number, span: { from, to: from + whole.length } };
   }
 
   // What a proposal on that span would replace: { quote, line }.

@@ -431,6 +431,30 @@ try {
   }), [0, true, true]);
   await shot("long-line");
 
+  // ---- a long selection is quoted by whole characters ----
+  const KEPT = "x".repeat(499);      // the emoji after it straddles the cut
+  await send("PUT", "api/doc", { path: "Long.md", content: KEPT + "😀 and after.\n" });
+  const long = await browser.newPage({ viewport: { width: 1440, height: 860 } });
+  long.on("pageerror", (e) => errors.push(e.message));
+  await long.goto(base + "next?doc=Long.md", { waitUntil: "load" });
+  await long.waitForFunction(() => window.vesselNext?.documents.path === "Long.md");
+  const quoted = async () => (await listed("Long.md"))?.map((c) => c.quote);
+  const commentOn = async (words) => {
+    await long.keyboard.press("Control+Alt+m");
+    await long.waitForFunction(() => document.activeElement?.matches(".comments .composer textarea"));
+    await long.keyboard.type(words); await long.keyboard.press("Control+Enter");
+  };
+  await long.click(".cm-content"); await long.keyboard.press("Control+a");
+  await commentOn("On the text");
+  same("a quote cut in the editor keeps no half of an emoji", await becomes(quoted, [KEPT]), [KEPT]);
+  same("and is found in the text", await becomes(() => long.evaluate(() => [...document.querySelectorAll(".cm-content .cm-comment-mark")].map((n) => n.textContent).join("")), KEPT), KEPT);
+  await long.click("#preview-toggle button");
+  await long.waitForSelector("#preview p");
+  await long.evaluate(() => getSelection().selectAllChildren(document.querySelector("#preview p")));
+  await commentOn("On the rendered view");
+  same("nor does one cut in the rendered view", await becomes(quoted, [KEPT, KEPT]), [KEPT, KEPT]);
+  await long.close();
+
   same("no page errors", errors, []);
 } finally {
   await browser?.close();

@@ -2,7 +2,7 @@
 // What the comments are is in comment-store.js, where they are in the text in comment-marks.js. Comments, replies and notes
 // are other people's text and go in as text. Only what you do here takes the focus; nothing that arrives does.
 import { drawFigures } from "./figures.js?v=n4F";
-import { inSource, markRendered } from "./comment-marks.js?v=n7";
+import { cutQuote, inSource, markRendered } from "./comment-marks.js?v=cq1";
 
 const KINDS = { note: "", praise: "Praise", flag: "Flag" };
 const PROPOSAL_CAP = 2000;      // the server's limit on a proposal and its quote
@@ -327,7 +327,7 @@ export class CommentsPane {
   selected() {
     if (this.#reading.version) return null;
     if (!this.#reading.preview) return this.#marks.selection();
-    const selection = getSelection(), quote = selection.toString().trim().slice(0, 500);
+    const selection = getSelection(), quote = cutQuote(selection.toString().trim());
     return quote && this.#preview.contains(selection.anchorNode) ? { quote, rendered: true } : null;      // compose() finds its line
   }
 

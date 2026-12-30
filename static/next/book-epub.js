@@ -15,7 +15,7 @@ function loadBoards() {
     document.head.append(Object.assign(document.createElement(tag), props, { onload: done, onerror: done }));
   });
   return boards ??= add("link", { rel: "stylesheet", href: "static/board.css?v=brd19" })
-    .then(() => add("script", { src: "static/board.js?v=brd16" }))
+    .then(() => add("script", { src: "static/board.js?v=cq1" }))
     .then(() => add("script", { src: "static/board-embed.js?v=be2" }));
 }
 

@@ -79,6 +79,8 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const button = (cls, text, title) => { const b = el("button", cls, text); b.type = "button"; if (title) b.title = title; return b; };
   const snippet = (t, n = 80) => (t.length > n ? t.slice(0, n) + "…" : t);
+  // A quote as it is sent: at most 500 long, and no half of an emoji at its end.
+  const cutQuote = (t) => t.slice(0, 500).replace(/[\uD800-\uDBFF]$/, "");
   const who = (author) => (author === "jean" ? "You" : name);
   const post = async (url, body) => {
     const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -552,13 +554,13 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
       const view = editorView();
       if (!view || editorBox.hidden) return false;
       const { from, to } = view.state.selection.main;
-      const quote = view.state.sliceDoc(from, to).trim().slice(0, 500);
+      const quote = cutQuote(view.state.sliceDoc(from, to).trim());
       if (!quote) return false;
       Object.assign(q, { from, to, quote, line: view.state.doc.lineAt(from).number });
     } else {
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed || !sel.rangeCount || !preview.contains(sel.anchorNode)) return false;
-      const quote = sel.toString().trim().slice(0, 500);
+      const quote = cutQuote(sel.toString().trim());
       if (!quote) return false;
       Object.assign(q, { range: sel.getRangeAt(0).cloneRange(), quote, line: null });
     }
