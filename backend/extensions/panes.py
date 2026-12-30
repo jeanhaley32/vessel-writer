@@ -97,7 +97,9 @@ async def do(body: dict):
         return {"ok": True, "done": False, "reason": "the owner has Follow switched off"}
     said = await _ask({"type": "panes_do", "do": what, **asked}, DO_S, lambda said: any(s.get("done") for s in said.values()))
     if not said:
-        return {"ok": True, "done": None, "reason": "no page answered, so whether anything was done is not known" if comments.listeners() else "no page of the writer was open"}
+        if not comments.listeners():
+            return {"ok": True, "done": False, "reason": "no page of the writer was open"}
+        return {"ok": True, "done": None, "reason": "no page answered, so whether anything was done is not known"}
     best = next((s for s in said.values() if s.get("done") is True), None)
     if best:
         return {"ok": True, "done": True, "panes": best.get("panes")}

@@ -5,6 +5,7 @@ import unittest
 import urllib.request
 
 from test_auth import Server
+from test_school import SCHOOL_ENV
 from test_tour import Case, Stream
 
 
@@ -55,9 +56,9 @@ class Panes(Case):
             self.assertEqual(self.call("POST", "/api/panes/do", bad)[0], status, bad)
 
 
-class Guest(unittest.TestCase):
-    def test_a_guest_instance_has_none_of_it(self):
-        server = Server(env_extra={"WRITER_GUEST": "1"})
+class School(unittest.TestCase):
+    def test_a_school_instance_has_none_of_it(self):
+        server = Server(env_extra=SCHOOL_ENV)
         self.addCleanup(server.stop)
         self.assertNotEqual(server.request("GET", "/api/panes")[0], 200)
 
