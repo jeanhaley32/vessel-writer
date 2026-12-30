@@ -678,8 +678,9 @@ try {
   await key("work:two").click();
   await page.waitForFunction(() => window.vesselNext.documents.path === "Note.md");
   await pause(500);
+  const { two: twoNo, four: fourNo } = Object.fromEntries(Object.entries((await send("GET", "api/morning/latest")).numbers).map(([id, n]) => [id, String(n)]));
   same("Work on this tells the assistant in the chat, the row's words quoted, and the draft there stays", [said.map(({ text, quote }) => [text, quote]), await box.inputValue()],
-    [[["Let's work on this: number 2 on the Morning page (id two).", "Read the note\ndoc:Note.md"]], "a draft in the chat"]);
+    [[[`Let's work on this: number ${twoNo} on the Morning page (id two).`, "Read the note\ndoc:Note.md"]], "a draft in the chat"]);
   same("and opens the document it links to", (await state()).up, false);
   await page.goBack();
   await mo.waitFor();
@@ -688,7 +689,7 @@ try {
   await key("pick:two").click();
   await page.waitForSelector('.mo-chosen [data-row="needs:two"]');
   same("marked, the row moves up with its number, and nothing is said in the chat",
-    [await chosen(), await inList(), await page.locator(".mo-chosen .mo-rank").innerText(), await aside(), said.length], [["needs:two"], ["one", "three", "four"], "2", "0 of 1 done", 1]);
+    [await chosen(), await inList(), await page.locator(".mo-chosen .mo-rank").innerText(), await aside(), said.length], [["needs:two"], ["one", "three", "four"], twoNo, "0 of 1 done", 1]);
   await send("POST", "api/morning/three", { id: "two", next: "Say whether the end is right" });
   await page.waitForSelector(".mo-step");
   same("its next step is said", await page.locator(".mo-chosen .mo-step").innerText(), "Next: Say whether the end is right");
@@ -738,7 +739,7 @@ try {
   same("with all of them done it says so", [await page.locator(".mo-three .mo-suggested p").innerText(), await aside()], ["All done.", "2 of 2 done"]);
   await key("next-three").click();
   await page.waitForSelector('.mo-things li.mo-done[data-id="four"]');
-  same("and the next can be chosen, the done ones crossed off in the list with their numbers", [await chosen(), await page.locator('.mo-things li[data-id="four"] .mo-rank').innerText()], [[], "4"]);
+  same("and the next can be chosen, the done ones crossed off in the list with their numbers", [await chosen(), await page.locator('.mo-things li[data-id="four"] .mo-rank').innerText()], [[], fourNo]);
   await key("done:three").click();
   await page.waitForSelector('.mo-things li[data-id="three"]:not(.mo-done)');
   await key("done:four").click();

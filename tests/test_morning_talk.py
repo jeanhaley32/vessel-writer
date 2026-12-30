@@ -635,7 +635,7 @@ class HiddenTalkTest(TalkCase):
             self.assertNotIn(trace, text)
         page = json.loads(text)
         self.assertEqual((list(page["talk"]), list(page["talk"]["needs"]), page["elsewhere"], page["unanswered"]), (["needs"], ["disk"], [], []))
-        self.assertEqual(self.get("latest?all=1")["morning"]["needs"][-1]["id"], "quote", "the private one is handled, and off the page")
+        self.assertNotIn(private[0][1], self.idents(self.get("latest?all=1"), "needs"), "handled, and off the page")
 
     def test_what_was_said_of_a_private_thing_stays_private_when_it_follows(self):
         self.put(self.private_rows(day(1)))

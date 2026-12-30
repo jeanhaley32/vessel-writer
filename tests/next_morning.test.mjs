@@ -107,16 +107,6 @@ try {
     await made.addInitScript(() => { if (!localStorage.getItem("vwn.morning.showing")) localStorage.setItem("vwn.morning.showing", '["done","tomorrow"]'); });      // all in sight, unless a test says otherwise
     await made.clock.setFixedTime(new Date(at(TODAY, 8, 50)));
     // Stands in for a server that sends each need's number (`no`) on its row.
-    await made.route(/\/api\/morning\/(latest|\d{4}-\d\d-\d\d)(\?|$)/, async (route) => {
-      try {
-        if (route.request().method() !== "GET") return await route.continue();
-        const response = await route.fetch();
-        if (!response.ok()) return await route.fulfill({ response });
-        const body = await response.json();
-        for (const row of [...body.morning.needs, ...body.carried, ...(body.three ?? [])]) row.no ??= body.numbers[row.id];
-        await route.fulfill({ response, json: body });
-      } catch { await route.abort().catch(() => {}); }      // the server is out of reach, or the page closed
-    });
     return made;
   }
   async function open(made, url = "next", init) {
@@ -203,7 +193,7 @@ try {
   await put(morning(TODAY, { handed: [{ id: "form", who: "Cy Sample", what: "The signed form.", since: at(YESTERDAY, 9), expected: "Thursday", link: "https://example.com/form" },
     { who: "Di Example", what: "A date for the move.", since: at(YESTERDAY, 8) }] }));
   await page.waitForSelector(".mo-handed");
-  same("who has what, since when, and when it is expected", await text(page, ".mo-handed .mo-rows li"), ["Di Example 1 d 0 h A date for the move. Talk", "Cy Sample 23 h The signed form. (expected Thursday) Talk"]);
+  same("who has what, since when, and when it is expected", (await text(page, ".mo-handed .mo-rows li")).map((t) => t.replace(/^\d+/, "")), ["Di Example 1 d 0 h A date for the move. Talk", "Cy Sample 23 h The signed form. (expected Thursday) Talk"]);
   await page.click('[data-key="talk:handed:form"]');
   same("with the same way to talk", await page.locator('.mo-handed [data-key="draft:handed:form"]').count(), 1);
   await page.click('[data-key="close:handed:form"]');
@@ -233,7 +223,7 @@ try {
   same("directly under the needs", await pulls.evaluate(() => document.querySelector(".mo-needs").nextElementSibling.classList.contains("mo-prs")), true);
   same("in their groups, the oldest first, those with no time last, and the drafts folded", await inGroups(),
     [["Comments to address", ["c1", "c2", "c3"]], ["Ready to merge", ["m1"]], ["Waiting on review", ["r1", "r2"]], ["Drafts 2", []]]);
-  same("a row says what it is, where, how it stands, what is next and whose move it is", (await text(pulls, prRow("c2")))[0],
+  same("a row says what it is, where, how it stands, what is next and whose move it is", (await text(pulls, prRow("c2")))[0].replace(/^\d+/, ""),
     "Raise the queue limit 1 h example/widgets#22 1 comment this morning Next: Say why it is 500 Whose move: You Talk");
   same("each pull request is its own link, in a new tab", await pulls.$$eval(`${prRow("c1")} a`, (all) => all.map((a) => [a.textContent, a.getAttribute("href"), a.target])),
     [["example/widgets#14", "https://example.com/example/widgets/pull/14", "_blank"], ["example/levers#3", "https://example.com/example/levers/pull/3", "_blank"]]);
@@ -372,8 +362,8 @@ try {
   await act(page, "quote", "tomorrow");
   await page.waitForSelector(`${thing("quote")}.mo-off`);
   const lastOne = () => page.evaluate(() => { const li = document.querySelector(".mo-things").lastElementChild; return [li.dataset.id, li.querySelector(".mo-meta b")?.textContent, li.querySelector(".mo-rank").textContent]; });
-  same("put off, it is last, says Tomorrow and has no number", [await badge(page), await lastOne()], ["2", ["quote", "Tomorrow", ""]]);
-  same("the others keep theirs", await text(page, ".mo-things .mo-rank"), ["1", "2", "4", ""]);
+  same("put off, it is last, says Tomorrow and keeps its number", [await badge(page), await lastOne()], ["2", ["quote", "Tomorrow", "3"]]);
+  same("the others keep theirs", await text(page, ".mo-things .mo-rank"), ["1", "2", "4", "3"]);
   await shot(page, "morning-put-off");
   await page.reload({ waitUntil: "load" });
   await page.waitForSelector(".mo-things li");
@@ -721,7 +711,7 @@ try {
   await put(morning(TODAY, { needs: Array.from({ length: 100 }, (_, i) => ({ id: "many" + i, what: "Thing " + i, why: "One of many.", source: "email" })) }));
   await page.waitForSelector(thing("many99"));
   same("a long list is numbered to its end, and no number runs into the words", [await page.locator(`${thing("many99")} .mo-rank`).innerText(),
-    await page.$$eval(".mo-things li", (all) => all.every((li) => li.querySelector(".mo-rank").getBoundingClientRect().right <= li.querySelector(".mo-body").getBoundingClientRect().left && li.getBoundingClientRect().right <= innerWidth))], ["100", true]);
+    await page.$$eval(".mo-things li", (all) => all.every((li) => li.querySelector(".mo-rank").getBoundingClientRect().right <= li.querySelector(".mo-body").getBoundingClientRect().left && li.getBoundingClientRect().right <= innerWidth))], [String((await read()).numbers.many99), true]);
   await page.click('.tabbar [data-tab="documents"]');
   await row(page, "Note.md");
   await page.waitForSelector("main > .mo", { state: "hidden" });

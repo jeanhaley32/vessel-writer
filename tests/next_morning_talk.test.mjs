@@ -85,20 +85,6 @@ try {
     await made.addInitScript(() => { if (!localStorage.getItem("vwn.morning.showing")) localStorage.setItem("vwn.morning.showing", '["done","tomorrow"]'); });      // all in sight, unless a test says otherwise
     await made.clock.setFixedTime(new Date(at(TODAY, 8, 50)));
     // Stands in for a server that no longer lists a handled row, today's three aside.
-    await made.route(/\/api\/morning\/(latest|\d{4}-\d\d-\d\d)(\?|$)/, async (route) => {
-      try {
-        const response = await route.fetch();
-        if (route.request().method() !== "GET" || !response.ok()) return await route.fulfill({ response });
-        const body = await response.json(), m = body.morning;
-        const listed = (part, rows = []) => rows.filter((row) => !body.talk[part]?.[row.id]?.handled);
-        m.needs = listed("needs", m.needs);
-        body.carried = listed("needs", body.carried);
-        for (const part of ["calendar", "waiting"]) m[part] = listed(part, m[part]);
-        m.alerts.items = listed("alerts", m.alerts.items);
-        for (const list of ["changed", "stuck"]) m.tickets[list] = listed("tickets", m.tickets[list]);
-        await route.fulfill({ response, json: body });
-      } catch { await route.abort().catch(() => {}); }
-    });
     return made;
   }
   async function open(made, url = "next?morning") {
@@ -203,7 +189,8 @@ try {
   same("until the box is pointed at", await opacity(page, boxKey), "1");
   await key(page, boxKey).click();
   await page.waitForSelector(`[data-thread="calendar:${planning}"] textarea`);
-  same("its conversation opens under the timeline, named", [await text(page, ".mo-talks .mo-meeting"), await page.locator(".mo-meet .mo-thread").count()], [["Platform planning 10:00 AM"], 0]);
+  const planningNo = (await read()).morning.calendar.find((m) => m.title === "Platform planning").no;
+  same("its conversation opens under the timeline, named", [await text(page, ".mo-talks .mo-meeting"), await page.locator(".mo-meet .mo-thread").count()], [[`${planningNo}Platform planning 10:00 AM`], 0]);
   await page.keyboard.type("Can you get me a date to propose?");
   await page.keyboard.press("Enter");
   await assistant("calendar", planning, "The 14th works for everyone who has answered. Say it unless you hear otherwise.");
@@ -246,10 +233,9 @@ try {
   await assistant("needs", "review", "Merged too.", { handled: true });
   await page.waitForSelector('[data-thread="needs:review"] .mo-msg:has-text("Merged too")');
   await page.keyboard.press("Enter");
-  await gone("needs:review");
-  same("sent, the row goes", [(await read()).talk.needs.review.messages.at(-1).text, await badge(page)], ["Thanks", "1"]);
-  await undo("review");
-  await rowAt("needs:review").waitFor();
+  await page.waitForSelector('[data-thread="needs:review"] .mo-msg:has-text("Thanks")');
+  await until(() => badge(page), "2");
+  same("sent, it is open again: the owner spoke last", [(await read()).talk.needs.review.messages.at(-1).text, await badge(page)], ["Thanks", "2"]);
   await assistant("alerts", "queue", "Raised the limit.", { handled: true });
   await gone("alerts:queue");
   same("other rows leave too, and out of their part's count", await text(page, ".mo-alerts h2 small"), ["1 going on, 0 cleared"]);
@@ -373,7 +359,7 @@ try {
   await put(next);
   await page.waitForSelector('[data-key="count:alerts:runner-disk"]');
   await page.waitForSelector(".mo-tape:has-text('Queue')", { state: "detached" });
-  same("the conversations follow their rows, once", [await text(page, ".mo-tape .mo-line"), await text(page, ".mo-talks .mo-meeting")], [["3 messages"], ["Platform planning 10:00 AM"]]);
+  same("the conversations follow their rows, once", [await text(page, ".mo-tape .mo-line"), await text(page, ".mo-talks .mo-meeting")], [["3 messages"], [`${planningNo}Platform planning 10:00 AM`]]);
   await assistant("alerts", "queue", "It fired again overnight.", { date: TODAY });
   await page.waitForSelector(".mo-elsewhere");
   same("something new on a row the morning no longer has is pointed to",
