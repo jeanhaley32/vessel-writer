@@ -32,23 +32,48 @@ export class ChatPane {
   #root; #talk; #list; #box; #images = []; #quote = ""; #saveFigure;
   #rows = new Map();      // message → its element
   #following = true;
+  #heard = null;               // stops listening to the conversation before
+  #kept = new Map();           // conversation → the passage and pictures that wait in its box
+  #draftKey = DRAFT;
 
-  // `root` is the pane, `assistant` its name for the headings, `onReply` is told of a reply that arrives. `saveFigure(source)`
-  // makes a figure of a drawn block (figures.js), where there are figures.
-  constructor(root, conversation, { assistant, notice, onReply, saveFigure = null }) {
-    this.#root = root; this.#talk = conversation; this.notice = notice; this.#saveFigure = saveFigure;
+  // `root` is the pane, `assistant` the name for the headings. `saveFigure(source)` makes a figure of a drawn block (figures.js),
+  // where there are figures.
+  constructor(root, conversation, { assistant, notice, saveFigure = null }) {
+    this.#root = root; this.notice = notice; this.#saveFigure = saveFigure;
     this.#list = root.querySelector(".talk"); this.#box = root.querySelector("textarea");
     root.tabIndex = -1;      // a click anywhere in it keeps the focus in the chat
-    root.style.setProperty("--assistant", JSON.stringify(assistant));
-    for (const message of conversation.history()) this.#show(message);
-    conversation.addEventListener("message", ({ detail: { message } }) => { this.#show(message); if (message.role !== "user") onReply(message); });
-    conversation.addEventListener("changed", ({ detail: { message } }) => this.#mark(message));
-    conversation.addEventListener("state", () => this.#showState());
-    setInterval(() => { if (conversation.state === "offline") this.#showState(); }, 1000);      // the countdown
+    setInterval(() => { if (this.#talk.state === "offline") this.#showState(); }, 1000);      // the countdown
+    this.#hear(conversation, assistant);
     this.#write();
     this.#follow();
     this.#showState();
     conversation.connect();
+  }
+
+  // Another conversation takes the pane, each with what was half written in it.
+  use(conversation, assistant) {
+    if (conversation === this.#talk) return;
+    this.#kept.set(this.#talk, { quote: this.#quote, images: this.#images });
+    this.#hear(conversation, assistant);
+    const { quote = "", images = [] } = this.#kept.get(conversation) ?? {};
+    this.#images = images; this.#showImages(); this.#quoted(quote);
+    this.#draft(localStorage.getItem(this.#draftKey) || "");
+    this.#following = true;
+    this.#list.scrollTop = this.#list.scrollHeight;
+    this.#showState();
+  }
+
+  #hear(conversation, assistant) {
+    this.#heard?.abort();
+    const { signal } = this.#heard = new AbortController();
+    this.#talk = conversation;
+    this.#draftKey = conversation.id ? `${DRAFT}:${conversation.id}` : DRAFT;
+    this.#root.style.setProperty("--assistant", JSON.stringify(assistant));
+    this.reload();
+    conversation.addEventListener("message", ({ detail: { message } }) => this.#show(message), { signal });
+    conversation.addEventListener("changed", ({ detail: { message } }) => this.#mark(message), { signal });
+    conversation.addEventListener("state", () => this.#showState(), { signal });
+    conversation.addEventListener("reset", () => this.reload(), { signal });
   }
 
   // What was said in another window is in the kept transcript: show it again from there.
@@ -142,7 +167,7 @@ export class ChatPane {
   // What is in the box, kept through a reload.
   #draft(text) {
     if (this.#box.value !== text) this.#box.value = text;
-    localStorage.setItem(DRAFT, text);
+    localStorage.setItem(this.#draftKey, text);
     this.#fit();
   }
 
@@ -153,7 +178,7 @@ export class ChatPane {
 
   #write() {
     const box = this.#box, form = this.#root.querySelector("form");
-    this.#draft(localStorage.getItem(DRAFT) || "");
+    this.#draft(localStorage.getItem(this.#draftKey) || "");
     box.addEventListener("input", () => this.#draft(box.value));
     form.querySelector("[type=submit]").onmousedown = (e) => e.preventDefault();      // the focus stays in the box
     // another text size; a hidden box has no height to measure, and would be squashed
@@ -198,15 +223,12 @@ export class ChatPane {
   // A passage of the document to ask about: it waits above the box for the question.
   ask(passage) { this.#quoted(passage); this.focus(); }
   focus() { this.#box.focus(); }
-  // A message from another part of the page; what is in the box stays. Resolves with whether it went.
-  say(text, quote) { return this.#talk.send(text, { quote }); }
-
   #showState() {
     const { state, retryAt } = this.#talk;
     this.#root.dataset.state = state;
     for (const button of this.#root.querySelectorAll("[type=submit], .said .failed button")) button.disabled = state !== "open";
     const wait = Math.max(0, Math.ceil((retryAt - Date.now()) / 1000));
-    this.#root.querySelector(".state").textContent = state === "open" ? "Connected" : state === "connecting" ? "Connecting…"
+    this.#root.querySelector(".state").textContent = state === "open" ? this.#talk.says ?? "Connected" : state === "connecting" ? "Connecting…"
       : `Disconnected. Your draft is kept. ${wait ? `Trying again in ${wait} s.` : "Trying again…"}`;
   }
 }

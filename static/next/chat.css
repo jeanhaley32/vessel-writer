@@ -6,6 +6,15 @@
 .chat[data-state="offline"] .state { color: var(--bad); }
 .chat[data-state="offline"] .state::before { background: var(--bad); }
 
+.chat-with { flex: none; display: flex; gap: var(--s-1); padding: var(--s-2) var(--s-3); overflow-x: auto; border-bottom: 1px solid var(--rule); }
+.chat-with[hidden] { display: none; }
+.chat-with button { position: relative; flex: none; min-height: 32px; padding: 0 var(--s-3); border: 1px solid transparent; border-radius: 99px; background: none; color: var(--ink-2); font: var(--fs-2) var(--ui); cursor: pointer; }
+.chat-with button:hover { background: var(--surface); }
+.chat-with button[aria-pressed="true"] { border-color: var(--rule); background: var(--surface); color: var(--ink); font-weight: 600; }
+.chat-with .unread { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.chat-with .unread[hidden] { display: none; }
+@media (pointer: coarse) { .chat-with button { min-height: 40px; } }
+
 .talk { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-4); }
 .said { flex: none; min-width: 0; font: var(--chat-fs, var(--fs-3))/1.5 var(--text); overflow-wrap: anywhere; }
 .said::before { display: block; font: 600 var(--fs-1)/1.6 var(--ui); color: var(--ink-3); content: "You"; }

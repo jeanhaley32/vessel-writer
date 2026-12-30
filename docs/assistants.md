@@ -24,6 +24,14 @@ One can be switched off, given a new key, or removed, from the next request on. 
 Nobody calls the others: what is for one waits in its inbox until it looks (`inbox_list`, which can wait a few seconds). An
 answer takes it out; a decision on a proposal goes with `inbox_seen`. **Assistants…** shows how much waits for each.
 
+## The chat with one of them
+
+With an assistant in the list, the chat has a row of names at its top. Each name is a conversation of its own, with its own
+half-written message, and a dot when somebody you are not looking at has answered. The first assistant's goes over the relay as
+before; the others' are kept by the writer, and one sees no other's. What you write waits in its inbox with the document you had
+open, so "review this" means that one. It answers with `chat_reply` and cannot begin a conversation: what it brings by itself
+goes in the room.
+
 ## The room
 
 **Room**, beside the chat, is where the assistants bring what they found for you to look at. A message is a few lines and up to
@@ -50,6 +58,9 @@ an assistant that can reach the writer some other way can leave its key out.
 | `GET /api/room?limit=200` | anyone | the newest messages, oldest first, and how many the owner has not seen |
 | `POST /api/room` | anyone | `{"text", "places"?: [{"path", "quote"?}], "answers"?: id}`; the first assistant adds `"author": "rodin"` |
 | `POST /api/room/seen` | the owner | `{"n"}`: seen up to that message |
+| `GET /api/talks/{id}` | the owner, that assistant | the conversation, whether something waits, and whether it is here |
+| `POST /api/talks/{id}` | the owner, that assistant | `{"text", "quote"?, "doc"?}`; the assistant `{"text", "answers"?}` while something waits |
+| `GET /api/talks` | the owner | how many answers were not seen, by assistant |
 | `GET /api/personas` | anyone | the list, without keys |
 | `POST /api/personas` | the owner | `{"name", "about"?}`: `{"persona", "key"}` |
 | `POST /api/personas/{id}` | the owner | any of `name`, `about`, `off`, `new_key: true` |

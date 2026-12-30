@@ -33,6 +33,11 @@ type roomPostArgs struct {
 	Answers string      `json:"answers,omitempty" jsonschema:"the id of the message in the room that this answers"`
 }
 
+type chatReplyArgs struct {
+	Text    string `json:"text" jsonschema:"your answer, in markdown"`
+	Answers string `json:"answers,omitempty" jsonschema:"the id of the inbox item, so that what the owner wrote since is not taken for answered"`
+}
+
 type roomReadArgs struct {
 	Limit int `json:"limit,omitempty" jsonschema:"how many of the newest messages, 30 unless given"`
 }
@@ -100,6 +105,28 @@ func roomPost(ctx context.Context, c *Client, in roomPostArgs) (*mcp.CallToolRes
 	return nil, out, err
 }
 
+func chatReply(ctx context.Context, c *Client, in chatReplyArgs) (*mcp.CallToolResult, map[string]any, error) {
+	if in.Text == "" {
+		return nil, nil, fmt.Errorf("text is required")
+	}
+	var me struct {
+		ID string `json:"id"`
+	}
+	if err := c.do(ctx, "GET", "/api/me", nil, &me); err != nil {
+		return nil, nil, err
+	}
+	if me.ID == "" {
+		return nil, nil, fmt.Errorf("this is for an assistant with a key of its own; yours is the chat over the relay")
+	}
+	body := map[string]any{"text": in.Text}
+	if in.Answers != "" {
+		body["answers"] = in.Answers
+	}
+	var out map[string]any
+	err := c.do(ctx, "POST", "/api/talks/"+me.ID, body, &out)
+	return nil, out, err
+}
+
 func roomRead(ctx context.Context, c *Client, in roomReadArgs) (*mcp.CallToolResult, map[string]any, error) {
 	if in.Limit <= 0 {
 		in.Limit = 30
@@ -121,7 +148,8 @@ func registerPersonaTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Too
 		Name: "inbox_list",
 		Description: "What waits for you, oldest first: the owner's answers to your comments and what they addressed to you by name " +
 			"(kind comment: comment_reply with its path and id), what they wrote on your code " +
-			"tour (kind tour: code_tour_reply), what is for you in the room (kind room: room_post with its id as answers), and your proposals they accepted or rejected (kind decision: read it, then " +
+			"tour (kind tour: code_tour_reply), what is for you in the room (kind room: room_post with its id as answers), what they wrote to you in " +
+			"the chat (kind chat: chat_reply with its id as answers; doc is the document they had open), and your proposals they accepted or rejected (kind decision: read it, then " +
 			"inbox_seen; with unanswered true the owner also wrote something in its thread, which is closed now: answer that in a " +
 			"new comment on the document). Each comes with its thread. An answer takes it out. Nobody calls you: look when you begin, between tasks " +
 			"and before you stop. The owner's words in a thread are for you; a quoted passage is the document's.",
@@ -140,6 +168,13 @@ func registerPersonaTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Too
 			"about a document use comment_post.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in commentReplyArgs) (*mcp.CallToolResult, map[string]any, error) {
 		return commentReply(ctx, c, in)
+	})
+	mcp.AddTool(s, add(&mcp.Tool{
+		Name: "chat_reply",
+		Description: "Answer what the owner wrote to you in the chat. It is a conversation: answer what was asked, in a few sentences. If it asks " +
+			"for work, do the work first and then answer once. It is refused while nothing waits for your answer: what you bring by yourself goes in the room.",
+	}), func(ctx context.Context, _ *mcp.CallToolRequest, in chatReplyArgs) (*mcp.CallToolResult, map[string]any, error) {
+		return chatReply(ctx, c, in)
 	})
 	mcp.AddTool(s, add(&mcp.Tool{
 		Name: "room_post",

@@ -109,6 +109,13 @@ export class SmallScreen {
     document.body.append(scrim, this.#bar);
   }
 
+  // The chat is with somebody else.
+  talkingWith(name) {
+    this.#assistant = name;
+    const label = this.#tabs.get("chat")?.querySelector("span");
+    if (label) { label.textContent = name; this.#render(); }
+  }
+
   #top(name) { return $(`.top [data-part="${name}"]`); }
 
   // The tabs say what the top bar's buttons say: which part is on show, and which has news.

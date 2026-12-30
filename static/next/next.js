@@ -16,7 +16,8 @@ import { asker, chooser } from "./ask.js?v=n5";
 import { Books } from "./book-store.js?v=n1";
 import { BookBar } from "./books.js?v=cq2";
 import { Arrivals } from "./arrivals.js?v=n3";
-import { ChatPane } from "./chat.js?v=cs1";
+import { Talks } from "./talks.js?v=tk2";
+import { ChatPane } from "./chat.js?v=cs2";
 import { CommentMarks } from "./comment-marks.js?v=cq1";
 import { CommentStore } from "./comment-store.js?v=n6";
 import { CommentsPane, proposes } from "./comments.js?v=cq3";
@@ -45,14 +46,14 @@ import { Ruler } from "./ruler.js?v=n5";
 import { SlidingPane } from "./slide.js?v=n6";
 import { showExtension } from "./show-marks.js?v=n3";
 import { answerAsPart, focusedIn, Show } from "./show.js?v=n16";
-import { Splits } from "./splits.js?v=sp8";
+import { Splits } from "./splits.js?v=sp9";
 import { Spread } from "./spread.js?v=sr2";
 import { Trail } from "./trail.js?v=tr3";
 import { Assistants } from "./assistants.js?v=as1";
 import { Room } from "./room.js?v=rm6";
 import { setUpCopyCode } from "./copy-code.js?v=cc2";
 import { SidePane } from "./side.js?v=n8";
-import { SmallScreen } from "./small.js?v=s6";
+import { SmallScreen } from "./small.js?v=s7";
 import { DocumentState } from "./state.js?v=n1";
 import { TerminalPane } from "./terminal.js?v=n1";
 import { setUpTools } from "./tools.js?v=n3";
@@ -422,7 +423,7 @@ if (!solo) {
 }
 
 // ---- the chat ----
-let chat = null;
+let chat = null, drawChatNames = null;
 function setUpChat() {
   const name = CONFIG.assistant;
   const conversation = new Conversation(CONFIG.relay), connection = $("#connection");
@@ -441,18 +442,48 @@ function setUpChat() {
     const path = await figureActions.save(source);
     return path && (() => figureActions.insert(path));
   });
-  chat = new ChatPane($(".chat"), conversation, { assistant: name, notice, saveFigure, onReply: (message) => {
+  chat = new ChatPane($(".chat"), conversation, { assistant: name, notice, saveFigure });
+  chat.say = (text, quote) => conversation.send(text, { quote });      // from another part of the page: always to the first assistant
+
+  // ---- who is talked with ----
+  const talks = new Talks(commentStore, () => splits?.path || documents.path || null), names = $(".chat-with"), onShow = () => solo ? !document.hidden : side.shows("chat");
+  let firstUnseen = false;
+  const drawNames = () => {
+    const now = talks.chosen;
+    if (now && onShow() && !document.hidden) now.see();
+    names.hidden = !talks.all.length;
+    names.replaceChildren(...[null, ...talks.all].map((talk) => {
+      const button = Object.assign(document.createElement("button"), { type: "button", textContent: talk?.name ?? name, onclick: () => { talkWith(talk); chat.focus(); } });
+      button.setAttribute("aria-pressed", String(talk === now));
+      button.append(Object.assign(document.createElement("i"), { className: "unread", hidden: talk ? !talk.unseen || talk === now : !firstUnseen }));
+      return button;
+    }));
+    const who = now?.name ?? name;
+    if (!solo) $('.top [data-part="chat"]').title = `Chat with ${who} (Ctrl J)`;
+    $('#passage-menu [value="ask"]').textContent = `Ask ${who} about this`;
+    small?.talkingWith(who);
+  };
+  function talkWith(talk) {
+    if (!talk) firstUnseen = false;
+    chat.use(talk ?? conversation, talk?.name ?? name);
+    talks.choose(talk);
+  }
+  const answered = (talk, text) => {
     if (solo) return;
+    if (!talk && talks.chosen) firstUnseen = true;
     side.mark("chat");
-    if (!side.shows("chat") && !parts.isOut("chat") && !/^\s*✓ handled:/.test(message.text)) {
-      arrivals.tell({ from: "chat", who: name, text: message.text, open: () => side.show("chat") });
-    }
-  } });
-  beside("chat", { onShow: () => arrivals.seen("chat"), focus: () => chat.focus() });
+    if ((side.shows("chat") && talk === talks.chosen) || parts.isOut("chat") || /^\s*✓ handled:/.test(text)) return;
+    arrivals.tell({ from: "chat", who: talk?.name ?? name, text, open: () => { talkWith(talk); side.show("chat"); } });
+  };
+  conversation.addEventListener("message", ({ detail: { message } }) => { if (message.role !== "user") { answered(null, message.text); drawNames(); } });
+  talks.addEventListener("news", ({ detail: { talk, message } }) => answered(talk, message.text));
+  talks.addEventListener("changed", () => { chat.use(talks.chosen ?? conversation, talks.chosen?.name ?? name); drawNames(); });
+  document.addEventListener("visibilitychange", drawNames);
+  drawChatNames = drawNames;
+  beside("chat", { onShow: () => { arrivals.seen("chat"); drawNames(); }, focus: () => chat.focus() });
   parts.addEventListener("out", (e) => { if (e.detail.part === "chat") conversation.pause(); });
   parts.addEventListener("back", (e) => { if (e.detail.part === "chat") { chat.reload(); conversation.connect(); } });
-  $('.top [data-part="chat"]').title = `Chat with ${name} (Ctrl J)`;
-  $('#passage-menu [value="ask"]').textContent = `Ask ${name} about this`;
+  drawNames();
   parts.addEventListener("ask", (e) => chat.ask(e.detail.passage));
 }
 
@@ -702,6 +733,7 @@ if (!solo) {
   const beside = $("#side-pane") ? slideRight : null;
   if (beside) side.foldWith(beside); else for (const el of document.querySelectorAll(".needs-side")) el.remove();
   small = new SmallScreen({ list: slide, beside, side, panes, comments, assistant: CONFIG.assistant, notice, onChange: fillPalette });
+  drawChatNames?.();      // the phone's bar says who it is with
   slide.start();
   beside?.start();
 }
