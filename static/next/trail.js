@@ -6,6 +6,7 @@ const TYPED_IN = 'input, textarea, select, [contenteditable="true"], [contentedi
 export class Trail {
   #documents; #reading; #button; #has; #titleOf; #blocked;
   #past = []; #ahead = []; #from = null; #going = null;      // each { path, top, preview }
+  #left = new Map(); #back = null;      // path → where it was last left, and the one that is wanted there
 
   // `has(path)` says whether a document is still there, and `blocked()` whether something lies over the document.
   constructor(button, { documents, reading, has, titleOf, blocked }) {
@@ -25,7 +26,10 @@ export class Trail {
   }
 
   // Another document was asked for; the one on show is still there.
-  opening() { this.#from = this.#place(); }
+  opening() { this.#from = this.#place(); if (this.#from) this.#left.set(this.#from.path, this.#from); }
+
+  // Opens a document where it was left, as a tab is gone back to.
+  back(path) { this.#back = path; return this.#documents.open(path); }
 
   opened(path) {
     const from = this.#from, going = this.#going;
@@ -37,10 +41,12 @@ export class Trail {
       if (to.length > LONGEST) to.shift();
     }
     if (going?.path === path) this.#return(going);
+    else if (this.#back === path && this.#left.has(path)) this.#return(this.#left.get(path));
+    this.#back = null;
     this.#show();
   }
 
-  moved(old, path) { for (const place of [...this.#past, ...this.#ahead]) if (place.path === old) place.path = path; }
+  moved(old, path) { for (const place of [...this.#past, ...this.#ahead]) if (place.path === old) place.path = path; this.#left.delete(old); }
 
   async go(on = false) {
     const way = on ? this.#ahead : this.#past;

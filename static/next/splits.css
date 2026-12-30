@@ -1,16 +1,20 @@
 /* Panes beside each other (splits.js). With one pane the stage is only a box around the page. */
 .next #stage { position: relative; height: 100%; min-width: 0; }
-.next #stage.split > :is(main, .split-frame, .split-tab) { position: absolute; }
+.next #stage.split > :is(main, .split-frame, .split-row) { position: absolute; }
 .next .split-frame { border: 0; background: var(--surface); }
-.next #stage:not(.split) > :is(.split-frame, .split-tab) { display: none; }
+.next #stage:not(.split) > :is(.split-frame, .split-row) { display: none; }
 
-/* the tab: the pane's name, and what it is moved by */
-.next .split-tab { display: flex; align-items: stretch; background: var(--bg); border-bottom: 1px solid var(--rule); overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
-.next .split-handle { display: flex; align-items: center; gap: var(--s-1); min-width: 0; max-width: 100%; padding: 0 var(--s-1) 0 var(--s-3); border-right: 1px solid var(--rule); border-top: 2px solid transparent;
-  color: var(--ink-3); font: var(--fs-1) var(--ui); }
-.next .split-tab[data-active] .split-handle { border-top-color: var(--accent); background: var(--surface); color: var(--ink); }
+/* a pane's tabs; the one on show joins the page under it, and one that is not kept leans */
+.next .split-row { display: flex; align-items: stretch; background: var(--bg); box-shadow: inset 0 -1px 0 var(--rule); overflow-x: auto; scrollbar-width: none; }
+.next .split-row::-webkit-scrollbar { display: none; }
+.next .split-tab { display: flex; flex: 0 0 auto; align-items: center; gap: var(--s-1); max-width: 220px; padding: 0 var(--s-1) 0 var(--s-3); border-right: 1px solid var(--rule); border-top: 2px solid transparent;
+  color: var(--ink-3); font: var(--fs-1) var(--ui); cursor: pointer; touch-action: none; user-select: none; }
+.next .split-tab:hover { color: var(--ink); }
+.next .split-tab[aria-selected="true"] { background: var(--surface); color: var(--ink); }
+.next .split-row[data-active] .split-tab[aria-selected="true"] { border-top-color: var(--accent); }
+.next .split-tab.loose .split-name { font-style: italic; }
 .next .split-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.next .split-tab.moving { opacity: .55; cursor: grabbing; }
+.next .split-tab.moving { opacity: .5; }
 .next .split-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .next .split-close { width: 20px; height: 20px; flex: none; padding: 0; border: 0; border-radius: var(--r); background: none; color: var(--ink-3); font: var(--fs-3)/1 var(--ui); cursor: pointer; }
 .next .split-close:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); }

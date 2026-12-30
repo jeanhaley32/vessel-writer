@@ -45,9 +45,9 @@ import { Ruler } from "./ruler.js?v=n5";
 import { SlidingPane } from "./slide.js?v=n6";
 import { showExtension } from "./show-marks.js?v=n3";
 import { answerAsPart, Show } from "./show.js?v=n14";
-import { Splits } from "./splits.js?v=sp3";
+import { Splits } from "./splits.js?v=sp5";
 import { Spread } from "./spread.js?v=sr2";
-import { Trail } from "./trail.js?v=tr1";
+import { Trail } from "./trail.js?v=tr2";
 import { SidePane } from "./side.js?v=n7";
 import { SmallScreen } from "./small.js?v=s4";
 import { DocumentState } from "./state.js?v=n1";
@@ -146,7 +146,10 @@ function showTitle(path) {
   if (path) $("#download").href = "api/export?path=" + encodeURIComponent(path);
   $("#download-typst").hidden = !isFigure(path);
 }
-function showStatus(text, kind) { docState.status(text, kind); }
+function showStatus(text, kind) {
+  docState.status(text, kind);
+  if (kind === "editing") { if (outer) outer.edited(window); else splits?.edited(); }
+}
 
 const documents = new Documents({
   mount: $("#editor"),
@@ -367,7 +370,8 @@ if (!solo) {
   // Each pane holds a stream of its document open, and over plain HTTP a browser has six connections for all of a site.
   const [entry] = performance.getEntriesByType("navigation"), many = !!entry && entry.nextHopProtocol !== "http/1.1";
   splits = new Splits({ stage: $("#stage"), main: $("main"), list: $("#tree"), notice, titleOf, most: many ? 6 : 2, events: commentStore,
-    home: { path: () => documents.path ?? documents.opening, open: (path) => documents.open(path), covered: () => (morning?.shown ? "Morning" : code?.shown ? "Code" : null),
+    home: { path: () => documents.path ?? documents.opening, open: (path) => documents.open(path), back: (path) => trail.back(path), covered: () => (morning?.shown ? "Morning" : code?.shown ? "Code" : null),
+      cover: (name) => { if (name === "Code") { if (!code?.shown) code?.show(); } else if (!morning?.shown) morning?.show(); },
       uncover: () => $(morning?.shown ? "#morning-btn" : "#code-btn").click() },
     onActive: (path) => files.showCurrent(morning?.shown || code?.shown ? null : path),
     outer: { ask: askInChat, key(key) { if (key === "k") $("#palette").open = true; else if (key === "j" && chat) side.toggle("chat"); else if (key === "\\") toggleList(); else if (key === "f") view.toggle("focus"); } } });
@@ -496,7 +500,7 @@ const COMMANDS = {
   "Smaller text": () => resizeText(-1),
   "Save now": () => documents.active?.save(),
   "Put this document in a second pane": () => { if (documents.path) splits?.beside(documents.path); },
-  "Close this pane": () => splits?.close(),
+  "Close this tab": () => splits?.close(),
   "Preview or write": () => reading.setPreview(!reading.preview),
   "Open the current writer": () => $("#classic").click(),
 };
@@ -671,7 +675,7 @@ if (address.has("morning") && !solo) morning?.show(address.get("morning"), { pus
 if (address.has("code")) code?.show({ push: false });
 splits?.start((path) => files.has(path));
 if (outer) {
-  const page = { open: (path) => documents.open(path), settle: async () => (documents.active ? documents.active.settle() : true),
+  const page = { open: (path) => documents.open(path), back: (path) => trail.back(path), settle: async () => (documents.active ? documents.active.settle() : true),
     flash: () => ruler.flash(), width: widthOf };
   documents.open(outer.here(window, page) ?? address.get("doc"));
 }

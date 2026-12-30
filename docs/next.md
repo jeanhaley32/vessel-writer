@@ -15,7 +15,7 @@ are in the text, the pane), `comment-peek.js` the card under a resting pointer, 
 comments: where they are in a text, Ctrl / and the greying in the editor), `source-map.js` which lines each block of the rendered view came from and
 `preview-notes.js` the notes shown, added and edited there, `state.js` what is said about the open document (slow or failed to open, not saved, when it
 was saved), `rebase.js` carrying typing from one copy
-of a text to another, `side.js` the pane beside the document, `spread.js` a book read two pages at a time, `splits.js` and `split-tree.js` the panes beside each other, `workspace-store.js` and `workspaces.js` the workspaces and
+of a text to another, `side.js` the pane beside the document, `spread.js` a book read two pages at a time, `splits.js`, `split-tree.js` and `tab-list.js` the panes beside each other, `workspace-store.js` and `workspaces.js` the workspaces and
 their picker, `ask.js` the dialog that asks for a name, `book-store.js`, `books.js` and `book-epub.js` books (which folders
 are one and the order of their pages, the page bar and row menu entries, the EPUB), `journal.js` the Today button,
 `morning-store.js`, `morning-draw.js` and `morning.js` the Morning page ([morning.md](morning.md): what the server
@@ -97,8 +97,10 @@ Last: Lessons and the Board, which stay on the current page until then.
 ## Panes beside each other
 
 As in VS Code. **Open beside** in a document's menu, or a document dragged from the list to an edge of the page, puts it in
-a second pane. Each pane then has a tab. Dragged over another pane, it goes to the side that lights up, or in the middle
-trades places with it; Escape leaves it. Alt and an arrow on a tab does the same by keys. The lines between panes are
+a second pane. Each pane has a row of tabs, shown once there is more than one. A tab is dragged along its row, into another
+pane's row or its middle, which takes it, or to a side that lights up, where it gets a pane of its own; Escape leaves it. A
+document that was only looked at has a leaning name, and the next one takes its tab, until something is typed in it or its
+tab is double-clicked. A middle press or Delete closes a tab; Alt and an arrow on one moves the pane. The lines between panes are
 dragged, and a double press makes two equal. What the list and Ctrl K open goes to the pane used last. The layout is kept
 in the browser.
 

@@ -51,13 +51,16 @@ try {
   // What is where: each pane's tab, and its place in hundredths of the stage.
   const panes = () => page.evaluate(() => {
     const stage = document.querySelector("#stage").getBoundingClientRect(), of = (n, all) => Math.round(n / all * 100);
-    return Object.fromEntries([...document.querySelectorAll("#stage > .split-tab")].filter((t) => t.offsetParent).map((t) => {
+    return Object.fromEntries([...document.querySelectorAll("#stage > .split-row")].filter((t) => t.offsetParent).map((t) => {
       const r = t.getBoundingClientRect(), under = document.elementFromPoint(r.left + r.width / 2, r.bottom + 40);
       const body = under?.closest(".split-frame, main")?.getBoundingClientRect();
-      return [t.querySelector(".split-name").textContent, [of(r.left - stage.left, stage.width), of(r.top - stage.top, stage.height), of(r.width, stage.width), of(body.bottom - r.top, stage.height)]];
+      return [t.querySelector('[aria-selected="true"] .split-name').textContent, [of(r.left - stage.left, stage.width), of(r.top - stage.top, stage.height), of(r.width, stage.width), of(body.bottom - r.top, stage.height)]];
     }).sort());
   });
-  const active = () => page.locator(".split-tab[data-active] .split-name").innerText();
+  const active = () => page.locator('.split-row[data-active] [aria-selected="true"] .split-name').innerText();
+  // A pane's tabs, by the document it shows: * the one on show, ~ one that is not kept.
+  const tabs = (name) => page.locator(".split-row", { has: page.locator('[aria-selected="true"]', { hasText: name }) }).locator(".split-tab")
+    .evaluateAll((all) => all.map((t) => t.querySelector(".split-name").textContent + (t.classList.contains("loose") ? "~" : "") + (t.getAttribute("aria-selected") === "true" ? "*" : "")).join(" "));
   const frame = (name) => page.locator(`iframe.split-frame[title="${name}"]`).contentFrame();
   const tab = (name) => page.locator(".split-tab", { has: page.locator(".split-name", { hasText: name }) });
   const stored = async (name) => (await send("GET", "api/doc?path=" + encodeURIComponent(name + ".md"))).content;
@@ -97,6 +100,9 @@ try {
   await until(active, "Two");
   await row("Three").click();
   same("a document chosen in the list opens in the pane used last", await until(async () => Object.keys(await panes()), ["One", "Three"]), ["One", "Three"]);
+  same("in a tab after the one that was kept, not kept itself", await tabs("Three"), "Two Three~*");
+  await tab("Two").locator(".split-close").click();
+  same("a tab that is not on show closes without a word", await until(() => tabs("Three"), "Three~*"), "Three~*");
   same("the list marks it", await page.evaluate(() => document.querySelector("#tree").current), "f:Three.md");
   await page.keyboard.press("Control+k");
   await page.waitForSelector("#palette ui-dialog-content[data-open], #palette [data-open]");
@@ -167,7 +173,26 @@ try {
   same("and the pane goes there", await until(panes, { One: [0, 0, 100, 50], Three: [0, 50, 100, 50] }), { One: [0, 0, 100, 50], Three: [0, 50, 100, 50] });
   same("without loading again: the caret is where it was", await frame("Three").locator("#editor .cm-content").innerText().then((t) => t.includes("Words of Three.")), true);
   same("to the left of it", [await drag("Three", 0.05, 0.25), await until(panes, { One: [50, 0, 50, 100], Three: [0, 0, 50, 100] })], ["left", { One: [50, 0, 50, 100], Three: [0, 0, 50, 100] }]);
-  same("in the middle the two trade places", [await drag("One", 0.25, 0.5), await until(panes, { One: [0, 0, 50, 100], Three: [50, 0, 50, 100] })], ["middle", { One: [0, 0, 50, 100], Three: [50, 0, 50, 100] }]);
+  // ---- stacked ----
+  await tab("Drawn").locator(".split-close").click();
+  same("dropped in the middle of the other pane a tab joins its row, and the pane it left goes", [await drag("Three", 0.75, 0.5), await until(async () => Object.keys(await panes()), ["Three"])], ["middle", ["Three"]]);
+  same("one pane, two tabs", [await tabs("Three"), await page.locator(".split-frame").count()], ["One Three*", 0]);
+  await shot("stacked");
+  await tab("One").click();
+  same("a press on a tab shows it", await until(() => tabs("One"), "One* Three"), "One* Three");
+  const along = await tab("Three").boundingBox(), first = await tab("One").boundingBox();
+  await page.mouse.move(along.x + 12, along.y + 12); await page.mouse.down(); await page.mouse.move(first.x + 20, first.y + 12, { steps: 4 }); await page.mouse.move(first.x + 4, first.y + 12, { steps: 3 }); await page.mouse.up();
+  same("dragged along the row it changes places", await until(() => tabs("One"), "Three One*"), "Three One*");
+  await row("Two").click();
+  same("a document only looked at has a tab that leans", await until(() => tabs("Two"), "Three One Two~*"), "Three One Two~*");
+  await row("Drawn").click();
+  same("which the next one takes over", await until(() => tabs("Drawn"), "Three One Drawn~*"), "Three One Drawn~*");
+  await tab("Drawn").dblclick();
+  same("a double press keeps it", await until(() => tabs("Drawn"), "Three One Drawn*"), "Three One Drawn*");
+  await page.locator('.split-tab[aria-selected="true"]').focus();
+  await page.keyboard.press("Delete");
+  same("Delete closes a tab, and the one beside it shows", await until(() => tabs("One"), "Three One*"), "Three One*");
+  same("dragged to a side it has a pane of its own", [await drag("Three", 0.95, 0.5), await until(panes, { One: [0, 0, 50, 100], Three: [50, 0, 50, 100] })], ["right", { One: [0, 0, 50, 100], Three: [50, 0, 50, 100] }]);
   await drag("One", 0.95, 0.5, { drop: false });
   await page.keyboard.press("Escape");
   await page.mouse.up();
@@ -207,10 +232,19 @@ try {
   // ---- Code beside a document ----
   await page.click("#code-btn");
   same("Code takes the page's own pane, and the others stay", await until(panes, { Code: [0, 0, 50, 100], Three: [50, 0, 50, 50], Two: [50, 50, 50, 50] }), { Code: [0, 0, 50, 100], Three: [50, 0, 50, 50], Two: [50, 50, 50, 50] });
-  same("it can be moved like any", [await drag("Code", 0.95, 0.75), await until(panes, { Code: [50, 50, 50, 50], Three: [0, 0, 100, 50], Two: [0, 50, 50, 50] })], ["right", { Code: [50, 50, 50, 50], Three: [0, 0, 100, 50], Two: [0, 50, 50, 50] }]);
+  same("with a tab of its own beside the document's", await tabs("Code"), "One Code*");
+  await tab("One").click();
+  same("and either is a press away", await until(() => tabs("One"), "One* Code"), "One* Code");
+  await tab("Code").click();
+  await until(() => tabs("Code"), "One Code*");
+  same("Code dragged to a side leaves its documents where they were", [await drag("Code", 0.95, 0.75), await until(async () => { const now = await panes(); return [now.Code, now.One, now.Two]; }, [[75, 50, 25, 50], [0, 0, 50, 100], [50, 50, 25, 50]])],
+    ["right", [[75, 50, 25, 50], [0, 0, 50, 100], [50, 50, 25, 50]]]);
   await shot("code");
   await tab("Code").locator(".split-close").click();
-  same("closing it puts the document back", await until(async () => Object.keys(await panes()), ["One", "Three", "Two"]), ["One", "Three", "Two"]);
+  same("closing it leaves the rest", await until(async () => Object.keys(await panes()).includes("Code"), false), false);
+  await page.evaluate(() => localStorage.setItem("vwn_splits", JSON.stringify({ dir: "row", sizes: [0.5, 0.5], kids: [{ home: true, path: "One.md" }, { dir: "column", sizes: [0.5, 0.5], kids: [{ path: "Three.md" }, { path: "Two.md" }] }] })));
+  await go("next?doc=One.md");
+  same("a layout from before there were tabs comes back", await until(async () => Object.keys(await panes()), ["One", "Three", "Two"]), ["One", "Three", "Two"]);
 
   // ---- comments, and closing ----
   await until(() => frame("Three").locator("#editor .cm-line").count().then((n) => n > 0), true);
@@ -241,9 +275,9 @@ try {
   await page.evaluate(() => { window.vesselSplits.beside("Three.md"); window.vesselSplits.beside("Three.md"); });
   same("over plain HTTP there are two at most", [await page.locator(".split-frame").count(), await page.locator("#toast").innerText().then((t) => t.includes("2 panes at most"))], [1, true]);
   await page.setViewportSize({ width: 800, height: 900 });
-  same("a narrow window shows the page alone", await until(() => page.locator(".split-tab:visible, .split-frame:visible").count(), 0), 0);
+  same("a narrow window shows the page alone", await until(() => page.locator(".split-row:visible, .split-frame:visible").count(), 0), 0);
   await page.setViewportSize({ width: 1700, height: 900 });
-  same("and a wide one all of them again", await until(() => page.locator(".split-tab:visible").count(), 2), 2);
+  same("and a wide one all of them again", await until(() => page.locator(".split-row:visible").count(), 2), 2);
   same("no errors", errors, []);
 } catch (e) {
   failures.push(String(e).slice(0, 900));
