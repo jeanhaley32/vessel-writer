@@ -27,17 +27,28 @@ def _default_project_dir():
 
 PROJECT_DIR = os.path.expanduser(os.environ.get("ACTIVITY_PROJECT_DIR") or _default_project_dir())
 
+# A long line must not take long: none of these may start over at every character of a run and then scan to its end.
 SECRET_PATTERNS = [
     # Everything after a secret-shaped word goes, to the end of the line. The
     # narrower "keyword then one token" version let "the password is hunter2"
     # through, because it consumed the copula as the value and left the secret
     # in place. Over-redacting a sentence costs a reader some context; under-
     # redacting puts a credential in a browser.
-    re.compile(r"(?i)\b(?:password|passwd|secret|token|api[_-]?key|bearer|credential)\b.*"),
+    # The word may be part of a longer name (DB_PASSWORD, PGPASSWORD, secretKey) but not the start of a longer word
+    # ("tokenizer"). A plural counts only when given something other than a number ("input_tokens: 512").
+    re.compile(r"(?i)(?:password|passwd|secret|token|api[_-]?key|bearer|credential)"
+               r"(?:(?-i:(?![a-z]|S(?![A-Za-z])))"
+               r"""|s(?=["']?\s*[:=](?!\s*["']?\d+(?![\w+/=-]))))"""
+               r".*"),
+    re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}"),
+    # -u name:password, as curl takes it; not a numeric uid:gid, nor a URL given to -u.
+    re.compile(r"""(?<![\w-])(?:-[A-Za-z]{0,4}u\s*|--user(?:=|\s+))(?!\d+:\d+(?!\S))"""
+               r"""(?:"[^"\s:]*:[^"]*"?|'[^'\s:]*:[^']*'?|[^\s"':+][^\s"':]*:(?![a-z]*//)\S+)"""),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{16,}"),
-    re.compile(r"\b[A-Za-z0-9_-]{32,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}"),
-    # A connection string carries its password in the URL: scheme://user:pass@host.
-    re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s/@:]+:[^\s@]+@[^\s]*"),
+    re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{32,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}"),
+    # A connection string carries its password in the URL: scheme://user:pass@host. The password stops short of a
+    # next "://user:", so that each is looked through once.
+    re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]{0,40}://[^\s/@:]+:(?:[^\s@:]|:(?!//[^\s/@:]+:)){1,2048}@[^\s]*"),
 ]
 # Site-specific names worth hiding (a key file's path, say) come from the
 # environment rather than this file: ACTIVITY_REDACT_EXTRA is one regex.
