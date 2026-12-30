@@ -284,6 +284,7 @@ body.zen #bar:hover, body.zen #bar:focus-within { opacity: 1; }
 #preview.rendered > * { max-width: var(--measure); margin-inline: auto; }   /* id outranks the per-tag margin shorthands */
 :root[data-width="full"] #preview.rendered > * { max-width: none; }
 #preview.rendered[hidden] { display: none; }
+.rendered pre, .reply pre { tab-size: 4; }
 #preview.raw { white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, Menlo, monospace;
   font-size: .95rem; line-height: 1.6; padding-inline: max(1.5rem, calc((100% - var(--measure)) / 2)); }
 :root[data-width="full"] #preview.raw { padding-inline: 1.5rem; }

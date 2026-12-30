@@ -1,0 +1,6 @@
+/* Copy, on a block of code (copy-code.js) */
+.next .copy-code { position: fixed; z-index: 44; height: 26px; padding: 0 var(--s-2); border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); color: var(--ink-2);
+  font: var(--fs-1)/1 var(--ui); cursor: pointer; }
+.next .copy-code[hidden] { display: none; }
+.next .copy-code:is(:hover, :focus-visible) { border-color: var(--accent); color: var(--accent); }
+@media (any-pointer: coarse) { .next:not(.pane) .copy-code { height: 38px; padding: 0 var(--s-3); } }

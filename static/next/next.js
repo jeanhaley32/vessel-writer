@@ -48,6 +48,7 @@ import { answerAsPart, focusedIn, Show } from "./show.js?v=n15";
 import { Splits } from "./splits.js?v=sp8";
 import { Spread } from "./spread.js?v=sr2";
 import { Trail } from "./trail.js?v=tr3";
+import { setUpCopyCode } from "./copy-code.js?v=cc1";
 import { SidePane } from "./side.js?v=n8";
 import { SmallScreen } from "./small.js?v=s4";
 import { DocumentState } from "./state.js?v=n1";
@@ -632,6 +633,7 @@ window.vesselWriter = {
   documentName,
 };
 
+setUpCopyCode(notice);
 const ruler = new Ruler($("main"), { editor: $("#editor"), preview: $("#preview") });
 // the width that is chosen is the one of the document in the pane used last
 setUpAppearance($("#appearance"), { byHand: () => (splits?.pane?.flash ?? (() => ruler.flash()))(), chat: hasChat, pane: () => splits?.pane?.width });

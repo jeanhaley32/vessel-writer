@@ -60,12 +60,30 @@
       if (named) token.text = named;
     },
   };
-  if (window.marked && typeof window.marked.use === "function") window.marked.use(boardFence);
+  // marked writes four spaces for each tab a line begins with, in code too, where a tab is a tab. In a fence that is not
+  // in a list they pass it as a character nobody writes, and are tabs again before anything is drawn.
+  const TAB = "\uE009";
+  const codeTabs = {
+    hooks: {
+      preprocess(text) {
+        if (!text.includes("\t")) return text;
+        let fence = "";
+        return text.split("\n").map((line) => {
+          const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+          if (!fence) { if (mark && !(mark[1][0] === "`" && mark[2].includes("`"))) fence = mark[1]; return line; }
+          if (mark && mark[1].startsWith(fence) && !mark[2].trim()) { fence = ""; return line; }
+          return line.replace(/^( *)(\t+)/, (_, spaces, tabs) => spaces + TAB.repeat(tabs.length));
+        }).join("\n");
+      },
+    },
+    walkTokens(token) { if (token.type === "code") token.text = token.text.replaceAll(TAB, "\t"); },
+  };
+  if (window.marked && typeof window.marked.use === "function") window.marked.use(boardFence, codeTabs);
 
   // Chat messages keep their single line breaks, as they read on every other channel.
   let chatMarked = null;
   const chatParser = () => {
-    if (!chatMarked && window.marked && window.marked.Marked) chatMarked = new window.marked.Marked({ gfm: true, breaks: true }, boardFence);
+    if (!chatMarked && window.marked && window.marked.Marked) chatMarked = new window.marked.Marked({ gfm: true, breaks: true }, boardFence, codeTabs);
     return chatMarked;
   };
   const available = () => !!chatParser();

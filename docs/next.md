@@ -136,3 +136,8 @@ each document the owner is, with what is selected. The assistant can open, move 
 `POST /api/panes/do`), and what it points at (`doc_show`) is lit in the pane that has the document. It does so only while the
 owner is in the chat with **Follow** on, and the cursor stays there. With Follow off it can see the layout, but not where the
 owner is in a document. Nothing of this is kept.
+
+## Code blocks
+
+Pointing at a block of code, or touching it, shows **Copy** in its corner: in a document's rendered view, an open book, the
+chat and the comments.
