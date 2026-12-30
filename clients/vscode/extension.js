@@ -6,7 +6,7 @@ const path = require('node:path');
 const vscode = require('vscode');
 const { follow, post } = require('./src/writer');
 const { committed, onDisk, treeOf } = require('./src/git');
-const { askedLines, cleanPath, currentStop, lineSpan, matchingFolder, newestWins, plainMarkdown } = require('./src/logic');
+const { askedLines, cleanPath, currentStop, lineSpan, matchingFolder, newestWins, plainMarkdown, recentMessages, wrap } = require('./src/logic');
 
 const SCHEME = 'writer-tour';
 const WHY_NOT = { binary: 'a binary file', large: 'a file too large to show', other: 'not a file' };
@@ -15,6 +15,7 @@ function activate(context) {
   const log = vscode.window.createOutputChannel('Writer Tour');
   const comments = vscode.comments.createCommentController('writerTour', 'Tour');
   const unsent = new Map();           // "tour id, stop" -> the owner's replies on their way or not sent
+  const turned = new Set();           // the stops whose earlier messages are not as the setting has them, by their `where`
   let stream = null;
   let tour = null, lastSeen = null;   // the newest tour heard, and its JSON
   let ofTour = null;                  // the tour the notes are of
@@ -23,7 +24,8 @@ function activate(context) {
   let threads = new Map();            // this tour's notes, by their stop's `where`: kept while on other stops, for what is half typed in one
   let looked = null;                  // the lines the assistant pointed at: { mark, decoration }
 
-  const base = () => vscode.workspace.getConfiguration('writerTour').get('url');
+  const setting = (name) => vscode.workspace.getConfiguration('writerTour').get(name);
+  const base = () => setting('url');
   const folderFor = (repo) => matchingFolder(repo, (vscode.workspace.workspaceFolders ?? [])
     .filter((folder) => folder.uri.scheme === 'file').map((folder) => folder.uri.fsPath));
 
@@ -67,7 +69,7 @@ function activate(context) {
   const key = () => `${shown.at.id}\n${shown.at.n}`;
 
   function comment(name, text, extra) {
-    const body = new vscode.MarkdownString(plainMarkdown(text));
+    const body = new vscode.MarkdownString(plainMarkdown(wrap(text, setting('width'))));
     body.isTrusted = false;
     return { body, mode: vscode.CommentMode.Preview, author: { name }, ...extra };
   }
@@ -85,10 +87,13 @@ function activate(context) {
     const label = `${at.n} of ${at.count} · ${at.stop.title ?? ''}${shown.gone ? ' (deleted)' : ''}`;
     if (thread.label !== label) thread.label = label;
     const list = [kept(`note\n${at.stop.note}`, () => comment('Tour', at.stop.note))];
-    for (const message of at.stop.messages ?? []) {
-      list.push(kept(`message\n${message.id}\n${message.text}`,
-        () => comment(message.by === 'owner' ? 'You' : 'Assistant', message.text, when(message.at))));
+    const { earlier, recent } = recentMessages(at.stop.messages ?? []), name = (message) => (message.by === 'owner' ? 'You' : 'Assistant');
+    if (earlier.length) {      // as one comment, which VS Code scrolls when it is long
+      const open = turned.has(at.where) === (setting('earlier') === 'folded'), many = earlier.length === 1 ? '1 earlier message' : `${earlier.length} earlier messages`;
+      list.push(kept(`earlier\n${open}\n${earlier.at(-1).id}`, () => comment(many, open ? earlier.map((message) => `**${name(message)}**\n${message.text}`).join('\n\n') : '…',
+        { contextValue: open ? 'writerTour.unfolded' : 'writerTour.folded', where: at.where })));
     }
+    for (const message of recent) list.push(kept(`message\n${message.id}\n${message.text}`, () => comment(name(message), message.text, when(message.at))));
     for (const reply of unsent.get(key()) ?? []) list.push(reply.comment);
     if (list.length !== thread.comments.length || list.some((one, i) => one !== thread.comments[i])) thread.comments = list;
   }
@@ -334,6 +339,11 @@ function activate(context) {
       if (thread === shown?.thread && text.trim()) return send(shown.at.id, shown.at.n, text);
       return undefined;
     }),
+    ...['writerTour.unfold', 'writerTour.fold'].map((name) => vscode.commands.registerCommand(name, (one) => {
+      if (!one?.where) return;
+      if (!turned.delete(one.where)) turned.add(one.where);
+      draw();
+    })),
     vscode.commands.registerCommand('writerTour.ask', ask),
     vscode.commands.registerCommand('writerTour.lookAway', lookAway),
     vscode.commands.registerCommand('writerTour.retry', (one) => one?.again?.()),
@@ -341,6 +351,10 @@ function activate(context) {
     vscode.workspace.onDidChangeWorkspaceFolders(() => sync({ tour, again: false })),
     vscode.workspace.onDidChangeConfiguration((change) => {
       if (change.affectsConfiguration('writerTour.url')) connect();
+      if (change.affectsConfiguration('writerTour.width') || change.affectsConfiguration('writerTour.earlier')) {
+        for (const { drawn } of threads.values()) drawn.clear();
+        draw();
+      }
     }),
     { dispose: () => { stream?.stop(); clear(); lookAway(); } },
   );

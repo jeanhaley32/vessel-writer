@@ -2,7 +2,7 @@
   "name": "writer-tour",
   "displayName": "Writer Tour",
   "description": "Walks you through a change, stop by stop, as your writer's assistant tells it.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "vessel-writer",
   "license": "MIT",
   "private": true,
@@ -21,6 +21,20 @@
           "default": "http://127.0.0.1:8791",
           "scope": "application",
           "description": "Address of the writer that keeps the tour. A workspace's own settings cannot change it."
+        },
+        "writerTour.width": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 400,
+          "description": "How many characters wide the notes and messages of a tour are. 0 for as wide as the editor."
+        },
+        "writerTour.earlier": {
+          "type": "string",
+          "enum": ["scroll", "folded"],
+          "enumDescriptions": ["In one box above the latest, which scrolls.", "In one line, until it is opened."],
+          "default": "scroll",
+          "description": "How the earlier messages of a long conversation on a stop are shown."
         }
       }
     },
@@ -30,6 +44,8 @@
       { "command": "writerTour.show", "title": "Show this stop again", "category": "Tour", "icon": "$(target)" },
       { "command": "writerTour.reply", "title": "Reply", "category": "Tour" },
       { "command": "writerTour.retry", "title": "Send again", "category": "Tour", "icon": "$(refresh)" },
+      { "command": "writerTour.unfold", "title": "Show the earlier messages", "category": "Tour", "icon": "$(unfold)" },
+      { "command": "writerTour.fold", "title": "Fold the earlier messages", "category": "Tour", "icon": "$(fold)" },
       { "command": "writerTour.ask", "title": "Ask About These Lines in the Chat", "category": "Writer" },
       { "command": "writerTour.lookAway", "title": "Take the Light Off", "category": "Writer" }
     ],
@@ -40,6 +56,8 @@
         { "command": "writerTour.show", "when": "writerTour.open" },
         { "command": "writerTour.reply", "when": "false" },
         { "command": "writerTour.retry", "when": "false" },
+        { "command": "writerTour.unfold", "when": "false" },
+        { "command": "writerTour.fold", "when": "false" },
         { "command": "writerTour.lookAway", "when": "writerTour.looking" }
       ],
       "editor/context": [
@@ -54,6 +72,8 @@
         { "command": "writerTour.reply", "group": "inline", "when": "commentController == writerTour" }
       ],
       "comments/comment/title": [
+        { "command": "writerTour.unfold", "group": "inline", "when": "commentController == writerTour && comment == writerTour.folded" },
+        { "command": "writerTour.fold", "group": "inline", "when": "commentController == writerTour && comment == writerTour.unfolded" },
         { "command": "writerTour.retry", "group": "inline", "when": "commentController == writerTour && comment == writerTour.unsent" }
       ]
     },

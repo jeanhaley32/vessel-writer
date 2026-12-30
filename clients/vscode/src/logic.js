@@ -62,17 +62,52 @@ function askedLines({ start, end }) {
   return [start.line + 1, last + 1];
 }
 
-// Plain text as markdown that shows as written; only `code` is honoured.
+// The messages of a stop as they are shown on it: the last question and what came after it, and the ones before that, which
+// are folded. A few are shown as they are.
+const FEW = 3;
+function recentMessages(messages) {
+  if (messages.length <= FEW) return { earlier: [], recent: messages };
+  const asked = messages.findLastIndex((message) => message.by === 'owner');
+  const from = Math.max(asked, messages.length - FEW);
+  return { earlier: messages.slice(0, from), recent: messages.slice(from) };
+}
+
+// Text with its lines broken at `width` characters, or as it is for 0. VS Code draws a thread as wide as the editor. A piece
+// of `code` or **bold** is not broken, and a list's lines go on under its words.
+function wrap(text, width) {
+  if (!(width > 0)) return text;
+  return String(text ?? '').split('\n').map((source) => {
+    const lead = /^\s*(?:[-*] |\d{1,3}[.)] )?/.exec(source)[0], out = [];
+    let line = '';
+    for (const word of source.slice(lead.length).match(/(?:`[^`]+`|\*\*(?=\S)[^*`]+(?<=\S)\*\*|\S)+/g) ?? []) {
+      if (line && line.length + 1 + word.length > width) { out.push(line); line = word; } else line = line ? line + ' ' + word : word;
+    }
+    return lead + [...out, line].join('\n' + ' '.repeat(lead.length));
+  }).join('\n');
+}
+
+// Plain text as markdown that shows as written; only `code`, **bold** and lists are honoured.
 function plainMarkdown(text) {
   const escape = (piece) => piece.replace(/[!-/:-@[-`{-~]/g, '\\$&');     // every ASCII punctuation mark
   const line = (source) => source
     .replace(/\t/g, '    ')
     .replace(/^ +/, (spaces) => '\u00a0'.repeat(spaces.length))          // or four of them start a code block
-    .split(/(`[^`]+`)/)
-    .map((piece, i) => (i % 2 ? piece : escape(piece)))
+    .split(/(`[^`]+`|\*\*(?=\S)[^*`]+(?<=\S)\*\*)/)
+    .map((piece, i) => (i % 2 === 0 ? escape(piece) : piece.startsWith('`') ? piece : `**${escape(piece.slice(2, -2))}**`))
     .join('');
+  const item = /^([-*]|\d{1,3}[.)]) (?=\S)/;
+  const block = (lines) => {
+    let text = '', listed = false;      // whether the line before is of a list
+    lines.forEach((one, i) => {
+      const mark = item.exec(one)?.[0], under = listed && !mark && /^ {2,}(?=\S)/.exec(one)?.[0];      // a list's line that goes on
+      if (i) text += under ? '  \n' : mark && listed ? '\n' : mark || listed ? '\n\n' : '  \n';
+      text += mark || under ? (mark || under) + line(one.slice((mark || under).length)) : line(one);
+      listed = Boolean(mark || under);
+    });
+    return text;
+  };
   return String(text ?? '').replace(/\r\n?/g, '\n').split(/\n[ \t]*\n/)
-    .map((paragraph) => paragraph.split('\n').map(line).join('  \n'))
+    .map((paragraph) => block(paragraph.split('\n')))
     .join('\n\n');
 }
 
@@ -93,4 +128,4 @@ function newestWins(run, { merge = (_old, job) => job, failed = () => {} } = {})
   };
 }
 
-module.exports = { askedLines, checkRevision, cleanPath, currentStop, inside, lineSpan, matchingFolder, newestWins, plainMarkdown };
+module.exports = { askedLines, checkRevision, cleanPath, currentStop, inside, lineSpan, matchingFolder, newestWins, plainMarkdown, recentMessages, wrap };

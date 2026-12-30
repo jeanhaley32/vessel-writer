@@ -28,6 +28,11 @@ With a remote window (SSH, a container), install it on the machine that holds th
 settings, so a repository cannot point you at another writer. There is no login: the writer must be one that asks for
 none from this machine.
 
+`writerTour.width`: how many characters wide notes and messages are; 0, the default, is as wide as the editor.
+
+`writerTour.earlier`: when a conversation gets long, the messages before the last question go into one box. `scroll` (the
+default) shows it and it scrolls; `folded` keeps it to one line until it is opened. A button on it changes it for that stop.
+
 ## Use
 
 Open the folder the tour is about. A window acts only when one of its folders is the tour's repository, and only in a

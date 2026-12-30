@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { askedLines, checkRevision, cleanPath, currentStop, lineSpan, matchingFolder, newestWins, plainMarkdown } = require('../src/logic');
+const { askedLines, checkRevision, cleanPath, currentStop, lineSpan, matchingFolder, newestWins, plainMarkdown, recentMessages, wrap } = require('../src/logic');
 
 test('the lines asked about are those with something selected on them', () => {
   const at = (line, character) => ({ line, character });
@@ -59,12 +59,35 @@ test('lines are kept inside the document', () => {
   assert.deepStrictEqual(lineSpan(undefined, 0), [0, 0]);
 });
 
-test('plain text shows as written, and only code is code', () => {
-  assert.strictEqual(plainMarkdown('a **b** `c*d` [e](command:f)'), 'a \\*\\*b\\*\\* `c*d` \\[e\\]\\(command\\:f\\)');
+test('plain text shows as written, and only code, bold and lists are drawn', () => {
+  assert.strictEqual(plainMarkdown('a **b** `c*d` [e](command:f)'), 'a **b** `c*d` \\[e\\]\\(command\\:f\\)');
+  assert.strictEqual(plainMarkdown('**[x](y):** 2 * 3 ** 4'), '**\\[x\\]\\(y\\)\\:** 2 \\* 3 \\*\\* 4');
+  assert.strictEqual(plainMarkdown('Two:\n- **a:** one\n- `b`\nand on'), 'Two\\:\n\n- **a\\:** one\n- `b`\n\nand on');
   assert.strictEqual(plainMarkdown('<img> &amp; $(zap)'), '\\<img\\> \\&amp\\; \\$\\(zap\\)');
   assert.strictEqual(plainMarkdown('an odd ` tick'), 'an odd \\` tick');
   assert.strictEqual(plainMarkdown('one\ntwo\n\n    three'), 'one  \ntwo\n\n\u00a0\u00a0\u00a0\u00a0three');
   assert.strictEqual(plainMarkdown('https://x.example'), 'https\\:\\/\\/x\\.example');
+});
+
+test('a list line that was broken stays in its item', () => {
+  assert.strictEqual(plainMarkdown('- one\n  more\n- two\nafter'), '- one  \n  more\n- two\n\nafter');
+});
+
+test('a long conversation shows its last question and what came after, with the rest folded', () => {
+  const said = (...by) => by.map((who, id) => ({ id, by: who === 'o' ? 'owner' : 'assistant' }));
+  const ids = (messages) => { const { earlier, recent } = recentMessages(messages); return [earlier.length, recent.map((m) => m.id)]; };
+  assert.deepStrictEqual(ids(said('o', 'a', 'o')), [0, [0, 1, 2]]);
+  assert.deepStrictEqual(ids(said('o', 'a', 'o', 'a')), [2, [2, 3]]);
+  assert.deepStrictEqual(ids(said('o', 'a', 'a', 'a', 'a')), [2, [2, 3, 4]]);
+  assert.deepStrictEqual(ids(said('o', 'a', 'o', 'a', 'o')), [4, [4]]);
+});
+
+test('lines are broken at a width, never inside code or bold', () => {
+  assert.strictEqual(wrap('one two three four', 9), 'one two\nthree\nfour');
+  assert.strictEqual(wrap('call `f(a, b, c)` now', 8), 'call\n`f(a, b, c)`\nnow');
+  assert.strictEqual(wrap('- **a b:** one two', 10), '- **a b:**\n  one two');
+  assert.strictEqual(wrap('as it\n\n  is', 0), 'as it\n\n  is');
+  assert.strictEqual(wrap('a\n\nb', 40), 'a\n\nb');
 });
 
 test('the newest job wins, and the one running is told', async () => {
