@@ -242,8 +242,12 @@ try {
   await shot("code");
   await tab("Code").locator(".split-close").click();
   same("closing it leaves the rest", await until(async () => Object.keys(await panes()).includes("Code"), false), false);
-  await page.evaluate(() => localStorage.setItem("vwn_splits", JSON.stringify({ dir: "row", sizes: [0.5, 0.5], kids: [{ home: true, path: "One.md" }, { dir: "column", sizes: [0.5, 0.5], kids: [{ path: "Three.md" }, { path: "Two.md" }] }] })));
-  await go("next?doc=One.md");
+  // written as the page is left, or the page would write its own over it
+  await Promise.all([page.waitForNavigation({ waitUntil: "load" }), page.evaluate(() => {
+    window.addEventListener("pagehide", () => localStorage.setItem("vwn_splits", JSON.stringify({ dir: "row", sizes: [0.5, 0.5], kids: [{ home: true, path: "One.md" }, { dir: "column", sizes: [0.5, 0.5], kids: [{ path: "Three.md" }, { path: "Two.md" }] }] })));
+    location.href = "next?doc=One.md";
+  })]);
+  await page.waitForFunction(() => window.vesselNext);
   same("a layout from before there were tabs comes back", await until(async () => Object.keys(await panes()), ["One", "Three", "Two"]), ["One", "Three", "Two"]);
 
   // ---- comments follow the pane in use ----
