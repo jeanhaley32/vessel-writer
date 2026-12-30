@@ -1,0 +1,59 @@
+{
+  "name": "writer-tour",
+  "displayName": "Writer Tour",
+  "description": "Walks you through a change, stop by stop, as your writer's assistant tells it.",
+  "version": "0.1.0",
+  "publisher": "vessel-writer",
+  "license": "MIT",
+  "private": true,
+  "engines": { "vscode": "^1.100.0" },
+  "main": "./extension.js",
+  "extensionKind": ["workspace"],
+  "activationEvents": ["onStartupFinished"],
+  "scripts": { "test": "node --test test/*.test.js" },
+  "contributes": {
+    "configurationDefaults": { "comments.openView": "never" },
+    "configuration": {
+      "title": "Writer Tour",
+      "properties": {
+        "writerTour.url": {
+          "type": "string",
+          "default": "http://127.0.0.1:8791",
+          "scope": "application",
+          "description": "Address of the writer that keeps the tour. A workspace's own settings cannot change it."
+        }
+      }
+    },
+    "commands": [
+      { "command": "writerTour.previous", "title": "Previous stop", "category": "Tour", "icon": "$(arrow-left)" },
+      { "command": "writerTour.next", "title": "Next stop", "category": "Tour", "icon": "$(arrow-right)" },
+      { "command": "writerTour.show", "title": "Show this stop again", "category": "Tour", "icon": "$(target)" },
+      { "command": "writerTour.reply", "title": "Reply", "category": "Tour" },
+      { "command": "writerTour.retry", "title": "Send again", "category": "Tour", "icon": "$(refresh)" }
+    ],
+    "menus": {
+      "commandPalette": [
+        { "command": "writerTour.previous", "when": "writerTour.open" },
+        { "command": "writerTour.next", "when": "writerTour.open" },
+        { "command": "writerTour.show", "when": "writerTour.open" },
+        { "command": "writerTour.reply", "when": "false" },
+        { "command": "writerTour.retry", "when": "false" }
+      ],
+      "editor/title": [
+        { "command": "writerTour.previous", "when": "writerTour.open", "group": "navigation@-3" },
+        { "command": "writerTour.show", "when": "writerTour.open", "group": "navigation@-2" },
+        { "command": "writerTour.next", "when": "writerTour.open", "group": "navigation@-1" }
+      ],
+      "comments/commentThread/context": [
+        { "command": "writerTour.reply", "group": "inline", "when": "commentController == writerTour" }
+      ],
+      "comments/comment/title": [
+        { "command": "writerTour.retry", "group": "inline", "when": "commentController == writerTour && comment == writerTour.unsent" }
+      ]
+    },
+    "keybindings": [
+      { "command": "writerTour.next", "key": "alt+]", "when": "writerTour.open && !inlineSuggestionVisible" },
+      { "command": "writerTour.previous", "key": "alt+[", "when": "writerTour.open && !inlineSuggestionVisible" }
+    ]
+  }
+}
