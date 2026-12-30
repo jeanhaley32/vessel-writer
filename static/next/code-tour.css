@@ -32,6 +32,6 @@
 .next .ws-bar:has(> #code-btn) { flex-wrap: wrap; container-type: inline-size; }
 @container (max-width: 320px) {
   .next .ws-bar:has(> #code-btn) .ws-pick:not(.ws-today) { flex-basis: 100%; }
-  .next .ws-bar:has(> #code-btn) .ws-today { flex: 1; justify-content: center; }
+  .next .ws-bar:has(> #code-btn) .ws-today { flex: 1 1 auto; justify-content: center; padding-inline: var(--s-2); }
 }
 .ws-bar #code-btn[aria-pressed="true"] { color: var(--ink); border-color: var(--accent); background: var(--bg); }

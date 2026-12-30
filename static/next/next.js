@@ -602,7 +602,7 @@ if (!OFF.has("morning") && (!solo || solo === "documents")) {
 // VS Code and the tours of a change, where this installation has a VS Code and the part is on. Not in a window of one part.
 if (CONFIG.vscode && !OFF.has("code") && !solo) {
   try {
-    const { setUpCode } = await import("./code-tour.js?v=ct2");
+    const { setUpCode } = await import("./code-tour.js?v=ct3");
     code = await setUpCode({ bar: $(".ws-bar"), main: $("main"), url: CONFIG.vscode, stream: commentStore, documents, files, notice,
       onShow() { small?.away(); morning?.leave(); },
       onClose() { show?.left(); showTitle(documents.path); files.showCurrent(documents.path); } });

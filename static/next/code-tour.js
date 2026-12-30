@@ -6,7 +6,7 @@
 // Loaded only where the part is on.
 import { api } from "./api.js?v=n2";
 
-const STYLE = "static/next/code-tour.css?v=ct2";
+const STYLE = "static/next/code-tour.css?v=ct3";
 const SETTLED_MS = 1500;      // after the page's own loading, before VS Code is started out of sight
 const SMALL = "(max-width: 899px), (pointer: coarse)";      // no room for VS Code, or no keys and mouse for it
 
