@@ -553,7 +553,11 @@ def _addressed(comment: dict, text: str) -> dict | None:
 
 def _tell(comment: dict, text: str, message: str) -> None:
     """What the owner wrote goes to whom it is for: into a persona's inbox, or to the assistant as ever."""
-    persona = _addressed(comment, text)
+    try:
+        persona = _addressed(comment, text)
+    except (OSError, ValueError, KeyError):      # the list cannot be read: somebody hears it all the same
+        log.exception("whom a comment is for could not be found out")
+        persona = None
     comment["to"] = persona["id"] if persona else None
     _persist()
     if persona:

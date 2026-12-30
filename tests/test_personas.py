@@ -132,6 +132,14 @@ class Signed(Case):
         self.reply(ident, "Because.")
         self.assertIn("Ada wrote the comment", self.told(1)[0])
 
+    def test_a_list_that_cannot_be_read_stops_no_comment_and_is_not_written_over(self):
+        file = Path(self.server.tmp) / "state/personas.json"
+        file.write_text("{ broken")
+        self.assertTrue(self.comment(text="Does this get through?"))
+        self.assertIn("Does this get through?", self.told(1)[0])
+        self.assertEqual(self.call("POST", "/api/personas", {"name": "Cy"})[0], 500)
+        self.assertEqual(file.read_text(), "{ broken")
+
     def test_a_decision_waits_until_it_is_seen(self):
         ident = self.call("POST", "/api/comments", {"path": "Plan.md", "quote": "One line.", "proposal": "A line."}, key=self.a)[1]["id"]
         self.assertEqual(self.call("POST", "/api/comments/decide", {"path": "Plan.md", "id": ident, "decision": "accepted", "by": "jean"}, key=self.a)[0], 403)
