@@ -25,9 +25,16 @@ def day(back=0):
     return (TODAY - timedelta(days=back)).isoformat()
 
 
+def every_row(value):
+    return [*value["needs"], *value["calendar"], *value["alerts"]["items"], *value["waiting"], *value.get("handed", []),
+            *value.get("prs", []), *value["tickets"]["changed"], *value["tickets"]["stuck"]]
+
+
 def as_sent(value):
-    """A morning read back, without the ids it was given for the rows that were sent with none."""
+    """A morning read back, without the numbers of its rows and the ids of those that were sent with none."""
     value = copy.deepcopy(value)
+    for row in every_row(value):
+        row.pop("no", None)
     for row in [*value["calendar"], *value["waiting"]]:
         if row.get("id", "").startswith("~"):
             del row["id"]
@@ -346,19 +353,13 @@ class MarkTest(Case):
         self.assertEqual(self.ids(page), (["review"], []))
         self.assertEqual(page["morning"]["needs"][0]["what"], "Listed again")
 
-    def test_the_needs_are_numbered_when_put_and_a_mark_moves_no_other(self):
+    def test_a_mark_changes_no_number(self):
         self.put(morning(day(1), needs=("old",)))
-        self.mark(day(1), "old", "tomorrow")
-        self.assertEqual(self.get()["numbers"], {})
-        out = self.put(morning(day(), needs=("disk", "review", "quote")))
-        self.assertEqual(out["numbers"], {"disk": 1, "review": 2, "quote": 3, "old": 4})
-        self.assertEqual(self.get()["numbers"], out["numbers"])
-        self.mark(day(), "disk", "done")
-        self.mark(day(), "review", "tomorrow")
-        self.assertEqual(self.get()["numbers"], {"disk": 1, "quote": 3, "old": 4})
-        self.mark(day(), "review", "none")
-        self.assertEqual(self.get()["numbers"], out["numbers"])
-        self.assertEqual(self.put(morning(day(), needs=("quote", "disk")))["numbers"], {"quote": 1, "disk": 2, "old": 3})
+        out = self.put(morning(day(), needs=("disk", "review")))
+        self.assertEqual(out["numbers"]["old"] if "old" in out["numbers"] else None, None)
+        for ident, mark in (("disk", "done"), ("review", "tomorrow"), ("review", "none")):
+            self.mark(day(), ident, mark)
+            self.assertEqual(self.get()["numbers"], out["numbers"])
 
     def test_there_may_be_many_needs_all_numbered(self):
         out = self.put(morning(day(), needs=[f"n{i}" for i in range(1, 101)]))
@@ -534,6 +535,119 @@ class ThreeTest(Case):
         self.assertEqual((self.get()["damaged"], file.read_text()), ([], "{"))
 
 
+def full_of_rows(date):
+    """A morning with rows in every part, each with an id."""
+    value = morning(date, needs=("disk", "review"))
+    value["calendar"] = [{"id": "m1", "title": "Stand-up", "start": f"{date}T09:00:00Z", "end": f"{date}T09:15:00Z"}]
+    value["alerts"]["items"] = [{"id": "a1", "name": "Disk", "severity": "warning", "note": "Old.", "fired": [[f"{date}T03:00:00Z", None]]}]
+    value["waiting"] = [{"id": "w1", "from": "Ada", "where": "chat", "asks": "When?", "since": f"{date}T08:00:00Z"}]
+    value["handed"] = [{"id": "h1", "who": "Bo", "what": "The form", "since": f"{date}T08:00:00Z"}]
+    value["prs"] = [pr("p1")]
+    value["tickets"] = {"changed": [{"id": "T1", "title": "One", "change": "Done."}], "stuck": [{"id": "T2", "title": "Two", "why": "Waits.", "days": 3}]}
+    return value
+
+
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+class ItemsTest(Case):
+    """A number is an item's for good, a handled one leaves the page, and what leaves can be found by its number."""
+
+    def answer(self, part, ident, text, handled=False, **more):
+        status, out = self.call("POST", "/api/morning/reply", {"part": part, "id": ident, "text": text, "handled": handled, **more})
+        self.assertEqual(status, 200, out)
+
+    def item(self, number, expect=200):
+        status, out = self.call("GET", f"/api/morning/item/{number}")
+        self.assertEqual(status, expect, out)
+        return out
+
+    def numbers(self, page):
+        rows = [*every_row(page["morning"]), *page["carried"], *page["three"], *(row for on in page["kept"].values() for row in on)]
+        return {row["id"]: row["no"] for row in rows}
+
+    def test_every_row_has_one_of_its_own_and_keeps_it(self):
+        value = full_of_rows(day(1))
+        self.put(value)
+        first = self.numbers(self.get())
+        self.assertEqual(sorted(first.values()), list(range(1, len(every_row(value)) + 1)))
+        self.assertEqual([first[n] for n in ("disk", "review")], [1, 2], "the needs first, in their order")
+        later = full_of_rows(day())
+        later["needs"] = [need("new"), need("review")]
+        later["alerts"]["items"] = []
+        self.put(later)
+        now = self.numbers(self.get())
+        self.assertEqual({k: n for k, n in now.items() if k in first}, {k: n for k, n in first.items() if k in now})
+        self.assertEqual(now["new"], max(first.values()) + 1)
+        self.assertNotIn(first["disk"], now.values(), "one that is gone leaves its number unused")
+        self.assertEqual(self.numbers(self.get(day(1))), first)
+
+    def test_a_handled_row_is_on_the_page_no_more_whatever_its_part(self):
+        self.put(full_of_rows(day()))
+        before = self.numbers(self.get())
+        for part, ident in (("needs", "disk"), ("alerts", "a1"), ("waiting", "w1"), ("tickets", "T1"), ("handed", "h1"), ("calendar", "m1"), ("prs", "p1")):
+            self.answer(part, ident, "Dealt with.", handled=True)
+            self.assertNotIn(ident, self.numbers(self.get()))
+            value = full_of_rows(day())
+            self.put(value)
+            self.assertNotIn(ident, self.numbers(self.get()), "nor after another put of the day")
+            found = self.item(before[ident])
+            self.assertEqual((found["part"], found["id"], found["where"], found["handled"], found["messages"][0]["text"]), (part, ident, "off", True, "Dealt with."))
+        self.put({**full_of_rows(day()), "alerts": {**full_of_rows(day())["alerts"], "items": []}})
+        self.assertNotIn("a1", self.numbers(self.get()), "nor as one no longer listed")
+        self.assertEqual((self.get()["elsewhere"], self.get()["unanswered"]), ([], []))
+
+    def test_handled_can_be_taken_back_by_number_and_a_new_message_brings_the_row_back(self):
+        self.put(full_of_rows(day()))
+        n = self.numbers(self.get())
+        self.answer("needs", "disk", "Done.", handled=True)
+        self.assertEqual(self.call("POST", "/api/morning/handled", {"number": n["disk"], "handled": False})[0], 200)
+        self.assertEqual(self.get()["numbers"]["disk"], n["disk"])
+        self.answer("needs", "disk", "Done.", handled=True)
+        self.assertEqual(self.call("POST", "/api/morning/note", {"date": day(), "part": "needs", "id": "disk", "text": "No, look again."})[0], 200)
+        self.assertEqual(self.item(n["disk"])["where"], "page")
+        self.assertEqual(self.call("POST", "/api/morning/handled", {"number": 999, "handled": False})[0], 404)
+        self.item(999, expect=404)
+
+    def test_a_handled_one_of_the_three_stays_there_as_done_and_is_not_carried(self):
+        self.put(full_of_rows(day(1)))
+        self.assertEqual(self.call("POST", "/api/morning/three", {"id": "disk"})[0], 200)
+        self.mark(day(1), "review", "tomorrow")
+        for ident in ("disk", "review"):
+            self.answer("needs", ident, "Dealt with.", handled=True)
+        page = self.get()
+        self.assertEqual(([one["id"] for one in page["three"]], page["marks"]), (["disk"], {"disk": "done"}))
+        self.put(morning(day(), needs=()))
+        self.assertEqual(self.get()["carried"], [])
+
+    def test_a_morning_read_and_sent_back_is_the_same_morning(self):
+        self.put(full_of_rows(day()))
+        for ident in ("review",):
+            self.assertEqual(self.call("POST", "/api/morning/three", {"id": ident})[0], 200)
+        self.assertEqual(self.call("POST", "/api/morning/suggest", {"ids": [{"id": "disk", "why": "It fills."}]})[0], 200)
+        before = self.get()
+        self.put(before["morning"])
+        after = self.get()
+        self.assertEqual({k: after[k] for k in ("morning", "carried", "three", "suggested", "numbers", "marks")},
+                         {k: before[k] for k in ("morning", "carried", "three", "suggested", "numbers", "marks")})
+        self.assertEqual(self.call("POST", "/api/morning/three", {"id": "review", "back": True})[0], 200)
+        self.assertEqual([n["id"] for n in self.get()["morning"]["needs"]], ["disk", "review"], "in its place, not carried over")
+
+    def test_what_a_put_drops_is_in_the_archive(self):
+        self.put(full_of_rows(day()))
+        n = self.numbers(self.get())
+        self.put(morning(day(), needs=("review",)))
+        found = self.item(n["disk"])
+        self.assertEqual((found["where"], found["row"]["what"], found["last"], found["days"]), ("archive", "Deal with disk", day(), []))
+
+    def test_numbers_that_cannot_be_read_are_not_given_out_anew(self):
+        self.put(full_of_rows(day()))
+        path = Path(self.server.tmp) / "state" / "morning-numbers.json"
+        path.write_text("{broken")
+        page = self.get()
+        self.assertEqual(page["numbers"], {})
+        self.put(full_of_rows(day()))
+        self.assertEqual(path.read_text(), "{broken")
+
+
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
 class HandedTest(Case):
     """Waiting on others."""
@@ -546,7 +660,7 @@ class HandedTest(Case):
                            {"id": "h2", "who": "SECRET person", "what": "SECRET thing", "since": f"{day(1)}T09:00:00Z", "private": True}]
         self.put(value)
         rows = self.get()["morning"]["handed"]
-        self.assertEqual([{k: v for k, v in row.items() if k != "id" or v == "h2"} for row in rows], value["handed"])
+        self.assertEqual([{k: v for k, v in row.items() if k != "no" and (k != "id" or v == "h2")} for row in rows], value["handed"])
         ident = rows[0]["id"]
         self.assertEqual(self.call("POST", "/api/morning/note", {"date": day(), "part": "handed", "id": ident, "text": "nudge them"})[0], 200)
         page = self.get()
@@ -582,7 +696,10 @@ class PrsTest(Case):
                 pr("p2", "draft", prs=[pull(1), pull(2, "example/levers")], private=False),
                 pr("p3", "ready", number=130000, link="HTTP://example.com/big")]
         self.put(self.with_prs(sent))
-        self.assertEqual(self.get()["morning"]["prs"], sent)
+        page = self.get()
+        self.assertEqual([{k: v for k, v in row.items() if k != "no"} for row in page["morning"]["prs"]], sent)
+        numbers = [row["no"] for row in page["morning"]["prs"]]
+        self.assertEqual((numbers[0], len(set(numbers))), (page["numbers"]["review"], 3), "the same work as a need has its number")
         self.put(morning(day()))
         self.assertNotIn("prs", self.get()["morning"])
 

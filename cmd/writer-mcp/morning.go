@@ -149,6 +149,8 @@ type morningPutArgs struct {
 
 type morningGetArgs struct {
 	Date string `json:"date,omitempty" jsonschema:"the day, e.g. 2026-12-29; omit for the latest"`
+
+	Number int `json:"number,omitempty" jsonschema:"one item by its number instead of a day: its row, its conversation and where it is, also when it is off the page"`
 }
 
 type morningReplyArgs struct {
@@ -208,6 +210,11 @@ func morningPut(ctx context.Context, c *Client, in morningPutArgs) (*mcp.CallToo
 }
 
 func morningGet(ctx context.Context, c *Client, in morningGetArgs) (*mcp.CallToolResult, map[string]any, error) {
+	if in.Number > 0 {
+		var item map[string]any
+		err := c.do(ctx, "GET", fmt.Sprintf("/api/morning/item/%d", in.Number), nil, &item)
+		return nil, item, err
+	}
 	date := in.Date
 	if date == "" {
 		date = "latest"
@@ -302,9 +309,12 @@ func registerMorningTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Too
 	mcp.AddTool(s, add(&mcp.Tool{
 		Name: "morning_get",
 		Description: "Read the latest Morning page, or one day's: the morning as it was put, every row with its id, what " +
-			"was carried over or kept, the owner's marks (done or tomorrow, by id), the numbers the needs have on the page (by id; one put off has none), the three to be done today under three, the one of them they are on under focus, the conversations by part and id under " +
+			"was carried over or kept, the owner's marks (done or tomorrow, by id), the three to be done today under three, the one of them they are on under focus, the conversations by part and id under " +
 			"talk, and under unanswered every conversation the owner spoke last in, with part, id, the row's own words and " +
-			"the messages. delivered false means their message never reached you any other way.",
+			"the messages. delivered false means their message never reached you any other way. " +
+			"Every row, of every part, has its number under no. It is the item's for good and no other item gets it, so the " +
+			"owner can name one by it at any time: give number to look it up, also when it was handled or dropped long ago. " +
+			"What you handled is off the page and not listed here.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in morningGetArgs) (*mcp.CallToolResult, map[string]any, error) {
 		return morningGet(ctx, c, in)
 	})

@@ -111,7 +111,7 @@ class StoredBeforeTest(TalkCase):
             for key in ("date", "summary", "generated", "sources"):
                 self.assertEqual(page["morning"][key], record["morning"][key])
             for was, now in zip(record["morning"]["needs"], page["morning"]["needs"]):
-                self.assertEqual(now, was)
+                self.assertEqual({k: v for k, v in now.items() if k != "no"}, was)
             self.assertEqual(self.said(page, "review"), self.said_before("review"), date)
         page = self.get(FIRST)
         self.assertEqual(self.said(page, "quote"), [("owner", "twenty will do")])
@@ -447,7 +447,11 @@ class NothingLostTest(TalkCase):
         pages = {}
         for date, part, ident, message in self.stored():
             page = pages.get(date) or pages.setdefault(date, self.get(date))
-            self.assertEqual(self.texts(page, part, ident).count(message["text"]), 1, (date, part, ident, message["text"]))
+            seen = self.texts(page, part, ident)
+            if ident not in self.idents(page, part):      # handled: found by its number
+                number = json.loads((Path(self.server.tmp) / "state" / "morning-numbers.json").read_text())["of"][part][ident]
+                seen = [m["text"] for m in self.call("GET", f"/api/morning/item/{number}")[1]["messages"]]
+            self.assertEqual(seen.count(message["text"]), 1, (date, part, ident, message["text"]))
         # and what waits for an answer is exactly the conversations the owner spoke last in
         waiting = self.get()["unanswered"]
         texts = [text for u in waiting for text in (m["text"] for m in u["messages"])]
@@ -468,28 +472,17 @@ class AssistantTest(TalkCase):
             self.assertEqual([m["seen"] for m in page["talk"][part][ident]["messages"]], [False, False])
         self.assertEqual(page["unanswered"], [])
 
-    def test_handled_is_said_with_a_message_and_taken_off_by_the_owner(self):
+    def test_a_days_handled_is_that_days(self):
         self.put(full(day(1)))
-        self.answer("needs", "disk", "Done it.", handled=True)
         self.answer("alerts", "a1", "Fixed.", handled=True)
-        self.answer("needs", "disk", "Checked again.")
-        page = self.get()
-        self.assertEqual([page["talk"][p][i]["handled"] for p, i in (("needs", "disk"), ("alerts", "a1"))], [True, True])
-        self.assertEqual(page["marks"], {}, "it is not the owner's tick")
-        status, _ = self.call("POST", "/api/morning/handled", {"date": day(1), "id": "disk", "handled": False})
-        self.assertEqual(status, 200)
-        page = self.get()
-        self.assertEqual((page["talk"]["needs"]["disk"]["handled"], page["talk"]["alerts"]["a1"]["handled"]), (False, True))
-        self.assertEqual([m["handled"] for m in page["talk"]["needs"]["disk"]["messages"]], [False, False])
+        self.assertNotIn("a1", self.idents(self.get(), "alerts"))
         self.assertEqual(self.call("POST", "/api/morning/handled", {"date": day(1), "id": "disk", "handled": True})[0], 400)
-        # a day's "handled" is that day's: listed again, the row is open; one said after midnight is the new day's
-        self.put(full(day()))
-        page = self.get()
-        self.assertEqual(page["talk"]["alerts"]["a1"]["handled"], False)
-        self.answer("alerts", "a1", "Fixed again.", handled=True, date=day(1))
-        self.assertEqual(self.get()["talk"]["alerts"]["a1"]["handled"], True)
-        self.put(full(day()))
-        self.assertEqual(self.get()["talk"]["alerts"]["a1"]["handled"], True, "a second put keeps it")
+        self.put(full(day()))      # listed again, the row is open
+        self.assertEqual(self.get()["talk"]["alerts"]["a1"]["handled"], False)
+        self.answer("alerts", "a1", "Fixed again.", handled=True, date=day(1))      # said now, it is the new day's
+        self.assertNotIn("a1", self.idents(self.get(), "alerts"))
+        self.assertEqual(self.call("POST", "/api/morning/handled", {"date": day(), "part": "alerts", "id": "a1", "handled": False})[0], 200)
+        self.assertIn("a1", self.idents(self.get(), "alerts"))
 
     def test_new_until_seen(self):
         self.put(full(day()))
@@ -642,7 +635,7 @@ class HiddenTalkTest(TalkCase):
             self.assertNotIn(trace, text)
         page = json.loads(text)
         self.assertEqual((list(page["talk"]), list(page["talk"]["needs"]), page["elsewhere"], page["unanswered"]), (["needs"], ["disk"], [], []))
-        self.assertIn("SECRET mine 4", json.dumps(self.get("latest?all=1")))
+        self.assertEqual(self.get("latest?all=1")["talk"]["needs"].keys(), {"disk"}, "the others are handled, and off the page")
 
     def test_what_was_said_of_a_private_thing_stays_private_when_it_follows(self):
         self.put(self.private_rows(day(1)))

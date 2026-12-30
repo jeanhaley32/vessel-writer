@@ -23,10 +23,11 @@ reads none of those, and never talks to where the code is hosted.
 - **Add link** puts a link of the owner's own at the top of the page, where it stays from day to day; **Edit** changes or
   removes them. The assistant can too (`morning_link`). One goes to what a row may link to, or to a path on the writer's
   own address, `/some-app/start`; all but documents open in a new tab.
-- Each need has a number, the same one the assistant is given, so either can say "number 3". Numbers follow the order
-  of the page, with what was carried over last, and are given when the morning is put: marking one does not move the
-  others.
-- **Done** strikes a thing through. **Tomorrow** moves it to the end of the list, greyed and without a number, until
+- Every item has a number, in every part, the same one the assistant is given, so either can say "number 47". It is the
+  item's for good: from day to day, and after it is done, handled or no longer listed. No other item is ever given it. An
+  item is its part and id, so one listed again after a month has the number it had. A pull request that is the same work
+  as a need has the need's number.
+- **Done** strikes a thing through. **Tomorrow** moves it to the end of the list, greyed, until
   **Bring back** returns it to its place; and it is on the next morning whether or not the assistant lists it again. Ticks are kept on the server, so they follow the owner between devices, and are set on the
   latest morning only. Done belongs to its day: a thing listed again on a later one is open again.
 - What is done or put off is left out of the list. Above it are **Done** and **Tomorrow** with how many there are of each: pressed,
@@ -60,8 +61,10 @@ says so, and `morning_get` lists the conversation as unanswered until the assist
 
 The assistant can write on any row, first or in answer, and more than once (`morning_reply`). What it writes marks the
 row and the Morning button until the owner has had the conversation unfolded on a page that is on show; while the
-morning is not on show it is also said at the foot of the page. With `handled: true` the row shows **Handled**, a need
-no longer counts as left, and **Undo** takes it off. Like Done it belongs to its day.
+morning is not on show it is also said at the foot of the page. With `handled: true` the row
+leaves the page, whatever its part, and another put of the day does not bring it back; one of today's three stays there as
+done. It is kept with its number and its conversation, and a message of the owner's, or taking `handled` off, puts it back
+in its place. Like Done it belongs to its day: listed on a later one, it is open again.
 
 A row is addressed by its part (`needs`, `calendar`, `alerts`, `waiting`, `tickets`, `handed`, `prs`) and an id:
 
@@ -166,6 +169,11 @@ notes, as before there were conversations, is read with each note and answer as 
 is put aside as `<date>.damaged-<time>` if the day is put again. Whether private things are hidden is in `<state dir>/morning.json`; if that file cannot be read,
 they are hidden.
 
+The numbers given out are in `<state dir>/morning-numbers.json`. If it cannot be read no item shows one and none is given
+out, rather than one twice; it is not written over. An item that a put of the same day drops, or whose last day is no
+longer kept, goes to `<state dir>/morning-items/<number>.json` with its row and what was said on it. The page does not
+show those; `GET /api/morning/item/{number}` finds them.
+
 The links are in `<state dir>/morning-links.json`, apart from the days. When it cannot be read the page says so, and nothing is written over it.
 
 ## The routes
@@ -173,15 +181,16 @@ The links are in `<state dir>/morning-links.json`, apart from the days. When it 
 | Route | What it does |
 |---|---|
 | `GET /api/morning` | the dates there are, latest first, and `hide_private` |
-| `GET /api/morning/{date}` or `/latest` | one morning, every row with its id, with `marks`, `numbers` (of the needs, by id; one put off has none), `talk[part][id]`, `elsewhere` and `unanswered`; private things left out while hidden, unless `?all=1` |
-| `PUT /api/morning/{date}` | check and store a morning; answers with `carried`, `numbers` and `unanswered` |
+| `GET /api/morning/{date}` or `/latest` | one morning, every row with its id and its number (`no`), less what is handled, with `marks`, `numbers` (of the needs, by id), `talk[part][id]`, `elsewhere` and `unanswered`; private things left out while hidden, unless `?all=1` |
+| `PUT /api/morning/{date}` | check and store a morning, which may be one that was read with GET (those of today's three keep their place in `needs`); answers with `carried`, `numbers` and `unanswered` |
+| `GET /api/morning/item/{number}` | one item, on the page or off it: `part`, `id`, `what`, `row` as it last was, `days`, `last`, `handled`, `mark`, `messages`, and `where`: `page`, `off` (handled or no longer listed) or `archive` (on no stored day any more) |
 | `POST /api/morning/mark` | `{date, id, mark: done \| tomorrow \| none}` |
 | `POST /api/morning/three` | the owner's `{id}`, with `replace: 1 to 3` when there are three, `{id, back: true}`, `{id, focus: true \| false}` and, when all are done, `{clear: true}`; `{id, next}` and `{id, done: true}` from either |
 | `POST /api/morning/suggest` | `{ids: [{id, why}]}`, the assistant's, in place of the last; `{not_now: id}`, the owner's |
 | `POST /api/morning/link` | `{name, link}` adds one, `{id, name, link}` changes it, `{id, remove: true}` takes it off |
 | `POST /api/morning/note` | `{date, part, id, text}`, the owner's message |
 | `POST /api/morning/reply` | `{part, id, text, handled, date, note}`, the assistant's; only `id` and `text` are required |
-| `POST /api/morning/handled` | `{date, part, id, handled: false}`, the owner's Undo |
+| `POST /api/morning/handled` | `{number, handled: false}` or `{date, part, id, handled: false}`: takes it off, and the row is back |
 | `POST /api/morning/seen` | `{date, part, id, messages: [ids]}` |
 | `POST /api/morning/private` | `{hide: true \| false}` |
 

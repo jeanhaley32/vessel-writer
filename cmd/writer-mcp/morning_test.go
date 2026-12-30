@@ -82,6 +82,19 @@ func TestMorningPutPassesOnWhatTheWriterFoundWrong(t *testing.T) {
 	}
 }
 
+func TestMorningGetLooksAnItemUpByItsNumber(t *testing.T) {
+	var asked string
+	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.Path
+		w.Write([]byte(`{"number":47,"where":"archive"}`))
+	})
+	defer srv.Close()
+	_, out, err := morningGet(context.Background(), c, morningGetArgs{Number: 47})
+	if err != nil || asked != "/api/morning/item/47" || out["where"] != "archive" {
+		t.Fatalf("asked %q, got %v, %v", asked, out, err)
+	}
+}
+
 func TestMorningGetAsksForTheDayOrTheLatest(t *testing.T) {
 	var paths []string
 	c, srv := newClient(func(w http.ResponseWriter, r *http.Request) {
