@@ -81,13 +81,14 @@ export class ChatPane {
   }
 
   #mark(message) {
-    const row = this.#rows.get(message);
-    row.dataset.status = message.status || "sent";
-    if (message.status === "failed" && !row.querySelector(".failed")) {
-      const again = make("button", { type: "button", textContent: "Send again" });
-      again.onclick = () => { row.querySelector(".failed").remove(); this.#draft(message.text); this.#quoted(message.quote); this.#box.focus(); };
-      row.append(make("p", { className: "failed" }, "Not sent. ", again));
-    }
+    const row = this.#rows.get(message), status = message.status || "sent";
+    if (!row) return;      // no longer in the transcript that is shown
+    row.dataset.status = status;
+    row.querySelector(".failed")?.remove();
+    if (status !== "failed" && status !== "unsure") return;
+    const again = make("button", { type: "button", textContent: "Send again", disabled: this.#talk.state !== "open" });
+    again.onclick = () => { this.#talk.resend(message); this.#box.focus(); };
+    row.append(make("p", { className: "failed" }, status === "failed" ? "Not sent. " : "May not have been sent. ", again));
   }
 
   // ---- answers to pick ----
@@ -203,7 +204,7 @@ export class ChatPane {
   #showState() {
     const { state, retryAt } = this.#talk;
     this.#root.dataset.state = state;
-    this.#root.querySelector("[type=submit]").disabled = state !== "open";
+    for (const button of this.#root.querySelectorAll("[type=submit], .said .failed button")) button.disabled = state !== "open";
     const wait = Math.max(0, Math.ceil((retryAt - Date.now()) / 1000));
     this.#root.querySelector(".state").textContent = state === "open" ? "Connected" : state === "connecting" ? "Connecting…"
       : `Disconnected. Your draft is kept. ${wait ? `Trying again in ${wait} s.` : "Trying again…"}`;

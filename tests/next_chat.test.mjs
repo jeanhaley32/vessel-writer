@@ -18,7 +18,7 @@ const failures = [];
 const same = (what, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); console.log(ok ? "ok" : "FAIL", what); if (!ok) failures.push({ what, got, want }); };
 
 // The relay: numbered replies, kept for a stream that asks for those after a number.
-const relay = { up: true, sends: "ok", sent: [], replies: [], open: new Set() };
+const relay = { up: true, sends: "ok", sent: [], unsent: [], replies: [], open: new Set() };
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type" };
 const event = ({ id, text, ts }) => `id: ${id}\ndata: ${JSON.stringify({ text, ts })}\n\n`;
 const relayServer = http.createServer((req, res) => {
@@ -36,7 +36,8 @@ const relayServer = http.createServer((req, res) => {
   let raw = "";
   req.on("data", (c) => { raw += c; });
   req.on("end", () => {
-    if (relay.sends === "refuse") return res.writeHead(403, CORS).end();
+    if (relay.sends === "refuse") { relay.unsent.push(JSON.parse(raw)); return res.writeHead(403, CORS).end(); }
+    if (relay.sends === "hold") return relay.unsent.push(JSON.parse(raw));      // never answered
     if (relay.sends === "drop once") { relay.sends = "ok"; relay.sent.push(JSON.parse(raw)); return res.writeHead(503, CORS).end(); }
     relay.sent.push(JSON.parse(raw));
     res.writeHead(200, CORS).end("{}");
@@ -170,16 +171,59 @@ try {
   same("and that it is back", await page.locator("#connection").innerText(), "Rodin connected");
   same("what was missed arrives", await page.waitForSelector('.said.them:has-text("Sent while you were away")', { timeout: 4000 }).then(() => true, () => false), true);
 
-  // a send whose answer was lost goes again under the same id; one that is refused can be sent again by hand
+  // a send whose answer was lost goes again under the same id
   relay.sends = "drop once";
   await page.press(".chat textarea", "Enter");
   await page.waitForFunction(() => [...document.querySelectorAll(".said.you")].at(-1).dataset.status === "sent", null, { timeout: 8000 });
   same("a lost send is repeated under one id", [relay.sent.at(-1).text, relay.sent.at(-1).id === relay.sent.at(-2).id], ["a draft", true]);
+
+  // one that did not go still says so after a reload. "Send again" sends that message: the box is left alone, pictures keep
+  // their files, and it is in the transcript once
+  const reload = async () => { await page.reload({ waitUntil: "load" }); await page.waitForSelector('.chat[data-state="open"]'); };
+  const state = (row) => row.evaluateAll((rows) => rows.map((r) => [r.dataset.status, r.querySelector(".failed")?.textContent ?? ""]));
+  const again = async (row) => {
+    const before = relay.sent.length;
+    await row.locator(".failed button").click({ timeout: 3000 });
+    await page.waitForFunction(([n]) => document.querySelectorAll(".said.you")[n].dataset.status === "sent",
+      [await row.evaluate((r) => [...document.querySelectorAll(".said.you")].indexOf(r))], { timeout: 4000 });
+    return relay.sent.slice(before).map(({ id, text, quote }) => ({ id, text, quote }));
+  };
+  const picture = () => page.evaluate(() => {
+    const data = new DataTransfer(), png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    data.items.add(new File([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], "dot.png", { type: "image/png" }));
+    document.querySelector(".chat").dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+  });
   relay.sends = "refuse";
+  await picture();
+  await page.waitForSelector(".chat .images img");
   await page.fill(".chat textarea", "refused"); await page.press(".chat textarea", "Enter");
-  await page.click(".said.you .failed button");
-  same("a refused one comes back to the box", await page.inputValue(".chat textarea"), "refused");
+  await page.waitForSelector('.said.you[data-status="failed"]');
+  const refused = page.locator('.said.you:has-text("refused")'), first = relay.unsent.at(-1);
+  same("the picture was told as a file", first.text.includes("[image attached, file on this box: "), true);
+  await reload();
+  same("a refused one still says so after a reload", await state(refused), [["failed", "Not sent. Send again"]]);
   relay.sends = "ok";
+  await page.fill(".chat textarea", "half typed");
+  same("Send again sends that message, under its id, with its file", await again(refused), [{ id: first.id, text: first.text, quote: "" }]);
+  same("and leaves what is being typed", await page.inputValue(".chat textarea"), "half typed");
+  same("it is there once, as sent", await state(refused), [["sent", ""]]);
+  await reload();
+  same("and after a reload", await state(refused), [["sent", ""]]);
+
+  // one still on its way when the page was closed: not said to be sent, and not sent again unasked
+  relay.sends = "hold";
+  const unsent = relay.unsent.length;
+  await page.fill(".chat textarea", "on its way"); await page.press(".chat textarea", "Enter");
+  for (let i = 0; i < 40 && relay.unsent.length === unsent; i++) await pause(100);
+  const held = relay.unsent.at(-1), onItsWay = page.locator('.said.you:has-text("on its way")'), sends = relay.sent.length;
+  relay.sends = "ok";
+  await reload();
+  await pause(1500);      // past the first wait before a resend
+  same("one cut off on its way says it may not have gone", await state(onItsWay), [["unsure", "May not have been sent. Send again"]]);
+  same("and is not sent again by itself", relay.sent.length - sends, 0);
+  await page.fill(".chat textarea", "refused");
+  same("until asked", await again(onItsWay), [{ id: held.id, text: "on its way", quote: "" }]);
+  same("once in the transcript", await state(onItsWay), [["sent", ""]]);
 
   // the terminal: its frame is there only while its tab is on show, and it says so when it cannot connect
   await context.route("**/term/", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<body style='background:#000;color:#fff'>terminal</body>" }));
@@ -218,6 +262,14 @@ try {
   same("the transcript survives a reload, once each", [await page.locator('.said:has-text("Seen by both")').count(), await page.locator('.said:has-text("hello there")').count()], [1, 1]);
   same("and so does the draft", await page.inputValue(".chat textarea"), "refused");
   same("in the same order", await page.locator(".said").first().innerText().then((t) => t.includes("hello there")), true);
+
+  // a transcript kept before messages had a status
+  const kept = await page.evaluate(() => localStorage.getItem("vw_chat_hist"));
+  await page.evaluate(() => localStorage.setItem("vw_chat_hist", JSON.stringify([{ role: "user", text: "from before", quote: "", t: 1000 }, { role: "rodin", text: "an old reply", quote: "", t: 2000 }])));
+  await reload();
+  same("an old transcript loads as before", await page.locator(".said").evaluateAll((rows) => rows.map((r) => [r.dataset.status, r.textContent.trim()])),
+    [["sent", "from before"], ["sent", "an old reply"]]);
+  await page.evaluate((v) => localStorage.setItem("vw_chat_hist", v), kept);
 
   // the chat's own text size, under the current writer's key
   const sizes = (p = page) => p.evaluate(() => [".said.them", ".chat textarea", ".cm-scroller"].map((s) => {

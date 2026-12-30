@@ -21,6 +21,7 @@
 .said .picture { display: block; max-width: 100%; max-height: 18rem; margin: var(--s-1) 0; border-radius: var(--r); }
 .said .failed, .next .figure-failed { margin: var(--s-1) 0 0; color: var(--bad); font: var(--fs-1) var(--ui); }
 .said .failed button { border: 0; background: none; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+.said .failed button:disabled { text-decoration: none; cursor: default; }
 .diagram-actions { display: flex; gap: var(--s-1); margin: var(--s-1) 0 var(--s-2) calc(-1 * var(--s-2)); font-size: var(--fs-1); }
 .reply > :first-child { margin-top: 0; }
 .reply > :last-child { margin-bottom: 0; }
