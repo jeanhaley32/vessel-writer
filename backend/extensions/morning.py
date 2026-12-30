@@ -595,7 +595,7 @@ def _elsewhere(book: talk.Book) -> list[dict]:
     return [{"date": run[0], "part": part, "id": key, "what": talk.title(part, book.row(run, part, key)),
              "private": book.private(run, part, key)}
             for run, part, key, said in book.conversations()
-            if book.dates[0] not in run and any(m["by"] == "assistant" and not m.get("seen") for _, m in said)]
+            if book.dates[0] not in run and not _handled(run[0], book, part, key) and any(m["by"] == "assistant" and not m.get("seen") for _, m in said)]
 
 
 def _numbers(date: str, book: talk.Book) -> dict[str, dict[str, int]]:
@@ -634,14 +634,15 @@ def _view(date: str, book: talk.Book) -> dict:
         said = book.said(run, part, key)
         if said:
             said_on.setdefault(part, {})[key] = {"messages": [_as_shown(m) for _, m in said],
-                                                 "handled": any(d == date and talk.handles(m) for d, m in said)}
+                                                 "handled": _handled(date, book, part, key)}
         private = value.get("private") or (bool(said) and book.private(run, part, key))
         return {**value, "id": key, **({"no": numbers[part][key]} if key in numbers[part] else {}), **({"private": True} if private else {})}
 
     def open_(part, values):
-        """Those not handled. One of the three stays with them, as done."""
-        return [row(part, key, value) for key, value in values
-                if (part == "needs" and key in chosen_ids) or not _handled(date, book, part, key)]
+        """Those not handled. One of the three stays with them, as done. What was said on the others is still sent, for a
+        page that is to say it, or has something half written there."""
+        return [shown for shown, off in [(row(part, key, value), _handled(date, book, part, key) and not (part == "needs" and key in chosen_ids))
+                                         for key, value in values] if not off]
 
     morning, rows, kept = record["morning"], {}, {}
     tickets = len(morning["tickets"]["changed"])
@@ -1185,7 +1186,7 @@ async def reply(body: dict):
     run = book.run(date, part, key)
     if about is not None and not any(m["id"] == about and m["by"] == "owner" for _, m in book.said(run, part, key)):
         raise HTTPException(404, "there is no note with that id on this thing")
-    entry = {"id": uuid.uuid4().hex[:12], "by": "assistant", "text": text, "at": time.time(), "seen": handled,
+    entry = {"id": uuid.uuid4().hex[:12], "by": "assistant", "text": text, "at": time.time(), "seen": False,
              **({"handled": True} if handled else {})}
     if handled and part == "needs":
         record = book.day(run[0])
