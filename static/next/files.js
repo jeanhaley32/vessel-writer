@@ -76,7 +76,7 @@ function find(items, value) {
 }
 
 export class Files {
-  #tree; #menu; #documents; #askName; #choose; #notice; #workspaces; #entry; #more; #moved;
+  #open; #leave; #tree; #menu; #documents; #askName; #choose; #notice; #workspaces; #entry; #more; #moved;
   #etag = null; #busy = false; #dragged = null; #waiting = null;
   #noted = {};      // path → how many open comments it has
   #details = localStorage.getItem(DETAILS) === "1"; #dated = null; #day = "";      // #dated: path → document, while details show
@@ -85,14 +85,16 @@ export class Files {
   // askName({ title, value, action }) resolves with a name or null, and choose({ title, choices }) with one of the choices'
   // values or null; notice(text, action, run) offers an undo. `workspaces` is the store, `entry(row)` what the row menu offers
   // about them ({ label, run(anchor) } or null), and `more(row)` the other parts' entries for a row ([{ label, run() }]).
-  // onMoved({ old, new, kind }) is told of each rename and move that was made.
-  constructor({ tree, menu, documents, askName, choose, notice, onList, onMoved, workspaces, entry, more = () => [] }) {
+  // `open(path)` opens a document chosen in the list, and `leave(match)` stores what else is open and matches, before it is
+  // deleted: false where it could not. onMoved({ old, new, kind }) is told of each rename and move that was made.
+  constructor({ tree, menu, documents, askName, choose, notice, onList, onMoved, workspaces, entry, more = () => [], open = (path) => documents.open(path), leave = async () => true }) {
+    this.#open = open; this.#leave = leave;
     this.#tree = tree; this.#menu = menu; this.#documents = documents; this.#askName = askName; this.#choose = choose; this.#notice = notice;
     this.#workspaces = workspaces; this.#entry = entry; this.#more = more;
     workspaces.addEventListener("changed", () => this.#draw());
     this.onList = onList;
     this.#moved = onMoved;
-    tree.addEventListener("action", (e) => { if (!isFolder(e.detail.value)) documents.open(e.detail.value.slice(2)); });
+    tree.addEventListener("action", (e) => { if (!isFolder(e.detail.value)) open(e.detail.value.slice(2)); });
     tree.addEventListener("expandedchange", () => queueMicrotask(() => this.#remember()));
     tree.addEventListener("contextmenu", (e) => {
       const item = e.target.closest("ui-tree-item");
@@ -211,7 +213,7 @@ export class Files {
     if (action.startsWith("more:")) { this.#then = more[action.slice(5)].run; return; }      // it may ask something, which the menu would take focus from
     return {
       workspace: () => { this.#then = () => about.run(anchor); },
-      open: () => this.#documents.open(path),
+      open: () => this.#open(path),
       rename: () => this.rename(value),
       move: () => { this.#then = () => this.moveTo(value); },
       download: () => { download(`${isFolder(value) ? "folder" : "path"}=${encodeURIComponent(path)}`, this.#notice); },
@@ -243,7 +245,7 @@ export class Files {
       if (kind === "folder") made = (await api("POST", "api/mkdir", { path })).path ?? path;
       else made = (await api("PUT", "api/doc", { path, content: "", create: true })).path;
     });
-    if (made && kind === "document") this.#documents.open(made);
+    if (made && kind === "document") this.#open(made);
     return made;
   }
 
@@ -288,7 +290,8 @@ export class Files {
 
   async remove(value) {
     const path = value.slice(2), folder = isFolder(value);
-    if (!await this.#documents.leave((open) => open === path || (folder && open.startsWith(path + "/")))) {
+    const inIt = (open) => open === path || (folder && open.startsWith(path + "/"));
+    if (!await this.#leave(inIt) || !await this.#documents.leave(inIt)) {
       this.#notice("The open document has changes that are not saved yet, so nothing was deleted.");
       return;
     }

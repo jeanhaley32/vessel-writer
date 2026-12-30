@@ -18,7 +18,7 @@ import { BookBar } from "./books.js?v=cq1";
 import { Arrivals } from "./arrivals.js?v=n3";
 import { ChatPane } from "./chat.js?v=cs1";
 import { CommentMarks } from "./comment-marks.js?v=cq1";
-import { CommentStore } from "./comment-store.js?v=n4";
+import { CommentStore } from "./comment-store.js?v=n5";
 import { CommentsPane, proposes } from "./comments.js?v=cq1";
 import { CommentPeek } from "./comment-peek.js?v=cq1";
 import { Conversation } from "./conversation.js?v=cs1";
@@ -32,19 +32,20 @@ import { Figures, isFigure } from "./figure-store.js?v=n1K";
 import { FigureView } from "./figure-view.js?v=n7";
 import { FlowEditor } from "./flow-editor.js?v=30VGG";
 import { paragraphInHand } from "./focus.js?v=n1";
-import { Files, titleOf } from "./files.js?v=n10L";
+import { Files, titleOf } from "./files.js?v=n12L";
 import { Journal } from "./journal.js?v=n1";
 import { LinkMoves } from "./link-moves.js?v=n1L";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
 import { noteExtensions } from "./notes.js?v=n2";
-import { Parts } from "./parts.js?v=n3";
+import { Parts } from "./parts.js?v=n4";
 import { sizeRail } from "./rail-width.js?v=n1";
 import { Reading, versionRows } from "./reading.js?v=n21";
 import { Ruler } from "./ruler.js?v=n3";
 import { SlidingPane } from "./slide.js?v=n6";
 import { showExtension } from "./show-marks.js?v=n3";
 import { answerAsPart, Show } from "./show.js?v=n13";
+import { Splits } from "./splits.js?v=sp2";
 import { SidePane } from "./side.js?v=n7";
 import { SmallScreen } from "./small.js?v=s4";
 import { DocumentState } from "./state.js?v=n1";
@@ -60,6 +61,8 @@ import { Tickets } from "./tickets-data.js?v=n4";
 const $ = (selector) => document.querySelector(selector);
 const CONFIG = window.vesselConfig || {};
 const parts = new Parts(), solo = parts.mine;      // `solo`: this window is one part alone
+// A pane beside another is this page in a frame, with a document and nothing else; `outer` is the page around it (splits.js).
+const outer = solo === "page" ? window.parent.vesselSplits : null;
 // What Features has switched off here. The server stops answering for those parts; the page leaves them out.
 const OFF = new Set(CONFIG.off || []);
 const LAST_KEY = "vwn_last";
@@ -129,6 +132,7 @@ let small = null;      // the phone's and the upright tablet's layout, once the 
 let morning = null;      // the Morning page (morning.js), where it is switched on
 let code = null;      // VS Code and its tours (code-tour.js), likewise
 const stay = () => { morning?.still(); code?.still(); };      // either covers the document
+let splits = null;      // the panes beside each other, in a window that has them
 let show = null;         // the assistant pointing at a passage (show.js), in a window that has a document
 function showTitle(path) {
   $("#title button").textContent = path ? titleOf(path) : "No document open";
@@ -161,8 +165,10 @@ const documents = new Documents({
     reading.opened(!reopened);
     show?.attach(documents.active?.view ?? null, reopened);
     bookBar.show(path);
+    splits?.homeOpened();
     if (!path) return stay();
     countWords(documents.active.view.state);
+    if (outer) { outer.opened(window, path); return; }
     localStorage.setItem(LAST_KEY, path);
     localStorage.setItem(RECENT_KEY, JSON.stringify([path, ...recent().filter((p) => p !== path)].slice(0, RECENT)));
     workspaces.opened(path);
@@ -176,6 +182,8 @@ const documents = new Documents({
     commentStore.open(null); marks.attach(null); show?.attach(null);
     reading.opened(); showTitle(null); files.showCurrent(null); showStatus("", "saved"); $("#words").textContent = "";
     bookBar.show(null);
+    if (outer) { outer.gone(window); return; }
+    splits?.homeOpened();
     history.replaceState(null, "", location.pathname);
     stay();
   },
@@ -279,12 +287,13 @@ const books = new Books();
 const bookBar = new BookBar(books, $(".book-bar"), { documents, ask, notice, onAdded: () => files.sync() });
 const linkMoves = new LinkMoves($("#link-moves"), { notice });
 const files = new Files({ tree: $("#tree"), menu: $("#row-menu"), documents, askName, choose, notice, workspaces, onMoved: (move) => linkMoves.moved(move),
-  entry: (row) => picker.entryFor(row), more: (row) => bookBar.entries(row), onList(list) { fillPalette(); figures.list(list.documents); books.load().catch(() => {}); } });
+  entry: (row) => picker.entryFor(row), open: (path) => (splits ?? documents).open(path), leave: async (match) => !splits || splits.stored(match),
+  more: (row) => [...(splits?.roomy && row.kind === "doc" ? [{ label: "Open beside", run: () => splits.beside(row.path) }] : []), ...bookBar.entries(row)], onList(list) { fillPalette(); figures.list(list.documents); books.load().catch(() => {}); } });
 new Journal($("#today"), { documents, notice, here: solo !== "documents", async onOpen(path) { await files.sync(); files.reveal(path); } });
 // Coming into a workspace opens the document it was last on, or its folder where VS Code is on show.
 let inWorkspace = workspaces.chosen;
 workspaces.addEventListener("changed", () => {
-  if (workspaces.chosen === inWorkspace) return;
+  if (workspaces.chosen === inWorkspace || outer) return;
   inWorkspace = workspaces.chosen;
   if (code?.shown) return;
   const path = workspaces.opening();
@@ -317,11 +326,13 @@ const beside = (name, hooks = {}) => {
 };
 
 // ---- comments ----
-const commentStore = new CommentStore();
+const commentStore = new CommentStore(outer?.events);
 const marks = new CommentMarks(commentStore, { onOpen: (id) => comments.open(id), onChange: () => comments.draw() });
+// In a pane's frame: comments are read and written beside the page's own pane, so the document goes there.
+const toHome = () => notice("Comments are beside the main pane.", "Show this document there", () => outer.bring(window));
 const comments = new CommentsPane($(".comments"), {
   store: commentStore, marks, reading, documents, preview: $("#preview"), assistant: CONFIG.assistant || "Assistant", notice,
-  onShow: () => side.show("comments"),
+  onShow: () => { if (outer) toHome(); else side.show("comments"); },
   onReach() { if (isFigure(documents.active?.path)) figureView.showSource(true); },
   onCount(count) {
     const badge = $('.top [data-part="comments"] .count');
@@ -338,6 +349,18 @@ commentStore.addEventListener("news", ({ detail }) => {
   }
 });
 new CommentPeek([$("#editor"), $("#preview")], { store: commentStore, assistant: CONFIG.assistant || "Assistant" });
+
+// ---- panes beside each other ----
+if (!solo) {
+  // Each pane holds a stream of its document open, and over plain HTTP a browser has six connections for all of a site.
+  const [entry] = performance.getEntriesByType("navigation"), many = !!entry && entry.nextHopProtocol !== "http/1.1";
+  splits = new Splits({ stage: $("#stage"), main: $("main"), list: $("#tree"), notice, titleOf, most: many ? 6 : 2, events: commentStore,
+    home: { path: () => documents.path ?? documents.opening, open: (path) => documents.open(path), covered: () => (morning?.shown ? "Morning" : code?.shown ? "Code" : null),
+      uncover: () => $(morning?.shown ? "#morning-btn" : "#code-btn").click() },
+    onActive: (path) => files.showCurrent(morning?.shown || code?.shown ? null : path),
+    outer: { ask: askInChat, key(key) { if (key === "k") $("#palette").open = true; else if (key === "j" && chat) side.toggle("chat"); else if (key === "\\") toggleList(); else if (key === "f") view.toggle("focus"); } } });
+  window.vesselSplits = Object.assign(splits, splits.outer);
+}
 
 // ---- the chat ----
 let chat = null;
@@ -380,6 +403,7 @@ $("#add-menu").addEventListener("action", ({ detail: { value } }) => $("#add-men
 // ---- what a selected passage offers ----
 // Puts words above the chat's box, for a question about them. False where there is no chat.
 function askInChat(passage) {
+  if (outer) return outer.ask(passage);
   if (!chat) return false;
   if (parts.isOut("chat")) parts.ask(passage);      // its window takes it, and comes forward where the browser lets it
   else { side.show("chat"); chat.ask(passage); }
@@ -398,7 +422,7 @@ function setUpPassageMenu() {
   });
   menu.addEventListener("action", ({ detail: { value } }) => {
     const { passage, selected, comment, rendered } = menu.api.getPayload();
-    if (value === "comment") comments.compose(comment);
+    if (value === "comment") { if (outer) toHome(); else comments.compose(comment); }
     else if (value === "ask") askInChat(passage);
     else {      // the clipboard API needs https, which the tailnet address is not
       if (rendered) document.addEventListener("copy", (e) => { e.clipboardData.setData("text/plain", selected); e.preventDefault(); }, { once: true });
@@ -459,6 +483,8 @@ const COMMANDS = {
   "Larger text": () => resizeText(1),
   "Smaller text": () => resizeText(-1),
   "Save now": () => documents.active?.save(),
+  "Put this document in a second pane": () => { if (documents.path) splits?.beside(documents.path); },
+  "Close this pane": () => splits?.close(),
   "Preview or write": () => reading.setPreview(!reading.preview),
   "Open the current writer": () => $("#classic").click(),
 };
@@ -488,7 +514,7 @@ function fillPalette() {
 $("#palette ui-command").addEventListener("action", ({ detail: { value } }) => {
   $("#palette").open = false;
   const target = value.slice(value.indexOf(":") + 1);
-  if (value.startsWith("open:")) documents.open(target); else if (value.startsWith("ticket:")) showTicket(target); else COMMANDS[target]();
+  if (value.startsWith("open:")) (splits ?? documents).open(target); else if (value.startsWith("ticket:")) showTicket(target); else COMMANDS[target]();
 });
 $("#palette").addEventListener("openchange", (e) => {
   if (!e.detail.value) return;
@@ -499,6 +525,12 @@ $("#palette").addEventListener("openchange", (e) => {
   tickets?.refreshNames();      // made or renamed elsewhere since
 });
 
+// In a pane's frame, the keys for what is around it go to the page that has it.
+if (outer) window.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || !(e.shiftKey ? ["f"] : ["k", "j", "\\"]).includes(e.key.toLowerCase())) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  outer.key(e.key.toLowerCase());
+}, true);
 document.addEventListener("keydown", (e) => {
   const covered = morning?.shown || code?.shown;      // the document is under the Morning page or VS Code: nothing is done to it unseen
   // Escape leaves an earlier version, when nothing nearer wants the key: an open menu or dialog, a pane that is out, the page alone.
@@ -510,7 +542,7 @@ document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.code === "KeyN") { e.preventDefault(); files.create("document"); }
   if (e.code === "KeyM" && e.altKey && (e.ctrlKey || e.metaKey)) {
     const selected = !covered && comments.selected();
-    if (selected) { e.preventDefault(); comments.compose(selected); }
+    if (selected) { e.preventDefault(); if (outer) toHome(); else comments.compose(selected); }
   }
   if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
   if (e.key === "s") { e.preventDefault(); documents.active?.save(); }
@@ -551,8 +583,8 @@ await Promise.all(["ui-tree", "ui-resizable", "ui-menu", "ui-tabs", "ui-popover"
   ...(hasTickets ? ["ui-select", "ui-toggle-group", "ui-segmented-control", "ui-alert-dialog"] : [])].map((tag) => customElements.whenDefined(tag)));
 if (solo) {      // one part alone: it has the window, and nothing else is set up
   document.body.classList.add("part");
-  $("#solo").append($({ documents: ".docs", chat: ".chat", tickets: ".tickets", figures: ".figures", terminal: ".terminal" }[solo]));
-  documents.open = (path) => parts.openDocument(path);      // a document chosen here opens in the writer's own window
+  $("#solo").append($({ page: "#stage", documents: ".docs", chat: ".chat", tickets: ".tickets", figures: ".figures", terminal: ".terminal" }[solo]));
+  if (!outer) documents.open = (path) => parts.openDocument(path);      // a document chosen here opens in the writer's own window
 }
 if (hasChat && (!solo || solo === "chat")) setUpChat();
 if (CONFIG.relay && !solo) setUpStatus();      // each of its parts hides itself where the server does not answer for it
@@ -623,4 +655,9 @@ const wanted = [address.get("doc"), workspaces.opening(), localStorage.getItem(L
 if (wanted && !solo) documents.open(wanted);
 if (address.has("morning") && !solo) morning?.show(address.get("morning"), { push: false });
 if (address.has("code")) code?.show({ push: false });
+splits?.start((path) => files.has(path));
+if (outer) {
+  const page = { open: (path) => documents.open(path), settle: async () => (documents.active ? documents.active.settle() : true) };
+  documents.open(outer.here(window, page) ?? address.get("doc"));
+}
 window.vesselNext = { documents, files, parts, figureView, kits };      // for the browser tests

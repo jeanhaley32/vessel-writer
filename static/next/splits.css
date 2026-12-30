@@ -1,0 +1,40 @@
+/* Panes beside each other (splits.js). With one pane the stage is only a box around the page. */
+.next #stage { position: relative; height: 100%; min-width: 0; }
+.next #stage.split > :is(main, .split-frame, .split-tab) { position: absolute; }
+.next .split-frame { border: 0; background: var(--surface); }
+.next #stage:not(.split) > :is(.split-frame, .split-tab) { display: none; }
+
+/* the tab: the pane's name, and what it is moved by */
+.next .split-tab { display: flex; align-items: stretch; background: var(--bg); border-bottom: 1px solid var(--rule); overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+.next .split-handle { display: flex; align-items: center; gap: var(--s-1); min-width: 0; max-width: 100%; padding: 0 var(--s-1) 0 var(--s-3); border-right: 1px solid var(--rule); border-top: 2px solid transparent;
+  color: var(--ink-3); font: var(--fs-1) var(--ui); }
+.next .split-tab[data-active] .split-handle { border-top-color: var(--accent); background: var(--surface); color: var(--ink); }
+.next .split-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.next .split-tab.moving { opacity: .55; cursor: grabbing; }
+.next .split-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.next .split-close { width: 20px; height: 20px; flex: none; padding: 0; border: 0; border-radius: var(--r); background: none; color: var(--ink-3); font: var(--fs-3)/1 var(--ui); cursor: pointer; }
+.next .split-close:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); }
+
+/* between two panes: a hair's line, with room around it for the pointer */
+.next .split-divider { position: absolute; z-index: 3; touch-action: none; }
+.next .split-divider[data-dir="row"] { width: 9px; margin-left: -4px; cursor: col-resize; }
+.next .split-divider[data-dir="column"] { height: 9px; margin-top: -4px; cursor: row-resize; }
+.next .split-divider::after { content: ""; position: absolute; background: var(--rule); }
+.next .split-divider[data-dir="row"]::after { inset: 0 4px; }
+.next .split-divider[data-dir="column"]::after { inset: 4px 0; }
+.next .split-divider:is(:hover, :focus-visible, :active) { outline: 0; }
+.next .split-divider:is(:hover, :focus-visible, :active)::after { background: var(--accent); }
+
+/* while something is dragged: over every pane, so that a frame does not take the pointer, and lit where it would go */
+.next .split-over { position: absolute; inset: 0; z-index: 30; }
+.next .split-lit { position: absolute; pointer-events: none; background: color-mix(in srgb, var(--accent) 22%, transparent); border: 2px solid var(--accent); border-radius: var(--r); transition: all .09s ease-out; }
+.next .split-over[hidden], .next .split-lit[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .next .split-lit { transition: none; } }
+
+/* a phone and an upright tablet: the page alone, laid out by small.css as if the stage were not there */
+@media (max-width: 760px), ((any-pointer: coarse) and (max-width: 1024px)) {
+  body.next:not(.part) #stage { display: contents; }
+}
+
+/* the page of a pane, in its frame: the document and its own bar */
+.part #solo > #stage { height: 100%; }

@@ -20,7 +20,7 @@
 <link rel="stylesheet" href="static/tokens.css?v=nc2">
 <link rel="stylesheet" href="static/style.css?v=slow2">
 <link rel="stylesheet" href="static/code.css?v=cf1">
-<link rel="stylesheet" href="static/wren/m12-type.css?v=meas2">
+<link rel="stylesheet" href="static/wren/m12-type.css?v=meas3">
 <link rel="stylesheet" href="static/wren/m17-journal.css?v=bj1">
 <link rel="stylesheet" href="static/wren/m19-links.css?v=dl2">
 <link rel="stylesheet" href="static/next/next.css?v=n29">
@@ -37,6 +37,7 @@
 <link rel="stylesheet" href="static/next/figure.css?v=n3PWX">
 <link rel="stylesheet" href="static/next/flow-editor.css?v=20">
 <link rel="stylesheet" href="static/next/figure-kits.css?v=n7V">
+<link rel="stylesheet" href="static/next/splits.css?v=sp1">
 <link rel="stylesheet" href="static/next/small.css?v=s3">
 <script type="module" src="static/vendor/ui-sdk/web.js"></script>
 </head>
@@ -144,7 +145,7 @@
     </ui-resizable-panel>
     <ui-resizable-handle aria-label="Resize the document list"></ui-resizable-handle>
     <ui-resizable-panel min-size="320px">
-      <main>
+      <div id="stage"><main>
         <div class="page-bar">
           <span id="where"></span><h1 id="title"><button type="button" title="Rename this document" disabled>No document open</button></h1>
           <button type="button" class="tool" id="show-back" title="Back to where you were before the page was moved" hidden>&#8592; Back<span> to where you were</span></button>
@@ -189,7 +190,7 @@
           </ui-popover>
           <button type="button" class="tool after" title="Next page"></button>
         </nav>
-      </main>
+      </main></div>
     </ui-resizable-panel>
     <ui-resizable-handle id="side-handle" aria-label="Resize the side pane"></ui-resizable-handle>
     <ui-resizable-panel id="side-pane" default-size="360px" min-size="280px" max-size="60" collapsible>
@@ -580,6 +581,6 @@
   <script src="static/markdown.js?v=md3"></script>
   <script src="static/diagrams.js?v=slow1"></script>
   <script src="static/typst-figures.js?v=tf5J"></script>
-  <script type="module" src="static/next/next.js?v=n145"></script>
+  <script type="module" src="static/next/next.js?v=n147"></script>
 </body>
 </html>

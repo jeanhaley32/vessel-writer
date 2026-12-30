@@ -18,6 +18,7 @@ export class Parts extends EventTarget {
   constructor() {
     super();
     const asked = new URLSearchParams(location.search).get("part");
+    if (asked === "page" && window.parent !== window) { this.mine = "page"; this.#channel = null; return; }      // a pane beside another (splits.js), no window
     if (Object.hasOwn(PARTS, asked || "")) this.mine = asked;
     if (!this.#channel) return;
     this.#channel.onmessage = ({ data }) => (this.mine ? this.#asPart(data) : this.#asWriter(data));

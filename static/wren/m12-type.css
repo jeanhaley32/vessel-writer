@@ -80,10 +80,11 @@ body.wren .rendered th { background: var(--bg); font-weight: 600; }
 @media (max-width: 760px) {
   body.wren .cm-editor .cm-content { padding: var(--s-5) 20px var(--s-6); }
   body.wren #preview.rendered { --pad-top: var(--s-5); padding: var(--pad-top) max(20px, calc(50% - 260px)) var(--s-6); }
-  body.wren .cm-editor .cm-line.cm-md-h1 { font-size: 1.28em; line-height: 1.2; }
-  body.wren .cm-editor .cm-line.cm-md-h2 { font-size: 1em; }
-  body.wren .rendered h1 { font-size: calc(var(--page-fs) * 1.28); line-height: 1.2; }
-  body.wren .rendered h2 { font-size: var(--page-fs); margin-top: var(--s-5); }
+  /* not in a pane beside another (.part), whose headings are those of the pane it is beside */
+  body.wren:not(.part) .cm-editor .cm-line.cm-md-h1 { font-size: 1.28em; line-height: 1.2; }
+  body.wren:not(.part) .cm-editor .cm-line.cm-md-h2 { font-size: 1em; }
+  body.wren:not(.part) .rendered h1 { font-size: calc(var(--page-fs) * 1.28); line-height: 1.2; }
+  body.wren:not(.part) .rendered h2 { font-size: var(--page-fs); margin-top: var(--s-5); }
 }
 
 /* Comments in the text: the design's yellow mark and underline for every kind, no glyph (the thread beside it carries the kind); text the assistant wrote takes the --agent tint */

@@ -21,9 +21,15 @@ export class CommentStore extends EventTarget {
   #asked = 0; #timer = null; #lost = true;
   #flags = Promise.resolve();
 
-  constructor() {
+  // `from`: another page's store, whose stream this one hears instead of holding one (a pane in a frame, splits.js).
+  constructor(from = null) {
     super();
-    this.#connect();
+    if (!from) { this.#connect(); return; }
+    this.#lost = false;
+    const heard = ({ detail }) => { this.#tell("stream", detail); this.#receive(detail); };
+    const back = () => { this.#load(); this.#tell("connected"); };
+    from.addEventListener("stream", heard); from.addEventListener("connected", back);
+    window.addEventListener("pagehide", () => { from.removeEventListener("stream", heard); from.removeEventListener("connected", back); });
   }
 
   // `reopened`: the same document on a new session (a restart, a rename), so what is here stays until it is read again.
