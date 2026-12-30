@@ -52,7 +52,8 @@ What each part does and the rules it follows. The [README](../README.md) is the 
   the document's last change. Names are cleaned from the stored paths, so
   unpacking can never write outside the folder (no absolute path, `..`,
   backslash, NUL or drive letter; paths that clean to the same name get
-  ` (2)`, ` (3)`). A zip is built in a temporary file and streamed, and an
+  ` (2)`, ` (3)`, and so does a document named as a folder in the zip, so that
+  it unpacks). A zip is built in a temporary file and streamed, and an
   export of more than 5,000 documents or 500 MB of text is refused with a 413
   that says to export a smaller folder. It only reads: it is open wherever
   `GET /api/doc` is (the owner, the assistant's token, a guest in their own

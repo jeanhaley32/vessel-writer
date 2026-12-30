@@ -74,14 +74,17 @@ def _numbered(name: str, n: int) -> str:
 
 
 class _Names:
-    """Entry names handed out so far. Two paths can clean to one name, so the later one is numbered."""
+    """Entry names handed out so far. Two paths can clean to one name, so the later one is numbered. So is a file
+    named as one of the `folders`, which could not be unpacked beside it; its number passes over `documents`, the
+    names that others are to have."""
 
-    def __init__(self):
+    def __init__(self, folders: set[str] = frozenset(), documents: set[str] = frozenset()):
         self.taken: set[str] = set()
+        self.folders, self.documents = folders, documents
 
     def file(self, name: str) -> str:
         n, candidate = 1, name
-        while candidate in self.taken:
+        while candidate in self.taken or candidate in self.folders or (n > 1 and candidate in self.documents):
             n += 1
             candidate = _numbered(name, n)
         self.taken.add(candidate)
@@ -188,7 +191,9 @@ def build_zip_file(vfs: VFS, folder: str = "", spool_dir=None):
     out = tempfile.SpooledTemporaryFile(max_size=SPOOL_BYTES, dir=spool_dir)
     try:
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
-            names, total, unreadable = _Names(), 0, []
+            entries = {d["path"]: entry_name(top, d["path"][strip:]) for d in documents}
+            folders = _occupied(list(entries.values())) | _occupied([entry_name(top, r[strip:]) + "/" for r in rows])
+            names, total, unreadable = _Names(folders, set(entries.values())), 0, []
             for meta in documents:
                 try:
                     doc = vfs.read(meta["path"], live_only=True)
@@ -197,7 +202,7 @@ def build_zip_file(vfs: VFS, folder: str = "", spool_dir=None):
                     continue
                 if doc is None:         # deleted while the zip was being built
                     continue
-                total += _add_document(zf, names.file(entry_name(top, meta["path"][strip:])), doc["content"],
+                total += _add_document(zf, names.file(entries[meta["path"]]), doc["content"],
                                        doc["updated_at"])
                 if total > MAX_BYTES:
                     raise TooLarge(f"more than {MAX_BYTES // (1024 * 1024)} MB of text is more than one download "

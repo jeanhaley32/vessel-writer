@@ -163,6 +163,23 @@ class ExporterTest(unittest.TestCase):
         names = sorted(n.split("/", 1)[1] for n in self.zip().namelist())
         self.assertEqual(names, ["d/a_b", "d/a_b (2).md", "d/a_b (3).md", "d/a_b.md"])
 
+    def test_a_document_named_as_a_folder_is_numbered_so_that_the_zip_unpacks(self):
+        self.save("design/y.md", "design", "a/b/c.md", "a/b", "a/e", "bare")
+        self.vfs.mkdir("bare")                  # an empty folder is one too
+        self.save("f/x.md", "f", "f (2)")       # the next number is a document of its own, which keeps its name
+        self.save("g/x.md", "g", "g (2)/x.md")  # and here it is a folder
+        archive = self.zip()
+        out = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out)
+        archive.extractall(out)
+        [top] = out.iterdir()
+        files = {p.relative_to(top).as_posix(): p.read_text() for p in top.rglob("*") if p.is_file()}
+        self.assertEqual(files, {name: f"text of {path}\n" for name, path in (
+            ("design (2)", "design"), ("design/y.md", "design/y.md"), ("a/b (2)", "a/b"), ("a/b/c.md", "a/b/c.md"),
+            ("a/e", "a/e"), ("bare (2)", "bare"), ("f (3)", "f"), ("f (2)", "f (2)"), ("f/x.md", "f/x.md"),
+            ("g (3)", "g"), ("g/x.md", "g/x.md"), ("g (2)/x.md", "g (2)/x.md"))})
+        self.assertTrue((top / "bare").is_dir())
+
     def test_non_ascii_names_survive_in_the_zip(self):
         self.save("café/日本語.md")
         self.assertTrue(self.zip().namelist()[0].endswith("café/日本語.md"))
