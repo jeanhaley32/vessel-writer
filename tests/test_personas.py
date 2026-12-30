@@ -157,6 +157,16 @@ class Signed(Case):
         waiting = self.inbox(self.a)
         self.assertEqual([(w["kind"], w["unanswered"], w["thread"][-1]["text"]) for w in waiting], [("decision", True, "Good. Do the second one too?")])
 
+    def test_comments_from_before_they_had_an_author_are_no_trouble(self):
+        self.server.stop()
+        state = Path(self.server.tmp) / "state/comments.json"
+        kept = json.loads(state.read_text()) if state.exists() else {"by_path": {}, "meta": {}}
+        kept["by_path"]["Old.md"] = [{"id": "old", "path": "Old.md", "text": "From long ago", "quote": "x", "line": None, "kind": "note", "at": 1.0}]
+        state.write_text(json.dumps(kept))
+        self.server = Server(env_extra={"WRITER_STATE_DIR": str(state.parent), "WRITER_OWNER_NAME": "Sam"})
+        self.addCleanup(self.server.stop)
+        self.assertEqual((self.call("GET", "/api/me", key=self.a)[0], self.inbox(self.a), self.call("GET", "/api/personas")[0]), (200, [], 200))
+
     def test_an_inbox_can_be_waited_for(self):
         ident, got = self.comment(self.a), []
         waits = threading.Thread(target=lambda: got.append((self.call("GET", "/api/inbox?wait=10", key=self.a)[1]["waiting"], time.time())))

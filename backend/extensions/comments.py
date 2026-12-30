@@ -518,7 +518,7 @@ OWNER, ASSISTANT = siteconfig.OWNER_NAME, siteconfig.ASSISTANT_NAME
 
 def _name(entry: dict) -> str:
     """Who wrote a comment or a reply: the owner, a named assistant, or the assistant."""
-    return OWNER if entry["author"] == "jean" else entry.get("as") or ASSISTANT
+    return OWNER if entry.get("author") == "jean" else entry.get("as") or ASSISTANT
 
 
 # ---- several assistants (personas.py): each hears what is for it ----
@@ -571,9 +571,11 @@ def inbox(ident: str) -> list[dict]:
     waiting = []
     for path, comments in _by_path.items():
         for c in comments:
+            if ident not in (c.get("untold"), c.get("to")):      # nor are the oldest looked into, which lack what is asked below
+                continue
             said = [c, *c.get("replies", [])]
             about = {"path": path, "id": c["id"], "quote": c.get("quote"), "line": c.get("line"), **({"anchor": c["anchor"]} if "anchor" in c else {})}
-            thread = [{"who": _name(e), "text": e["text"], "at": e["at"]} for e in said if e["text"]]
+            thread = [{"who": _name(e), "text": e["text"], "at": e["at"]} for e in said if e.get("text")]
             if c.get("untold") == ident:      # with the thread where the owner wrote in it and then decided: that was not answered
                 waiting.append({**about, **({"thread": thread, "unanswered": True} if said[-1]["author"] == "jean" else {}), "kind": "decision", "decision": c.get("decision"), "proposal": c.get("proposal"), "at": c.get("decided_at") or c["at"]})
             elif not c.get("archived") and c.get("to") == ident and said[-1]["author"] == "jean":
