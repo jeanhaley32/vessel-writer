@@ -727,6 +727,8 @@ def place(date: str, key: str) -> dict:
         part = next((part for part in talk.PARTS if key in book.rows(date)[part]), None)
         if part is None:
             raise HTTPException(404, f"the morning of {date} has no row with that id")
+        if _handled(date, book, part, key) and key not in {one["id"] for one in book.day(date).get("three", [])}:
+            raise HTTPException(404, "that is handled, and off the page")
         private = book.rows(date)[part][key].get("private") or (
             _talked(book, date, part, key) and book.private(book.run(date, part, key), part, key))
         found.update(part=part, hidden=bool(private) and _hiding())

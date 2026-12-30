@@ -590,6 +590,7 @@ class ItemsTest(Case):
             self.put(value)
             self.assertNotIn(ident, self.numbers(self.get()), "nor after another put of the day")
             found = self.item(before[ident])
+            self.assertEqual(self.call("POST", "/api/show", {"morning": True, "row": ident})[0], 404)
             self.assertEqual((found["part"], found["id"], found["where"], found["handled"], found["messages"][0]["text"]), (part, ident, "off", True, "Dealt with."))
         self.put({**full_of_rows(day()), "alerts": {**full_of_rows(day())["alerts"], "items": []}})
         self.assertNotIn("a1", self.numbers(self.get()), "nor as one no longer listed")
