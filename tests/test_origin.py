@@ -258,11 +258,12 @@ class AppTest(unittest.TestCase):
         self.assertEqual([status for status, _ in answers], [403, 403, 403, 200, 200, 200])
 
     def test_a_guest_instance_refuses_the_same_and_keeps_its_own_writes(self):
+        token = {"authorization": "Bearer t"}
         answers = self.app([
-            ["PUT", "/api/doc", {"host": HOST, "origin": "http://other.example"}, {"path": "a.md", "content": "x"}],
-            ["PUT", "/api/doc", MINE, {"path": "a.md", "content": "x"}],
-            ["GET", "/api/activity", MINE, None],
-        ], WRITER_GUEST="1")
+            ["PUT", "/api/doc", {"host": HOST, "origin": "http://other.example", **token}, {"path": "a.md", "content": "x"}],
+            ["PUT", "/api/doc", {**MINE, **token}, {"path": "a.md", "content": "x"}],
+            ["GET", "/api/activity", {**MINE, **token}, None],
+        ], WRITER_GUEST="1", WRITER_TOKEN="t")
         self.assertEqual([status for status, _ in answers], [403, 200, 404])
 
 

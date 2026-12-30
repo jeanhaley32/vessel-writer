@@ -146,8 +146,8 @@ class GateTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.project, True)
         self.env = {"WRITER_TICKETS": "1", "WRITER_TICKETS_DIR": self.project, "WRITER_BD": fake_bd(self.bin)}
 
-    def server(self, token=None, **extra):
-        server = Server(token=token, env_extra={**self.env, **extra})
+    def server(self, token=None, signed_in=False, **extra):
+        server = Server(token=token, signed_in=signed_in, env_extra={**self.env, **extra})
         self.addCleanup(server.stop)
         return server
 
@@ -176,7 +176,7 @@ class GateTest(unittest.TestCase):
         self.assertEqual(server.request("GET", "/api/tickets")[0], 200)
 
     def test_a_guest_instance_has_no_tickets_without_a_directory_of_its_own(self):
-        server = self.server(WRITER_GUEST="1")
+        server = self.server(signed_in=True, WRITER_GUEST="1")
         for method, path in self.ROUTES:
             self.assertEqual(server.request(method, path, {} if method != "GET" else None)[0], 404, (method, path))
         config = json.loads(server.request("GET", "/")[1].split("window.vesselConfig = ")[1].split(";</script>")[0])

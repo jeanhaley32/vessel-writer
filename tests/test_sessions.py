@@ -25,7 +25,8 @@ class Writer(unittest.TestCase):
     ENV: dict = {}
 
     def setUp(self):
-        self.server = Server(env_extra={"LISTEN_INJECT_URL": "http://127.0.0.1:9/never", **self.ENV})
+        self.server = Server(signed_in="WRITER_GUEST" in self.ENV,
+                             env_extra={"LISTEN_INJECT_URL": "http://127.0.0.1:9/never", **self.ENV})
         self.addCleanup(self.server.stop)
 
     def call(self, method, path, body=None):
@@ -45,7 +46,8 @@ class Writer(unittest.TestCase):
 
     def watch(self, path):
         """The sync stream of a tab, as a function giving the next thing it is told about its session."""
-        stream = urllib.request.urlopen(f"{self.server.base}/api/ysync?" + urlencode({"path": path, "v": 2}), timeout=5)
+        url = f"{self.server.base}/api/ysync?" + urlencode({"path": path, "v": 2})
+        stream = urllib.request.urlopen(urllib.request.Request(url, headers=self.server.headers), timeout=5)
         self.addCleanup(stream.close)
 
         def told():

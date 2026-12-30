@@ -229,7 +229,7 @@ class GuestOffTest(unittest.TestCase):
         beads_project(self.a.beads)
 
     def assert_off(self, **env):
-        server = Server(env_extra={**SAFE_ENV, "WRITER_BD": fake_bd(self.bin), **self.a.environ(**env)})
+        server = Server(signed_in=True, env_extra={**SAFE_ENV, "WRITER_BD": fake_bd(self.bin), **self.a.environ(**env)})
         try:
             for method, path in ROUTES:
                 self.assertEqual(server.request(method, path, {} if method != "GET" else None)[0], 404, (env, method, path))
@@ -241,8 +241,8 @@ class GuestOffTest(unittest.TestCase):
 
     def test_the_flag_without_a_directory_of_its_own_is_off_even_with_the_owners_directory_set(self):
         owner = beads_project(self.a.owner)
-        server = Server(env_extra={**SAFE_ENV, "WRITER_BD": fake_bd(self.bin), "WRITER_GUEST": "1", "WRITER_TICKETS": "1",
-                                   "WRITER_TICKETS_DIR": str(owner)})
+        server = Server(signed_in=True, env_extra={**SAFE_ENV, "WRITER_BD": fake_bd(self.bin), "WRITER_GUEST": "1",
+                                                   "WRITER_TICKETS": "1", "WRITER_TICKETS_DIR": str(owner)})
         try:
             for method, path in ROUTES:
                 self.assertEqual(server.request(method, path, {} if method != "GET" else None)[0], 404, (method, path))
@@ -663,7 +663,7 @@ class GuestHomeConfigTest(unittest.TestCase):
         self.config = self.a.beads / ".home" / ".config" / "bd" / "config.yaml"
 
     def serve(self, **extra):
-        server = Server(env_extra={**SAFE_ENV, "WRITER_BD": fake_bd(self.bin), **self.a.environ(**extra)})
+        server = Server(signed_in=True, env_extra={**SAFE_ENV, "WRITER_BD": fake_bd(self.bin), **self.a.environ(**extra)})
         self.addCleanup(server.stop)
         return server
 
@@ -724,7 +724,7 @@ class GuestRateSettingsTest(unittest.TestCase):
         beads_project(self.a.beads)
 
     def serve(self, **extra):
-        server = Server(env_extra={**SAFE_ENV, "WRITER_BD": fake_bd(self.bin), **self.a.environ(**extra)})
+        server = Server(signed_in=True, env_extra={**SAFE_ENV, "WRITER_BD": fake_bd(self.bin), **self.a.environ(**extra)})
         self.addCleanup(server.stop)
         return server
 
@@ -775,7 +775,7 @@ class GuestProjectNotSetUpTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.bin, True)
 
     def serve(self):
-        server = Server(env_extra={**SAFE_ENV, "WRITER_BD": fake_bd(self.bin), **self.a.environ()})
+        server = Server(signed_in=True, env_extra={**SAFE_ENV, "WRITER_BD": fake_bd(self.bin), **self.a.environ()})
         self.addCleanup(server.stop)
         return server
 
@@ -887,7 +887,7 @@ class RealGuestBeadsTest(unittest.TestCase):
         (cls.real_home / ".gitconfig").write_text(REAL_GIT_CONFIG)
         for path, prefix in ((cls.a.owner, "own"), (cls.a.area, "up"), (cls.a.beads, "gst")):
             init_project(path, prefix, cls.scratch_home)
-        cls.server = Server(env_extra={**SAFE_ENV, **cls.a.environ(WRITER_TICKETS_DIR=str(cls.a.owner), HOME=str(cls.real_home),
+        cls.server = Server(signed_in=True, env_extra={**SAFE_ENV, **cls.a.environ(WRITER_TICKETS_DIR=str(cls.a.owner), HOME=str(cls.real_home),
                                                                   USER="realuser", LOGNAME="realuser", WRITER_OWNER_NAME="Holly")})
 
     @classmethod
@@ -999,7 +999,7 @@ class RealBdWalkUpTest(unittest.TestCase):
         self.assertEqual([t["id"] for t in json.loads(out.stdout)], [self.above], "this is the leak the check prevents")
 
     def test_the_writer_refuses_it_and_the_tickets_above_are_not_shown(self):
-        server = Server(env_extra={**SAFE_ENV, **self.a.environ(HOME=str(self.home))})
+        server = Server(signed_in=True, env_extra={**SAFE_ENV, **self.a.environ(HOME=str(self.home))})
         self.addCleanup(server.stop)
         status, body, _ = server.request("GET", "/api/tickets")
         self.assertEqual(status, 503, body)

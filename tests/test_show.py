@@ -338,6 +338,7 @@ class TokenTest(Case):
 
 
 class GuestTest(Case):
+    token = "t"
     env = {"WRITER_GUEST": "1"}
 
     def test_a_guest_instance_has_none_of_it(self):

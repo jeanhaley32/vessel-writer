@@ -64,7 +64,7 @@ def random_client_id():
 @unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
 class GuestPageTest(unittest.TestCase):
     def test_guest_gets_no_activity_feed_even_when_enabled(self):
-        server = Server(env_extra={"WRITER_GUEST": "1", "ACTIVITY_ENABLED": "1"})
+        server = Server(signed_in=True, env_extra={"WRITER_GUEST": "1", "ACTIVITY_ENABLED": "1"})
         try:
             status, body, _ = server.request("GET", "/api/activity/stream")
             self.assertEqual((status, body), (204, ""))
@@ -72,7 +72,7 @@ class GuestPageTest(unittest.TestCase):
             server.stop()
 
     def test_guest_terminal_path_is_refused(self):
-        server = Server(env_extra={"WRITER_GUEST": "1"})
+        server = Server(signed_in=True, env_extra={"WRITER_GUEST": "1"})
         try:
             for path in ("/term", "/term/", "/term/ws", "/term/token", "/api/activity", "/api/activity/other"):
                 self.assertEqual(server.request("GET", path)[0], 404, path)
@@ -81,7 +81,7 @@ class GuestPageTest(unittest.TestCase):
 
     def test_guest_has_no_lessons(self):
         scratch = tempfile.mkdtemp()
-        server = Server(env_extra={"WRITER_GUEST": "1", "LESSONS_PG_DSN": "", "LESSON_SCRIPT": f"{scratch}/w/script.json",
+        server = Server(signed_in=True, env_extra={"WRITER_GUEST": "1", "LESSONS_PG_DSN": "", "LESSON_SCRIPT": f"{scratch}/w/script.json",
                                    "LESSON_SCRIPT_STATE": f"{scratch}/state.json", "LESSON_WORLDS_DIR": scratch,
                                    "LISTEN_INJECT_URL": "http://127.0.0.1:9/never"})
         try:
@@ -96,7 +96,7 @@ class GuestPageTest(unittest.TestCase):
             shutil.rmtree(scratch, ignore_errors=True)
 
     def test_wren_page_hides_the_admin_views_from_a_guest_and_not_from_the_owner(self):
-        guest = Server(env_extra={"WRITER_GUEST": "1", "WRITER_UI": "wren"})
+        guest = Server(signed_in=True, env_extra={"WRITER_GUEST": "1", "WRITER_UI": "wren"})
         try:
             page = guest.request("GET", "/")[1]
             self.assertIn('id="wren-view-lessons"', page)
@@ -136,7 +136,7 @@ class GuestPageTest(unittest.TestCase):
                 self.assertIn("static/app.js", page, old)
         finally:
             server.stop()
-        guest = Server(env_extra={"WRITER_PAGE": "", "WRITER_GUEST": "1"})
+        guest = Server(signed_in=True, env_extra={"WRITER_PAGE": "", "WRITER_GUEST": "1"})
         try:
             self.assertNotIn("static/next/next.js", guest.request("GET", "/")[1])
         finally:
@@ -144,14 +144,14 @@ class GuestPageTest(unittest.TestCase):
 
     def test_the_next_page_is_the_owners_only(self):
         for env, status in (({}, 200), ({"WRITER_GUEST": "1"}, 404)):
-            server = Server(env_extra=env)
+            server = Server(signed_in=bool(env), env_extra=env)
             try:
                 self.assertEqual(server.request("GET", "/next")[0], status, env)
             finally:
                 server.stop()
 
     def test_guest_page_hides_the_rail_and_owner_page_does_not(self):
-        guest = Server(env_extra={"WRITER_GUEST": "1"})
+        guest = Server(signed_in=True, env_extra={"WRITER_GUEST": "1"})
         try:
             self.assertIn("#rail, #lesson-btn, .board-clear, .board-delete { display: none !important; }",
                           guest.request("GET", "/")[1])

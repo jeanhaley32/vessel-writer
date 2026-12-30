@@ -1,6 +1,7 @@
 """Owner authentication: one token, one owner.
 
 Off until a token exists, so an install on loopback behaves as it always has.
+A guest or a school instance never runs without one.
 Once WRITER_TOKEN is set (or the token file exists), every request needs either
 the session cookie a browser gets by logging in, or the token as a bearer
 header (scripts, the MCP adapter, Rodin's curl).
@@ -37,6 +38,7 @@ from pydantic import BaseModel
 
 import accessjwt
 import origincheck
+import school
 import siteconfig
 
 log = logging.getLogger("vessel-writer.auth")
@@ -160,9 +162,14 @@ class AuthMiddleware:
         tok = token()
         state = scope.setdefault("state", {})
         if not tok:
-            # No token: an instance reached only over the tailnet. Everyone who gets this far is the owner,
-            # except the peer instance, which still has to show its secret on its one route.
-            state["role"] = "peer" if _is_peer(request) else "owner"
+            # No token: the plain instance, reached only over the tailnet, where everyone who gets this far is the
+            # owner. The peer instance still has to show its secret on its one route.
+            if _is_peer(request):
+                state["role"] = "peer"
+            elif siteconfig.GUEST or school.enabled():
+                return await _refuse(scope, receive, send, 503, "this instance has no token, so it answers nobody")
+            else:
+                state["role"] = "owner"
             return await self.app(scope, receive, send)
         role = _role(request, tok)
         if role is None:

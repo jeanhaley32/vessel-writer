@@ -4,6 +4,7 @@ Needs the app's dependencies, so run it with the project's venv:
 
     .venv/bin/python -m unittest discover -s tests
 """
+import asyncio
 import http.cookiejar
 import json
 import os
@@ -16,6 +17,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "backend"))
@@ -35,7 +37,10 @@ def free_port():
 
 
 class Server:
-    def __init__(self, token=None, env_extra=None, state=None, app_dir=None, port=None):
+    def __init__(self, token=None, env_extra=None, state=None, app_dir=None, port=None, signed_in=False):
+        """signed_in: with a token, and every request made as the owner's browser, which a guest instance needs."""
+        token = token or (TOKEN if signed_in else None)
+        self.headers = {"Cookie": f"{auth.COOKIE}={auth._session_value(token)}"} if signed_in else {}
         self.tmp = tempfile.mkdtemp()
         self.port = port or free_port()
         for name, value in (state or {}).items():    # state files already there at start-up
@@ -71,7 +76,7 @@ class Server:
     def request(self, method, path, body=None, headers=None, opener=None):
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self.base + path, data=data, method=method,
-                                     headers={"Content-Type": "application/json", **(headers or {})})
+                                     headers={"Content-Type": "application/json", **self.headers, **(headers or {})})
         try:
             with (opener or urllib.request.build_opener()).open(req) as resp:
                 return resp.status, resp.read().decode(), resp.headers
@@ -193,6 +198,63 @@ class BindTest(unittest.TestCase):
             auth.check_bind("0.0.0.0")
         finally:
             del os.environ["WRITER_TOKEN"]
+
+
+@unittest.skipIf(auth is None, "needs the app's dependencies (run with .venv/bin/python)")
+class TokenRequiredTest(unittest.TestCase):
+    """Only the plain instance runs without a token."""
+
+    def setUp(self):
+        absent = mock.patch.object(auth, "TOKEN_FILE", Path(tempfile.mkdtemp()) / "absent")
+        for patch in (absent, mock.patch.object(auth, "_last_token", ""), mock.patch.dict(os.environ)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        for name in ("WRITER_TOKEN", "SCHOOL_MODE"):
+            os.environ.pop(name, None)
+
+    def answer(self, path="/api/tree", kind="http", headers=()):
+        """(what was sent back, the role the app was handed, or None when it was not reached)"""
+        reached, sent = [], []
+
+        async def app(scope, receive, send):
+            reached.append(scope["state"]["role"])
+
+        async def send(message):
+            sent.append(message)
+
+        scope = {"type": kind, "method": "GET", "path": path, "query_string": b"",
+                 "headers": [(b"host", b"127.0.0.1"), *headers]}
+        asyncio.run(auth.AuthMiddleware(app)(scope, None, send))
+        return sent, reached[0] if reached else None
+
+    def test_the_plain_instance_without_a_token_is_the_owners(self):
+        self.assertEqual(self.answer(), ([], "owner"))
+
+    def test_a_guest_or_school_instance_without_a_token_answers_nobody(self):
+        for guest, env in ((True, {}), (False, {"SCHOOL_MODE": "1"})):
+            with mock.patch.object(auth.siteconfig, "GUEST", guest), mock.patch.dict(os.environ, env):
+                for path in ("/", "/api/tree", "/api/login"):
+                    sent, role = self.answer(path)
+                    self.assertEqual((sent[0]["status"], role), (503, None), (guest, env, path))
+                sent, role = self.answer("/api/ws", kind="websocket")
+                self.assertEqual((sent[0]["type"], role), ("websocket.close", None))
+
+    def test_the_peer_keeps_its_one_route(self):
+        secret = Path(tempfile.mkdtemp()) / "peer"
+        secret.write_text("peer-secret")
+        shown = [(b"authorization", b"Bearer peer-secret")]
+        with mock.patch.object(auth, "PEER_SECRET_FILE", str(secret)), mock.patch.object(auth.siteconfig, "GUEST", True):
+            self.assertEqual(self.answer(auth.PEER_ROUTE, headers=shown)[1], "peer")
+            self.assertIsNone(self.answer("/api/tree", headers=shown)[1])
+
+    def test_a_guest_instance_without_a_token_does_not_start(self):
+        scratch = tempfile.mkdtemp()
+        env = {**os.environ, "WRITER_GUEST": "1", "WRITER_ROOT": f"{scratch}/root", "WRITER_STATE_DIR": f"{scratch}/state",
+               "WRITER_TOKEN_FILE": f"{scratch}/absent"}
+        ran = subprocess.run([sys.executable, "-W", "ignore", "-c", "import app"], env=env, cwd=REPO / "backend",
+                             capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("WRITER_GUEST needs WRITER_TOKEN", ran.stderr)
 
 
 if __name__ == "__main__":

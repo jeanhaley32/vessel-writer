@@ -63,6 +63,8 @@ STATIC = Path(__file__).resolve().parent.parent / "static"
 auth.check_bind(os.environ.get("WRITER_HOST", "127.0.0.1"))
 if school.enabled() and not auth.enabled():
     raise SystemExit("vessel-writer: SCHOOL_MODE needs WRITER_TOKEN, which is how the assistant reaches the lessons")
+if siteconfig.GUEST and not auth.enabled():
+    raise SystemExit("vessel-writer: WRITER_GUEST needs WRITER_TOKEN, which is how its owner and assistant are told from others")
 if school.enabled() and school.missing_settings():
     raise SystemExit("vessel-writer: SCHOOL_MODE needs " + ", ".join(school.missing_settings()))
 vfs = VFS(ROOT)

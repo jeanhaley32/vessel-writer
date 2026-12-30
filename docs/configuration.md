@@ -20,7 +20,10 @@ nginx block.
 ## Authentication
 
 There is one owner and one token. Auth is off until a token exists, so a
-loopback-only install behaves as before.
+loopback-only install behaves as before. A guest instance (`WRITER_GUEST=1`)
+needs a token, as a school instance does: it does not start without one, and
+with none to be had it answers 503 to everyone but the peer instance on its one
+route.
 
 - Set `WRITER_TOKEN`, or write the token to `WRITER_TOKEN_FILE` (default
   `~/vessel-writer/state/token`, mode 600). The file is read on every request,
@@ -68,7 +71,7 @@ once. A reverse proxy must pass on the `Host` the browser sent, port included
 | `INGEST_QDRANT_URL`, `INGEST_OLLAMA_URL`, `INGEST_COLLECTION`, `INGEST_EMBED_MODEL` | loopback defaults, `vessel_writing`, `nomic-embed-text` | recall backends |
 | `LISTEN_INJECT_URL`, `LISTEN_CONV_ID` | relay loopback webhook | where listening diffs and comment replies are sent |
 | `LISTEN_SETTLE_S`, `LISTEN_MIN_INTERVAL_S`, `LISTEN_MAX_HOLD_S`, `LISTEN_DIFF_CAP` | `3`, `10`, `60`, `6000` | listening: the pause that ends a change, the least time between updates, how long steady typing can hold one back, and the longest diff. `PUT /api/listening {"every": 30}` sets the time between updates while running (`"ask"`: only on `POST /api/listening/send`) |
-| `WRITER_GUEST` | unset | `1` makes this a guest instance: the guest's Access login reaches only the routes in `backend/guest.py`, comments are always the owner's, and uploads report no file path |
+| `WRITER_GUEST` | unset | `1` makes this a guest instance, which needs a token: the guest's Access login reaches only the routes in `backend/guest.py`, comments are always the owner's, and uploads report no file path |
 | `GUEST_QUOTA_MB` | `500` | guest instance: most the documents, state and uploads may hold before writes get a 507 |
 | `LISTEN_MESSAGE_CAP`, `COMMENTS_TELL_INTERVAL_S` | `8000`, `10` | guest instance: characters in one listening message; seconds between comment notices to the assistant |
 | `WRITER_FEATURES_ON`, `WRITER_FEATURES_OFF` | empty | comma-separated parts that start on or off until the owner chooses in View, Features (`extensions/features.py` lists them; the board is opt-in) |
