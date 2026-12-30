@@ -1,12 +1,13 @@
 // Guided tours of code changes (backend/extensions/tour.py): the Code button beside Morning, and where a document shows,
 // a strip with the tour's stops over VS Code in a frame. Its address is ?code. The document underneath stays open and is
-// only covered and made inert, as under the Morning page. While a tour is open the frame is loaded once the page has settled, out
+// only covered and made inert, as under the Morning page. Without a tour it is a place to work, in the workspace's folder of code. While a tour is open the frame is loaded once the page has settled, out
 // of sight, so that it is ready when Code is pressed; otherwise when first opened. It is kept when hidden; it
 // is loaded again only for a tour of another folder, never for another stop, which VS Code's extension sees to.
 // Loaded only where the part is on.
 import { api } from "./api.js?v=n2";
 
 const STYLE = "static/next/code-tour.css?v=ct3";
+const NO_ROOT = "This workspace has no code folder yet.";
 const SETTLED_MS = 1500;      // after the page's own loading, before VS Code is started out of sight
 const SMALL = "(max-width: 899px), (pointer: coarse)";      // no room for VS Code, or no keys and mouse for it
 
@@ -26,6 +27,7 @@ export async function setUpCode(options) {
 
 class CodeTour {
   shown = false;
+  #workspaces; #setRoot; #rootButton;
   #main; #url; #documents; #files; #notice; #onShow; #onClose;
   #small = matchMedia(SMALL);
   #button; #root; #strip; #title; #count; #stop; #prev; #next; #popover; #list; #says; #away;
@@ -36,8 +38,10 @@ class CodeTour {
   #why = null;      // { at, text }: why VS Code is not known to be showing that stop
 
   // `bar` is the list's top row, `main` where a document shows and `url` where the browser finds VS Code. `stream` is
-  // comment-store.js's. `onShow()` clears what is over the page, and `onClose()` puts back what the page says of the document.
-  constructor({ bar, main, url, stream, documents, files, notice, onShow, onClose }) {
+  // comment-store.js's, `workspaces` workspace-store.js's and `setRoot()` asks for the folder of the one chosen. `onShow()` clears what is over the page, and `onClose()` puts back what the page says of the document.
+  constructor({ bar, main, url, stream, documents, files, notice, workspaces, setRoot, onShow, onClose }) {
+    this.#workspaces = workspaces; this.#setRoot = setRoot;
+    workspaces.addEventListener("changed", () => { if (this.shown || this.#frame) this.#draw(); });
     this.#main = main; this.#url = url; this.#documents = documents; this.#files = files; this.#notice = notice;
     this.#onShow = onShow; this.#onClose = onClose;
     this.#button = button("Code", () => this.#toggle(), "ws-pick ws-today");
@@ -74,8 +78,9 @@ class CodeTour {
     this.#says = make("span");
     this.#says.setAttribute("role", "status");
     this.#away = button("Back to the document", () => this.#toggle());
+    this.#rootButton = button("Choose its folder", () => this.#setRoot());
     this.#root = make("section", { className: "tour", hidden: true, tabIndex: -1 }, this.#strip,
-      make("p", { className: "tour-says" }, this.#says, this.#away));
+      make("p", { className: "tour-says" }, this.#says, this.#rootButton, this.#away));
     this.#root.setAttribute("aria-label", "Code");
   }
 
@@ -196,11 +201,11 @@ class CodeTour {
     } else this.#popover.open = false;
     let says = "";
     if (small) says = "VS Code and its tours need a bigger screen, with a mouse and keyboard.";
-    else if (tour === null) says = "No tour is running.";
-    else if (tour && !open) says = `No tour is running. “${tour.title}” has ended.`;
+    else if (tour !== undefined && !open) says = this.#workspaces.current && !this.#workspaces.current.root ? NO_ROOT : "";
     else if (this.#why) says = /VS Code/.test(this.#why.text) ? this.#why.text : "VS Code: " + this.#why.text;
     this.#says.textContent = says;
     this.#away.hidden = !small;
+    this.#rootButton.hidden = says !== NO_ROOT;
     this.#says.parentElement.hidden = !says;
     this.#load();
   }
@@ -217,13 +222,14 @@ class CodeTour {
     if (held) this.#list.querySelector("[aria-current]")?.focus();
   }
 
-  // VS Code: made when the view is first on show, and given another address only for another folder.
+  // VS Code: made when the view is first on show, and given another address only for another folder: a tour's while it is
+  // open, else the chosen workspace's, else the one it has.
   #load() {
     if (this.#small.matches) { if (this.#frame) this.#frame.hidden = true; return; }
     if (this.#frame) this.#frame.hidden = false;
     const early = this.#early && this.#tour?.state === "open";
     if (this.#tour === undefined || (!this.#frame && !this.shown && !early)) return;
-    const folder = this.#tour?.state === "open" ? this.#tour.repo : this.#folder;
+    const folder = this.#tour?.state === "open" ? this.#tour.repo : this.#workspaces.current?.root ?? this.#folder;
     if (this.#frame && folder === this.#folder) return;
     this.#folder = folder;
     const src = folder ? `${this.#url}${this.#url.includes("?") ? "&" : "?"}folder=${encodeURIComponent(folder)}` : this.#url;

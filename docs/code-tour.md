@@ -1,4 +1,17 @@
-# Guided tours of code changes
+# VS Code in the page, and guided tours of code changes
+
+**Code**, beside Morning, is VS Code inside the writer's page: a place to work, and where the assistant shows the owner
+what it changed.
+
+## A workspace's folder
+
+A workspace can have a folder of code: **Code folder…** in its menu, or the button that Code shows when it has none. VS
+Code then opens there, and follows when another workspace is chosen. A tour borrows the space while it is open. The
+folder is one on the writer's machine (`root` in `POST /api/workspaces/{id}`), and the writer never reads what is in it.
+Where services run from a checkout, give a workspace a copy of its own to work in: VS Code saves as you type if
+`files.autoSave` is on.
+
+## Tours
 
 The assistant leads the owner through a change it made to some code: VS Code, inside the writer's page, with a strip
 over it that says where they are (3 of 8, the stop's title) and has Back, Next, the list of stops and End. Each stop is

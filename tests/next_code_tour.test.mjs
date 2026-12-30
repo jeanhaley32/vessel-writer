@@ -122,7 +122,7 @@ try {
   await page.waitForSelector("main > .tour", { state: "visible" });
   same("it is at ?code", [await address(), await page.title()], ["?code", "Code · Writer"]);
   same("VS Code is there all the same, with no folder", await until(async () => loads, [null]), [null]);
-  same("and a line says no tour is running", await until(says, "No tour is running."), "No tour is running.");
+  same("and nothing is said of tours", await says(), "");
   same("with no strip", await page.locator(".tour-strip").isVisible(), false);
   same("the frame has a title and may use the clipboard", await page.$eval(".tour-frame", (f) => [f.title, f.allow, f.getAttribute("src")]), ["VS Code", "clipboard-read; clipboard-write", vscodeUrl]);
   same("the document underneath is out of reach", await inert(), { document: true, code: false, morning: false });
@@ -220,8 +220,8 @@ try {
   await page.click("#code-btn");
   await page.waitForSelector(".tour-strip", { state: "visible" });
   await page.click('.tour-strip button:has-text("End")');
-  same("End ends it", [await until(says, "No tour is running. “The gear table” has ended."), await page.locator(".tour-strip").isVisible(), loads.length],
-    ["No tour is running. “The gear table” has ended.", false, loaded]);
+  same("End ends it", [await until(() => page.locator(".tour-strip").isVisible(), false) || "", await page.locator(".tour-strip").isVisible(), loads.length],
+    ["", false, loaded]);
   await page.emulateMedia({ colorScheme: "dark" });
   await send("POST", "api/tour", tour("/srv/example/gears", { id: "t3" }));
   await page.waitForSelector(".tour-strip", { state: "visible" });
@@ -260,6 +260,39 @@ try {
   same("pressed, the same one is on show", [await until(() => page.locator(".tour-frame").isVisible(), true), await page.locator("main > .tour").evaluate((t) => t.inert), loads.length],
     [true, false, early + 1]);
   await page.context().close();
+
+  // ---- no tour: the workspace's own folder ----
+  await send("POST", "api/tour/end");
+  const shelf = fs.mkdtempSync(path.join(root, "shelf-")), mill = fs.mkdtempSync(path.join(root, "mill-"));
+  const made = [];
+  for (const name of ["Shelf", "Mill"]) made.push(await send("POST", "api/workspaces", { name, items: [{ kind: "doc", path: name === "Shelf" ? "Note.md" : "Other.md" }] }));
+  await send("POST", "api/workspaces/" + made[0].id, { root: shelf });
+  page = await open("next?code");
+  await page.waitForSelector(".tour-frame");
+  const pick = async (name) => { await page.click("#ws-menu button"); await page.locator("#ws-menu ui-menu-radio-item", { hasText: name }).click();
+    await page.waitForSelector("#ws-menu ui-menu-content", { state: "hidden" }); };
+  await pick("Shelf");
+  same("choosing a workspace opens its folder", await until(async () => loads.at(-1), shelf), shelf);
+  same("and the view stays, without a word", [await page.locator("main > .tour").isVisible(), await says()], [true, ""]);
+  await pick("Mill");
+  same("one without a folder says so and keeps what is there", [await until(says, "This workspace has no code folder yet."), loads.at(-1)], ["This workspace has no code folder yet.", shelf]);
+  await page.click('.tour-says button:has-text("Choose its folder")');
+  await page.locator("#name input").fill(path.join(root, "nowhere"));
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("text=there is no folder");
+  await page.click('.tour-says button:has-text("Choose its folder")');
+  await page.locator("#name input").fill(mill);
+  await page.keyboard.press("Enter");
+  same("given one, it is opened and kept", [await until(async () => loads.at(-1), mill), (await send("GET", "api/workspaces")).workspaces[1].root, await until(says, "")], [mill, mill, ""]);
+  await send("POST", "api/tour", tour("/srv/example/gears", { id: "t9" }));
+  same("a tour borrows the space", await until(async () => loads.at(-1), "/srv/example/gears"), "/srv/example/gears");
+  await send("POST", "api/tour/end");
+  same("and gives it back", await until(async () => loads.at(-1), mill), mill);
+  await page.click("#ws-menu button");
+  same("the workspace's menu has it too", await page.locator("#ws-menu ui-menu-item", { hasText: "Code folder…" }).count(), 1);
+  await page.keyboard.press("Escape");
+  await page.context().close();
+  await send("POST", "api/tour", tour("/srv/example/gears", { id: "t10" }));
 
   // ---- a small screen and a touch screen ----
   const before = loads.length;

@@ -12,7 +12,7 @@ import { resizeText, setUpAppearance } from "./appearance.js?v=n4R";
 import { AssistantStatus } from "./assistant-status.js?v=n1";
 import { Assistant } from "./assistant.js?v=n1";
 import { clientLog } from "./api.js?v=n2";
-import { asker, chooser } from "./ask.js?v=n4";
+import { asker, chooser } from "./ask.js?v=n5";
 import { Books } from "./book-store.js?v=n1";
 import { BookBar } from "./books.js?v=cq1";
 import { Arrivals } from "./arrivals.js?v=n3";
@@ -53,7 +53,7 @@ import { setUpTools } from "./tools.js?v=n3";
 import { watchForUpdate } from "./updated.js?v=n1";
 import { View } from "./view.js?v=n7";
 import { Workspaces } from "./workspace-store.js?v=n2";
-import { WorkspacePicker } from "./workspaces.js?v=n3";
+import { WorkspacePicker } from "./workspaces.js?v=n5";
 import { TicketsPane } from "./tickets.js?v=n4";
 import { Tickets } from "./tickets-data.js?v=n4";
 
@@ -273,18 +273,20 @@ async function askName({ title, value, action, where }) {
 // ---- the list ----
 const workspaces = new Workspaces();
 const picker = new WorkspacePicker(workspaces, { bar: $(".ws-bar"), menu: $("#ws-menu"), links: $(".ws-links"), empty: $(".ws-empty"), choose: $("#ws-choose"),
-  confirm: $("#ws-delete"), addMenu: $("#ws-add") }, { ask, notice, tickets: !!CONFIG.tickets && !(CONFIG.off || []).includes("tickets") });
+  confirm: $("#ws-delete"), addMenu: $("#ws-add") }, { ask, notice, tickets: !!CONFIG.tickets && !(CONFIG.off || []).includes("tickets"),
+  code: !!CONFIG.vscode && !(CONFIG.off || []).includes("code") });
 const books = new Books();
 const bookBar = new BookBar(books, $(".book-bar"), { documents, ask, notice, onAdded: () => files.sync() });
 const linkMoves = new LinkMoves($("#link-moves"), { notice });
 const files = new Files({ tree: $("#tree"), menu: $("#row-menu"), documents, askName, choose, notice, workspaces, onMoved: (move) => linkMoves.moved(move),
   entry: (row) => picker.entryFor(row), more: (row) => bookBar.entries(row), onList(list) { fillPalette(); figures.list(list.documents); books.load().catch(() => {}); } });
 new Journal($("#today"), { documents, notice, here: solo !== "documents", async onOpen(path) { await files.sync(); files.reveal(path); } });
-// Coming into a workspace opens the document it was last on.
+// Coming into a workspace opens the document it was last on, or its folder where VS Code is on show.
 let inWorkspace = workspaces.chosen;
 workspaces.addEventListener("changed", () => {
   if (workspaces.chosen === inWorkspace) return;
   inWorkspace = workspaces.chosen;
+  if (code?.shown) return;
   const path = workspaces.opening();
   if (path && path !== documents.path) documents.open(path);
 });
@@ -602,8 +604,8 @@ if (!OFF.has("morning") && (!solo || solo === "documents")) {
 // VS Code and the tours of a change, where this installation has a VS Code and the part is on. Not in a window of one part.
 if (CONFIG.vscode && !OFF.has("code") && !solo) {
   try {
-    const { setUpCode } = await import("./code-tour.js?v=ct3");
-    code = await setUpCode({ bar: $(".ws-bar"), main: $("main"), url: CONFIG.vscode, stream: commentStore, documents, files, notice,
+    const { setUpCode } = await import("./code-tour.js?v=ct4");
+    code = await setUpCode({ bar: $(".ws-bar"), main: $("main"), url: CONFIG.vscode, stream: commentStore, documents, files, notice, workspaces, setRoot: () => picker.setRoot(),
       onShow() { small?.away(); morning?.leave(); },
       onClose() { show?.left(); showTitle(documents.path); files.showCurrent(documents.path); } });
     code.offered((there) => { if (there) COMMANDS.Code = () => code.show(); else delete COMMANDS.Code; });

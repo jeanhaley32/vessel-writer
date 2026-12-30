@@ -2,16 +2,19 @@
 
 A workspace only points at things. Nothing is moved or copied, a document can be in several, and the page can always
 show everything. The list is kept in <state dir>/workspaces.json, so every device sees the same workspaces and each
-one opens on the document that was last open in it. Each has a ticket label: the tickets that carry it are its tickets. Which workspace a device is looking at is that device's business.
+one opens on the document that was last open in it. One may name a folder on this machine, its `root`: the code that belongs to
+it, which the Code view (static/next/code-tour.js) opens in VS Code. Each has a ticket label: the tickets that carry it are its tickets. Which workspace a device is looking at is that device's business.
 """
 from __future__ import annotations
 
+import os
 import re
 import secrets
 import threading
 
 from fastapi import APIRouter, HTTPException
 
+import siteconfig
 from vfs import followed, norm
 
 from . import registry, statefile
@@ -62,6 +65,22 @@ def _item(value) -> dict:
     raise HTTPException(400, "an item is a folder or doc with a path, or a link with a url")
 
 
+def _root(value) -> str | None:
+    """A folder of code, or None for none. It is only checked to be there; the writer never reads what is in it."""
+    if value is None or value == "":
+        return None
+    if not siteconfig.VSCODE_URL:      # so never on a guest instance, where asking would tell what folders there are
+        raise HTTPException(400, "this writer has no VS Code to open a folder in")
+    if not isinstance(value, str) or len(value) > 1000 or "\x00" in value:
+        raise HTTPException(400, "root is a folder on this machine, or null")
+    folder = os.path.normpath(os.path.expanduser(value.strip()))
+    if not os.path.isabs(folder):
+        raise HTTPException(400, "give the whole path, like /home/you/project or ~/project")
+    if not os.path.isdir(folder):
+        raise HTTPException(400, f"there is no folder {folder} on the writer's machine")
+    return folder
+
+
 def _find(found: list[dict], wid: str) -> dict:
     for w in found:
         if w["id"] == wid:
@@ -89,7 +108,9 @@ def create(body: dict):
 
 @router.post("/api/workspaces/{wid}")
 def change(wid: str, body: dict):
-    """Any of: name, label (of its tickets), add (an item, with at: its place), remove (an item), open (the document it was last on)."""
+    """Any of: name, label (of its tickets), add (an item, with at: its place), remove (an item), open (the document it was last on), root (its
+    folder of code, or null)."""
+    root = _root(body["root"]) if "root" in body else None
     with _lock:
         found = _load()
         w = _find(found, wid)
@@ -108,6 +129,8 @@ def change(wid: str, body: dict):
                     raise HTTPException(409, "this workspace is full")
                 at = body.get("at")
                 w["items"].insert(at if type(at) is int and at >= 0 else len(w["items"]), new)
+        if "root" in body:
+            w["root"] = root
         if "open" in body:
             w["open"] = norm(body["open"]) if isinstance(body["open"], str) else None
         _save(found)

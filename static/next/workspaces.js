@@ -11,11 +11,12 @@ function withValue(el, value) { el.setAttribute("value", value); return el; }
 const titleOf = (path) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "");
 
 export class WorkspacePicker {
-  #store; #bar; #menu; #links; #empty; #choose; #confirm; #addMenu; #ask; #notice; #tickets;
+  #store; #bar; #menu; #links; #empty; #choose; #confirm; #addMenu; #ask; #notice; #tickets; #code;
 
   // els: bar, menu, links, empty, choose (the "what's in it" dialog), confirm (the delete question), addMenu
-  constructor(store, els, { ask, notice, tickets }) {
-    this.#store = store; this.#ask = ask; this.#notice = notice; this.#tickets = tickets;
+  // `code`: whether there is a VS Code here, which a workspace can have a folder for.
+  constructor(store, els, { ask, notice, tickets, code }) {
+    this.#store = store; this.#ask = ask; this.#notice = notice; this.#tickets = tickets; this.#code = code;
     this.#bar = els.bar; this.#menu = els.menu; this.#links = els.links; this.#empty = els.empty;
     this.#choose = els.choose; this.#confirm = els.confirm; this.#addMenu = els.addMenu;
     store.addEventListener("changed", () => this.#draw());
@@ -39,13 +40,17 @@ export class WorkspacePicker {
     for (const [value, name] of [[EVERYTHING, "Everything"], ...store.list.map((w) => [w.id, w.name])]) {
       group.append(withValue(make("ui-menu-radio-item", {}, make("ui-menu-item-indicator"), name), value));
     }
-    group.addEventListener("valuechange", (e) => queueMicrotask(() => store.choose(e.detail.value === EVERYTHING ? "" : e.detail.value)));
+    group.addEventListener("valuechange", (e) => queueMicrotask(() => {
+      store.choose(e.detail.value === EVERYTHING ? "" : e.detail.value);
+      this.#menu.open = false;      // a press in VS Code's frame is not seen here, and would leave it open over it
+    }));
     const parts = [group, make("ui-menu-separator"), withValue(make("ui-menu-item", {}, "New workspace…"), "new")];
     if (now) {
       parts.push(make("ui-menu-separator"), make("ui-menu-group", {}, make("ui-menu-group-label", {}, now.name),
         withValue(make("ui-menu-item", {}, "Choose what's in it…"), "choose"),
         withValue(make("ui-menu-item", {}, "Add a link…"), "link"),
         ...(this.#tickets ? [withValue(make("ui-menu-item", {}, "Ticket label…"), "label")] : []),
+        ...(this.#code ? [withValue(make("ui-menu-item", {}, "Code folder…"), "root")] : []),
         withValue(make("ui-menu-item", {}, "Rename…"), "rename"),
         withValue(Object.assign(make("ui-menu-item", {}, "Delete workspace…"), { destructive: true }), "delete")));
     }
@@ -66,6 +71,8 @@ export class WorkspacePicker {
     const asked = await this.#ask({
       link: { title: "Add a link", action: "Add", fields: [{ label: "Web address" }, { label: "Name" }] },
       label: { title: "Ticket label", hint: "Tickets with this label are shown.", action: "Save", fields: [{ label: "Label", value: now.label }] },
+      root: { title: `Code folder of ${now.name}`, hint: "The folder VS Code opens for this workspace. Take it out for none.", action: "Save",
+        fields: [{ label: "Folder, like ~/project", value: now.root ?? "" }], optional: true },
       rename: { title: "Rename workspace", action: "Rename", fields: [{ label: "Name", value: now.name }] },
     }[action]);
     if (!asked) return;
@@ -73,9 +80,12 @@ export class WorkspacePicker {
     await this.#try("Not changed", () => store.change({
       link: { add: { kind: "link", url: /^(https?:\/\/|\/)/.test(first) ? first : "https://" + first, label: second || first } },
       label: { label: first },
+      root: { root: first },
       rename: { name: first },
     }[action]));
   }
+
+  setRoot() { return this.#run("root"); }
 
   // A new workspace, with `seed` (a folder or document) in it if given; it is then the one chosen.
   async create(seed) {

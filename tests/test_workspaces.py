@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
@@ -50,6 +51,18 @@ class WorkspacesTest(unittest.TestCase):
         for back in lost:
             workspaces.change(back["id"], {"add": back["add"], "at": back["at"]})
         self.assertEqual(workspaces.list_workspaces()["workspaces"][0]["items"], before)
+
+    def test_it_may_have_a_folder_of_code_that_is_there(self):
+        wid = self.made["id"]
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(workspaces.siteconfig, "VSCODE_URL", "/code/"):
+            self.assertEqual(workspaces.change(wid, {"root": folder + "/"})["root"], folder)
+            for bad in ("project", folder + "/none", 7, "/a\x00b"):
+                with self.assertRaises(HTTPException):
+                    workspaces.change(wid, {"root": bad, "name": "Not this"})
+            self.assertEqual([(w["root"], w["name"]) for w in workspaces.list_workspaces()["workspaces"]], [(folder, "My book")])
+            self.assertIsNone(workspaces.change(wid, {"root": ""})["root"])
+        with mock.patch.object(workspaces.siteconfig, "VSCODE_URL", ""), self.assertRaises(HTTPException):
+            workspaces.change(wid, {"root": "/"})
 
     def test_a_link_is_a_web_address(self):
         for url in ("javascript:alert(1)", "data:text/html,x", ""):
