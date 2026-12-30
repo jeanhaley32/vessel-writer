@@ -6,7 +6,7 @@ import { button, drawMorning, el, isoDay, noon } from "./morning-draw.js?v=n21";
 import { allDone, left, MorningStore, news, talkOf, things, three, unhandled, unseen, wordsOf } from "./morning-store.js?v=n14";
 
 const SHOWING = "vwn.morning.showing";          // which kinds of things out of the list are in sight all the same
-const STYLE = "static/next/morning.css?v=n20";
+const STYLE = "static/next/morning.css?v=n21";
 const REDRAW_MS = 60000, NOTE_CAP = 2000;      // redrawn for the time: the line at now, and a day that has ended
 const MARKED_MS = 3000, SOON = 20;             // how long a row pointed at stays marked, and tenths of a second it is waited for
 const JUST_SENT_MS = 120000;                   // how long after a message its row is still where the talking is
