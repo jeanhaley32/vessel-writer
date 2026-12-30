@@ -44,6 +44,7 @@ REVISION = re.compile(r"[^-\s\x00-\x1f\x7f][^\s\x00-\x1f\x7f]*")
 
 router = APIRouter()
 _subscribers: set[asyncio.Queue] = set()      # VS Code's streams
+_first: list = []      # what else a stream is told on connecting: functions that give an event, or ""
 _waiting: list[tuple[str, int, asyncio.Future]] = []      # the requests that wait for a stop to be shown
 _sending: set[str] = set()      # ids of the messages that are on their way to the assistant
 
@@ -144,13 +145,21 @@ def _event() -> str:
     return f"event: tour\ndata: {json.dumps({'tour': _as_shown(_load())})}\n\n"
 
 
-def _changed() -> None:
-    """To VS Code the tour itself; to the pages that it changed, and they read it again."""
-    event = _event()
+def tell(event: str) -> None:
+    """To every VS Code that is connected."""
     for queue in list(_subscribers):
         if queue.full():
-            queue.get_nowait()      # each event is the whole tour, so the oldest can go
+            queue.get_nowait()      # each event is whole, so the oldest can go
         queue.put_nowait(event)
+
+
+def on_connect(event) -> None:
+    _first.append(event)
+
+
+def _changed() -> None:
+    """To VS Code the tour itself; to the pages that it changed, and they read it again."""
+    tell(_event())
     comments._publish({"type": "tour"})
 
 
@@ -217,7 +226,7 @@ async def stream(request: Request):
 
     async def gen():
         try:
-            yield _event()
+            yield _event() + "".join(also() for also in _first)
             while not await request.is_disconnected():
                 try:
                     yield await asyncio.wait_for(queue.get(), BEAT_S)

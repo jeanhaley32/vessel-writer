@@ -70,6 +70,26 @@ func codeTourGet(ctx context.Context, c *Client) (*mcp.CallToolResult, map[strin
 	return nil, out, err
 }
 
+type codeShowArgs struct {
+	File  string `json:"file" jsonschema:"the file, an absolute path on the writer's machine"`
+	Lines []int  `json:"lines" jsonschema:"[from, to], counted from 1"`
+}
+
+func codeShow(ctx context.Context, c *Client, in codeShowArgs) (*mcp.CallToolResult, map[string]any, error) {
+	var out map[string]any
+	err := c.do(ctx, "POST", "/api/code/show", in, &out)
+	return nil, out, err
+}
+
+const codeShowDescription = "Put some lines of code in front of the owner: their page brings Code up, VS Code opens the file " +
+	"and lights the lines. For a quick \"where does this happen?\" or when you are talking about particular lines; for a " +
+	"whole change use code_tour. Read the file first so that the lines are right, and say in the chat what they are looking at.\n" +
+	"It only acts while the owner is in the chat, with Follow on; the lights go with Escape in the file or your next one. " +
+	"The answer comes after some seconds, up to 15 where VS Code has to start. shown true: the lines are lit. shown false: " +
+	"reason says why, so tell them, and do not call again and again. shown null: nobody answered, so say neither that it " +
+	"worked nor that it failed.\n" +
+	"The owner can ask about lines too: such a message in the chat starts with a quote that names the file and the lines."
+
 const codeTourDescription = "Start a guided tour of a change you made to code, or replace the one there is: the owner " +
 	"walks through it in VS Code inside their writer (Code, beside Morning), one stop at a time, each with the " +
 	"before and after and your note on the lines. There is one tour at a time, and it starts on stop 1.\n" +
@@ -82,6 +102,11 @@ const codeTourDescription = "Start a guided tour of a change you made to code, o
 	"its conversation. A refused tour changes nothing and the answer lists every problem. Put no secrets in a note."
 
 func registerTourTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Tool) {
+	mcp.AddTool(s, add(&mcp.Tool{Name: "code_show", Description: codeShowDescription}),
+		func(ctx context.Context, _ *mcp.CallToolRequest, in codeShowArgs) (*mcp.CallToolResult, map[string]any, error) {
+			return codeShow(ctx, c, in)
+		})
+
 	mcp.AddTool(s, add(&mcp.Tool{Name: "code_tour", Description: codeTourDescription}),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in codeTourArgs) (*mcp.CallToolResult, map[string]any, error) {
 			return codeTour(ctx, c, in)

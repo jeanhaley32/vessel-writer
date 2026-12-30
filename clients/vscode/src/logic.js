@@ -55,6 +55,13 @@ function lineSpan(lines, count) {
   return [first, Math.max(first, clamp(to))];
 }
 
+// What is asked about: the lines of a selection, from 0, as [from, to] counted from 1. One that ends before the first
+// character of a line does not have that line.
+function askedLines({ start, end }) {
+  const last = end.character === 0 && end.line > start.line ? end.line - 1 : end.line;
+  return [start.line + 1, last + 1];
+}
+
 // Plain text as markdown that shows as written; only `code` is honoured.
 function plainMarkdown(text) {
   const escape = (piece) => piece.replace(/[!-/:-@[-`{-~]/g, '\\$&');     // every ASCII punctuation mark
@@ -86,4 +93,4 @@ function newestWins(run, { merge = (_old, job) => job, failed = () => {} } = {})
   };
 }
 
-module.exports = { checkRevision, cleanPath, currentStop, inside, lineSpan, matchingFolder, newestWins, plainMarkdown };
+module.exports = { askedLines, checkRevision, cleanPath, currentStop, inside, lineSpan, matchingFolder, newestWins, plainMarkdown };

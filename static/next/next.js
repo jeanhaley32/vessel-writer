@@ -40,11 +40,11 @@ import { Listening } from "./listening.js?v=n2";
 import { noteExtensions } from "./notes.js?v=n2";
 import { Parts } from "./parts.js?v=n3";
 import { sizeRail } from "./rail-width.js?v=n1";
-import { Reading, versionRows } from "./reading.js?v=n19";
+import { Reading, versionRows } from "./reading.js?v=n21";
 import { Ruler } from "./ruler.js?v=n3";
 import { SlidingPane } from "./slide.js?v=n6";
 import { showExtension } from "./show-marks.js?v=n3";
-import { answerAsPart, Show } from "./show.js?v=n12";
+import { answerAsPart, Show } from "./show.js?v=n13";
 import { SidePane } from "./side.js?v=n7";
 import { SmallScreen } from "./small.js?v=s4";
 import { DocumentState } from "./state.js?v=n1";
@@ -378,6 +378,13 @@ function setUpChat() {
 $("#add-menu").addEventListener("action", ({ detail: { value } }) => $("#add-menu").onPicked?.(value));
 
 // ---- what a selected passage offers ----
+// Puts words above the chat's box, for a question about them. False where there is no chat.
+function askInChat(passage) {
+  if (!chat) return false;
+  if (parts.isOut("chat")) parts.ask(passage);      // its window takes it, and comes forward where the browser lets it
+  else { side.show("chat"); chat.ask(passage); }
+  return true;
+}
 function setUpPassageMenu() {
   const menu = $("#passage-menu");
   if (!hasChat) menu.querySelector('[value="ask"]').remove();
@@ -392,8 +399,7 @@ function setUpPassageMenu() {
   menu.addEventListener("action", ({ detail: { value } }) => {
     const { passage, selected, comment, rendered } = menu.api.getPayload();
     if (value === "comment") comments.compose(comment);
-    else if (value === "ask" && parts.isOut("chat")) parts.ask(passage);      // its window takes the passage, and comes forward where the browser lets it
-    else if (value === "ask") { side.show("chat"); chat.ask(passage); }
+    else if (value === "ask") askInChat(passage);
     else {      // the clipboard API needs https, which the tailnet address is not
       if (rendered) document.addEventListener("copy", (e) => { e.clipboardData.setData("text/plain", selected); e.preventDefault(); }, { once: true });
       else documents.active?.focus();
@@ -604,8 +610,8 @@ if (!OFF.has("morning") && (!solo || solo === "documents")) {
 // VS Code and the tours of a change, where this installation has a VS Code and the part is on. Not in a window of one part.
 if (CONFIG.vscode && !OFF.has("code") && !solo) {
   try {
-    const { setUpCode } = await import("./code-tour.js?v=ct4");
-    code = await setUpCode({ bar: $(".ws-bar"), main: $("main"), url: CONFIG.vscode, stream: commentStore, documents, files, notice, workspaces, setRoot: () => picker.setRoot(),
+    const { setUpCode } = await import("./code-tour.js?v=ct6");
+    code = await setUpCode({ bar: $(".ws-bar"), main: $("main"), url: CONFIG.vscode, stream: commentStore, documents, files, notice, workspaces, setRoot: () => picker.setRoot(), ask: askInChat,
       onShow() { small?.away(); morning?.leave(); },
       onClose() { show?.left(); showTitle(documents.path); files.showCurrent(documents.path); } });
     code.offered((there) => { if (there) COMMANDS.Code = () => code.show(); else delete COMMANDS.Code; });

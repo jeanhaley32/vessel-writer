@@ -294,6 +294,31 @@ try {
   await page.context().close();
   await send("POST", "api/tour", tour("/srv/example/gears", { id: "t10" }));
 
+  // ---- code in the conversation ----
+  page = await open("next?doc=Note.md");
+  await page.waitForFunction(() => window.vesselNext.documents.path === "Note.md");
+  if (!await page.locator(".chat textarea").isVisible()) await page.click('.top [data-part="chat"]');
+  const lines = { file: "/srv/example/gears/src/part1.py", lines: [3, 4] }, looks = () => send("POST", "api/code/show", lines);
+  await page.bringToFront();
+  await page.evaluate(() => { document.querySelector("#editor .cm-content").focus(); });
+  same("the assistant moves nothing while the owner writes", (await looks()).reason, "the cursor was in the document, not the chat");
+  await page.click(".chat textarea");
+  same("from the chat it brings Code up, and says VS Code is not known to follow", (await looks()).shown, null);
+  same("with the cursor left in the chat", await page.evaluate(() => [location.search, document.querySelector("main > .tour").inert, document.activeElement.matches(".chat textarea")]), ["?code", false, true]);
+  await page.locator(".tour-frame").contentFrame().locator("#box").click();
+  same("nor while they are in VS Code", (await looks()).reason, "the cursor was in VS Code, not the chat");
+  same("lines asked about are taken from there", (await send("POST", "api/code/ask", { ...lines, text: "def gear():\n    return 3\n" })).taken, true);
+  same("they wait above the box, which has the cursor", [await text(".quoted blockquote"), await page.evaluate(() => document.activeElement.matches(".chat textarea"))],
+    ["/srv/example/gears/src/part1.py, lines 3 to 4\ndef gear():\n    return 3", true]);
+  const sent = said.length;
+  await page.keyboard.type("Why three?");
+  await page.keyboard.press("Enter");
+  same("and go with the question", await until(async () => said.slice(sent).map((m) => [m.text, m.quote]), [["Why three?", "/srv/example/gears/src/part1.py, lines 3 to 4\ndef gear():\n    return 3"]]),
+    [["Why three?", "/srv/example/gears/src/part1.py, lines 3 to 4\ndef gear():\n    return 3"]]);
+  await page.click("#code-btn");
+  same("with Code put away no page takes them", (await send("POST", "api/code/ask", { ...lines, text: "x" })).taken, false);
+  await page.context().close();
+
   // ---- a small screen and a touch screen ----
   const before = loads.length;
   for (const [what, options] of [["narrow", { viewport: { width: 800, height: 900 } }], ["touch", { viewport: { width: 1200, height: 900 }, hasTouch: true, isMobile: true }]]) {

@@ -39,8 +39,8 @@ function eventParser(onEvent) {
 }
 
 // Holds the tour stream, and connects again when it drops. onTour(tour, first): `first` for the one that
-// arrives on connecting. onLost(why) each time the stream is lost.
-function follow(base, { onTour, onLost = () => {} }, { retryMs = RETRY_MS, quietMs = QUIET_MS } = {}) {
+// arrives on connecting. onLook(look): lines the assistant points at. onLost(why) each time the stream is lost.
+function follow(base, { onTour, onLook = () => {}, onLost = () => {} }, { retryMs = RETRY_MS, quietMs = QUIET_MS } = {}) {
   let tries = 0, request = null, timer = null, stopped = false;
 
   function connect() {
@@ -57,9 +57,11 @@ function follow(base, { onTour, onLost = () => {} }, { retryMs = RETRY_MS, quiet
       request = client(url).get(url, { headers: { Accept: 'text/event-stream' }, agent: false }, (response) => {
         if (response.statusCode !== 200) return lost(`the writer answered ${response.statusCode}`);
         const feed = eventParser((name, data) => {
-          if (name !== 'tour' || over || stopped) return;
-          let tour;
-          try { tour = JSON.parse(data).tour ?? null; } catch { return lost('the writer sent something that is not JSON'); }
+          if (!['tour', 'look'].includes(name) || over || stopped) return;
+          let said;
+          try { said = JSON.parse(data); } catch { return lost('the writer sent something that is not JSON'); }
+          if (name === 'look') return onLook(said);
+          const tour = said.tour ?? null;
           tries = 0;
           const was = first;
           first = false;

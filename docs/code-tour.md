@@ -11,6 +11,16 @@ folder is one on the writer's machine (`root` in `POST /api/workspaces/{id}`), a
 Where services run from a checkout, give a workspace a copy of its own to work in: VS Code saves as you type if
 `files.autoSave` is on.
 
+## Asking about lines, and being shown some
+
+Select lines in VS Code and press **Alt+A** (or right-click, "Ask About These Lines in the Chat"; with nothing selected,
+it is the line the cursor is on). They go above the chat's box with their file and line numbers, and the cursor goes
+there for the question. Nothing is sent until the question is. At most 4000 characters of code go with one question.
+
+The assistant can put lines in front of the owner (`code_show`): Code comes up, and VS Code opens the file and lights
+them, in whatever folder it has open. As with documents, only while the owner is in the chat and has **Follow** on.
+Escape in the file takes the light off.
+
 ## Tours
 
 The assistant leads the owner through a change it made to some code: VS Code, inside the writer's page, with a strip
@@ -112,6 +122,10 @@ back it also has `at` (the stop it is on, from 1), `state` (`open` or `ended`) a
 | `POST /api/tour/say` | the owner | `{"n", "text", "line"?}`: kept, and sent to the assistant |
 | `POST /api/tour/reply` | the assistant | `{"n", "text"}` |
 | `POST /api/tour/end` | | ends it; it can still be read |
+
+| `POST /api/code/ask` | VS Code | `{"file", "lines", "text", "side"?}`: the lines go above the chat's box. `{"ok", "taken", "why"?}` |
+| `POST /api/code/show` | the assistant | `{"file", "lines"}`, the file by its whole path: `{"ok", "shown", "reason"}`, with `shown` null where it is not known |
+| `POST /api/code/shown` | VS Code | `{"id", "ok", "why"?}`, for the `event: look` it was sent on the stream |
 
 They ask for the same login as the rest of the writer, and answer 404 while the part is off.
 

@@ -61,8 +61,11 @@ export class PreviewNotes {
     article.addEventListener("pointermove", (e) => {
       const text = article.querySelector(":scope > [data-from]");
       article.classList.toggle("at-left", !!text && e.clientX < text.getBoundingClientRect().left + LEFT_PX);
+      // under everything there is, or in a document with nothing in it, anywhere will do: there is no text to be in the way of
+      const last = [...article.children].findLast((el) => !el.matches(".note-gap"));
+      article.classList.toggle("at-end", !last || e.clientY > last.getBoundingClientRect().bottom);
     }, { passive: true });
-    article.addEventListener("pointerleave", () => article.classList.remove("at-left"));
+    article.addEventListener("pointerleave", () => article.classList.remove("at-left", "at-end"));
   }
 
   // A box is in use, which a redraw would take away.

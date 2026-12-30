@@ -59,6 +59,8 @@ REASONS = {
     "sight": "it could not be brought into sight",
     "unloaded": "that window was opened without the Morning page: a reload brings it",
     "code": "the Code view was up, over the document",
+    "editor": "the cursor was in VS Code, not the chat",
+    "no_code": "that window has no Code view: it is too small, or was opened before it was there",
     "unread": "the Morning page came up, but that day could not be read",
     "row": "the Morning page came up, but the row was not on it",
 }

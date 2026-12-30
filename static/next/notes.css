@@ -23,7 +23,7 @@
 .next #preview .note-gap button { position: relative; height: 24px; padding: 0 var(--s-3); border: 1px solid var(--rule); border-radius: 12px; background: var(--surface);
   color: var(--ink-2); font: var(--fs-1)/1 var(--ui); white-space: nowrap; cursor: pointer; pointer-events: auto; }
 .next #preview .note-gap button:is(:hover, :focus-visible) { border-color: var(--accent); color: var(--accent); }
-.next #preview .note-gap:is(:hover, :focus-within), .next #preview.at-left > [data-from]:hover + .note-gap, .next #preview.at-left li[data-line]:hover + li.item-gap {
+.next #preview .note-gap:is(:hover, :focus-within), .next #preview.at-end > .note-gap:last-child, .next #preview.at-left > [data-from]:hover + .note-gap, .next #preview.at-left li[data-line]:hover + li.item-gap {
   visibility: visible; opacity: 1; transition-delay: 0s; }
 .next #preview li.item-gap { list-style: none; margin-left: -1.2em; }
 .next #preview li.item-gap::marker { content: ""; }

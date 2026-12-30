@@ -93,3 +93,16 @@ test('a post sends JSON and a refusal comes back in words', async () => {
   server.close();
   assert.deepStrictEqual(got[0], ['/api/tour/say', { n: 1, text: 'déjà' }, undefined]);
 });
+
+test('lines the assistant points at are told apart from the tour', async () => {
+  const server = await serve((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    response.write('event: look\ndata: {"id":"a","file":"/w/a.py","lines":[1,2]}\n\nevent: tour\ndata: {"tour":null}\n\n');
+  });
+  const looks = [], tours = [];
+  const stream = follow(server.url, { onTour: (tour, first) => tours.push([tour, first]), onLook: (look) => looks.push(look) });
+  await until(() => tours.length);
+  stream.stop();
+  server.close();
+  assert.deepStrictEqual([looks, tours], [[{ id: 'a', file: '/w/a.py', lines: [1, 2] }], [[null, true]]]);
+});

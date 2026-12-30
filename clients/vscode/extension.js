@@ -1,10 +1,12 @@
-// Guided tours of code changes: follows the writer's tour and shows each stop as a diff with its note on it.
+// Guided tours of code changes: follows the writer's tour and shows each stop as a diff with its note on it. Also, tour or
+// no tour: sends the lines the owner asks about to the writer's chat, and lights the lines the assistant points at.
 'use strict';
+const fs = require('node:fs');
 const path = require('node:path');
 const vscode = require('vscode');
 const { follow, post } = require('./src/writer');
 const { committed, onDisk, treeOf } = require('./src/git');
-const { cleanPath, currentStop, lineSpan, matchingFolder, newestWins, plainMarkdown } = require('./src/logic');
+const { askedLines, cleanPath, currentStop, lineSpan, matchingFolder, newestWins, plainMarkdown } = require('./src/logic');
 
 const SCHEME = 'writer-tour';
 const WHY_NOT = { binary: 'a binary file', large: 'a file too large to show', other: 'not a file' };
@@ -15,8 +17,11 @@ function activate(context) {
   const unsent = new Map();           // "tour id, stop" -> the owner's replies on their way or not sent
   let stream = null;
   let tour = null, lastSeen = null;   // the newest tour heard, and its JSON
+  let ofTour = null;                  // the tour the notes are of
   let roomFor = null;                 // the tour the side bar was closed for
   let shown = null;                   // the stop on screen: { at, folder, thread, mark, decoration, drawn, when }
+  let threads = new Map();            // this tour's notes, by their stop's `where`: kept while on other stops, for what is half typed in one
+  let looked = null;                  // the lines the assistant pointed at: { mark, decoration }
 
   const base = () => vscode.workspace.getConfiguration('writerTour').get('url');
   const folderFor = (repo) => matchingFolder(repo, (vscode.workspace.workspaceFolders ?? [])
@@ -34,11 +39,28 @@ function activate(context) {
     },
   };
 
-  function clear() {
-    shown?.thread?.dispose();
+  // The stop goes off the screen; its note stays with its file, folded away, until the tour is over.
+  function leave() {
+    if (shown?.thread) shown.thread.collapsibleState = vscode.CommentThreadCollapsibleState.Collapsed;
     shown?.decoration?.dispose();
     shown = null;
   }
+
+  function clear() {
+    leave();
+    for (const { thread } of threads.values()) thread.dispose();
+    threads = new Map();
+  }
+
+  const highlight = () => vscode.window.createTextEditorDecorationType({
+    isWholeLine: true,
+    backgroundColor: new vscode.ThemeColor('editor.findMatchHighlightBackground'),
+    borderColor: new vscode.ThemeColor('editorInfo.foreground'),
+    borderStyle: 'solid',
+    borderWidth: '0 0 0 3px',
+    overviewRulerColor: new vscode.ThemeColor('editorInfo.foreground'),
+    overviewRulerLane: vscode.OverviewRulerLane.Full,
+  });
 
   // ---- the comment thread
 
@@ -99,16 +121,17 @@ function activate(context) {
   const editorsOf = (uri) => vscode.window.visibleTextEditors.filter((editor) => editor.document.uri.toString() === uri.toString());
 
   function light() {
-    if (!shown?.mark) return;
-    for (const editor of editorsOf(shown.mark.uri)) editor.setDecorations(shown.decoration, [shown.mark.range]);
+    for (const lit of [shown, looked]) {
+      if (lit?.mark) for (const editor of editorsOf(lit.mark.uri)) editor.setDecorations(lit.decoration, [lit.mark.range]);
+    }
   }
 
-  function reveal() {
-    if (!shown?.mark) return;
+  function reveal({ mark } = shown ?? {}) {
+    if (!mark) return;
     const column = vscode.window.tabGroups.activeTabGroup.viewColumn;
-    for (const editor of editorsOf(shown.mark.uri)) {
+    for (const editor of editorsOf(mark.uri)) {
       if (editor.viewColumn === undefined || editor.viewColumn === column) {
-        editor.revealRange(shown.mark.range, vscode.TextEditorRevealType.InCenter);
+        editor.revealRange(mark.range, vscode.TextEditorRevealType.InCenter);
       }
     }
     light();
@@ -141,7 +164,8 @@ function activate(context) {
 
   async function open(at, folder, superseded) {
     const same = Boolean(shown?.thread) && shown.at.where === at.where;    // asked for again: keep the thread
-    if (!same) clear();
+    if (!same) leave();
+    lookAway();
     if (roomFor !== at.id) {      // once a tour: the file tree takes the width the code needs, and can be opened again
       roomFor = at.id;
       await vscode.commands.executeCommand('workbench.action.closeSidebar');
@@ -162,19 +186,15 @@ function activate(context) {
     const [first, last] = lineSpan(at.stop.lines, document.lineCount);
     const range = new vscode.Range(first, 0, last, document.lineAt(last).text.length);
     if (!same) {
-      const thread = comments.createCommentThread(marked.uri, range, []);
+      let kept = threads.get(at.where);
+      if (!kept || kept.thread.uri.toString() !== marked.uri.toString()) {
+        for (const [where, old] of threads) if (old.n === at.n) { old.thread.dispose(); threads.delete(where); }      // the tour was corrected
+        threads.set(at.where, kept = { n: at.n, thread: comments.createCommentThread(marked.uri, range, []), drawn: new Map() });
+      }
+      const { thread, drawn } = kept;
       thread.collapsibleState = vscode.CommentThreadCollapsibleState.Expanded;
       thread.canReply = true;
-      const decoration = vscode.window.createTextEditorDecorationType({
-        isWholeLine: true,
-        backgroundColor: new vscode.ThemeColor('editor.findMatchHighlightBackground'),
-        borderColor: new vscode.ThemeColor('editorInfo.foreground'),
-        borderStyle: 'solid',
-        borderWidth: '0 0 0 3px',
-        overviewRulerColor: new vscode.ThemeColor('editorInfo.foreground'),
-        overviewRulerLane: vscode.OverviewRulerLane.Full,
-      });
-      shown = { at, folder, thread, decoration, mark: { uri: marked.uri, range }, drawn: new Map() };
+      shown = { at, folder, thread, drawn, decoration: highlight(), mark: { uri: marked.uri, range } };
     } else {
       shown.at = at;
       shown.thread.collapsibleState = vscode.CommentThreadCollapsibleState.Expanded;
@@ -195,6 +215,7 @@ function activate(context) {
     const folder = at && folderFor(at.repo);
     await vscode.commands.executeCommand('setContext', 'writerTour.open', Boolean(folder));
     if (!folder) return clear();
+    if (ofTour !== at.id) { clear(); ofTour = at.id; }
 
     const same = shown?.at.where === at.where;
     if (same && !(job.again && Date.now() - shown.when > 1000)) {
@@ -212,7 +233,7 @@ function activate(context) {
       if (superseded()) return;
       why = error.message;
       log.appendLine(`stop ${at.n}: ${why}`);
-      clear();
+      leave();
       shown = { at, folder, when: Date.now() };         // so that a new message does not try it all again
       vscode.window.showWarningMessage(`Tour: stop ${at.n} could not be shown: ${why}`);
     }
@@ -225,6 +246,57 @@ function activate(context) {
     failed: (error) => log.appendLine(error.stack ?? String(error)),
   });
 
+  // ---- code in the conversation
+
+  function lookAway() {
+    looked?.decoration.dispose();
+    looked = null;
+    vscode.commands.executeCommand('setContext', 'writerTour.looking', false);
+  }
+
+  const look = newestWins(async ({ id, file, lines }) => {
+    let why;
+    try {
+      if (!fs.existsSync(file)) throw new Error('there is no such file');
+      const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+      await vscode.window.showTextDocument(document, { preview: true, preserveFocus: true });
+      const [first, last] = lineSpan(lines, document.lineCount);
+      lookAway();
+      looked = { mark: { uri: document.uri, range: new vscode.Range(first, 0, last, document.lineAt(last).text.length) }, decoration: highlight() };
+      reveal(looked);
+      vscode.commands.executeCommand('setContext', 'writerTour.looking', true);
+      if (lines[0] > document.lineCount) why = `the file is open, but it has only ${document.lineCount} lines`;
+    } catch (error) {
+      why = error.message;
+      log.appendLine(`could not show ${file}: ${why}`);
+    }
+    post(base(), '/api/code/shown', { id, ok: !why, ...(why && { why: why.slice(0, 200) }) })
+      .catch((error) => log.appendLine(`could not answer the writer: ${error.message}`));
+  }, { failed: (error) => log.appendLine(error.stack ?? String(error)) });
+
+  // Where a document's lines are from: a file, or one side of a stop.
+  function whence(uri) {
+    if (uri.scheme === 'file') return { file: uri.fsPath };
+    if (uri.scheme !== SCHEME) return null;
+    const { repo, side } = JSON.parse(uri.query);
+    return repo ? { file: path.join(repo, uri.path.slice(1)), side } : null;
+  }
+
+  async function ask() {
+    const editor = vscode.window.activeTextEditor;
+    const from = editor && whence(editor.document.uri);
+    if (!from) return vscode.window.showInformationMessage('Writer: put the cursor on the lines to ask about, in a saved file.');
+    const lines = askedLines(editor.selection);
+    const text = editor.document.getText(new vscode.Range(lines[0] - 1, 0, lines[1] - 1, editor.document.lineAt(lines[1] - 1).text.length));
+    try {
+      const { taken, why } = await post(base(), '/api/code/ask', { ...from, lines, text });
+      if (!taken) vscode.window.showWarningMessage(`Writer: ${why}`);
+    } catch (error) {
+      vscode.window.showErrorMessage(`Writer: not sent to the chat: ${error.message}`);
+    }
+    return undefined;
+  }
+
   function connect() {
     stream?.stop();
     lastSeen = null;
@@ -235,6 +307,7 @@ function activate(context) {
         tour = next, lastSeen = text;
         sync({ tour, again });
       },
+      onLook: look,
       onLost: (why) => log.appendLine(`${new Date().toISOString()} stream lost: ${why}`),
     });
   }
@@ -261,13 +334,15 @@ function activate(context) {
       if (thread === shown?.thread && text.trim()) return send(shown.at.id, shown.at.n, text);
       return undefined;
     }),
+    vscode.commands.registerCommand('writerTour.ask', ask),
+    vscode.commands.registerCommand('writerTour.lookAway', lookAway),
     vscode.commands.registerCommand('writerTour.retry', (one) => one?.again?.()),
     vscode.window.onDidChangeVisibleTextEditors(light),
     vscode.workspace.onDidChangeWorkspaceFolders(() => sync({ tour, again: false })),
     vscode.workspace.onDidChangeConfiguration((change) => {
       if (change.affectsConfiguration('writerTour.url')) connect();
     }),
-    { dispose: () => { stream?.stop(); clear(); } },
+    { dispose: () => { stream?.stop(); clear(); lookAway(); } },
   );
   connect();
 }

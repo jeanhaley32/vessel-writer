@@ -152,6 +152,16 @@ try {
   await show("Map.md", MAP);
   same("off at first: no note is drawn, and the lines to add from are there", [await notes.getAttribute("aria-pressed"), await chips(), await gaps.count() > 0, (await stamps()).length > 0],
     ["false", [], true, true]);
+  // under the last of the text, wherever the pointer is there; and not once it is back in it
+  const under = async () => {
+    await page.evaluate(() => { const view = document.querySelector("#preview"); view.scrollTop = view.scrollHeight; });
+    const last = await page.locator("#preview > [data-from]").last().boundingBox();
+    await page.mouse.move(last.x + last.width - 40, last.y + last.height + 14);
+    const there = await gaps.last().evaluate((b) => new Promise((ok) => setTimeout(() => ok(getComputedStyle(b).visibility), 300)));
+    await page.mouse.move(last.x + last.width - 40, last.y + 4);
+    return [there, await gaps.last().evaluate((b) => new Promise((ok) => setTimeout(() => ok(getComputedStyle(b).visibility), 1200)))];
+  };
+  same("something can be added under the end of the document", await under(), ["visible", "hidden"]);
   await notes.click();
   await page.waitForSelector("#preview .next-note");
   same("each block has its lines", await stamps(), ["H1 1-1", "P 3-3", "UL 7-8", "DIV 10-12", "PRE 14-16", "H2 18-18", "P 19-19", "P 23-23"]);

@@ -16,7 +16,7 @@
 .said.receipt::before { content: none; }
 .said .line { white-space: pre-wrap; min-height: 1.5em; }
 .said a { color: var(--accent); }
-.said blockquote, .quoted blockquote { margin: 0 0 var(--s-2); padding-left: var(--s-2); border-left: 2px solid var(--accent); color: var(--ink-3); font-size: var(--fs-2); white-space: pre-wrap;
+.said blockquote, .quoted blockquote { margin: 0 0 var(--s-2); padding-left: var(--s-2); border-left: 2px solid var(--accent); color: var(--ink-3); font-size: var(--fs-2); white-space: pre-wrap; overflow-wrap: anywhere;
   max-height: 7.5em; overflow-y: auto; }
 .said .picture { display: block; max-width: 100%; max-height: 18rem; margin: var(--s-1) 0; border-radius: var(--r); }
 .said .failed, .next .figure-failed { margin: var(--s-1) 0 0; color: var(--bad); font: var(--fs-1) var(--ui); }

@@ -5,9 +5,11 @@
 // is loaded again only for a tour of another folder, never for another stop, which VS Code's extension sees to.
 // Loaded only where the part is on.
 import { api } from "./api.js?v=n2";
+import { answer, focusedIn } from "./show.js?v=n13";
 
 const STYLE = "static/next/code-tour.css?v=ct3";
 const NO_ROOT = "This workspace has no code folder yet.";
+const STARTING_MS = 15000;     // as long as the server waits for VS Code to show some lines
 const SETTLED_MS = 1500;      // after the page's own loading, before VS Code is started out of sight
 const SMALL = "(max-width: 899px), (pointer: coarse)";      // no room for VS Code, or no keys and mouse for it
 
@@ -27,7 +29,7 @@ export async function setUpCode(options) {
 
 class CodeTour {
   shown = false;
-  #workspaces; #setRoot; #rootButton;
+  #workspaces; #setRoot; #rootButton; #ask; #letGo = null;
   #main; #url; #documents; #files; #notice; #onShow; #onClose;
   #small = matchMedia(SMALL);
   #button; #root; #strip; #title; #count; #stop; #prev; #next; #popover; #list; #says; #away;
@@ -38,8 +40,10 @@ class CodeTour {
   #why = null;      // { at, text }: why VS Code is not known to be showing that stop
 
   // `bar` is the list's top row, `main` where a document shows and `url` where the browser finds VS Code. `stream` is
-  // comment-store.js's, `workspaces` workspace-store.js's and `setRoot()` asks for the folder of the one chosen. `onShow()` clears what is over the page, and `onClose()` puts back what the page says of the document.
-  constructor({ bar, main, url, stream, documents, files, notice, workspaces, setRoot, onShow, onClose }) {
+  // comment-store.js's, `workspaces` workspace-store.js's and `setRoot()` asks for the folder of the one chosen. `ask(quote)` puts
+  // lines above the chat's box and goes there, and says whether there is a chat. `onShow()` clears what is over the page, and `onClose()` puts back what the page says of the document.
+  constructor({ bar, main, url, stream, documents, files, notice, workspaces, setRoot, ask, onShow, onClose }) {
+    this.#ask = ask;
     this.#workspaces = workspaces; this.#setRoot = setRoot;
     workspaces.addEventListener("changed", () => { if (this.shown || this.#frame) this.#draw(); });
     this.#main = main; this.#url = url; this.#documents = documents; this.#files = files; this.#notice = notice;
@@ -52,7 +56,7 @@ class CodeTour {
     bar.append(this.#button);
     this.#build();
     main.append(this.#root);
-    stream.addEventListener("stream", ({ detail }) => { if (detail.type === "tour") this.#follow(); });
+    stream.addEventListener("stream", ({ detail }) => { if (detail.type === "tour") this.#follow(); else this.#heard(detail); });
     stream.addEventListener("connected", () => this.#follow());      // what changed while it was down
     window.addEventListener("popstate", () => this.#followAddress());
     setTimeout(() => { this.#early = true; this.#follow(); }, SETTLED_MS);
@@ -90,7 +94,32 @@ class CodeTour {
     this.#small.addEventListener("change", () => say(!this.#small.matches));
   }
 
-  show({ push = true } = {}) {
+  // Code in the conversation (backend/extensions/codeview.py): lines the owner asks about, from VS Code to the chat's box; and
+  // the assistant pointing at lines, for which the view comes up while the owner is in the chat, and keeps the focus there.
+  #heard({ type, id, quote }) {
+    if (type === "code_ask") {
+      const mine = this.shown && !this.#small.matches && document.hasFocus();
+      answer(id, mine && this.#ask(quote) ? { shown: true } : { shown: false, reason: mine ? "elsewhere" : "away" });
+    } else if (type === "show_code") {
+      const reason = !document.hasFocus() ? "away" : this.#small.matches ? "no_code" : document.activeElement === this.#frame && this.#frame ? "editor" : focusedIn();
+      if (reason) { answer(id, { shown: false, reason }); return; }
+      this.#keepFocus(document.activeElement);
+      if (!this.shown) this.show({ focus: false });
+      answer(id, { shown: true });
+    }
+  }
+
+  // VS Code takes the focus as it starts, and may as it opens a file. For as long as that can last it goes back to `el`,
+  // unless the pointer is on VS Code: then the owner went there.
+  #keepFocus(el) {
+    this.#letGo?.();
+    const back = () => setTimeout(() => { if (this.shown && document.activeElement === this.#frame && !this.#frame.matches(":hover")) el.focus(); });
+    window.addEventListener("blur", back);      // what a page hears when a frame in it takes the focus
+    const over = setTimeout(() => this.#letGo?.(), STARTING_MS);
+    this.#letGo = () => { window.removeEventListener("blur", back); clearTimeout(over); this.#letGo = null; };
+  }
+
+  show({ push = true, focus = true } = {}) {
     if (push && location.search !== "?code") history.pushState(null, "", "?code");
     const was = this.shown;
     this.shown = true;
@@ -98,7 +127,7 @@ class CodeTour {
     if (!was) this.#cover(true);
     this.still();
     this.#draw();
-    if (!was) this.#root.focus({ preventScroll: true });
+    if (!was && focus) this.#root.focus({ preventScroll: true });
     this.#read().then(() => {      // and on to Next, where there is a tour and nothing else was reached for
       if (!was && this.shown && document.activeElement === this.#root && !this.#strip.hidden) this.#next.focus();
     });

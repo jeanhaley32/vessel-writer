@@ -64,7 +64,7 @@ FEATURES = {
     "books": Feature("Books", "Read a folder as a book, and export it as an EPUB.", ("wren/m18-book.js",), "", ("/api/books",)),
     "morning": Feature("Morning", "A page of what needs you today, which {assistant} fills in.", (), "", ("/api/morning",),
                        offered=not (siteconfig.GUEST or _SCHOOL), opt_in=True),
-    "code": Feature("Code", "VS Code beside the chat, where {assistant} leads you through the code it changed.", (), "", ("/api/tour",),
+    "code": Feature("Code", "VS Code beside the chat, where {assistant} leads you through the code it changed.", (), "", ("/api/tour", "/api/code"),
                     offered=bool(siteconfig.VSCODE_URL), opt_in=True),
 }
 

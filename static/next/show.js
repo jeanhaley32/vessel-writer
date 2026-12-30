@@ -13,10 +13,10 @@ import { draw, fit, lights, lightsOf, lit, NONE, undraw } from "./show-marks.js?
 const PAGE = Math.random().toString(36).slice(2);      // this page, among those that answer
 const MOVED_PX = 40;      // a scroll smaller than this has not taken anyone anywhere
 const frame = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
-const answer = (id, said) => { api("POST", "api/show/answer", { id, page: PAGE, ...said }).catch(() => {}); };      // one that is lost is "no answer"
+export const answer = (id, said) => { api("POST", "api/show/answer", { id, page: PAGE, ...said }).catch(() => {}); };      // one that is lost is "no answer"
 
 // What has the focus, where that is not the chat: null in the chat.
-function focusedIn() {
+export function focusedIn() {
   const at = document.activeElement;
   if (!at || at === document.body) return "nowhere";
   if (at.closest(".chat")) return null;
@@ -27,7 +27,7 @@ function focusedIn() {
 
 // A window that is one part alone has no document: it answers, so that what is in use can be told.
 export function answerAsPart(stream) {
-  stream.addEventListener("stream", ({ detail }) => { if (["show", "show_morning"].includes(detail.type)) answer(detail.id, detail.clear ? { shown: true } : { shown: false, reason: "part" }); });
+  stream.addEventListener("stream", ({ detail }) => { if (["show", "show_morning", "show_code", "code_ask"].includes(detail.type)) answer(detail.id, detail.clear ? { shown: true } : { shown: false, reason: "part" }); });
 }
 
 // Where `place` ({ line, col, quote }) is now: the occurrence of its words nearest to where the server saw them.

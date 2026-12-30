@@ -1,7 +1,14 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { checkRevision, cleanPath, currentStop, lineSpan, matchingFolder, newestWins, plainMarkdown } = require('../src/logic');
+const { askedLines, checkRevision, cleanPath, currentStop, lineSpan, matchingFolder, newestWins, plainMarkdown } = require('../src/logic');
+
+test('the lines asked about are those with something selected on them', () => {
+  const at = (line, character) => ({ line, character });
+  assert.deepStrictEqual(askedLines({ start: at(4, 2), end: at(4, 2) }), [5, 5]);
+  assert.deepStrictEqual(askedLines({ start: at(4, 2), end: at(6, 1) }), [5, 7]);
+  assert.deepStrictEqual(askedLines({ start: at(4, 0), end: at(6, 0) }), [5, 6]);
+});
 
 test('a file must be a path inside the repository', () => {
   assert.strictEqual(cleanPath('src/./a.py'), 'src/a.py');

@@ -2,7 +2,7 @@
   "name": "writer-tour",
   "displayName": "Writer Tour",
   "description": "Walks you through a change, stop by stop, as your writer's assistant tells it.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "vessel-writer",
   "license": "MIT",
   "private": true,
@@ -29,7 +29,9 @@
       { "command": "writerTour.next", "title": "Next stop", "category": "Tour", "icon": "$(arrow-right)" },
       { "command": "writerTour.show", "title": "Show this stop again", "category": "Tour", "icon": "$(target)" },
       { "command": "writerTour.reply", "title": "Reply", "category": "Tour" },
-      { "command": "writerTour.retry", "title": "Send again", "category": "Tour", "icon": "$(refresh)" }
+      { "command": "writerTour.retry", "title": "Send again", "category": "Tour", "icon": "$(refresh)" },
+      { "command": "writerTour.ask", "title": "Ask About These Lines in the Chat", "category": "Writer" },
+      { "command": "writerTour.lookAway", "title": "Take the Light Off", "category": "Writer" }
     ],
     "menus": {
       "commandPalette": [
@@ -37,7 +39,11 @@
         { "command": "writerTour.next", "when": "writerTour.open" },
         { "command": "writerTour.show", "when": "writerTour.open" },
         { "command": "writerTour.reply", "when": "false" },
-        { "command": "writerTour.retry", "when": "false" }
+        { "command": "writerTour.retry", "when": "false" },
+        { "command": "writerTour.lookAway", "when": "writerTour.looking" }
+      ],
+      "editor/context": [
+        { "command": "writerTour.ask", "group": "0_writer@1" }
       ],
       "editor/title": [
         { "command": "writerTour.previous", "when": "writerTour.open", "group": "navigation@-3" },
@@ -53,7 +59,9 @@
     },
     "keybindings": [
       { "command": "writerTour.next", "key": "alt+]", "when": "writerTour.open && !inlineSuggestionVisible" },
-      { "command": "writerTour.previous", "key": "alt+[", "when": "writerTour.open && !inlineSuggestionVisible" }
+      { "command": "writerTour.previous", "key": "alt+[", "when": "writerTour.open && !inlineSuggestionVisible" },
+      { "command": "writerTour.ask", "key": "alt+a", "when": "editorTextFocus" },
+      { "command": "writerTour.lookAway", "key": "escape", "when": "writerTour.looking && editorTextFocus && !editorHasSelection && !editorHasMultipleSelections && !suggestWidgetVisible && !findWidgetVisible && !parameterHintsVisible && !inSnippetMode && !renameInputVisible" }
     ]
   }
 }
