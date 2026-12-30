@@ -19,14 +19,45 @@ button. A guest or a school instance does not have it.
 4. Install the extension in `clients/vscode` in that VS Code. Its setting `writerTour.url` is where it finds the writer,
    by default `http://127.0.0.1:8791`.
 
+A VS Code kept for this, with folders of its own, leaves the owner's usual one alone:
+
+```sh
+code-server --auth none --bind-addr 127.0.0.1:8081 --user-data-dir ~/writer-code/data --extensions-dir ~/writer-code/ext
+```
+
+These settings (`data/User/settings.json`) make it calm and give the code the room:
+
+```json
+{
+  "writerTour.url": "http://127.0.0.1:8791",
+  "workbench.startupEditor": "none",
+  "workbench.activityBar.location": "top",
+  "workbench.secondarySideBar.defaultVisibility": "hidden",
+  "chat.disableAIFeatures": true,
+  "window.commandCenter": false,
+  "window.autoDetectColorScheme": true,
+  "security.workspace.trust.enabled": false,
+  "editor.minimap.enabled": false,
+  "editor.stickyScroll.enabled": false,
+  "diffEditor.renderSideBySideInlineBreakpoint": 1250,
+  "files.autoSave": "afterDelay"
+}
+```
+
+`renderSideBySideInlineBreakpoint` puts the old and the new lines in one column until the pane is 1250 px wide.
+
 VS Code has its own login and its own rules about who reaches it: the writer adds none, and anyone who reaches it can
 run commands on that machine. Keep it where only the owner can get to it.
 
 ## Using it
 
 **Code**, beside Morning, shows VS Code where a document shows; the address is `?code`. The document underneath stays
-open, and the chat stays beside it. VS Code is loaded the first time and kept while hidden. When a tour of another
-folder starts, the frame opens that folder.
+open, and the chat stays beside it. While a tour is open, VS Code starts out of sight soon after the page has loaded, so
+that it is ready when **Code** is pressed; without one it is loaded the first time. It is kept while hidden. When a tour
+of another folder starts, the frame opens that folder.
+
+With `head` left out, the changed side is the real file: the owner can edit it on the spot, and the assistant sees what
+they changed in the repository. With a `head`, both sides are read only.
 
 The assistant starts a tour with the `code_tour` tool and then waits. **Next**, **Back** and **Stops** move through it,
 from the page or from VS Code. Write on a stop in VS Code and the assistant is told, with the stop and its note, and

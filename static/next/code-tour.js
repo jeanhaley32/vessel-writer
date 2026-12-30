@@ -1,11 +1,13 @@
 // Guided tours of code changes (backend/extensions/tour.py): the Code button beside Morning, and where a document shows,
 // a strip with the tour's stops over VS Code in a frame. Its address is ?code. The document underneath stays open and is
-// only covered and made inert, as under the Morning page. The frame is loaded when first opened and kept when hidden; it
+// only covered and made inert, as under the Morning page. While a tour is open the frame is loaded once the page has settled, out
+// of sight, so that it is ready when Code is pressed; otherwise when first opened. It is kept when hidden; it
 // is loaded again only for a tour of another folder, never for another stop, which VS Code's extension sees to.
 // Loaded only where the part is on.
 import { api } from "./api.js?v=n2";
 
-const STYLE = "static/next/code-tour.css?v=ct1";
+const STYLE = "static/next/code-tour.css?v=ct2";
+const SETTLED_MS = 1500;      // after the page's own loading, before VS Code is started out of sight
 const SMALL = "(max-width: 899px), (pointer: coarse)";      // no room for VS Code, or no keys and mouse for it
 
 const reason = (e) => { try { return JSON.parse(e.message).detail || e.message; } catch { return e.message; } };
@@ -30,6 +32,7 @@ class CodeTour {
   #frame = null; #folder = null;      // VS Code, and the folder it was last given
   #tour;      // as the server last had it: undefined before the first reading, null when there is none
   #reads = 0; #asked = 0;
+  #early = false;      // VS Code may start before the view is opened
   #why = null;      // { at, text }: why VS Code is not known to be showing that stop
 
   // `bar` is the list's top row, `main` where a document shows and `url` where the browser finds VS Code. `stream` is
@@ -48,6 +51,7 @@ class CodeTour {
     stream.addEventListener("stream", ({ detail }) => { if (detail.type === "tour") this.#follow(); });
     stream.addEventListener("connected", () => this.#follow());      // what changed while it was down
     window.addEventListener("popstate", () => this.#followAddress());
+    setTimeout(() => { this.#early = true; this.#follow(); }, SETTLED_MS);
     this.#small.addEventListener("change", () => {
       this.#button.hidden = this.#small.matches;
       if (this.shown) this.#read();
@@ -128,7 +132,7 @@ class CodeTour {
   }
 
   #cover(on) {
-    this.#root.hidden = !on;
+    this.#hide(!on);
     // The Morning page has covered everything itself by the time it makes this one leave. It is never made inert here.
     if (on || !this.#main.classList.contains("mo-on")) {
       for (const child of this.#main.children) if (child !== this.#root && !child.matches(".mo")) child.inert = on;
@@ -143,6 +147,13 @@ class CodeTour {
     });
   }
 
+  // Out of sight with VS Code in it, the view keeps its size and is not drawn: a frame that is not laid out starts blank.
+  #hide(off) {
+    this.#root.hidden = off && !this.#frame;
+    this.#root.inert = off;
+    this.#root.classList.toggle("tour-off", off);
+  }
+
   #followAddress() {
     const params = new URLSearchParams(location.search);
     if (params.has("code")) { this.show({ push: false }); return; }
@@ -151,8 +162,7 @@ class CodeTour {
     if (path && path !== (this.#documents.path ?? this.#documents.opening) && this.#files.has(path)) this.#documents.open(path);
   }
 
-  // Hidden, it keeps up only once VS Code is loaded, so that a tour of another folder finds it there.
-  #follow() { if (this.shown || this.#frame) this.#read(); }
+  #follow() { if (this.shown || this.#frame || this.#early) this.#read(); }
 
   async #read() {
     const n = ++this.#reads;
@@ -211,7 +221,8 @@ class CodeTour {
   #load() {
     if (this.#small.matches) { if (this.#frame) this.#frame.hidden = true; return; }
     if (this.#frame) this.#frame.hidden = false;
-    if (this.#tour === undefined || (!this.#frame && !this.shown)) return;
+    const early = this.#early && this.#tour?.state === "open";
+    if (this.#tour === undefined || (!this.#frame && !this.shown && !early)) return;
     const folder = this.#tour?.state === "open" ? this.#tour.repo : this.#folder;
     if (this.#frame && folder === this.#folder) return;
     this.#folder = folder;
@@ -220,6 +231,7 @@ class CodeTour {
     if (this.#frame) { this.#frame.contentWindow.location.replace(new URL(src, location.href)); return; }
     this.#frame = make("iframe", { className: "tour-frame", title: "VS Code", allow: "clipboard-read; clipboard-write", src });
     this.#root.append(this.#frame);
+    if (!this.shown) this.#hide(true);
   }
 
   // `to` is "next", "back" or a stop's number. The strip follows the server at once; the answer, which waits for VS Code,

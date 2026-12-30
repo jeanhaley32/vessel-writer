@@ -246,6 +246,21 @@ try {
   same("wide again, it is as it was", [await until(() => page.locator(".tour-frame").isVisible(), true), await page.locator("#code-btn").isVisible(), loads.length], [true, true, loaded]);
   await page.context().close();
 
+  // ---- a tour is waiting: VS Code starts out of sight ----
+  const early = loads.length;
+  page = await open("next?doc=Note.md");
+  await page.waitForSelector(".cm-content");
+  await page.click(".cm-content");
+  same("with a tour open, VS Code is started before Code is pressed", await until(async () => loads.length, early + 1), early + 1);
+  await page.keyboard.type("Typed meanwhile. ");
+  same("unseen, out of reach, and without the focus", [await page.locator("main > .tour").isVisible(), await page.locator("main > .tour").evaluate((t) => t.inert),
+    await page.locator(".cm-content").evaluate((e) => e.contains(document.activeElement)), await address()], [false, true, true, "?doc=Note.md"]);
+  same("at its full size", await page.locator(".tour-frame").evaluate((f) => f.getBoundingClientRect().width > 500), true);
+  await page.click("#code-btn");
+  same("pressed, the same one is on show", [await until(() => page.locator(".tour-frame").isVisible(), true), await page.locator("main > .tour").evaluate((t) => t.inert), loads.length],
+    [true, false, early + 1]);
+  await page.context().close();
+
   // ---- a small screen and a touch screen ----
   const before = loads.length;
   for (const [what, options] of [["narrow", { viewport: { width: 800, height: 900 } }], ["touch", { viewport: { width: 1200, height: 900 }, hasTouch: true, isMobile: true }]]) {
