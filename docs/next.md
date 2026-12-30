@@ -109,7 +109,7 @@ least 900 px wide and a mouse.
 
 ## The width of the text
 
-The two marks over the page are where the text ends. Each is dragged by itself; with Shift both move alike and the text
+Each document has its own, once it was set; **Use this width for every document** in Appearance gives it to them all. The two marks over the page are where the text ends. Each is dragged by itself; with Shift both move alike and the text
 stays in the middle; a double press goes back to the usual width. A margin of its own at a side is kept as a share of the
 page, so a narrower pane has it in proportion, and the text is never under 320 px wide.
 
@@ -121,3 +121,8 @@ empty one and a figure are left out. The arrow keys, Space, the wheel and the ou
 is the document it is of, to go to another, and arrows for that page alone: the other stays, and the keys then turn the one
 used last. **Back in order** puts the right page after the left one again. Escape closes the book on the left page's
 document. Where a book was left is kept in the browser. With less than about 700 px there is one page.
+
+## The way back
+
+The arrow at the left of the page's bar goes back to what the page showed before, at the place it was left, and so does
+Backspace where nothing is being typed or chosen. Shift Backspace goes on again. Each pane has its own way back.

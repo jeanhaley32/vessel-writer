@@ -30,7 +30,7 @@
 <link rel="stylesheet" href="static/next/tickets.css?v=n1">
 <link rel="stylesheet" href="static/next/tables.css?v=n1">
 <link rel="stylesheet" href="static/next/books.css?v=n2">
-<link rel="stylesheet" href="static/next/ruler.css?v=n4">
+<link rel="stylesheet" href="static/next/ruler.css?v=n5">
 <link rel="stylesheet" href="static/next/state.css?v=n1">
 <link rel="stylesheet" href="static/next/notes.css?v=n10">
 <link rel="stylesheet" href="static/next/diagram-viewer.css?v=n1">
@@ -148,6 +148,7 @@
     <ui-resizable-panel min-size="320px">
       <div id="stage"><main>
         <div class="page-bar">
+          <button type="button" class="tool" id="go-back" aria-label="Back to the document before" hidden>&#8592;</button>
           <span id="where"></span><h1 id="title"><button type="button" title="Rename this document" disabled>No document open</button></h1>
           <button type="button" class="tool" id="show-back" title="Back to where you were before the page was moved" hidden>&#8592; Back<span> to where you were</span></button>
           <span class="page-tools" hidden>
@@ -558,6 +559,7 @@
       <dl>
         <dt>Go to a document or command</dt><dd><kbd>Ctrl</kbd> <kbd>K</kbd></dd>
         <dt class="needs-relay">Chat</dt><dd class="needs-relay"><kbd>Ctrl</kbd> <kbd>J</kbd></dd>
+        <dt>Back to the document before (when not typing)</dt><dd><kbd>Backspace</kbd></dd>
         <dt>Preview or write; a figure's source</dt><dd><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>P</kbd></dd>
         <dt>Add a note, or take its marks off</dt><dd><kbd>Ctrl</kbd> <kbd>/</kbd></dd>
         <dt>Comment on the selection</dt><dd><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>M</kbd></dd>
@@ -583,6 +585,6 @@
   <script src="static/markdown.js?v=md3"></script>
   <script src="static/diagrams.js?v=slow1"></script>
   <script src="static/typst-figures.js?v=tf5J"></script>
-  <script type="module" src="static/next/next.js?v=n150"></script>
+  <script type="module" src="static/next/next.js?v=n151"></script>
 </body>
 </html>

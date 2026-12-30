@@ -8,7 +8,7 @@ import { linkExtensions } from "../doclinks.js?v=cf1";
 import { authorshipExtension } from "../authorship.js?v=cf1";
 import { ActivityLine } from "./activity-line.js?v=n2";
 import { Activity } from "./activity.js?v=n1";
-import { resizeText, setUpAppearance } from "./appearance.js?v=n5R";
+import { renameWidth, resizeText, setUpAppearance, widthOf, widthFor } from "./appearance.js?v=n6R";
 import { AssistantStatus } from "./assistant-status.js?v=n1";
 import { Assistant } from "./assistant.js?v=n1";
 import { clientLog } from "./api.js?v=n2";
@@ -41,12 +41,13 @@ import { noteExtensions } from "./notes.js?v=n2";
 import { Parts } from "./parts.js?v=n4";
 import { sizeRail } from "./rail-width.js?v=n1";
 import { Reading, versionRows } from "./reading.js?v=n21";
-import { Ruler } from "./ruler.js?v=n4";
+import { Ruler } from "./ruler.js?v=n5";
 import { SlidingPane } from "./slide.js?v=n6";
 import { showExtension } from "./show-marks.js?v=n3";
 import { answerAsPart, Show } from "./show.js?v=n14";
-import { Splits } from "./splits.js?v=sp2";
+import { Splits } from "./splits.js?v=sp3";
 import { Spread } from "./spread.js?v=sr2";
+import { Trail } from "./trail.js?v=tr1";
 import { SidePane } from "./side.js?v=n7";
 import { SmallScreen } from "./small.js?v=s4";
 import { DocumentState } from "./state.js?v=n1";
@@ -154,6 +155,7 @@ const documents = new Documents({
   onNotice: notice,
   onOpening(path) {
     spread.close({ follow: false });
+    trail.opening();
     show?.opening(path);
     if (show?.taking !== path) morning?.opening(path);      // a show closes it itself, once the document is there
     code?.opening(path);
@@ -162,9 +164,11 @@ const documents = new Documents({
   onOpened(path, reopened) {
     $("#editor").classList.remove("opening");
     docState.opened();
+    widthFor(path);
     showTitle(path); files.showCurrent(path);
     commentStore.open(path, reopened); marks.attach(documents.active?.view ?? null, reopened);
     reading.opened(!reopened);
+    if (!reopened) trail.opened(path);
     show?.attach(documents.active?.view ?? null, reopened);
     bookBar.show(path);
     splits?.homeOpened();
@@ -353,6 +357,10 @@ commentStore.addEventListener("news", ({ detail }) => {
   }
 });
 new CommentPeek([$("#editor"), $("#preview")], { store: commentStore, assistant: CONFIG.assistant || "Assistant" });
+
+// ---- the way back ----
+const trail = new Trail($("#go-back"), { documents, reading, titleOf, has: (path) => files.has(path), blocked: () => morning?.shown || code?.shown || spread.shown });
+commentStore.addEventListener("stream", ({ detail }) => { if (detail.type === "moved") { trail.moved(detail.old, detail.path); renameWidth(detail.old, detail.path); } });
 
 // ---- panes beside each other ----
 if (!solo) {
@@ -581,7 +589,8 @@ window.vesselWriter = {
 };
 
 const ruler = new Ruler($("main"), { editor: $("#editor"), preview: $("#preview") });
-setUpAppearance($("#appearance"), { byHand: () => ruler.flash(), chat: hasChat });
+// the width that is chosen is the one of the document in the pane used last
+setUpAppearance($("#appearance"), { byHand: () => (splits?.pane?.flash ?? (() => ruler.flash()))(), chat: hasChat, pane: () => splits?.pane?.width });
 showTitle(null);
 await Promise.all(["ui-tree", "ui-resizable", "ui-menu", "ui-tabs", "ui-popover", "ui-switch",
   ...(hasTickets ? ["ui-select", "ui-toggle-group", "ui-segmented-control", "ui-alert-dialog"] : [])].map((tag) => customElements.whenDefined(tag)));
@@ -662,7 +671,8 @@ if (address.has("morning") && !solo) morning?.show(address.get("morning"), { pus
 if (address.has("code")) code?.show({ push: false });
 splits?.start((path) => files.has(path));
 if (outer) {
-  const page = { open: (path) => documents.open(path), settle: async () => (documents.active ? documents.active.settle() : true) };
+  const page = { open: (path) => documents.open(path), settle: async () => (documents.active ? documents.active.settle() : true),
+    flash: () => ruler.flash(), width: widthOf };
   documents.open(outer.here(window, page) ?? address.get("doc"));
 }
 window.vesselNext = { documents, files, parts, figureView, kits };      // for the browser tests

@@ -43,6 +43,7 @@ export class Splits {
   }
 
   get split() { return this.#panes.size > 1 && this.#room.matches; }
+  get pane() { return this.split ? this.#panes.get(this.#active)?.page ?? null : null; }      // what the frame in use offers (next.js), if it is one
   get roomy() { return this.#room.matches; }
   #of(win) { return [...this.#panes].find(([, pane]) => pane.frame?.contentWindow === win)?.[0]; }
   #pathOf(id) { return id === HOME ? this.#home.path() : this.#panes.get(id)?.path; }

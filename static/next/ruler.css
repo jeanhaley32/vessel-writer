@@ -4,7 +4,7 @@
 .next.pane #measure-ruler:not([hidden]) { display: block; }
 .next .measure-tick { transition: opacity .3s, color .3s; }
 .next #measure-ruler.flash .measure-tick { color: var(--accent); opacity: 1; }      /* Appearance points them out */
-@media (max-width: 640px) { #appearance [value="by-hand"] { display: none; } }
+@media (max-width: 640px) { #appearance :is([value="by-hand"], [value="width-for-all"]) { display: none; } }
 
 /* a margin of one's own at each side, a share of the page; the text keeps 320 px (NARROWEST in appearance.js) */
 :root[data-width="sides"] body.wren .cm-editor .cm-content, :root[data-width="sides"] body.wren #preview:is(.rendered, .raw) {

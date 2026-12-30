@@ -102,6 +102,66 @@ try {
   await page.waitForSelector("#palette ui-dialog-content[data-open], #palette [data-open]");
   await page.keyboard.press("Escape");
 
+  // ---- each document has its own width ----
+  const wide = async (where) => Math.round(await where.locator("#editor .cm-line").first().evaluate((el) => el.getBoundingClientRect().width));
+  const choose = async (value) => {
+    await page.click("#appearance button");
+    await page.locator("#appearance ui-menu-sub-trigger", { hasText: "Width" }).click();
+    await page.click(`#appearance ui-menu-radio-item[value="${value}"]`);
+    await page.keyboard.press("Escape"); await page.keyboard.press("Escape"); await pause(250);
+  };
+  const tick = async (where, by) => {
+    const at = await where.locator(".measure-tick").nth(1).boundingBox();
+    await page.mouse.move(at.x + 10, at.y + 6); await page.mouse.down(); await page.mouse.move(at.x + 10 + by, at.y + 6, { steps: 4 }); await page.mouse.up(); await pause(250);
+  };
+  const [oneWide, threeWide] = [await wide(page), await wide(frame("Three"))];
+  await tick(frame("Three"), -120);
+  const narrower = await wide(frame("Three"));
+  same("a mark dragged in one pane leaves the other alone", [narrower < threeWide - 80, await wide(page)], [true, oneWide]);
+  await tick(page.locator("main"), -60);
+  same("and the other way round", [await wide(page) < oneWide - 30, await wide(frame("Three"))], [true, narrower]);
+  await frame("Three").locator("#editor .cm-content").click();
+  await until(active, "Three");
+  await choose("full");
+  same("Width in the Appearance menu is for the pane in use", [await wide(frame("Three")) > narrower + 80, await wide(page) < oneWide - 30], [true, true]);
+
+  // ---- the way back ----
+  same("a pane that has shown one document has no way back", await page.locator("main #go-back").isVisible(), false);
+  same("one that has shown two has", await frame("Three").locator("#go-back").isVisible(), true);
+  await frame("Three").locator("#go-back").focus();
+  await page.keyboard.press("Backspace");
+  same("Backspace goes back in that pane alone", await until(async () => Object.keys(await panes()), ["One", "Two"]), ["One", "Two"]);
+  same("and has the document's own width again", await until(async () => (await wide(frame("Two"))) === threeWide, true), true);
+  await frame("Two").locator("#preview, .page-bar").first().evaluate(() => document.activeElement.blur());
+  await page.keyboard.press("Shift+Backspace");
+  same("with Shift it goes on again", await until(async () => Object.keys(await panes()), ["One", "Three"]), ["One", "Three"]);
+  await frame("Three").locator("#editor .cm-line").last().click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("ab");
+  await page.keyboard.press("Backspace");
+  same("while typing it only deletes", await until(async () => [(await frame("Three").locator("#editor .cm-content").innerText()).trim().endsWith("a"), Object.keys(await panes())], [true, ["One", "Three"]]), [true, ["One", "Three"]]);
+
+  // ---- a figure pressed by accident ----
+  await send("PUT", "api/doc", { path: "figures/dot.typ", content: "#circle(radius: 1cm)\n" });
+  await send("PUT", "api/doc", { path: "Drawn.md", content: `# Drawn\n\n${"A line of words.\n\n".repeat(60)}![A dot](figures/dot.typ)\n\n${"More words.\n\n".repeat(30)}` });
+  await page.locator("main #editor .cm-content").click();
+  await page.evaluate(() => window.vesselNext.files.sync().then(() => window.vesselNext.documents.open("Drawn.md")));
+  await until(() => page.evaluate(() => window.vesselNext.documents.path), "Drawn.md");
+  if (!await page.locator("main #preview").isVisible()) await page.click("main #preview-toggle button");
+  const figure = page.locator("main .next-figure");
+  await figure.scrollIntoViewIfNeeded();
+  await pause(600);
+  const top = await page.evaluate(() => document.querySelector("#preview").scrollTop);
+  await figure.click();
+  await until(() => page.evaluate(() => window.vesselNext.documents.path), "figures/dot.typ");
+  await pause(500);
+  await page.keyboard.press("Backspace");
+  same("Backspace leaves a figure for the document it was pressed in", await until(() => page.evaluate(() => window.vesselNext.documents.path), "Drawn.md"), "Drawn.md");
+  same("at the place it was, in Preview as it was", await until(() => page.evaluate((was) => [!document.querySelector("#preview").hidden, Math.abs(document.querySelector("#preview").scrollTop - was) < 60], top), [true, true]), [true, true]);
+  if (top < 200) failures.push("the figure was not down the page: " + top);
+  await page.keyboard.press("Backspace");
+  same("and again for the one before", await until(() => page.evaluate(() => window.vesselNext.documents.path), "One.md"), "One.md");
+
   // ---- tabs are dragged ----
   same("near the bottom of the other pane its lower half lights up", await drag("Three", 0.25, 0.9), "bottom");
   same("and the pane goes there", await until(panes, { One: [0, 0, 100, 50], Three: [0, 50, 100, 50] }), { One: [0, 0, 100, 50], Three: [0, 50, 100, 50] });

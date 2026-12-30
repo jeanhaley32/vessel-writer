@@ -1,6 +1,6 @@
 // The width ruler: two ticks over the top of the page where the text column ends. Each is dragged by itself, or both alike
 // with Shift, which keeps the column in the middle; a double click goes back to the usual width. They are always there, faint, as on the current writer.
-import { NARROWEST, setColumn, setSides, sides } from "./appearance.js?v=n5R";
+import { NARROWEST, setColumn, setSides, sides } from "./appearance.js?v=n6R";
 
 const PAD = 24, FULL_SNAP = 16;      // a tick dragged this near the page's edge means full width
 const EDGE = 32;      // the room the page always leaves at a side (m12-type.css), which a side of one's own is added to

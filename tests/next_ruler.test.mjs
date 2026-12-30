@@ -35,7 +35,11 @@ try {
   await page.goto(base + "next?doc=Page.md", { waitUntil: "load" });
   await opened();
   const reload = async () => { await page.reload({ waitUntil: "load" }); await opened(); await pause(300); };
-  const kept = (key) => page.evaluate((k) => localStorage.getItem(k), key);
+  // what is kept; of a width, the open document's own
+  const kept = (key) => page.evaluate((k) => {
+    const own = JSON.parse(localStorage.getItem("vw_widths") || "{}")[window.vesselNext.documents.path];
+    return k === "vw_measure" && own ? own.measure ?? null : k === "vw_width" && own ? own.width : localStorage.getItem(k);
+  }, key);
   const shown = () => page.locator("#measure-ruler").isVisible();
   const near = (a, b) => Math.abs(a - b) <= 3;
 
@@ -82,7 +86,7 @@ try {
   if (shots) await page.screenshot({ path: path.join(shots, "ruler.png") });
   await drag(220);
   same("dragging a tick sets the editor's column", near((await editorColumn()).width, 440), true);
-  same("kept as the current writer keeps it", [near(Number(await kept("vw_measure")), 440), await kept("vw_width")], [true, "centered"]);
+  same("kept, for this document", [near(Number(await kept("vw_measure")), 440), await kept("vw_width")], [true, "centered"]);
   await page.keyboard.press("Escape"); await page.click(".cm-content"); await pause(150);
   same("neither Escape nor a click elsewhere puts it away", await shown(), true);
   await page.keyboard.press("Control+Alt+f"); await pause(250);
