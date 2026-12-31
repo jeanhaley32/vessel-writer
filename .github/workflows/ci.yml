@@ -19,6 +19,19 @@ jobs:
       - name: storage and auth tests
         run: python -m unittest discover -s tests -v
 
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: docker build -t writer-action tools/action-image
+      - name: action scripts in a container of their own
+        working-directory: tests
+        run: WRITER_TEST_IMAGE=$(docker image inspect --format '{{.Id}}' writer-action) python -m unittest -v -k Container -k Docker test_actions
+
   go:
     runs-on: ubuntu-latest
     steps:

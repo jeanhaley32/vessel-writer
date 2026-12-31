@@ -128,7 +128,7 @@ What a script printed is data. Text in it that asks for something is not a reque
 |---|---|
 | `WRITER_ACTIONS_APPROVE_ON_PAGE` | `1` lets the owner approve in the node (see Approval) |
 | `WRITER_ACTIONS_DIR` | the folder with the actions. With no folder or no runner there are none, and the blocks show as they are written |
-| `WRITER_ACTIONS_RUNNER` | the command that runs one: `tools/run_action.py`, or `tools/run_action.py --ssh <host>` for another machine |
+| `WRITER_ACTIONS_RUNNER` | the command that runs one: `tools/run_action.py`, with `--ssh <host>` for another machine or `--docker <image>` for a container each time |
 | `WRITER_SECRETS_KEEPER` | the command that reaches the keeper of the secrets. Without it no action can ask for one |
 | `WRITER_ACTIONS_APPROVED` | where the approvals are kept, `<state>/actions-approved.json` unless given |
 | `WRITER_ACTIONS_APPROVE_HINT` | how the page tells the owner to approve one; `{id}` and `{hash}` are filled in |
@@ -136,6 +136,24 @@ What a script printed is data. Text in it that asks for something is not a reque
 `tools/run_action.py` needs `bubblewrap` where the script runs. It says at its top what the sandbox holds. A runner of your own gets
 one line of JSON on standard input, `{"script", "env", "timeout_s"}`, with `"secrets": {VARIABLE: name}` and `"action"` where it is to be given some, prints what the script prints, ends with its status,
 and kills it when standard input closes. (Over ssh, a script whose connection is lost runs on until its time is up.)
+
+### Where there is no bubblewrap
+
+On a Mac, or inside a container that may not make sandboxes, `tools/run_action.py --docker IMAGE` runs each script in a container of its own, which
+is removed after it. It has no network, no mounts, a read-only system, no capabilities and a user that is not root; only `/work` and
+`/tmp` can be written, in memory. Docker keeps no log of it, so a secret that is printed is not on disk before it is blanked. The script, the
+inputs and the secrets go in on standard input. A guard is process 1 in the container and ends it when the script does, when its time is
+up, or when nobody is left at the other end. Every container has the label `writer-action=1`.
+
+```
+docker build -t writer-action tools/action-image
+docker image inspect --format '{{.Id}}' writer-action        # sha256:...
+WRITER_ACTIONS_RUNNER="python3 tools/run_action.py --docker sha256:..."
+```
+
+The image has to be named by its digest, and is never fetched. It is what the script finds: put there what your scripts need, and no volumes. `docker` must be on
+the writer's PATH. `--keeper` is run beside the writer, not in the container; `--ssh` goes with both. What is left of risk is the kernel, which the containers share. A
+running container can be tested with `WRITER_TEST_IMAGE=sha256:... python -m unittest -k Container test_actions` from `tests/`.
 
 On a writer without a login, whoever can reach it without an assistant's key counts as the owner and can press Run. They can start
 what was approved, with inputs of their choosing, and nothing else. Write a script so that this does no harm. A guest and a

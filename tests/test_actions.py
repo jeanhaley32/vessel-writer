@@ -29,6 +29,7 @@ sys.exit(child.wait() % 256)
 GREET = {"title": "Greet", "inputs": [{"name": "who", "default": "you"}, {"name": "how often", "kind": "number", "default": "1"}, {"name": "tone", "choices": ["plain", "loud"]}], "timeout_s": 20, "good": "Greeted."}
 
 
+IMAGE = os.environ.get("WRITER_TEST_IMAGE", "")
 SANDBOX = shutil.which("bwrap") and subprocess.run(["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"], capture_output=True).returncode == 0
 
 
@@ -376,8 +377,10 @@ class Without(unittest.TestCase):
 
 @unittest.skipUnless(SANDBOX, "no sandbox here")
 class Sandbox(unittest.TestCase):
+    options = ()
+
     def run_it(self, script, timeout_s=20, hold=None, **env):
-        process = subprocess.Popen([sys.executable, str(REPO / "tools/run_action.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        process = subprocess.Popen([sys.executable, str(REPO / "tools/run_action.py"), *self.options], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         process.stdin.write(json.dumps({"script": script, "env": env, "timeout_s": timeout_s}).encode() + b"\n")
         process.stdin.flush()
         if hold is not None:
@@ -407,6 +410,119 @@ class Sandbox(unittest.TestCase):
         self.assertEqual(self.run_it("exit 7")[0], 7)
         self.assertEqual(self.run_it("sleep 30", timeout_s=1)[0], 124)
         self.assertEqual(self.run_it("sleep 30", hold=1)[0], 130)
+
+
+@unittest.skipUnless(IMAGE, "WRITER_TEST_IMAGE names no image")
+class Container(Sandbox):
+    """The same in a container, where there is docker and the image of tools/action-image, by its digest."""
+    options = ("--docker", IMAGE)
+
+    def test_it_sees_nothing_of_the_machine(self):
+        self.assertEqual(self.run_it('ls -A /home "$HOME"; env | cut -d= -f1 | sort | tr "\\n" " "', X="1")[1].split(), "/home: /work: HOME LANG PATH PWD SHLVL X _".split())
+        with socket.socket() as own:
+            own.bind(("0.0.0.0", 0))
+            own.listen()
+            self.assertIn("refused", self.run_it(f"exec 3<>/dev/tcp/127.0.0.1/{own.getsockname()[1]}")[1])
+        self.assertNotEqual(self.run_it("timeout 3 bash -c 'exec 3<>/dev/tcp/1.1.1.1/80'")[0], 0)
+        self.assertLess(int(self.run_it("ls -d /proc/[0-9]* | wc -l")[1]), 10)
+
+    def left(self):
+        return subprocess.run(["docker", "ps", "--all", "--quiet", "--filter", "label=writer-action=1"], capture_output=True, text=True).stdout.split()
+
+    def tearDown(self):
+        for _ in range(50):
+            if not self.left():
+                return
+            time.sleep(0.1)
+        self.fail("a container was left behind")
+
+    def test_it_can_do_nothing_but_write_in_two_places(self):
+        said = self.run_it("""touch /work/a /tmp/a && echo wrote; for f in /x /usr/x /etc/x /dev/shm/x; do touch "$f" 2>/dev/null && echo "$f"; done; id -u
+grep -hE "^(CapEff|CapBnd|NoNewPrivs)" /proc/self/status | tr -s "\\t\\n" "  "; cat /proc/1/environ 2>/dev/null; ls /var/run/docker.sock 2>/dev/null; kill -9 1; kill -INT 1; sleep 0.2; echo on""")
+        self.assertEqual(said, (0, "wrote\n65534\nCapEff: 0000000000000000 CapBnd: 0000000000000000 NoNewPrivs: 1 on\n"))
+
+    def test_too_many_processes_or_too_much_memory_end_in_it(self):
+        status, out = self.run_it("for i in $(seq 400); do sleep 20 & done; echo made", timeout_s=6)
+        self.assertIn("fork", out.lower())
+        self.assertNotEqual(self.run_it("python3 -c 'x = bytearray(3 << 30)'")[0], 0)
+
+    def test_what_it_starts_ends_with_it_and_its_output_is_whole(self):
+        before = time.monotonic()
+        self.assertEqual(self.run_it("sleep 30 & seq 200000 | tail -1; exit 3"), (3, "200000\n"))
+        self.assertLess(time.monotonic() - before, 10)
+        self.assertEqual(len(self.run_it("head -c 3000000 /dev/zero | tr '\\0' x")[1]), 3_000_000)
+
+    def test_nobody_is_left_to_end_it(self):
+        process = subprocess.Popen([sys.executable, str(REPO / "tools/run_action.py"), *self.options], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, start_new_session=True)
+        process.stdin.write(json.dumps({"script": "sleep 60", "env": {}, "timeout_s": 60}).encode() + b"\n")
+        process.stdin.flush()
+        for _ in range(100):
+            if self.left():
+                break
+            time.sleep(0.1)
+        self.assertEqual(len(self.left()), 1)
+        process.kill()
+        process.wait()
+        process.stdin.close()      # and tearDown looks
+
+    def test_a_secret_is_neither_in_what_it_prints_nor_in_what_docker_tells(self):
+        with tempfile.TemporaryDirectory() as folder:
+            keeper = f"{sys.executable} {REPO}/tests/plain_keeper.py {folder}/kept.json"
+            Path(folder, "kept.json").write_text(json.dumps({"k": {"value": "s3cret-value", "for": ["lab/a"], "at": 1}}))
+            process = subprocess.Popen([sys.executable, str(REPO / "tools/run_action.py"), "--keeper", keeper, *self.options], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            process.stdin.write(json.dumps({"script": 'echo "$KEY"; sleep 3; echo end', "env": {}, "timeout_s": 20, "secrets": {"KEY": "k"}, "action": "lab/a"}).encode() + b"\n")
+            process.stdin.flush()
+            self.assertEqual(process.stdout.readline(), b"[k]\n")
+            told = "".join(done.stdout + done.stderr for does in ("inspect", "logs", "top") for done in [subprocess.run(["docker", does, *self.left()], capture_output=True, text=True)])
+            self.assertIn("writer-action", told)
+            self.assertNotIn("s3cret-value", told)
+            self.assertEqual((process.stdout.read(), process.wait()), (b"end\n", 0))
+            process.stdout.close()
+            process.stdin.close()
+
+    def test_an_image_that_is_not_there_or_not_pinned(self):
+        for image, said in (("sha256:" + "0" * 64, "no image"), ("writer-action:latest", "by its digest"), ("-v", "see the top")):
+            self.options = ("--docker", image)
+            status, out = self.run_it("echo no")
+            self.assertTrue(status and said in out, out)
+
+
+class Docker(unittest.TestCase):
+    """What docker is asked, without there being one."""
+    def test_every_run_is_shut_in_and_the_job_is_not_in_its_arguments(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "docker").write_text(f"""#!{sys.executable}
+import json, os, sys
+if sys.argv[1] == "image":
+    print(os.environ["PATH"].endswith(":volumes") and '{{"/data": {{}}}}' or "null")
+elif sys.argv[1] == "run":
+    json.dump([sys.argv, dict(os.environ), sys.stdin.readline()], open({folder!r} + "/asked", "w"))
+    print("ran")
+    sys.exit(9)
+""")
+            Path(folder, "docker").chmod(0o755)
+
+            def run(path):
+                process = subprocess.Popen([sys.executable, str(REPO / "tools/run_action.py"), "--docker", "x@sha256:" + "a" * 64], env={**os.environ, "PATH": path, "OTHER": "o"},
+                                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                process.stdin.write(json.dumps({"script": "echo a-script", "env": {"A": "a-value"}, "timeout_s": 5}) + "\n")
+                process.stdin.flush()
+                out, status = process.stdout.read(), process.wait()
+                process.stdout.close()
+                process.stdin.close()
+                return status, out
+            done = run(f"{folder}:{os.environ['PATH']}")
+            self.assertEqual(done, (9, "ran\n"))
+            args, env, job = json.loads(Path(folder, "asked").read_text())
+            for needed in ("--rm", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user=65534:65534", "--log-driver=none", "--ipc=none",
+                           "--memory=2g", "--memory-swap=2g", "--pids-limit=256", "--no-healthcheck", "--entrypoint=python3", "writer-action=1"):
+                self.assertIn(needed, args)
+            self.assertFalse([a for a in args if a.startswith(("-v", "--volume", "--mount", "-e", "--env", "--privileged"))])
+            self.assertFalse([told for told in (*args, *env.values()) if "a-script" in told or "a-value" in told])
+            self.assertNotIn("OTHER", env)
+            self.assertEqual(json.loads(job), {"script": "echo a-script", "env": {"A": "a-value"}, "timeout_s": 5})
+            done = run(f"{folder}:{os.environ['PATH']}:volumes")
+            self.assertEqual((done[0], "declares volumes" in done[1]), (125, True))
 
 
 if __name__ == "__main__":

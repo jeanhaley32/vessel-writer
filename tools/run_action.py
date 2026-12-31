@@ -13,23 +13,70 @@ input stays open while it runs: when it closes, because the owner pressed Stop o
 
 In the sandbox there is /usr, read-only, an empty /work to write in, and nothing else of the machine: no home, no network, no
 other processes. Where systemd is at hand it also has limits on memory, processor and the number of processes.
+
+    run_action.py --docker IMAGE [...]    in a container that is made for this run and removed after it, where there is no bubblewrap
+
+IMAGE is an image that is there already, by its digest: sha256:... or name@sha256:... (tools/action-image has a Dockerfile). The container has
+no network, no mounts, nothing to write to but /work and /tmp in memory, and limits as above. The job goes in on standard input.
 """
 import base64
 import json
 import os
 import re
+import secrets as chance
 import select
 import shlex
 import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 
-KEPT = ("PATH", "HOME", "USER", "LANG", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "WRITER_SECRETS_DIR")      # of this program's own environment
+KEPT = ("PATH", "HOME", "USER", "LANG", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "WRITER_SECRETS_DIR", "DOCKER_HOST", "DOCKER_CONTEXT")      # of this program's own environment
 LINE, WAITING_MAX = 76, 1 << 16      # where base64 ends a line; what is held back at most
 LIMITS = ("MemoryMax=2G", "MemorySwapMax=0", "TasksMax=256", "CPUQuota=400%")
+
+
+STARTING_S = 8      # for docker to start a container; the guard in it counts the script's own time
+PINNED = re.compile(r"(?:[a-z0-9][\w.:/-]*@)?sha256:[0-9a-f]{64}")
+LABEL = "writer-action=1"      # on every container, so that one left behind can be found
+CONTAINER = ("--rm", "--interactive", "--pull=never", "--label", LABEL, "--log-driver=none", "--network=none", "--ipc=none", "--read-only", "--cap-drop=ALL",
+             "--security-opt=no-new-privileges", "--user=65534:65534", "--no-healthcheck", "--memory=2g", "--memory-swap=2g", "--cpus=2", "--pids-limit=256", "--ulimit=core=0",
+             "--tmpfs=/work:rw,nosuid,nodev,size=1g,mode=1777", "--tmpfs=/tmp:rw,nosuid,nodev,size=1g,mode=1777", "--workdir=/work", "--entrypoint=python3")
+# Process 1 of the container. When it ends the kernel ends all the others, and nothing in there can kill it. It reads the job, and ends when
+# the script does, when the time is up, or when its standard input closes, which it does also when whoever started the container is gone.
+GUARD = """
+import ctypes, json, os, select, signal, subprocess, sys, time
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)
+line = b""
+while not line.endswith(b"\\n"):
+    byte = os.read(0, 1)
+    if not byte:
+        sys.exit(130)
+    line += byte
+job = json.loads(line)
+script = os.memfd_create("action", 0)
+os.write(script, job["script"].encode())
+child = subprocess.Popen(["bash", f"/proc/self/fd/{script}"], stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT, pass_fds=(script,), start_new_session=True, cwd="/work",
+                         env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/work", "LANG": "C.UTF-8", **job["env"]}).pid
+until = time.monotonic() + job["timeout_s"]
+while True:
+    try:
+        while (ended := os.waitpid(-1, os.WNOHANG))[0]:
+            if ended[0] == child:
+                status = os.waitstatus_to_exitcode(ended[1])
+                os._exit(status if status >= 0 else 128 - status)
+    except ChildProcessError:
+        os._exit(125)
+    if time.monotonic() > until:
+        os.write(1, f"\\nStopped: it was still running after {job['timeout_s']} seconds.\\n".encode())
+        os._exit(124)
+    if select.select([0], [], [], 0.05)[0] and not os.read(0, 1024):
+        os._exit(130)
+"""
 
 
 def held(name: str, content: bytes) -> int:
@@ -126,7 +173,71 @@ def secrets(job: dict, keeper: list[str]) -> dict[str, str]:
     return said["values"]
 
 
-def run(keeper: list[str]) -> int:
+def in_sandbox(job: dict, env: dict, output, _):
+    """(the process, what ends it), with bubblewrap."""
+    if not shutil.which("bwrap"):
+        raise ValueError("bubblewrap (bwrap) is not installed on the machine that runs the actions.")
+    script = held("action", job["script"].encode())
+    options = held("options", b"".join(part.encode() + b"\0" for part in sandbox(env, script)))
+    child = subprocess.Popen([*limited(job["timeout_s"]), "bwrap", "--args", str(options), "bash", "/run/action"], stdin=subprocess.DEVNULL,
+                             stdout=output, bufsize=0, stderr=subprocess.STDOUT, pass_fds=(script, options), start_new_session=True)
+
+    def end(*_):
+        try:
+            os.killpg(child.pid, signal.SIGKILL)      # bwrap, and with --die-with-parent all that is in it
+        except ProcessLookupError:
+            pass
+    return child, end
+
+
+def docker(*args: str):
+    try:
+        return subprocess.run(["docker", *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+    except FileNotFoundError:
+        raise ValueError("docker is not installed on the machine that runs the actions, or not on its PATH.") from None
+    except subprocess.TimeoutExpired:
+        raise ValueError("Docker does not answer.") from None
+
+
+def in_container(job: dict, env: dict, output, image: str):
+    """The same with docker. What ends it asks the guard first, by closing its standard input, then docker, by the container's name."""
+    if not PINNED.fullmatch(image):
+        raise ValueError("The image for the actions has to be named by its digest: sha256:... or name@sha256:...")
+    found = docker("image", "inspect", "--format", "{{json .Config.Volumes}}", image)
+    if found.returncode:
+        raise ValueError(f"Docker has no image {image} here, or is not running. Nothing is fetched by itself.")
+    if found.stdout.strip() not in ("null", "{}", ""):
+        raise ValueError("The image for the actions declares volumes, which would be places to write to. Use one without.")
+    name = f"writer-action-{chance.token_hex(8)}"
+    child = subprocess.Popen(["docker", "run", "--name", name, *CONTAINER, image, "-I", "-c", GUARD], stdin=subprocess.PIPE, stdout=output, bufsize=0,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+
+    def end(*_):
+        child.ended = True
+        timer = threading.Timer(10, child.kill)
+        timer.daemon = True
+        timer.start()      # should docker itself hang
+        for does in (child.stdin.close, lambda: docker("kill", name)):
+            try:
+                does()
+            except (OSError, ValueError):
+                pass
+
+    def tidy():
+        try:
+            docker("rm", "--force", name)
+        except ValueError:
+            pass
+
+    try:
+        child.stdin.write(json.dumps({"script": job["script"], "env": env, "timeout_s": job["timeout_s"]}).encode() + b"\n")
+    except BrokenPipeError:      # docker could not start it, and says why
+        pass
+    child.tidy = tidy
+    return child, end
+
+
+def run(keeper: list[str], image: str) -> int:
     line = b""
     while not line.endswith(b"\n"):      # byte by byte from the descriptor itself, so that nothing is held back from select below
         byte = os.read(0, 1)
@@ -134,9 +245,6 @@ def run(keeper: list[str]) -> int:
             return 125
         line += byte
     job = json.loads(line)
-    if not shutil.which("bwrap"):
-        print("bubblewrap (bwrap) is not installed on the machine that runs the actions.")
-        return 125
     env, blank = job["env"], None
     if job.get("secrets"):
         try:
@@ -145,16 +253,12 @@ def run(keeper: list[str]) -> int:
             print(exc)
             return 125
         env, blank = {**env, **{variable: values[name] for variable, name in job["secrets"].items()}}, Blanker(values)
-    script = held("action", job["script"].encode())
-    options = held("options", b"".join(part.encode() + b"\0" for part in sandbox(env, script)))
-    child = subprocess.Popen([*limited(job["timeout_s"]), "bwrap", "--args", str(options), "bash", "/run/action"], stdin=subprocess.DEVNULL,
-                             stdout=subprocess.PIPE if blank else None, bufsize=0, stderr=subprocess.STDOUT, pass_fds=(script, options), start_new_session=True)
-
-    def end(*_):
-        try:
-            os.killpg(child.pid, signal.SIGKILL)      # bwrap, and with --die-with-parent all that is in it
-        except ProcessLookupError:
-            pass
+    start = in_container if image else in_sandbox
+    try:
+        child, end = start(job, env, subprocess.PIPE if blank else None, image)
+    except ValueError as exc:
+        print(exc)
+        return 125
 
     def say(data: bytes) -> None:
         sys.stdout.buffer.write(data)
@@ -167,9 +271,11 @@ def run(keeper: list[str]) -> int:
                 say(blank(piece))
             say(blank.rest())
         child.wait()
+        if getattr(child, "ended", False):      # a container that was still being made when it was to end
+            child.tidy()
 
     signal.signal(signal.SIGTERM, end)
-    until, said = time.monotonic() + job["timeout_s"], [child.stdout] if blank else []
+    until, said = time.monotonic() + job["timeout_s"] + (STARTING_S if image else 0), [child.stdout] if blank else []
     while child.poll() is None:
         if time.monotonic() > until:
             end()
@@ -193,10 +299,15 @@ def run(keeper: list[str]) -> int:
 if __name__ == "__main__":
     for name in set(os.environ) - set(KEPT):
         del os.environ[name]
-    args = sys.argv[1:]
-    keeper = args[1] if args[:1] == ["--keeper"] and len(args) > 1 else ""
-    args = args[2:] if keeper else args
-    if args[:1] == ["--ssh"] and len(args) == 2 and not args[1].startswith("-"):
+    given = dict.fromkeys(("--keeper", "--docker", "--ssh"), "")
+    for option, value in zip(sys.argv[1::2], sys.argv[2::2]):
+        if option not in given or given[option] or not value or value.startswith("-"):
+            sys.exit(f"{option} {value}: see the top of run_action.py")
+        given[option] = value
+    if not len(sys.argv) % 2:
+        sys.exit(f"{sys.argv[-1]} needs a value: see the top of run_action.py")
+    if host := given.pop("--ssh"):
         with open(__file__, encoding="utf-8") as own:
-            os.execvp("ssh", ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10", args[1], "exec python3 -c " + shlex.quote(own.read()) + (" --keeper " + shlex.quote(keeper) if keeper else "")])
-    sys.exit(run(shlex.split(os.path.expanduser(keeper))))
+            os.execvp("ssh", ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10", host,
+                              " ".join(["exec python3 -c", shlex.quote(own.read()), *(f"{option} {shlex.quote(value)}" for option, value in given.items() if value)])])
+    sys.exit(run(shlex.split(os.path.expanduser(given["--keeper"])), given["--docker"]))
