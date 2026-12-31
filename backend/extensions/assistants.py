@@ -7,6 +7,8 @@ comments.py, tour.py, room.py and talks.py.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import time
 
 from fastapi import APIRouter, HTTPException, Request
@@ -98,6 +100,12 @@ def _waiting(ident: str) -> list[dict]:
     return sorted(comments.inbox(ident) + tour.inbox(ident) + room.inbox(ident) + talks.inbox(ident), key=lambda w: w["at"])
 
 
+def _known(waiting: list[dict]) -> str:
+    """A word for what waits, another one as soon as something is said, decided or answered."""
+    said = [[w.get(k) for k in ("kind", "path", "id", "tour", "n", "at", "decision")] for w in waiting]
+    return hashlib.sha256(json.dumps(said).encode()).hexdigest()[:16]
+
+
 def _mine() -> dict:
     persona = personas.current.get()
     if persona is None:
@@ -114,13 +122,14 @@ async def me(request: Request):
 
 
 @router.get("/api/inbox")
-async def inbox(wait: float = 0):
-    """What waits for the persona that asks. With `wait`, up to that many seconds for something to come."""
+async def inbox(wait: float = 0, known: str = ""):
+    """What waits for the persona that asks. With `wait`, up to that many seconds for something to come; with `known`, which an
+    answer gives, for something else to be there than was then."""
     ident, waiting = _mine()["id"], asyncio.Event()
     end = time.monotonic() + min(max(wait, 0), WAIT_MAX)
     comments._inbox_waiting.add(waiting)
     try:
-        while not (found := _waiting(ident)) and (left := end - time.monotonic()) > 0:
+        while (not (found := _waiting(ident)) or _known(found) == known) and (left := end - time.monotonic()) > 0:
             waiting.clear()
             try:
                 await asyncio.wait_for(waiting.wait(), left)
@@ -128,7 +137,7 @@ async def inbox(wait: float = 0):
                 break
     finally:
         comments._inbox_waiting.discard(waiting)
-    return {"waiting": found}
+    return {"waiting": found, "known": _known(found)}
 
 
 @router.post("/api/inbox/seen")

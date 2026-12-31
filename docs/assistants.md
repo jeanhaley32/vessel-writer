@@ -32,6 +32,26 @@ missing it should stop, not start without a key: without one, its words would pa
 Nobody calls the others: what is for one waits in its inbox until it looks (`inbox_list`, which can wait a few seconds). An
 answer takes it out; a decision on a proposal goes with `inbox_seen`. **Assistants…** shows how much waits for each.
 
+## Told at once, in an open session
+
+`writer-mcp -channel` (or `WRITER_CHANNEL=1`) also pushes what comes into the inbox into the open Claude Code session, so that an
+assistant that waits hears you without looking. One process serves the tools and the channel:
+
+    WRITER_CHANNEL=1 claude --dangerously-load-development-channels server:writer
+
+It works in a terminal, after one confirmation at the start. The VS Code panel and `claude -p` ignore the flag, and on a Team or
+Enterprise plan an admin has to allow channels. The start may say "no MCP server configured with that name" where the tools come
+from `--mcp-config`; what is pushed arrives all the same. Without a key of its own it refuses to start.
+
+- Your words are pushed, your decisions, and what the first assistant gives it in the room with `@` and its name, marked with who
+  wrote it. Quoted text of a document is marked as quoted.
+- An item is pushed once, and again after a restart while it is unanswered. The inbox stays the record.
+- When the writer is away it tries again by itself. The session sees nothing of that; stderr has a line.
+- Permission prompts are not passed on: nothing written in the writer approves what a tool does.
+
+**Before you turn it on:** on a writer without a login, whoever can reach it can write as you, and with this their words land in a
+session that may have a shell. Keep the writer where only you reach it, and keep the permission prompts on.
+
 ## The chat with one of them
 
 With an assistant in the list, the chat has a row of names at its top. Each name is a conversation of its own, with its own
@@ -61,7 +81,7 @@ an assistant that can reach the writer some other way can leave its key out.
 | Route | Whose | What it does |
 |---|---|---|
 | `GET /api/me` | anyone | who the caller is; an assistant's `waiting` |
-| `GET /api/inbox?wait=0..25` | an assistant | what waits for it, oldest first, each with its thread |
+| `GET /api/inbox?wait=0..25&known=` | an assistant | what waits for it, oldest first, each with its thread; with the `known` of an earlier answer, once that has changed |
 | `POST /api/inbox/seen` | an assistant | `{"ids": [...]}`: decisions it has read |
 | `GET /api/room?limit=200` | anyone | the newest messages, oldest first, and how many the owner has not seen |
 | `POST /api/room` | anyone | `{"text", "places"?: [{"path", "quote"?}], "answers"?: id}`; the first assistant adds `"author": "rodin"` |

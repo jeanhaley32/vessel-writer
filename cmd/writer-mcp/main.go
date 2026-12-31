@@ -26,6 +26,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -38,6 +39,8 @@ func main() {
 		"file holding the writer's token, when its auth is on (WRITER_TOKEN overrides)")
 	keyFile := flag.String("key-file", "",
 		"file holding this assistant's own key, for a writer with several (WRITER_KEY_FILE does the same, WRITER_KEY gives the key itself)")
+	asChannel := flag.Bool("channel", os.Getenv("WRITER_CHANNEL") == "1",
+		"push what comes into this assistant's inbox into the open Claude Code session; needs its own key (WRITER_CHANNEL=1 does the same)")
 	python := flag.String("python", "~/vessel-writer/.venv/bin/python", "python that runs the board snapshot tool")
 	snapshot := flag.String("snapshot", "~/vessel-writer/tools/board_snapshot.py", "the board snapshot tool")
 	flag.Parse()
@@ -47,20 +50,15 @@ func main() {
 		// Without its key this one would be taken for the first assistant, or the owner.
 		log.Fatalf("writer-mcp: %v", err)
 	}
+	if tok == "" && *asChannel {
+		log.Fatal("writer-mcp: -channel needs the assistant's own key (-key-file): without one there is no inbox to tell of")
+	}
 	if tok == "" {
 		tok = loadToken(*tokenFile)
 	}
 	c := &Client{base: *base, token: tok, httpc: &http.Client{Timeout: 15 * time.Second}}
 	snap := &Snapshotter{Python: expandHome(*python), Script: expandHome(*snapshot), Base: *base, Token: tok,
 		Timeout: 150 * time.Second}
-
-	srv := mcp.NewServer(&mcp.Implementation{
-		Name:    "writer",
-		Title:   "vessel-writer (anchored edits and comments; no whole-document writes)",
-		Version: "0.1.0",
-	}, nil)
-
-	registerTools(srv, c, snap)
 
 	// stdout is the MCP transport; a stray log line there corrupts the protocol.
 	log.SetOutput(os.Stderr)
@@ -69,9 +67,35 @@ func main() {
 	defer stop()
 
 	log.Printf("writer-mcp: serving over stdio, writer=%s", *base)
-	if err := srv.Run(ctx, &mcp.StdioTransport{}); err != nil {
+	srv, transport := newServer(ctx, c, snap, &mcp.StdioTransport{}, *asChannel)
+	if err := srv.Run(ctx, transport); err != nil {
 		log.Printf("mcp server exited: %v", err)
 	}
+}
+
+// newServer is the server with its tools, and the transport to run it over. As a channel (channel.go) it also tells the
+// session of what comes into the inbox, from when the session is there until ctx ends.
+func newServer(ctx context.Context, c *Client, snap *Snapshotter, over mcp.Transport, asChannel bool) (*mcp.Server, mcp.Transport) {
+	var opts *mcp.ServerOptions
+	if asChannel {
+		tapped := &tappedTransport{Transport: over}
+		over = tapped
+		var once sync.Once
+		opts = &mcp.ServerOptions{
+			Instructions: channelInstructions,
+			Capabilities: &mcp.ServerCapabilities{Experimental: map[string]any{"claude/channel": map[string]any{}}},
+			InitializedHandler: func(context.Context, *mcp.InitializedRequest) {
+				once.Do(func() { go newChannel(c, tapped.push).run(ctx) })
+			},
+		}
+	}
+	srv := mcp.NewServer(&mcp.Implementation{
+		Name:    "writer",
+		Title:   "vessel-writer (anchored edits and comments; no whole-document writes)",
+		Version: "0.1.0",
+	}, opts)
+	registerTools(srv, c, snap)
+	return srv, over
 }
 
 // loadKey returns the key that says which of several assistants this is, or "" when none was asked for. One that was asked

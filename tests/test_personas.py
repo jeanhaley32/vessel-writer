@@ -167,6 +167,22 @@ class Signed(Case):
         self.addCleanup(self.server.stop)
         self.assertEqual((self.call("GET", "/api/me", key=self.a)[0], self.inbox(self.a), self.call("GET", "/api/personas")[0]), (200, [], 200))
 
+    def test_what_is_known_is_waited_past(self):
+        self.call("PUT", "/api/doc", {"path": "Known.md", "content": "One line.\n"})
+        thread = self.call("POST", "/api/comments", {"path": "Known.md", "text": "Is it?", "quote": "One line."}, key=self.a)[1]
+        ident = (thread.get("comment") or thread)["id"]
+        self.call("POST", "/api/comments/reply", {"path": "Known.md", "id": ident, "text": "Yes", "author": "jean"})
+        look = lambda known, wait: self.call("GET", f"/api/inbox?wait={wait}&known={known}", key=self.a)[1]
+        first = look("", 5)
+        self.assertEqual(len(first["waiting"]), 1)
+        began = time.time()
+        self.assertEqual(look(first["known"], 1)["known"], first["known"])
+        self.assertGreater(time.time() - began, 0.9)
+        threading.Timer(0.5, lambda: self.call("POST", "/api/comments/reply", {"path": "Known.md", "id": ident, "text": "And", "author": "jean"})).start()
+        began = time.time()
+        self.assertNotEqual(look(first["known"], 10)["known"], first["known"])
+        self.assertLess(time.time() - began, 5)
+
     def test_an_inbox_can_be_waited_for(self):
         ident, got = self.comment(self.a), []
         waits = threading.Thread(target=lambda: got.append((self.call("GET", "/api/inbox?wait=10", key=self.a)[1]["waiting"], time.time())))
