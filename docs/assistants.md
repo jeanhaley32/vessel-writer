@@ -14,6 +14,14 @@ wrote in.
 4. Tell it to call `sign_in` first.
 
 One can be switched off, given a new key, or removed, from the next request on. What it wrote keeps its name.
+A new key cancels the old one at once, and tools that are running have the old one until their session is opened again.
+
+### Several sessions of Claude Code, one registration
+
+The tools are registered once for all sessions, and each session needs its own key. Register a small script in place of
+`writer-mcp`: Claude Code gives the tools it starts the session's id in `CLAUDE_CODE_SESSION_ID`. The script looks that id up in a
+list of ids and names, and starts `writer-mcp -key-file` with that name's file. For a session in the list whose key file is
+missing it should stop, not start without a key: without one, its words would pass for another's.
 
 ## Who hears what
 
