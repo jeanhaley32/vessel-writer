@@ -39,7 +39,7 @@ OFFERED = bool(actions.ROOT and RUNNER) and not (siteconfig.GUEST or school.enab
 TEMPLATES = siteconfig.REPO / "templates" / "action"
 _STATE = "action-runs"
 KEPT, NODES_MAX, AT_ONCE, OUTPUT_CAP, STORED_CAP, NODE_CAP = 10, 500, 3, 200_000, 20_000, 60
-TELL_EVERY_S, GRACE_S = 0.25, 20
+TELL_EVERY_S, GRACE_S = 0.25, 45
 
 _runs: dict[str, list[dict]] = {}      # "document\nnode" → its runs, the newest first
 _find_document = None      # set by the app: path → the own path of a document that is there, or None

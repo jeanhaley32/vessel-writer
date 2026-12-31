@@ -30,7 +30,10 @@ jobs:
       - run: docker build -t writer-action tools/action-image
       - name: action scripts in a container of their own
         working-directory: tests
-        run: WRITER_TEST_IMAGE=$(docker image inspect --format '{{.Id}}' writer-action) python -m unittest -v -k Container -k Docker test_actions
+        run: |
+          WRITER_TEST_IMAGE=$(docker image inspect --format '{{.Id}}' writer-action) python -m unittest -v -k Container -k Docker test_actions 2>&1 | tee "$RUNNER_TEMP/said"
+          test "${PIPESTATUS[0]}" = 0
+          ! grep -q skipped "$RUNNER_TEMP/said"
 
   go:
     runs-on: ubuntu-latest

@@ -34,22 +34,22 @@ import threading
 import time
 import urllib.parse
 
-KEPT = ("PATH", "HOME", "USER", "LANG", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "WRITER_SECRETS_DIR", "DOCKER_HOST", "DOCKER_CONTEXT")      # of this program's own environment
+KEPT = ("PATH", "HOME", "USER", "LANG", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "WRITER_SECRETS_DIR", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY")      # of this program's own environment
 LINE, WAITING_MAX = 76, 1 << 16      # where base64 ends a line; what is held back at most
 LIMITS = ("MemoryMax=2G", "MemorySwapMax=0", "TasksMax=256", "CPUQuota=400%")
 
 
-STARTING_S = 8      # for docker to start a container; the guard in it counts the script's own time
+STARTING_S = 15      # for docker to start a container; the guard in it counts the script's own time
 PINNED = re.compile(r"(?:[a-z0-9][\w.:/-]*@)?sha256:[0-9a-f]{64}")
 LABEL = "writer-action=1"      # on every container, so that one left behind can be found
 CONTAINER = ("--rm", "--interactive", "--pull=never", "--label", LABEL, "--log-driver=none", "--network=none", "--ipc=none", "--read-only", "--cap-drop=ALL",
              "--security-opt=no-new-privileges", "--user=65534:65534", "--no-healthcheck", "--memory=2g", "--memory-swap=2g", "--cpus=2", "--pids-limit=256", "--ulimit=core=0",
-             "--tmpfs=/work:rw,nosuid,nodev,size=1g,mode=1777", "--tmpfs=/tmp:rw,nosuid,nodev,size=1g,mode=1777", "--workdir=/work", "--entrypoint=python3")
+             "--tmpfs=/work:rw,exec,nosuid,nodev,size=1g,mode=1777", "--tmpfs=/tmp:rw,exec,nosuid,nodev,size=1g,mode=1777", "--workdir=/work", "--entrypoint=python3")
 # Process 1 of the container. When it ends the kernel ends all the others, and nothing in there can kill it. It reads the job, and ends when
 # the script does, when the time is up, or when its standard input closes, which it does also when whoever started the container is gone.
 GUARD = """
 import ctypes, json, os, select, signal, subprocess, sys, time
-signal.signal(signal.SIGINT, signal.SIG_IGN)
+signal.signal(signal.SIGINT, lambda *_: None)      # not ignored, which the script would inherit
 ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)
 line = b""
 while not line.endswith(b"\\n"):
@@ -72,7 +72,8 @@ while True:
     except ChildProcessError:
         os._exit(125)
     if time.monotonic() > until:
-        os.write(1, f"\\nStopped: it was still running after {job['timeout_s']} seconds.\\n".encode())
+        if select.select([], [1], [], 0)[1]:      # nobody may be reading
+            os.write(1, f"\\nStopped: it was still running after {job['timeout_s']} seconds.\\n".encode())
         os._exit(124)
     if select.select([0], [], [], 0.05)[0] and not os.read(0, 1024):
         os._exit(130)
@@ -190,9 +191,9 @@ def in_sandbox(job: dict, env: dict, output, _):
     return child, end
 
 
-def docker(*args: str):
+def docker(*args: str, wait_s: int = 4):
     try:
-        return subprocess.run(["docker", *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+        return subprocess.run(["docker", *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=wait_s)
     except FileNotFoundError:
         raise ValueError("docker is not installed on the machine that runs the actions, or not on its PATH.") from None
     except subprocess.TimeoutExpired:
@@ -203,18 +204,19 @@ def in_container(job: dict, env: dict, output, image: str):
     """The same with docker. What ends it asks the guard first, by closing its standard input, then docker, by the container's name."""
     if not PINNED.fullmatch(image):
         raise ValueError("The image for the actions has to be named by its digest: sha256:... or name@sha256:...")
-    found = docker("image", "inspect", "--format", "{{json .Config.Volumes}}", image)
+    found = docker("image", "inspect", "--format", "{{json .Config.Volumes}}", image, wait_s=15)
     if found.returncode:
         raise ValueError(f"Docker has no image {image} here, or is not running. Nothing is fetched by itself.")
     if found.stdout.strip() not in ("null", "{}", ""):
         raise ValueError("The image for the actions declares volumes, which would be places to write to. Use one without.")
     name = f"writer-action-{chance.token_hex(8)}"
-    child = subprocess.Popen(["docker", "run", "--name", name, *CONTAINER, image, "-I", "-c", GUARD], stdin=subprocess.PIPE, stdout=output, bufsize=0,
+    # Its output goes through here, so that it notices when this program is gone, and holds nothing open that others wait on.
+    child = subprocess.Popen(["docker", "run", "--name", name, *CONTAINER, image, "-I", "-c", GUARD], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
                              stderr=subprocess.STDOUT, start_new_session=True)
 
     def end(*_):
         child.ended = True
-        timer = threading.Timer(10, child.kill)
+        timer = threading.Timer(4, child.kill)
         timer.daemon = True
         timer.start()      # should docker itself hang
         for does in (child.stdin.close, lambda: docker("kill", name)):
@@ -229,10 +231,15 @@ def in_container(job: dict, env: dict, output, image: str):
         except ValueError:
             pass
 
-    try:
-        child.stdin.write(json.dumps({"script": job["script"], "env": env, "timeout_s": job["timeout_s"]}).encode() + b"\n")
-    except BrokenPipeError:      # docker could not start it, and says why
-        pass
+    def hand_over(rest: bytes):
+        try:
+            while rest:
+                rest = rest[child.stdin.write(rest):]
+        except (OSError, ValueError):      # docker could not start it and says why, or it was stopped
+            pass
+
+    # beside the rest, as docker may take a while to read it
+    threading.Thread(target=hand_over, args=(json.dumps({"script": job["script"], "env": env, "timeout_s": job["timeout_s"]}).encode() + b"\n",), daemon=True).start()
     child.tidy = tidy
     return child, end
 
@@ -266,26 +273,30 @@ def run(keeper: list[str], image: str) -> int:
 
     def ended() -> None:
         """Waits for it, with what it still had to say."""
-        if blank:
+        if child.stdout:
             while piece := child.stdout.read(65536):
-                say(blank(piece))
+                say(blank(piece) if blank else piece)
+        if blank:
             say(blank.rest())
         child.wait()
         if getattr(child, "ended", False):      # a container that was still being made when it was to end
             child.tidy()
 
     signal.signal(signal.SIGTERM, end)
-    until, said = time.monotonic() + job["timeout_s"] + (STARTING_S if image else 0), [child.stdout] if blank else []
+    until, said = time.monotonic() + job["timeout_s"] + (STARTING_S if image else 0), [child.stdout] if child.stdout else []
     while child.poll() is None:
         if time.monotonic() > until:
             end()
             ended()
+            if image:      # the guard would have ended the script before this
+                print("\nDocker took too long to start it or to end it.", flush=True)
+                return 125
             print(f"\nStopped: it was still running after {job['timeout_s']} seconds.", flush=True)
             return 124
         ready = select.select([0, *said], [], [], 0.1)[0]
         if child.stdout in ready:
             if piece := child.stdout.read(65536):
-                say(blank(piece))
+                say(blank(piece) if blank else piece)
             else:
                 said = []
         if 0 in ready and not os.read(0, 1024):

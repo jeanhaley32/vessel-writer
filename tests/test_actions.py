@@ -375,8 +375,8 @@ class Without(unittest.TestCase):
                     server.stop()
 
 
-@unittest.skipUnless(SANDBOX, "no sandbox here")
-class Sandbox(unittest.TestCase):
+class Runs:
+    """What holds for a script wherever it is run."""
     options = ()
 
     def run_it(self, script, timeout_s=20, hold=None, **env):
@@ -411,9 +411,17 @@ class Sandbox(unittest.TestCase):
         self.assertEqual(self.run_it("sleep 30", timeout_s=1)[0], 124)
         self.assertEqual(self.run_it("sleep 30", hold=1)[0], 130)
 
+    def test_a_script_may_write_a_helper_and_catch_a_signal(self):
+        self.assertEqual(self.run_it('printf "#!/bin/sh\\necho helped\\n" > /work/h; chmod +x /work/h; /work/h; trap "echo trapped" INT; kill -INT $$; echo after'), (0, "helped\ntrapped\nafter\n"))
+
+
+@unittest.skipUnless(SANDBOX, "no sandbox here")
+class Sandbox(Runs, unittest.TestCase):
+    pass
+
 
 @unittest.skipUnless(IMAGE, "WRITER_TEST_IMAGE names no image")
-class Container(Sandbox):
+class Container(Runs, unittest.TestCase):
     """The same in a container, where there is docker and the image of tools/action-image, by its digest."""
     options = ("--docker", IMAGE)
 
@@ -465,6 +473,18 @@ grep -hE "^(CapEff|CapBnd|NoNewPrivs)" /proc/self/status | tr -s "\\t\\n" "  "; 
         process.wait()
         process.stdin.close()      # and tearDown looks
 
+    def test_nobody_reads_what_it_prints(self):
+        process = subprocess.Popen([sys.executable, str(REPO / "tools/run_action.py"), *self.options], stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
+        process.stdin.write(json.dumps({"script": "yes", "env": {}, "timeout_s": 60}).encode() + b"\n")
+        process.stdin.flush()
+        time.sleep(3)
+        self.assertEqual(len(self.left()), 1)
+        process.kill()
+        process.wait()
+        process.stdin.close()
+        self.tearDown()      # gone, with the reading end still open
+        process.stdout.close()
+
     def test_a_secret_is_neither_in_what_it_prints_nor_in_what_docker_tells(self):
         with tempfile.TemporaryDirectory() as folder:
             keeper = f"{sys.executable} {REPO}/tests/plain_keeper.py {folder}/kept.json"
@@ -489,6 +509,25 @@ grep -hE "^(CapEff|CapBnd|NoNewPrivs)" /proc/self/status | tr -s "\\t\\n" "  "; 
 
 class Docker(unittest.TestCase):
     """What docker is asked, without there being one."""
+    def test_a_docker_that_hangs_holds_nobody_up(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "docker").write_text('#!/bin/sh\ncase "$1" in image) echo null;; *) exec sleep 40;; esac\n')
+            Path(folder, "docker").chmod(0o755)
+            process = subprocess.Popen([sys.executable, str(REPO / "tools/run_action.py"), "--docker", "sha256:" + "a" * 64], env={**os.environ, "PATH": f"{folder}:{os.environ['PATH']}"}, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            process.stdin.write(json.dumps({"script": "#" * 200_000, "env": {}, "timeout_s": 30}).encode() + b"\n")
+            process.stdin.flush()
+            time.sleep(1)
+            process.stdin.close()      # Stop, and what the writer does after it
+            before = time.monotonic()
+            try:
+                process.wait(5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+            process.stdout.read()
+            self.assertLess(time.monotonic() - before, 8)
+            process.wait()
+            process.stdout.close()
+
     def test_every_run_is_shut_in_and_the_job_is_not_in_its_arguments(self):
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, "docker").write_text(f"""#!{sys.executable}

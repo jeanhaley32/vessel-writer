@@ -139,7 +139,7 @@ and kills it when standard input closes. (Over ssh, a script whose connection is
 
 ### Where there is no bubblewrap
 
-On a Mac, or inside a container that may not make sandboxes, `tools/run_action.py --docker IMAGE` runs each script in a container of its own, which
+On a Mac, `tools/run_action.py --docker IMAGE` runs each script in a container of its own, which
 is removed after it. It has no network, no mounts, a read-only system, no capabilities and a user that is not root; only `/work` and
 `/tmp` can be written, in memory. Docker keeps no log of it, so a secret that is printed is not on disk before it is blanked. The script, the
 inputs and the secrets go in on standard input. A guard is process 1 in the container and ends it when the script does, when its time is
@@ -152,7 +152,8 @@ WRITER_ACTIONS_RUNNER="python3 tools/run_action.py --docker sha256:..."
 ```
 
 The image has to be named by its digest, and is never fetched. It is what the script finds: put there what your scripts need, and no volumes. `docker` must be on
-the writer's PATH. `--keeper` is run beside the writer, not in the container; `--ssh` goes with both. What is left of risk is the kernel, which the containers share. A
+the writer's PATH. `--keeper` is run beside the writer, not in the container; `--ssh` goes with both. What is left of risk is the kernel, which the containers share. A run may use two processors,
+so Docker needs at least two. A writer that is in a container itself would need Docker's socket for this, which is as good as root on the host: use `--ssh` there. A
 running container can be tested with `WRITER_TEST_IMAGE=sha256:... python -m unittest -k Container test_actions` from `tests/`.
 
 On a writer without a login, whoever can reach it without an assistant's key counts as the owner and can press Run. They can start
