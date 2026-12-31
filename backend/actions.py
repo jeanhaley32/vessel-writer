@@ -1,8 +1,8 @@
 """What an action is: a folder <WRITER_ACTIONS_DIR>/<group>/<name> with action.json, which says what it asks for, and run.sh.
 
 An action runs only as it was approved. The approval holds a hash over both files and a copy of them; with one letter changed it
-is another action, and waits again. Approving is not something the writer's page or its routes can do: tools/approve_action.py
-does it, on the machine itself. A script an assistant writes is therefore only a proposal until the owner has said yes elsewhere.
+is another action, and waits again. tools/approve_action.py approves one, on the machine itself; the writer's page can only where
+WRITER_ACTIONS_APPROVE_ON_PAGE says so, and then for a word the owner has typed. A script an assistant writes is a proposal until then.
 """
 from __future__ import annotations
 
@@ -150,14 +150,15 @@ def approvals() -> dict:
         return {}
 
 
-def approve(ident: str, expected: str) -> str:
-    """Approves an action as it is on disk, if that is still what `expected` (the first WORD letters of its hash) was said about."""
+def approve(ident: str, expected: str, where: str = "") -> str:
+    """Approves an action as it is on disk, if that is still what `expected` (the first WORD letters of its hash) was said about.
+    `where` is kept with the approval: "page" when it was given there."""
     files = read(ident)
     settings(files["action.json"])
     now = fingerprint(files)
     if len(expected) < WORD or not now.startswith(expected):
         raise Wrong(f"{ident} is now {now[:WORD]}, not {expected}: look at it again")
-    kept = {**approvals(), ident: {"hash": now, "at": time.time(), "files": files}}
+    kept = {**approvals(), ident: {"hash": now, "at": time.time(), "files": files, **({"where": where} if where else {})}}
     APPROVED.parent.mkdir(parents=True, exist_ok=True)
     temporary = APPROVED.with_suffix(".tmp")
     with open(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as out:

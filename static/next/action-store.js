@@ -8,7 +8,7 @@ const WORD = 32;      // as in backend/actions.py
 const long = (text) => [...text].length;      // as the server counts: an emoji is one
 
 export class ActionStore extends EventTarget {
-  offered = false; #actions = new Map(); #approve = ""; #runs = new Map(); #asked = 0;      // document → Map of node → runs
+  offered = false; onPage = false; #actions = new Map(); #approve = ""; #runs = new Map(); #asked = 0;      // document → Map of node → runs
 
   // `stream`: what hears the server's stream (comment-store.js).
   constructor(stream) {
@@ -25,10 +25,11 @@ export class ActionStore extends EventTarget {
   async load() {
     const asked = ++this.#asked;
     try {
-      const { actions, approve } = await api("GET", "api/actions");
+      const { actions, approve, on_page: onPage } = await api("GET", "api/actions");
       if (asked !== this.#asked) return;
       this.#actions = new Map(actions.map((a) => [a.id, a]));
       this.#approve = approve;
+      this.onPage = onPage;      // whether one is approved here, with a word that is typed
       this.offered = true;
     } catch { return; }      // the server has none
     await Promise.all([...this.#runs.keys()].map((doc) => this.#read(doc)));
@@ -50,6 +51,7 @@ export class ActionStore extends EventTarget {
     const { run } = await api("POST", "api/actions/run", { doc, node, action: action.id, hash: action.hash, inputs });
     this.#run({ ...run, length: 0 });
   }
+  async approve(id, hash, said) { await api("POST", "api/actions/approve", { id, hash, said }); await this.load(); }
   stop(id) { return api("POST", "api/actions/stop", { id }); }
 
   async #read(doc) {

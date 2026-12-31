@@ -5,7 +5,7 @@ the routes, starts the runs and keeps what came of them, by document and node, i
 the command in WRITER_ACTIONS_RUNNER, which is handed the text that was approved, not a path, so that what runs is what was checked.
 
 Only the owner starts or stops one. On a writer without a login that is whoever can reach it without an assistant's key, which is
-why nothing but an approved script can be started here, and why approving one is not possible here at all.
+why nothing but an approved script can be started here, and why one can be approved here only where the owner has turned that on.
 """
 from __future__ import annotations
 
@@ -31,6 +31,9 @@ log = logging.getLogger("vessel-writer.actions")
 router = APIRouter()
 RUNNER = shlex.split(os.environ.get("WRITER_ACTIONS_RUNNER", ""))
 HOW_TO_APPROVE = os.environ.get("WRITER_ACTIONS_APPROVE_HINT", "").strip() or "On the writer's machine: tools/approve_action.py {id} {hash}"
+ON_PAGE = os.environ.get("WRITER_ACTIONS_APPROVE_ON_PAGE", "").strip() == "1"
+if ON_PAGE:
+    HOW_TO_APPROVE = "The owner reads the script in its node and types a word there"
 OFFERED = bool(actions.ROOT and RUNNER) and not (siteconfig.GUEST or school.enabled())
 TEMPLATES = siteconfig.REPO / "templates" / "action"
 _STATE = "action-runs"
@@ -71,7 +74,7 @@ def _shown(run: dict) -> dict:
 
 def _owner_only(request: Request) -> None:
     if getattr(request.state, "role", None) != "owner":
-        raise HTTPException(403, "only the owner can run an action, or stop one")
+        raise HTTPException(403, "only the owner can approve an action, run one, or stop one")
 
 
 def _document(path: str) -> str:
@@ -92,7 +95,7 @@ def _text(body: dict, name: str, cap: int) -> str:
 @router.get("/api/actions")
 async def listed():
     """Every action there is and whether it may run, without the scripts; and how one is approved."""
-    return {"actions": await asyncio.to_thread(actions.everything), "approve": HOW_TO_APPROVE}
+    return {"actions": await asyncio.to_thread(actions.everything), "approve": HOW_TO_APPROVE, "on_page": ON_PAGE}
 
 
 @router.get("/api/actions/one")
@@ -124,6 +127,27 @@ async def propose(body: dict):
     log.info("action %s was written by %s", body["id"], (personas.current.get() or {}).get("name", "the owner or the first assistant"))
     comments._publish({"type": "actions_changed"})
     return {"id": found["id"], "state": found["state"], "hash": found["hash"], "approve": HOW_TO_APPROVE.replace("{id}", found["id"]).replace("{hash}", found["hash"][:actions.WORD])}
+
+
+async def approve(body: dict, request: Request):
+    """{id, hash, said}: `hash` is that of the script the page showed, whole, and `said` the word typed under it."""
+    _owner_only(request)
+    ident, expected, said = _text(body, "id", 81), _text(body, "hash", 64), _text(body, "said", 200)
+    if len(expected) != 64:
+        raise HTTPException(400, "hash must be the whole of it")
+    if said.strip().lower() != "approve":
+        raise HTTPException(400, "to approve it, type: approve")
+    try:
+        await asyncio.to_thread(actions.approve, ident, expected, "page")
+    except actions.Wrong:
+        raise HTTPException(409, "it is not what this page showed any more: read it again") from None
+    log.warning("action %s %s was approved on the page", ident, expected[:actions.WORD])
+    comments._publish({"type": "actions_changed"})
+    return {"ok": True}
+
+
+if ON_PAGE:
+    router.post("/api/actions/approve")(approve)
 
 
 @router.get("/api/actions/runs")

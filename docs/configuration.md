@@ -71,6 +71,7 @@ once. A reverse proxy must pass on the `Host` the browser sent, port included
 | `WRITER_VSCODE_ELSEWHERE` | unset | `1` where that VS Code runs on another machine or in a container: a workspace's code folder is then taken as given, and not looked for here |
 | `WRITER_ACTIONS_DIR`, `WRITER_ACTIONS_RUNNER` | unset | [action nodes](actions.md), blocks in a document that run an approved script: the folder with the scripts and the command that runs one; both are needed |
 | `WRITER_ACTIONS_APPROVED`, `WRITER_ACTIONS_APPROVE_HINT` | `<state>/actions-approved.json`, the command | where the approvals are kept; how the page says one is approved |
+| `WRITER_ACTIONS_APPROVE_ON_PAGE` | unset | `1`: the owner can approve one in the document, by typing a word under the script |
 | `INGEST_PG_DSN` | unset | enables recall ingestion |
 | `INGEST_QDRANT_URL`, `INGEST_OLLAMA_URL`, `INGEST_COLLECTION`, `INGEST_EMBED_MODEL` | loopback defaults, `vessel_writing`, `nomic-embed-text` | recall backends |
 | `LISTEN_INJECT_URL`, `LISTEN_CONV_ID` | relay loopback webhook | where listening diffs and comment replies are sent |

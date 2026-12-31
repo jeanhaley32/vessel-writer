@@ -40,6 +40,12 @@
 .action-node .about { padding: var(--s-3) var(--s-4); border-top: 1px solid var(--rule); background: var(--bg); }
 .next #preview .action-node .about pre { margin: var(--s-2) 0; border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); }
 .next #preview .action-node .about ul { margin: 0; padding: 0; list-style: none; color: var(--ink-3); }
+.action-node .waits:has(+ .fields[hidden]) { padding-bottom: var(--s-3); }
+.action-node .waits .btn { justify-self: start; margin-top: var(--s-1); }
+.action-node .approves { display: grid; gap: var(--s-2); padding: var(--s-3) var(--s-4); border-top: 1px solid var(--rule); }
+.action-node .approves[hidden] { display: none; }
+.action-node .approves label { user-select: none; }
+.action-node .approves > div { display: flex; gap: var(--s-2); }
 .action-node :is(ins, del, pre > span) { display: block; color: inherit; text-decoration: none; }
 .action-node ins { background: color-mix(in srgb, var(--ok) 16%, transparent); }
 .action-node del { background: color-mix(in srgb, var(--bad) 14%, transparent); }

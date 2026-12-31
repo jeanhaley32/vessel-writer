@@ -82,8 +82,8 @@ func registerActionTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Tool
 	})
 	mcp.AddTool(s, add(&mcp.Tool{
 		Name: "action_propose",
-		Description: "Write an action down, or a new version of one. It cannot run until the owner has approved it, which they do outside the " +
-			"writer: the answer says how. Tell them in a sentence what the script does, and that. A change to an approved action stops " +
+		Description: "Write an action down, or a new version of one. It cannot run until the owner has approved it, and only they can: " +
+			"the answer says how. Tell them in a sentence what the script does, and that. A change to an approved action stops " +
 			"it until it is approved again. Never put a password or a key in it.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in actionProposeArgs) (*mcp.CallToolResult, map[string]any, error) {
 		return actionPropose(ctx, c, in)

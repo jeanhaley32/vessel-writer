@@ -96,6 +96,24 @@ class Actions(Case):
             self.assertNotEqual(self.approve(word=bad or "x")[0], 0, bad)
         self.assertEqual(self.one()["state"], "new")
 
+    def test_approving_on_the_page_is_there_only_where_it_is_turned_on(self):
+        self.write()
+        asked = {"id": "lab/greet", "hash": self.one()["hash"], "said": "approve"}
+        self.assertEqual((self.call("POST", "/api/actions/approve", asked)[0], self.call("GET", "/api/actions")[1]["on_page"]), (404, False))
+        self.server.stop()
+        self.server = Server(env_extra={**self.env, "WRITER_ACTIONS_APPROVE_ON_PAGE": "1"})
+        self.addCleanup(self.server.stop)
+        self.assertTrue(self.call("GET", "/api/actions")[1]["on_page"])
+        for wrong, status in (({"said": ""}, 400), ({"said": "yes"}, 400), ({"hash": asked["hash"][:32]}, 400), ({"hash": "0" * 64}, 409), ({"id": "lab/none"}, 409)):
+            self.assertEqual(self.call("POST", "/api/actions/approve", {**asked, **wrong})[0], status, wrong)
+        _, key = self.make("Ada")
+        self.call("PUT", "/api/doc", {"path": "Daily.md", "content": "# Daily\n"})
+        self.assertEqual((self.call("POST", "/api/actions/approve", asked, key=key)[0], self.one()["state"]), (403, "new"))
+        self.write("echo another")      # changed after the page showed it
+        self.assertEqual(self.call("POST", "/api/actions/approve", asked)[0], 409)
+        asked["hash"] = self.one()["hash"]
+        self.assertEqual((self.call("POST", "/api/actions/approve", {**asked, "said": " Approve "})[0], self.one()["state"], self.run_it()[0]), (200, "approved", 200))
+
     def test_what_cannot_be_seen_is_refused(self):
         for hidden in ("\u2028", "\u0085", "\x0c", "\r", "\x1b", "\u202e", "\u200b", "\x00"):
             self.assertEqual(self.write(f"# harmless{hidden}echo no")[0], 400, repr(hidden))

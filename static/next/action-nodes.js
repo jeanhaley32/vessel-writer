@@ -2,7 +2,7 @@
 // variables as fields for the whole page. What is changed in a field is written into the block, as an edit of the document. The blocks
 // themselves are read and written by action-text.js; what there is to run, and the runs, are action-store.js's.
 import { blocksIn, changeValue, freeId, readBlock, writeBlock } from "./action-text.js?v=an1";
-import { reason } from "./action-store.js?v=an1";
+import { reason } from "./action-store.js?v=an2";
 import { placeIn } from "./rebase.js?v=n2";
 
 const NEAR_PX = 40;
@@ -140,11 +140,15 @@ class Node {
   #title = make("strong"); #name = make("code"); #chip = make("span", { className: "chip" }); #press = make("button", { type: "button", className: "btn" });
   #waits = make("div", { className: "waits" }); #fields = make("div", { className: "fields" }); #out = make("pre", { className: "out", tabIndex: 0, ariaLabel: "What it printed" });
   #says = make("p", { className: "says", role: "status" }); #last = make("span"); #script = make("button", { type: "button", className: "quiet", textContent: "Script and runs" }); #about = make("div", { className: "about" });
+  #line = make("input", { autocomplete: "off", autocapitalize: "off", spellcheck: false }); #yes = make("button", { className: "btn primary", textContent: "Approve" }); #asked = make("label", { textContent: "To let it run, type: approve" }); #form = make("form", { className: "approves", hidden: true }, this.#asked, make("div", {}, this.#line, this.#yes)); #reading = "";      // to approve it: a word that is typed
 
   constructor(store, doc, id, { write, settle }) {
     this.#store = store; this.doc = doc; this.id = id; this.#write = write; this.#settle = settle;
     this.el = make("section", { className: "action-node" }, make("header", {}, make("div", {}, this.#title, this.#name), this.#chip, this.#press),
-      this.#waits, this.#fields, this.#out, this.#says, make("footer", {}, this.#last, this.#script), this.#about);
+      this.#waits, this.#fields, this.#out, this.#says, make("footer", {}, this.#last, this.#script), this.#about, this.#form);
+    this.#asked.htmlFor = this.#line.id = `action:${id}:approve`;
+    this.#line.oninput = () => { this.#yes.disabled = !this.#typed; };
+    this.#form.onsubmit = (e) => { e.preventDefault(); if (this.#typed) this.#approves(); };
     this.#press.onclick = () => this.#pressed();
     this.#script.onclick = () => { this.#more = this.#more ? null : { loading: true }; this.update(); if (this.#more) this.#read(); };
     this.#script.setAttribute("aria-expanded", "false");
@@ -173,6 +177,24 @@ class Node {
     } catch (e) { this.#failed = reason(e); if (e.status === 409) this.#store.load(); }
     this.#busy = false;
     this.update();
+  }
+
+  get #typed() { return this.#line.value.trim().toLowerCase() === "approve"; }
+
+  async #approves() {
+    this.#failed = ""; this.#yes.disabled = true;
+    try { await this.#store.approve(this.#values.get("run"), this.#more.hash, this.#line.value); this.#line.value = ""; this.#more = null; }
+    catch (e) { this.#failed = reason(e); if (e.status === 409) this.#store.load(); }
+    this.update();
+  }
+
+  // Under the script, and only for the one that is shown: with another, what was typed is gone.
+  #drawForm() {
+    const action = this.#action, shown = this.#store.onPage && ["new", "changed"].includes(action?.state) && this.#more?.files && this.#more.hash === action.hash;
+    this.#form.hidden = !shown;
+    if (!shown || this.#reading !== action.hash) this.#line.value = "";
+    this.#reading = shown ? action.hash : "";
+    this.#yes.disabled = !this.#typed;
   }
 
   async #read() {
@@ -216,11 +238,12 @@ class Node {
   // Why it cannot run, and what to do about it.
   #drawWaits(action, state, unknown, extra) {
     const says = unknown ? "There is no such action." : state === "broken" ? action.why : extra.length ? `It does not ask for ${extra.join(", ")}. Take that line out of the block.`
-      : state === "changed" ? "Its script or settings changed after you approved it. It can't run until you have seen the change and approved it." : state === "new" ? "You have not approved this one yet. Read what it does under Script and runs." : "";
+      : state === "changed" ? "Its script or settings changed after you approved it. It can't run until you have seen the change and approved it." : state === "new" ? this.#store.onPage ? "You have not approved this one yet." : "You have not approved this one yet. Read what it does under Script and runs." : "";
     this.#waits.hidden = !says;
     if (!says) { this.#waits.replaceChildren(); return; }
-    const how = action && (state === "changed" || state === "new") ? this.#store.howToApprove(action) : "";
-    this.#waits.replaceChildren(make("p", { textContent: says }), how ? make("p", {}, make("code", { textContent: how })) : "");
+    const asks = action && (state === "changed" || state === "new"), read = asks && this.#store.onPage && !this.#more;
+    const how = asks && !this.#store.onPage ? this.#store.howToApprove(action) : "";
+    this.#waits.replaceChildren(make("p", { textContent: says }), how ? make("p", {}, make("code", { textContent: how })) : "", read ? make("button", { type: "button", className: "btn", textContent: "Read and approve", onclick: () => this.#script.click() }) : "");
     if (state === "changed" && !this.#more) { this.#more = { loading: true }; this.#read(); }
   }
 
@@ -242,6 +265,7 @@ class Node {
   }
 
   #drawAbout() {
+    this.#drawForm();
     const more = this.#more, runs = this.#store.runs(this.doc, this.id);
     this.#about.hidden = !more;
     if (!more) { this.#about.replaceChildren(); return; }

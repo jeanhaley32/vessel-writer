@@ -30,7 +30,8 @@ def gone():
 threading.Thread(target=gone, daemon=True).start()
 sys.exit(child.wait() % 256)
 `);
-const server = spawn(UVICORN, ["app:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", String(port), "--log-level", "warning", "--timeout-graceful-shutdown", "1"], { cwd: REPO, stdio: "ignore", env });
+const serve = (more = {}) => spawn(UVICORN, ["app:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", String(port), "--log-level", "warning", "--timeout-graceful-shutdown", "1"], { cwd: REPO, stdio: "ignore", env: { ...env, ...more } });
+let server = serve();
 const send = async (method, url, body, key) => { const r = await fetch(base + url, { method, headers: { "Content-Type": "application/json", ...(key && { Authorization: "Bearer " + key }) }, body: body && JSON.stringify(body) }); return r.ok ? r.json() : r.status; };
 async function until(get, want, ms = 10000) {
   let got;
@@ -169,7 +170,29 @@ try {
   same("a field that cannot be written shows what is there", [await inList.inputValue(), await page.getByText(/can only be changed in the text itself/).count() > 0], ["two", true]);
   await pause(600);
   same("and nothing was", await text("Odd.md") === odd.replace("who: one", "who: three"), true);
-  same("no errors", errors, []);
+
+  // ---- approved on the page, where that is turned on ----
+  const gone = new Promise((ok) => server.once("exit", ok));
+  server.kill();
+  await gone;
+  server = serve({ WRITER_ACTIONS_APPROVE_ON_PAGE: "1" });
+  await until(async () => (await send("GET", "api/actions")).on_page, true, 20000);
+  await page.goto(base + "next?doc=Daily.md", { waitUntil: "load" });
+  const fresh = node("Not looked at"), line = fresh.getByLabel("To let it run, type: approve"), yes = fresh.getByRole("button", { name: "Approve", exact: true });
+  await fresh.getByRole("button", { name: "Read and approve" }).click();
+  same("the script is shown over the line", await until(async () => [await fresh.locator(".about pre").innerText(), await line.isVisible(), await yes.isEnabled()], ["echo new", true, false]), ["echo new", true, false]);
+  await line.pressSequentially("appro");
+  await page.keyboard.press("Enter");
+  same("half a word is not enough", [await yes.isEnabled(), await chip(fresh)], [false, "Not approved"]);
+  if (shots) { await fresh.scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(shots, "actions-approve.png") }); }
+  await propose("lab/fresh", "echo newer", { title: "Not looked at", about: "Prints a word." });
+  same("another script takes away what was typed", await until(async () => [await fresh.locator(".about pre").innerText(), await line.inputValue()], ["echo newer", ""]), ["echo newer", ""]);
+  await line.pressSequentially("Approve");
+  await yes.click();
+  same("the word lets it run", await until(async () => [await chip(fresh), await fresh.getByRole("button", { name: "Run", exact: true }).isEnabled(), await line.isVisible()], ["Ready", true, false]), ["Ready", true, false]);
+  await fresh.getByRole("button", { name: "Run", exact: true }).click();
+  same("and it does", await until(() => fresh.locator(".out").innerText(), "newer\n"), "newer\n");
+  same("no errors", errors.filter((e) => !/fetch|network/i.test(e)), []);
 } catch (e) { failures.push({ what: "the test itself", got: String(e.stack).slice(0, 900) }); console.log("FAIL", e.stack); }
 finally { await browser?.close(); server.kill(); fs.rmSync(root, { recursive: true, force: true }); }
 console.log(failures.length ? `${failures.length} failed` : "all good");
