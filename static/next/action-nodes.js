@@ -2,7 +2,7 @@
 // variables as fields for the whole page. What is changed in a field is written into the block, as an edit of the document. The blocks
 // themselves are read and written by action-text.js; what there is to run, and the runs, are action-store.js's.
 import { blocksIn, changeValue, freeId, readBlock, writeBlock } from "./action-text.js?v=an1";
-import { Needs, inputOf, listed } from "./action-needs.js?v=an1";
+import { Needs, inputOf, listed } from "./action-needs.js?v=an2";
 import { reason } from "./action-store.js?v=an4";
 import { placeIn } from "./rebase.js?v=n2";
 
@@ -171,7 +171,7 @@ class Node {
   // One node more to wait for, or one less, written into the block's line.
   async #reorder() {
     const now = listed(this.#values), others = this.#needs.ids.filter((id) => id !== this.id && !now.includes(id) && !this.#needs.reaches(id, this.id));
-    const picked = await this.#choose({ title: "What has to pass first", choices: [...others.map((id) => ({ value: "+" + id, label: `${this.#needs.title(id)}  ·  ${id}` })), ...now.map((id) => ({ value: "-" + id, label: `Do not wait for ${id}` }))], none: "There is no other node it could wait for." });
+    const picked = await this.#choose({ title: "What has to pass first", choices: [...others.map((id) => ({ value: "+" + id, label: this.#needs.title(id).includes(`(${id})`) ? this.#needs.title(id) : `${this.#needs.title(id)}  ·  ${id}` })), ...now.map((id) => ({ value: "-" + id, label: `Do not wait for ${id}` }))], none: "There is no other node it could wait for." });
     if (!picked) return;
     const left = picked[0] === "+" ? [...now, picked.slice(1)] : now.filter((id) => id !== picked.slice(1));
     this.#write(this.#at, "needs", left.length ? left.join(", ") : null);
@@ -228,11 +228,11 @@ class Node {
     const extra = action ? [...this.#values.keys()].filter((name) => !["id", "run", "needs"].includes(name) && !action.inputs.some((i) => i.name === name)) : [];
     const state = unknown ? "broken" : action.state, order = this.#needs.wrong(this.id), lacks = this.#lacks(action), ready = state === "approved" && !extra.length && !order && !lacks, needs = order ? [] : this.#needs.of(this.id), waits = needs.some((n) => n.why);
     this.el.dataset.node = this.id;
-    this.el.dataset.state = running ? "running" : !ready ? state === "approved" ? "broken" : state : waits ? "waiting" : run ? run.state : "ready";
+    this.el.dataset.state = running ? "running" : !ready ? state !== "approved" ? state : lacks && !extra.length && !order ? "wants" : "broken" : waits ? "waiting" : run ? run.state : "ready";
     this.#title.textContent = action?.title ?? this.#values.get("run");
     this.#name.textContent = this.#values.get("run");
     this.el.setAttribute("aria-label", "Action: " + this.#title.textContent);
-    this.#chip.textContent = { running: "Running", passed: "Passed", failed: "Failed", ready: "Ready", waiting: "Waiting" }[this.el.dataset.state] ?? STATES[this.el.dataset.state];
+    this.#chip.textContent = { running: "Running", passed: "Passed", failed: "Failed", ready: "Ready", waiting: "Waiting", wants: "Needs a secret" }[this.el.dataset.state] ?? STATES[this.el.dataset.state];
     this.#press.textContent = running ? "Stop" : run ? "Run again" : "Run";
     this.#press.classList.toggle("primary", !running && !run && ready && !waits);
     this.#press.disabled = this.#busy || (!running && (!ready || waits));

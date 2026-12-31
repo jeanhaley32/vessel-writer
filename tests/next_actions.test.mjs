@@ -209,7 +209,7 @@ try {
   await stands("its success opens the next one", ["Passed true", "Ready true", "Waiting false"]);
   await run("middle").click();
   await stands("and that one the last", ["Passed true", "Passed true", "Ready true"]);
-  same("what is done is said", await step("last").locator(".needs").innerText(), "Done: Not looked at");
+  same("what is done is said", await step("last").locator(".needs").innerText(), "Done: Not looked at (middle)");
   const whose = page.locator("#preview .action-variables").getByLabel("who", { exact: true });
   await whose.fill("nobody");
   await page.keyboard.press("Enter");
@@ -221,7 +221,7 @@ try {
   await until(() => step("check").getByLabel("who", { exact: true }).inputValue(), "Sam");
   await run("check").click();
   await stands("a step that ran again wants the next one again", ["Passed true", "Passed true", "Waiting false"]);
-  same("and says so", await step("last").locator(".needs").innerText(), "Needs Not looked at, which has to run again: a step before it did");
+  same("and says so", await step("last").locator(".needs").innerText(), "Needs Not looked at (middle), which has to run again: a step before it did");
   await step("last").getByRole("button", { name: "Needs…" }).click();
   await page.getByText("Do not wait for middle").click();
   same("the line can go", await until(async () => (await text("Steps.md")).includes("id: last\nrun: lab/fresh\n```"), true), true);

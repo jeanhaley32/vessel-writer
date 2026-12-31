@@ -10,7 +10,7 @@
 .action-node .chip::before { content: ""; width: 9px; height: 9px; border: 1.5px solid currentColor; border-radius: 50%; }
 .action-node[data-state="passed"] .chip { color: var(--ok); }
 .action-node:is([data-state="failed"], [data-state="broken"]) .chip { color: var(--bad); }
-.action-node:is([data-state="changed"], [data-state="new"], [data-state="waiting"]) .chip { color: var(--warn); }
+.action-node:is([data-state="changed"], [data-state="new"], [data-state="waiting"], [data-state="wants"]) .chip { color: var(--warn); }
 .action-node[data-state="running"] .chip { color: var(--agent); }
 .action-node:is([data-state="passed"], [data-state="failed"]) .chip::before { background: currentColor; }
 .action-node:is([data-state="failed"], [data-state="broken"]) .chip::before { border-radius: 1px; }
@@ -47,7 +47,7 @@
 .next #preview .action-node .needs li { margin: 0; font: inherit; }
 .next #preview .action-node .needs .holds { color: var(--ink-3); }
 .next #preview .action-node .needs .quiet { color: inherit; }
-.action-node .needs:has(+ .fields[hidden]) { padding-bottom: var(--s-3); }
+.next #preview .action-node .needs:has(+ .fields[hidden]) { padding-bottom: var(--s-3); }
 .action-node > footer > span:last-child { display: flex; gap: var(--s-4); }
 .action-node .keeps { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s-2) var(--s-4); align-items: center; padding: var(--s-3) var(--s-4); border-top: 1px solid var(--rule); background: var(--bg); }
 .action-node .keeps[hidden] { display: none; }

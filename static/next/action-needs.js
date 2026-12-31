@@ -16,7 +16,11 @@ export class Needs {
   constructor(nodes, page, { action, run }) { this.#nodes = nodes; this.#page = page; this.#action = action; this.#run = run; }
 
   get ids() { return [...this.#nodes.keys()]; }
-  title(id) { const run = this.#nodes.get(id)?.get("run"); return this.#action(run)?.title ?? run ?? id; }
+  // What a node is called on the page; two with the same action are told apart by their ids.
+  title(id) {
+    const run = this.#nodes.get(id)?.get("run"), title = this.#action(run)?.title ?? run;
+    return !title ? id : [...this.#nodes.values()].filter((v) => v.get("run") === run).length > 1 ? `${title} (${id})` : title;
+  }
 
   // Whether `id` is reached from `from` by what it needs.
   reaches(from, id, seen = new Set()) {
