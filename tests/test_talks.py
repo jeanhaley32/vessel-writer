@@ -1,7 +1,12 @@
 """The owner's conversation with each named assistant (/api/talks), against a real server process. Every name in here is invented."""
+import json
+import threading
+import time
 import unittest
+import urllib.request
 
 from test_auth import Server
+import auth      # found through test_auth
 from test_personas import Case
 from test_school import SCHOOL_ENV
 
@@ -51,6 +56,33 @@ class Talks(Case):
                           self.call("POST", f"/api/talks/{self.ada}/seen", {"n": 1}, key=self.a)[0]], [403] * 4)
         self.assertEqual([self.call("GET", "/api/talks/none")[0], self.say("To nobody", to="none")[0]], [404, 404])
 
+    def heard(self, key=None):
+        """What comes over the page's stream from now on, for whoever has that key."""
+        stream = urllib.request.urlopen(urllib.request.Request(self.server.base + "/api/comments/stream", headers={"Authorization": "Bearer " + key} if key else {}), timeout=20)
+        self.addCleanup(stream.close)
+        events = []
+
+        def read():
+            try:
+                events.extend(json.loads(line[5:]) for line in stream if line.startswith(b"data:"))
+            except (OSError, ValueError, AttributeError):
+                pass      # closed at the end of the test
+        threading.Thread(target=read, daemon=True).start()
+        return events
+
+    def test_the_stream_tells_of_it_to_these_two_alone(self):
+        owner, ada, ben = self.heard(), self.heard(self.a), self.heard(self.b)
+        time.sleep(0.3)
+        self.say("Only for Ada")
+        self.say("And for you", self.a)
+        self.call("POST", f"/api/talks/{self.ada}/seen", {"n": 2})
+        self.call("POST", "/api/room", {"text": "For everybody"})
+        end = time.time() + 5
+        while time.time() < end and not all(any(e["type"] == "room" for e in events) for events in (owner, ada, ben)):
+            time.sleep(0.05)
+        kinds = [[e["type"] for e in events if e["type"] in ("talk", "talk_seen", "room")] for events in (owner, ada, ben)]
+        self.assertEqual(kinds, [["talk", "talk", "talk_seen", "room"]] * 2 + [["room"]])
+
     def test_the_same_message_twice_is_one(self):
         self.assertEqual([self.say("Once", id="abcdef1")[0], self.say("Once", id="abcdef1")[0], self.say("x", id="a b")[0]], [200, 200, 400])
         self.assertEqual(len(self.talk()["messages"]), 1)
@@ -68,6 +100,18 @@ class Talks(Case):
         self.call("POST", f"/api/talks/{self.ada}/seen", {"n": 99})
         self.assertEqual(unseen(), {})
         self.assertTrue(self.talk()["here"])
+
+    def test_the_first_assistant_has_none_of_it_either(self):
+        server = Server(token="t")
+        self.addCleanup(server.stop)
+
+        def ask(method, path, body=None, cookie=True):
+            headers = {"Cookie": f"{auth.COOKIE}={auth._session_value('t')}"} if cookie else {"Authorization": "Bearer t"}
+            status, raw, _ = server.request(method, path, body, headers=headers)
+            return status, json.loads(raw)
+        path = "/api/talks/" + ask("POST", "/api/personas", {"name": "Ada"})[1]["persona"]["id"]
+        self.assertEqual([ask("POST", path, {"text": "Only for Ada"})[0], ask("GET", path)[0]], [200, 200])
+        self.assertEqual([ask("GET", path, cookie=False)[0], ask("POST", path, {"text": "Me too"}, cookie=False)[0]], [403, 403])
 
     def test_a_guest_and_a_school_instance_have_none_of_it(self):
         for env in ({"WRITER_GUEST": "1"}, SCHOOL_ENV):

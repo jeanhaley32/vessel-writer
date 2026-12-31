@@ -218,6 +218,11 @@ def _set_session(response: Response, request: Request, tok: str) -> Response:
     return response
 
 
+def _not_a_persona() -> None:
+    if personas.current.get():
+        raise HTTPException(403, "this is not for an assistant with a key of its own")
+
+
 class LoginBody(BaseModel):
     token: str
 
@@ -225,7 +230,9 @@ class LoginBody(BaseModel):
 @router.get("/api/auth/check")
 def auth_check():
     """For the reverse proxy's auth_request: 204 when the caller is signed in.
-    The middleware has already refused anyone who is not, with a 401."""
+    The middleware has already refused anyone who is not, with a 401. What the
+    proxy keeps behind this is not for a named assistant."""
+    _not_a_persona()
     return Response(status_code=204)
 
 
@@ -242,8 +249,10 @@ async def login(body: LoginBody, request: Request):
 
 @router.post("/api/login-link")
 def login_link():
-    """A one-time code for signing a device in without typing the token. Only
-    an already-authorised caller reaches this (the middleware sees to it)."""
+    """A one-time code for signing a device in without typing the token, for the
+    owner and the first assistant (the middleware has let nobody else in but the
+    named assistants)."""
+    _not_a_persona()
     now = time.monotonic()
     for code, expiry in list(_links.items()):
         if expiry < now:

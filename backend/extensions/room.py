@@ -108,8 +108,8 @@ async def post(body: dict, request: Request):
             raise HTTPException(429, f"that is {AN_HOUR} messages in an hour: put what is left into one, later")
         message = {"id": uuid.uuid4().hex[:12], "n": (room["messages"][-1]["n"] if room["messages"] else 0) + 1, "author": author,
                    **(personas.signature() if author == "rodin" else {}), "text": text, "places": places, "at": now, **({"to_message": about["id"]} if about else {})}
-        # whom it is for: by name, else who is answered
-        to = None if persona else comments._addressed({"author": "", "replies": [about] if about else []}, text)
+        # whom it is for: by name, else who is answered, or whom the owner's own message was for
+        to = None if persona else comments._addressed(text, [about] if about else [], about.get("to") if about and author == "jean" else None)
         if to and to["id"] != message.get("persona"):
             message["to"] = to["id"]
         if about and about.get("to") and about["to"] == message.get("persona"):

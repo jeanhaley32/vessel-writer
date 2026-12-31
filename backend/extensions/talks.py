@@ -48,10 +48,10 @@ def _none() -> dict:
     return {"messages": [], "seen": 0, "answered": 0}
 
 
-def _persona(ident: str) -> dict:
-    """The one whose conversation it is. Another assistant is told no more than that it is not its own."""
+def _persona(ident: str, request: Request) -> dict:
+    """The one whose conversation it is. Another assistant, the first one too, is told no more than that it is not its own."""
     asking = personas.current.get()
-    if asking and asking["id"] != ident:
+    if asking["id"] != ident if asking else getattr(request.state, "role", None) != "owner":
         raise HTTPException(403, "this is another assistant's conversation")
     found = next((p for p in personas.everyone() if p["id"] == ident), None)
     if found is None:
@@ -77,8 +77,8 @@ async def unseen(request: Request):
 
 
 @router.get("/api/talks/{ident}")
-async def read(ident: str):
-    persona = _persona(ident)
+async def read(ident: str, request: Request):
+    persona = _persona(ident, request)
     talk = _load().get(ident) or _none()
     return {"messages": talk["messages"], "seen": talk["seen"], **_state(talk, persona)}
 
@@ -87,9 +87,7 @@ async def read(ident: str):
 async def say(ident: str, body: dict, request: Request):
     """The owner: {text, quote?, doc? (the document that was open), id? (made by the page: the same one twice is one message)}.
     The assistant: {text, answers? (the id of the newest message it read)}, while something waits for its answer."""
-    persona, mine = _persona(ident), personas.current.get() is not None
-    if not mine and getattr(request.state, "role", None) != "owner":
-        raise HTTPException(403, "only the owner and that assistant write here")
+    persona, mine = _persona(ident, request), personas.current.get() is not None
     text = show._words(body, "text", TEXT_CAP)
     if not text:
         raise HTTPException(400, "text is required")
@@ -117,7 +115,7 @@ async def say(ident: str, body: dict, request: Request):
         talk["messages"] = [*talk["messages"], message][-KEPT:]
         _save(talks)
         state = _state(talk, persona)
-    comments._publish({"type": "talk", "persona": ident, "message": message, "waiting": state["waiting"]})
+    comments._publish({"type": "talk", "persona": ident, "message": message, "waiting": state["waiting"]}, between=ident)
     if not mine:
         comments._inbox_changed()
     return {"ok": True, "id": message["id"], **state}
@@ -128,7 +126,7 @@ async def seen(ident: str, body: dict, request: Request):
     """{n}: the owner has seen up to there."""
     if getattr(request.state, "role", None) != "owner":
         raise HTTPException(403, "only the owner can do this")
-    _persona(ident)
+    _persona(ident, request)
     n = body.get("n")
     if type(n) is not int or n < 0:
         raise HTTPException(400, "n is the number of a message")
@@ -138,7 +136,7 @@ async def seen(ident: str, body: dict, request: Request):
         if talk and n > talk["seen"]:
             talk["seen"] = min(n, talk["messages"][-1]["n"])
             _save(talks)
-            comments._publish({"type": "talk_seen", "persona": ident, "n": talk["seen"]})
+            comments._publish({"type": "talk_seen", "persona": ident, "n": talk["seen"]}, between=ident)
     return {"ok": True}
 
 

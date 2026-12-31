@@ -28,6 +28,7 @@ class RedactTest(unittest.TestCase):
 
     def test_a_key_and_a_name_with_its_password(self):
         for line, left in (("echo sk-zzfake0123456789abcd done", "echo [redacted] done"),
+                           ("printf vwp_zz-fake_0123456789abcdef > ada.txt", "printf [redacted] > ada.txt"),
                            ("redis://u:zz://fake@h.test", "[redacted]"),
                            ("OPENAI=sk-proj-zzfake_0123456789", "OPENAI=[redacted]"),
                            ("curl -u admin:zzfake http://x.test", "curl [redacted] http://x.test"),

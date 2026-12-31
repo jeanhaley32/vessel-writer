@@ -124,10 +124,21 @@ try {
   await box.fill("Lost?");
   await page.keyboard.press("Enter");
   await page.locator(".talk .failed button").waitFor();
+  await page.reload();
+  await page.waitForFunction(() => window.vesselNext?.documents.path);
+  same("it is still there after a reload, and said not to have gone", await until(async () => [(await said()).at(-1)[1].startsWith("Lost?"), await page.locator(".talk .failed").innerText()], [true, "Not sent. Send again"]), [true, "Not sent. Send again"]);
   await page.unroute("**/api/talks/" + ident);
   await page.locator(".talk .failed button").click();
   same("goes when it is sent again, once", await until(async () => (await send("GET", "api/talks/" + ident)).messages.filter((m) => m.text === "Lost?").length, 1), 1);
   same("with nothing left to press", await until(() => page.locator(".talk .failed").count(), 0), 0);
+  same("or kept", await page.evaluate(() => localStorage.getItem("vwn_talk_unsent")), "{}");
+
+  // ---- one whose page went while it was under way, and that did arrive ----
+  await page.evaluate(([id, m]) => localStorage.setItem("vwn_talk_unsent", JSON.stringify({ [id]: [m] })), [ident, { role: "user", text: "Arrived", quote: "", t: Date.now(), status: "sending", id: "arrived1" }]);
+  await send("POST", "api/talks/" + ident, { id: "arrived1", text: "Arrived" });
+  await page.reload();
+  await page.waitForFunction(() => window.vesselNext?.documents.path);
+  same("is there once, as sent", await until(async () => [(await said()).filter(([, text]) => text.startsWith("Arrived")).length, await page.locator(".talk .failed").count(), await page.evaluate(() => localStorage.getItem("vwn_talk_unsent"))], [1, 0, "{}"]), [1, 0, "{}"]);
 
   // ---- on a phone ----
   const phone = await browser.newPage({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
@@ -136,7 +147,7 @@ try {
   await phone.locator('.tabbar [data-tab="chat"]').tap();
   await phone.locator(".chat-with button", { hasText: "Ada" }).tap();
   same("the phone's bar says who it is with", await until(() => phone.locator('.tabbar [data-tab="chat"] span').innerText(), "Ada"), "Ada");
-  same("with the same conversation", await until(() => phone.locator(".talk .said").count(), 5), 5);
+  same("with the same conversation", await until(() => phone.locator(".talk .said").count(), 6), 6);
   if (shots) { await pause(500); await phone.screenshot({ path: path.join(shots, "talks-phone.png") }); }
 
   await send("POST", "api/personas/" + ident, { off: true });

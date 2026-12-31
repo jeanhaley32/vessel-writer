@@ -87,7 +87,7 @@ _persisted = statefile.load(_STATE, {})
 _by_path: dict[str, list[dict]] = _persisted.get("by_path", {})
 _meta: dict[str, dict] = _persisted.get("meta", {})
 _last_post: dict[str, float] = {}
-_subscribers: set[asyncio.Queue] = set()
+_subscribers: dict[asyncio.Queue, str] = {}      # each with whose it is: "owner", a persona's id, or "" for anyone else
 _guest_subscribers: set[asyncio.Queue] = set()
 _find_document = None      # set by the app: path -> the document's own path, or None when there is none
 _apply_proposal = None     # set by the app: makes a proposal's change to the stored or live text
@@ -112,9 +112,12 @@ def _persist():
     statefile.save(_STATE, {"by_path": _by_path, "meta": _meta})
 
 
-def _publish(event: dict):
+def _publish(event: dict, between: str | None = None):
+    """`between`: the id of a persona, for what is between it and the owner alone."""
     payload = json.dumps(event)
-    for queue in list(_subscribers):
+    for queue, whose in list(_subscribers.items()):
+        if between is not None and whose not in ("owner", between):
+            continue
         try:
             queue.put_nowait(payload)
         except asyncio.QueueFull:
@@ -488,7 +491,7 @@ async def restore(body: dict):
         raise HTTPException(status_code=404, detail="no such comment")
     if comment.get("archived") and _cap_reached(path, "anchor" in comment):
         raise HTTPException(status_code=429, detail="too many open comments on this document")
-    for key in ("archived", "archived_at", *DECIDED):      # asked back, a proposal is to be decided again
+    for key in ("archived", "archived_at", "untold", *DECIDED):      # asked back, a proposal is to be decided again
         comment.pop(key, None)
     _persist()
     _publish({"type": _event("comment", comment), "comment": _as_listed(comment), "restored": True})
@@ -537,9 +540,10 @@ def _persona(ident) -> dict | None:
     return persona if persona and not persona.get("off") else None
 
 
-def _addressed(comment: dict, text: str) -> dict | None:
-    """Whom something the owner wrote is for: the persona it names at its start (@Name), else the last
-    assistant to write in the thread, else the one it was for before. None is the assistant that was always there."""
+def _addressed(text: str, before: list[dict], to: str | None) -> dict | None:
+    """Whom something the owner wrote is for: the persona it names at its start (@Name), else the assistant that wrote
+    last, else, when the owner's own words are the last ones and wait for an answer, the one those were for (`to`).
+    None is the assistant that was always there."""
     if text.startswith("@"):
         rest = text[1:].casefold()
         named = [p for p in personas.everyone() if not p["off"] and re.match(re.escape(p["name"].casefold()) + r"(?!\w)", rest)]
@@ -547,14 +551,15 @@ def _addressed(comment: dict, text: str) -> dict | None:
             return max(named, key=lambda p: len(p["name"]))
         if re.match(re.escape(ASSISTANT.casefold()) + r"(?!\w)", rest):
             return None
-    last = next((e for e in [*reversed(comment.get("replies", [])), comment] if e.get("author") == "rodin"), None)
-    return _persona(last.get("persona") if last else comment.get("to"))
+    return _persona(before[-1].get("persona") if before and before[-1].get("author") == "rodin" else to)
 
 
 def _tell(comment: dict, text: str, message: str) -> None:
     """What the owner wrote goes to whom it is for: into a persona's inbox, or to the assistant as ever."""
+    before = [comment, *comment.get("replies", [])][:-1]
     try:
-        persona = _addressed(comment, text)
+        spoke = next((e for e in reversed(before) if e.get("author") == "rodin"), {})      # comments from before "to" was kept
+        persona = _addressed(text, before, comment.get("to", spoke.get("persona")))
     except (OSError, ValueError, KeyError):      # the list cannot be read: somebody hears it all the same
         log.exception("whom a comment is for could not be found out")
         persona = None
@@ -812,7 +817,8 @@ async def stream(request: Request):
     if len(_subscribers) >= MAX_SUBSCRIBERS or (guest and len(_guest_subscribers) >= MAX_GUEST_SUBSCRIBERS):
         raise HTTPException(status_code=429, detail="too many open comment streams")
     queue: asyncio.Queue = asyncio.Queue(maxsize=200)
-    _subscribers.add(queue)
+    persona = personas.current.get()
+    _subscribers[queue] = persona["id"] if persona else "owner" if getattr(request.state, "role", None) == "owner" else ""
     if guest:
         _guest_subscribers.add(queue)
 
@@ -826,7 +832,7 @@ async def stream(request: Request):
                 except asyncio.TimeoutError:
                     yield ": keepalive\n\n"
         finally:
-            _subscribers.discard(queue)
+            _subscribers.pop(queue, None)
             _guest_subscribers.discard(queue)
 
     return StreamingResponse(gen(), media_type="text/event-stream",

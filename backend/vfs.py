@@ -408,7 +408,7 @@ class VFS:
             "SELECT id, hash, at, who FROM versions WHERE doc_id=? ORDER BY at DESC LIMIT 1", (doc_id,)).fetchone()
         replaced = None
         # a named assistant's writing never goes into a slot that is not its own
-        if latest and not keep_previous and (who is None or who == latest["who"]) and (now - latest["at"]) < VERSION_CADENCE_S:
+        if latest and not keep_previous and who == latest["who"] and (now - latest["at"]) < VERSION_CADENCE_S:
             replaced = latest["hash"]
             self.db.execute("UPDATE versions SET hash=? WHERE id=?", (digest, latest["id"]))
             new_version = False   # coalesced into the open slot — not a new version

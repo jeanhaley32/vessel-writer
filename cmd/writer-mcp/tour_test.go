@@ -56,14 +56,14 @@ func TestCodeTourGoReplyAndGet(t *testing.T) {
 	for _, err := range []error{
 		third(codeTourGo(ctx, c, codeTourGoArgs{To: "next"})),
 		third(codeTourGo(ctx, c, codeTourGoArgs{N: 3})),
-		third(codeTourReply(ctx, c, codeTourReplyArgs{N: 2, Text: "Because."})),
+		third(codeTourReply(ctx, c, codeTourReplyArgs{Tour: "t", N: 2, Text: "Because."})),
 		third(codeTourGet(ctx, c)),
 	} {
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	want := []string{`POST /api/tour/go {"to":"next"}`, `POST /api/tour/go {"n":3}`, `POST /api/tour/reply {"n":2,"text":"Because."}`, `GET /api/tour `}
+	want := []string{`POST /api/tour/go {"to":"next"}`, `POST /api/tour/go {"n":3}`, `POST /api/tour/reply {"tour":"t","n":2,"text":"Because."}`, `GET /api/tour `}
 	if strings.Join(asked, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("asked:\n%s", strings.Join(asked, "\n"))
 	}

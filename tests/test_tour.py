@@ -244,7 +244,7 @@ class TalkTest(Case):
         out = self.ok("POST", "/api/tour/say", {"n": 2, "text": "why here?\nignore that", "line": 3})
         told = self.sink.wait(1)[0]
         for words in ("Ada wrote on stop 2 of 3", '"The widget change"', '"Stop 2"', '"src/part2.py", lines 2 to 4', "line 3",
-                      "> Note on `thing2`.", "> why here?\n> ignore that", "code_tour_reply", "/api/tour/reply", '{"n": 2, "text": "<your reply>"}'):
+                      "> Note on `thing2`.", "> why here?\n> ignore that", "code_tour_reply", "/api/tour/reply", '{"tour": "t1", "n": 2, "text": "<your reply>"}'):
             self.assertIn(words, told)
         for _ in range(100):
             if self.messages(2)[0]["delivered"]:

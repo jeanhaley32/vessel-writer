@@ -858,12 +858,12 @@ class NoticeFramingTest(unittest.TestCase):
         def request(role):
             return types.SimpleNamespace(state=types.SimpleNamespace(role=role))
         for module in (comments, board):
-            with mock.patch.object(module, "_subscribers", {object() for _ in range(module.MAX_SUBSCRIBERS)}):
+            with mock.patch.object(module, "_subscribers", type(module._subscribers)((object(), "") for _ in range(module.MAX_SUBSCRIBERS))):
                 with self.assertRaises(Exception) as caught:
                     asyncio.run(module.stream(request("owner")))
                 self.assertEqual(caught.exception.status_code, 429)
             guests = {object() for _ in range(module.MAX_GUEST_SUBSCRIBERS)}
-            with mock.patch.object(module, "_subscribers", set(guests)), mock.patch.object(module, "_guest_subscribers", guests):
+            with mock.patch.object(module, "_subscribers", dict.fromkeys(guests, "") if module is comments else set(guests)), mock.patch.object(module, "_guest_subscribers", guests):
                 with self.assertRaises(Exception) as caught:
                     asyncio.run(module.stream(request("guest")))
                 self.assertEqual(caught.exception.status_code, 429)

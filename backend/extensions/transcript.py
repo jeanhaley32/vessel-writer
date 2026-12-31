@@ -45,6 +45,7 @@ SECRET_PATTERNS = [
     re.compile(r"""(?<![\w-])(?:-[A-Za-z]{0,4}u\s*|--user(?:=|\s+))(?!\d+:\d+(?!\S))"""
                r"""(?:"[^"\s:]*:[^"]*"?|'[^'\s:]*:[^']*'?|[^\s"':+][^\s"':]*:(?![a-z]*//)\S+)"""),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{16,}"),
+    re.compile(r"(?<![A-Za-z0-9])vwp_[A-Za-z0-9_-]{16,}"),      # a named assistant's key (personas.py)
     re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{32,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}"),
     # A connection string carries its password in the URL: scheme://user:pass@host. The password stops short of a
     # next "://user:", so that each is looked through once.

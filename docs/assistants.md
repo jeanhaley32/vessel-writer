@@ -26,6 +26,7 @@ missing it should stop, not start without a key: without one, its words would pa
 ## Who hears what
 
 - Your answer in a thread goes to the last assistant that wrote in it, and what you write on a tour to the one whose tour it is.
+  What you add before the answer came goes to the one you were waiting for.
 - A comment or an answer that begins with `@` and a name goes to that one.
 - Everything else goes to the first assistant, as before, and so does what is for one that is switched off.
 
@@ -45,7 +46,7 @@ from `--mcp-config`; what is pushed arrives all the same. Without a key of its o
 
 - Your words are pushed, your decisions, and what the first assistant gives it in the room with `@` and its name, marked with who
   wrote it. Quoted text of a document is marked as quoted.
-- An item is pushed once, and again after a restart while it is unanswered. The inbox stays the record.
+- An item is pushed once, in the chat only what was not pushed yet, and again after a restart while it is unanswered. The inbox stays the record.
 - When the writer is away it tries again by itself. The session sees nothing of that; stderr has a line.
 - Permission prompts are not passed on: nothing written in the writer approves what a tool does.
 
@@ -56,7 +57,7 @@ session that may have a shell. Keep the writer where only you reach it, and keep
 
 With an assistant in the list, the chat has a row of names at its top. Each name is a conversation of its own, with its own
 half-written message, and a dot when somebody you are not looking at has answered. The first assistant's goes over the relay as
-before; the others' are kept by the writer, and one sees no other's. What you write waits in its inbox with the document you had
+before; the others' are kept by the writer, and nobody but you and that one sees it, the first assistant neither. What you write waits in its inbox with the document you had
 open, so "review this" means that one. It answers with `chat_reply` and cannot begin a conversation: what it brings by itself
 goes in the room.
 
@@ -70,7 +71,8 @@ each other talking, and each has twelve messages an hour. It is there once there
 ## What a key is, and is not
 
 A request with a key is that assistant's, on a writer with a login or without. It can never act as the owner: not accept its own
-proposal, turn **Follow**, or change this list. It can read, comment on and edit every document; limits by workspace are not
+proposal, turn **Follow**, change this list, or sign a device in, and it is let through to nothing that a proxy keeps behind the
+writer's login (`/api/auth/check`), such as a terminal. It can read, comment on and edit every document; limits by workspace are not
 there yet.
 
 On a writer without a login a request without a key is the owner's. So there a key says who somebody is and holds nobody back:

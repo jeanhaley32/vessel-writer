@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from test_auth import Server
+import auth      # found through test_auth
 from test_edit import _Sink
 from test_school import SCHOOL_ENV
 
@@ -118,6 +119,16 @@ class Signed(Case):
         self.assertEqual((self.inbox(self.b), len(self.inbox(self.a))), ([], 1))
         self.assertEqual(self.told(1, 0.4), [])
 
+    def test_what_the_owner_adds_goes_to_the_one_that_has_not_answered_yet(self):
+        ident = self.comment(author="rodin")
+        self.reply(ident, "@Ada please check this")
+        self.reply(ident, "Especially the second half")
+        self.assertEqual([[t["text"] for t in w["thread"]][1:] for w in self.inbox(self.a)], [["@Ada please check this", "Especially the second half"]])
+        self.assertEqual(self.told(1, 0.4), [])
+        self.reply(ident, "@Helper and you?")
+        self.reply(ident, "Take your time")
+        self.assertEqual((self.inbox(self.a), len(self.told(2))), ([], 2))
+
     def test_the_first_assistant_hears_what_it_always_did(self):
         ident = self.comment(author="rodin")
         self.reply(ident, "Because.")
@@ -149,6 +160,14 @@ class Signed(Case):
         self.assertEqual(self.call("POST", "/api/inbox/seen", {"ids": [ident]}, key=self.b)[1]["seen"], 0)
         self.call("POST", "/api/inbox/seen", {"ids": [ident]}, key=self.a)
         self.assertEqual((self.inbox(self.a), self.told(1, 0.4)), ([], []))
+
+    def test_a_proposal_that_is_asked_back_is_no_decision(self):
+        ident = self.call("POST", "/api/comments", {"path": "Plan.md", "quote": "One line.", "proposal": "A line."}, key=self.a)[1]["id"]
+        self.call("POST", "/api/comments/decide", {"path": "Plan.md", "id": ident, "decision": "rejected", "by": "jean"})
+        self.assertEqual(self.call("POST", "/api/comments/restore", {"path": "Plan.md", "id": ident})[0], 200)
+        self.assertEqual(self.inbox(self.a), [])
+        self.call("POST", "/api/comments/decide", {"path": "Plan.md", "id": ident, "decision": "accepted", "by": "jean"})
+        self.assertEqual([w["decision"] for w in self.inbox(self.a)], ["accepted"])
 
     def test_what_the_owner_wrote_before_deciding_is_not_lost(self):
         ident = self.call("POST", "/api/comments", {"path": "Plan.md", "quote": "One line.", "proposal": "A line."}, key=self.a)[1]["id"]
@@ -202,6 +221,14 @@ class Signed(Case):
         versions = self.call("GET", "/api/history?path=Plan.md")[1]["versions"]
         self.assertEqual([v.get("who") for v in versions], ["Ben", "Ada", None])
 
+    def test_the_owners_save_does_not_go_into_an_assistants_version(self):
+        self.call("PUT", "/api/doc", {"path": "Plan.md", "content": "Ada's.\n", "external": True}, key=self.a)
+        self.call("PUT", "/api/doc", {"path": "Plan.md", "content": "The owner's.\n"})
+        self.call("PUT", "/api/doc", {"path": "Plan.md", "content": "The owner's, and more.\n"})
+        versions = self.call("GET", "/api/history?path=Plan.md")[1]["versions"]
+        self.assertEqual([(v.get("who"), self.call("GET", f"/api/version?path=Plan.md&hash={v['hash']}")[1]["content"]) for v in versions[:2]],
+                         [(None, "The owner's, and more.\n"), ("Ada", "Ada's.\n")])
+
     def test_an_edit_and_an_owners_unsaved_typing_before_it(self):
         self.call("GET", "/api/doc?collab=1&path=Plan.md")      # a live session, as an open page has
         edited = self.call("POST", "/api/doc/edit", {"path": "Plan.md", "ops": [{"op": "append", "text": "Ada's."}]}, key=self.a)
@@ -219,6 +246,22 @@ class Signed(Case):
         said = self.call("GET", "/api/tour")[1]["tour"]["stops"][0]["messages"]
         self.assertEqual((said[0]["delivered"], said[1]["as"], self.inbox(self.b), self.told(1, 0.4)), (True, "Ben", [], []))
 
+    def test_a_tour_with_an_unanswered_message_is_not_replaced_by_another_assistant(self):
+        stop = {"title": "One", "note": "A note.", "file": "a.py", "lines": [1, 2]}
+        put = lambda ident, key: self.call("POST", "/api/tour", {"id": ident, "title": "T", "repo": "/srv/x", "base": "HEAD", "stops": [stop]}, key=key)[0]
+        answer = lambda key, **more: self.call("POST", "/api/tour/reply", {"n": 1, "text": "A file.", **more}, key=key)[0]
+        put("t", self.b)
+        self.call("POST", "/api/tour/say", {"n": 1, "text": "What is this?"})
+        self.assertEqual((put("u", self.a), len(self.inbox(self.b))), (409, 1))
+        self.assertEqual([answer(self.a), answer(self.b, tour="gone"), answer(self.b, tour="t"), put("u", self.a)], [409, 409, 200, 200])
+        self.call("POST", "/api/tour/say", {"n": 1, "text": "And this?"})
+        self.assertEqual((answer(self.b), [w["tour"] for w in self.inbox(self.a)]), (409, ["u"]))
+        self.call("POST", "/api/tour/end", {})      # the owner is done with it
+        self.assertEqual(put("v", self.b), 200)
+        self.call("POST", "/api/tour/say", {"n": 1, "text": "Still there?"})
+        self.call("POST", "/api/personas/" + self.ben, {"off": True})      # there is nobody left to answer
+        self.assertEqual(put("w", self.a), 200)
+
 
 class WithLogin(Case):
     token = "t"
@@ -228,6 +271,13 @@ class WithLogin(Case):
         self.assertEqual(self.call("GET", "/api/me", key="t")[1]["name"], "Helper")
         self.assertEqual(self.call("GET", "/api/me", key="vwp_x")[0], 401)
         self.assertEqual(self.call("GET", "/api/me")[0], 401)
+
+    def test_signing_in_is_not_for_a_named_assistant(self):
+        cookie = {"Cookie": f"{auth.COOKIE}={auth._session_value('t')}"}
+        key = json.loads(self.server.request("POST", "/api/personas", {"name": "Ada"}, headers=cookie)[1])["key"]
+        self.assertEqual([self.call(*asked, key=key)[0] for asked in (("GET", "/api/me"), ("POST", "/api/login-link"), ("GET", "/api/auth/check"))], [200, 403, 403])
+        self.assertEqual([self.call(*asked, key="t")[0] for asked in (("POST", "/api/login-link"), ("GET", "/api/auth/check"))], [200, 204])
+        self.assertEqual(self.server.request("GET", "/api/auth/check", headers=cookie)[0], 204)
 
 
 class Others(unittest.TestCase):

@@ -183,6 +183,14 @@ def _refused(problems: list[str]) -> JSONResponse:
                          "problems": problems[:morning.PROBLEMS_SHOWN] + ([f"and {more} more"] if more > 0 else [])}, status_code=422)
 
 
+def _waits_for_another(tour: dict) -> bool:
+    """Whether the owner waits there for an answer of an assistant other than the one that asks, and one that can give it."""
+    whose, asking = tour.get("persona"), personas.current.get()
+    if tour["state"] != "open" or whose == (asking["id"] if asking else None) or (whose and not comments._persona(whose)):
+        return False
+    return any(stop["messages"] and stop["messages"][-1]["by"] == "owner" for stop in tour["stops"])
+
+
 @router.post("/api/tour")
 async def put_tour(request: Request):
     """The assistant's. The same id again is the same tour put right: it stays on its stop, and a stop with the same
@@ -200,6 +208,9 @@ async def put_tour(request: Request):
     if problems:
         return _refused(problems)
     old, at = _load(), 1
+    if old and old["id"] != tour["id"] and _waits_for_another(old):
+        raise HTTPException(409, f"{old.get('as') or comments.ASSISTANT} has not yet answered what {comments.OWNER} wrote on the tour that is up: "
+                                 "put yours up when that is answered, or when that tour is ended")
     if old and old["id"] == tour["id"]:
         at = min(old["at"], len(tour["stops"]))
         said = [stop for stop in old["stops"] if stop["messages"]]
@@ -311,8 +322,8 @@ def message(tour: dict, n: int, before: list[dict], new: dict) -> str:
             "Its note:", comments._words(stop["note"], 1800)]
     newest = ["", f"{comments.OWNER} has just written{on_line}:",
               comments._words(new["text"], 4000)]
-    tail = ["", f"Answer on the stop, not in chat: use the code_tour_reply tool (n {n}), or post your reply with:",
-            comments.curl_command(REPLY_URL, {"n": n, "text": "<your reply>"})]
+    tail = ["", f"Answer on the stop, not in chat: use the code_tour_reply tool (tour {tour['id']}, n {n}), or post your reply with:",
+            comments.curl_command(REPLY_URL, {"tour": tour["id"], "n": n, "text": "<your reply>"})]
     room = comments.MESSAGE_CAP - comments._size("\n".join(head + newest + tail)) - 100
     earlier: list[str] = []
     for said in reversed(before[-EARLIER:]):
@@ -360,8 +371,11 @@ async def say(body: dict, request: Request):
 
 @router.post("/api/tour/reply")
 async def reply(body: dict):
-    """The assistant's: {n, text}."""
+    """The assistant's: {n, text, tour? (the id of the tour it answers on)}. A named assistant answers on its own tour."""
     tour, _, stop, text = _on_stop(body)
+    asking = personas.current.get()
+    if body.get("tour") not in (None, tour["id"]) or (asking and tour.get("persona") != asking["id"]):
+        raise HTTPException(409, "the tour you answer on is no longer the one that is up")
     entry = {"id": uuid.uuid4().hex[:12], "by": "assistant", "text": text, "at": time.time(), **personas.signature()}
     stop["messages"].append(entry)
     _save(tour)

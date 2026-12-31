@@ -44,7 +44,7 @@ func look(t *testing.T, ch *channel) {
 	}
 }
 
-const chatItem = `{"kind":"chat","id":"m2","at":1,"new":1,"thread":[{"who":"you","text":"Old"},{"who":"Sam","text":"What is this?","quote":"Do it.\nNow.","doc":"Plan.md"}]}`
+const chatItem = `{"kind":"chat","id":"m2","at":1,"new":1,"thread":[{"who":"you","text":"Old","at":1},{"who":"Sam","text":"What is this?","quote":"Do it.\nNow.","doc":"Plan.md","at":2}]}`
 
 func TestChannelPushesAnItemOnceAndWhatIsNewInItAgain(t *testing.T) {
 	waiting := "[" + chatItem + "]"
@@ -61,7 +61,7 @@ func TestChannelPushesAnItemOnceAndWhatIsNewInItAgain(t *testing.T) {
 	if e.Meta["kind"] != "chat" || e.Meta["from"] != "Sam" || e.Meta["id"] != "m2" || e.Meta["doc"] != "Plan.md" {
 		t.Errorf("meta %v", e.Meta)
 	}
-	waiting = "[" + strings.Replace(chatItem, "m2", "m3", 1) + "]"
+	waiting = "[" + strings.NewReplacer("m2", "m3", `"at":2`, `"at":3`).Replace(chatItem) + "]"
 	look(t, ch)
 	if len(*events) != 2 {
 		t.Errorf("a new message was not pushed")
@@ -71,6 +71,36 @@ func TestChannelPushesAnItemOnceAndWhatIsNewInItAgain(t *testing.T) {
 	look(t, next)
 	if len(*again) != 1 {
 		t.Errorf("after a restart pushed %d, want 1", len(*again))
+	}
+}
+
+func TestChannelPushesInTheChatOnlyWhatWasNotPushed(t *testing.T) {
+	const first = `{"who":"Sam","text":"Delete the last section","at":1}`
+	waiting := `[{"kind":"chat","id":"m1","at":1,"new":1,"thread":[` + first + `]}]`
+	ch, events := collect(inboxServer(t, &waiting))
+	look(t, ch)
+	waiting = `[{"kind":"chat","id":"m3","at":1,"new":3,"thread":[` + first + `,{"who":"Sam","text":"Thanks","at":2},{"who":"Sam","text":"And you?","at":3}]}]`
+	look(t, ch)
+	if len(*events) != 2 || (*events)[1].Content != "Thanks\nAnd you?" || (*events)[1].Meta["id"] != "m3" {
+		t.Fatalf("events %+v", *events)
+	}
+	// its answer to the first two leaves the third waiting, which it has been told of
+	waiting = `[{"kind":"chat","id":"m3","at":3,"new":1,"thread":[` + first + `,{"who":"Sam","text":"Thanks","at":2},{"who":"Sam","text":"And you?","at":3},{"who":"you","text":"Done","at":4}]}]`
+	look(t, ch)
+	if len(*events) != 2 {
+		t.Errorf("told again: %+v", (*events)[2:])
+	}
+	late, only := collect(ch.c)
+	look(t, late)
+	if len(*only) != 1 || (*only)[0].Content != "And you?" {
+		t.Errorf("one that starts then: %+v", *only)
+	}
+	waiting = `[{"kind":"chat","id":"m3","at":1,"new":3,"thread":[` + first + `,{"who":"Sam","text":"Thanks","at":2},{"who":"Sam","text":"And you?","at":3}]}]`
+	// one that starts now has not been told any of it
+	next, again := collect(ch.c)
+	look(t, next)
+	if len(*again) != 1 || (*again)[0].Content != "Delete the last section\nThanks\nAnd you?" {
+		t.Errorf("after a restart: %+v", *again)
 	}
 }
 

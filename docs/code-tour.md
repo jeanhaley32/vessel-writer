@@ -88,7 +88,8 @@ The assistant starts a tour with the `code_tour` tool and then waits. **Next**, 
 from the page or from VS Code. Write on a stop in VS Code and the assistant is told, with the stop and its note, and
 answers there (`code_tour_reply`). Where VS Code could not show a stop, or did not answer, a line under the strip says so.
 
-There is one tour at a time. The writer never reads the repository: it keeps what it is told, in `<state>/tour.json`.
+There is one tour at a time. Another assistant cannot put its own in the place of one on which you wait for an answer, until that
+is answered or the tour is ended. The writer never reads the repository: it keeps what it is told, in `<state>/tour.json`.
 
 ## The tour
 
@@ -122,7 +123,7 @@ back it also has `at` (the stop it is on, from 1), `state` (`open` or `ended`) a
 | `POST /api/tour/go` | page, VS Code, assistant | `{"n": 3}` or `{"to": "next"}` (or `"back"`). Waits up to 6 s for VS Code: `{"ok", "at", "shown", "why"?}`. Past an end is a 409 |
 | `POST /api/tour/shown` | VS Code | `{"id", "n", "ok", "why"?}` |
 | `POST /api/tour/say` | the owner | `{"n", "text", "line"?}`: kept, and sent to the assistant |
-| `POST /api/tour/reply` | the assistant | `{"n", "text"}` |
+| `POST /api/tour/reply` | the assistant | `{"n", "text", "tour"?}`, with `tour` the id of the tour it answers on: a 409 when that is no longer the one that is up |
 | `POST /api/tour/end` | | ends it; it can still be read |
 
 | `POST /api/code/ask` | VS Code | `{"file", "lines", "text", "side"?}`: the lines go above the chat's box. `{"ok", "taken", "why"?}` |

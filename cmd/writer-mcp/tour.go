@@ -33,6 +33,7 @@ type codeTourGoArgs struct {
 }
 
 type codeTourReplyArgs struct {
+	Tour string `json:"tour,omitempty" jsonschema:"the id of the tour you answer on, so that an answer never lands on another one"`
 	N    int    `json:"n" jsonschema:"the number of the stop, from 1"`
 	Text string `json:"text" jsonschema:"your message, short and plain, at most 2000 characters"`
 }

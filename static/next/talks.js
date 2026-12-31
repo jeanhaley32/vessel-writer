@@ -3,6 +3,9 @@
 import { api } from "./api.js?v=n2";
 
 const CHOSEN = "vwn_chat_with", LOOK_MS = 8000;
+// What was written and has not arrived is kept in this browser, by assistant, until the server has it.
+const UNSENT = "vwn_talk_unsent", UNSENT_MOST = 50;
+const unsent = () => { try { return JSON.parse(localStorage.getItem(UNSENT)) ?? {}; } catch { return {}; } };
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
 // Events: "message" { message } and "changed" { message } as a Conversation's, "state", and "reset" when what was said was read again.
@@ -10,7 +13,12 @@ class Talk extends EventTarget {
   #messages = []; #seen = 0; #doc; #sending = Promise.resolve(); #look = null;
   state = "connecting"; retryAt = 0; waiting = false; here = true; unseen = 0;
 
-  constructor(persona, doc) { super(); this.id = persona.id; this.name = persona.name; this.#doc = doc; }
+  constructor(persona, doc) {
+    super();
+    this.id = persona.id; this.name = persona.name; this.#doc = doc;
+    // one that was under way when its page went may have arrived: connect() finds out
+    this.#messages = (unsent()[this.id] ?? []).map((m) => ({ ...m, status: m.status === "failed" ? "failed" : "unsure" }));
+  }
 
   get says() {
     return this.state !== "open" ? "" : !this.waiting ? `${this.name} answers here` : this.here ? `${this.name} has your message…` : `${this.name} is not here now. Your message waits.`;
@@ -23,6 +31,8 @@ class Talk extends EventTarget {
     try { talk = await api("GET", "api/talks/" + this.id); } catch { this.#become("offline"); return; }
     const mine = this.#messages.filter((m) => m.status && m.status !== "sent" && !talk.messages.some((t) => t.id === m.id));
     this.#messages = [...talk.messages.map((m) => this.#from(m)), ...mine];
+    for (const m of mine) if (m.status === "unsure") m.status = "failed";
+    this.#keep(talk.messages.map((m) => m.id));
     this.#seen = talk.seen; this.waiting = talk.waiting; this.here = talk.here;
     this.#count();
     this.#tell("reset");
@@ -32,7 +42,8 @@ class Talk extends EventTarget {
   // From the stream: { message, waiting }.
   take({ message, waiting }) {
     this.waiting = waiting;
-    if (this.#messages.some((m) => m.id === message.id)) { this.#become(this.state); return; }
+    const mine = this.#messages.find((m) => m.id === message.id);
+    if (mine) { if (["failed", "unsure"].includes(mine.status)) this.#mark(mine, "sent"); this.#become(this.state); return; }
     const taken = this.#from(message);
     this.#messages.push(taken);
     this.#count();
@@ -55,6 +66,7 @@ class Talk extends EventTarget {
     if (!text) return false;
     const message = { role: "user", text, quote, t: Date.now(), status: "sending", id: newId(), doc: this.#doc() };
     this.#messages.push(message);
+    this.#keep();
     this.#tell("message", { message });
     return this.#deliver(message);
   }
@@ -75,7 +87,16 @@ class Talk extends EventTarget {
   }
 
   #from(m) { return { id: m.id, n: m.n, role: m.author === "jean" ? "user" : "rodin", text: m.text, quote: m.quote ?? "", t: m.at * 1000 }; }
-  #mark(message, status) { message.status = status; this.#tell("changed", { message }); }
+  // This page's own that have not arrived, with those of another page of this browser, less the ones in `arrived`.
+  #keep(arrived = []) {
+    const all = unsent(), here = this.#messages.filter((m) => m.status);
+    const waiting = here.filter((m) => m.status !== "sent").map(({ role, text, quote, t, status, id, doc }) => ({ role, text, quote, t, status, id, doc }));
+    const others = (all[this.id] ?? []).filter((m) => !arrived.includes(m.id) && !here.some((h) => h.id === m.id));
+    const kept = [...others, ...waiting].sort((a, b) => a.t - b.t).slice(-UNSENT_MOST);
+    if (kept.length) all[this.id] = kept; else delete all[this.id];
+    localStorage.setItem(UNSENT, JSON.stringify(all));
+  }
+  #mark(message, status) { message.status = status; this.#keep(); this.#tell("changed", { message }); }
   #count() { this.unseen = this.#messages.filter((m) => m.role !== "user" && m.n > this.#seen).length; }
   #tell(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
   #become(state) {

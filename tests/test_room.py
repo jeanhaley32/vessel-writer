@@ -51,6 +51,13 @@ class Room(Case):
         self.assertIn("Who has time?", self.told(1)[0])
         self.assertIn("/api/room", self.told(1)[0])
 
+    def test_what_the_owner_adds_to_their_own_message_goes_where_that_went(self):
+        asked = self.post("@Ada look at the plan")[1]["id"]
+        self.post("Only the title", answers=asked)
+        self.assertEqual([w["thread"][-1]["text"] for w in self.inbox(self.a)], ["@Ada look at the plan", "Only the title"])
+        self.post("I can take that", author="rodin", answers=asked)      # the first assistant's own words call nobody
+        self.assertEqual((len(self.inbox(self.a)), self.told(1, 0.4)), (2, []))
+
     def test_two_of_them_do_not_keep_each_other_talking(self):
         first = self.post("@Ben what do you think?", self.a)[1]["id"]
         self.post("@Ada this", self.b, answers=first)
