@@ -54,6 +54,7 @@ from extensions import linkmoves
 from extensions import comments
 from extensions import board as boards
 from extensions import show
+from extensions import actionnodes
 from extensions import typst_kits
 from extensions import typst_standalone
 
@@ -71,6 +72,7 @@ if school.enabled() and school.missing_settings():
 vfs = VFS(ROOT)
 comments.bind_documents(vfs.find)
 boards.bind_documents(lambda path: vfs.find(path, live_only=True))
+actionnodes.bind_documents(lambda path: vfs.find(path, live_only=True))
 typst_kits.bind_documents(lambda path: (vfs.read(path, live_only=True) or {}).get("content"),
                           lambda: [d["path"] for d in hidden.visible(vfs.structure())["documents"]])
 app = FastAPI(title="vessel-writer")

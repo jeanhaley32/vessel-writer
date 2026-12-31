@@ -127,7 +127,7 @@ export class Reading {
       drawFigures(article, { save: this.#figures && ((source, nth) => this.#figures.saveBlock(source, nth)) });
       // where the lines cannot be told, nothing is added from here and no note is shown
       if (blocks && stamp(article, blocks)) this.#notes.draw(source, { notes: this.notes });
-      this.actions?.draw(article, path);
+      this.actions?.draw(article, path, source);
     }
     article.scrollTop = top;
     if (held) article.querySelector(`input[data-task="${held}"]`)?.focus({ preventScroll: true });

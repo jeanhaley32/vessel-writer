@@ -4,6 +4,9 @@ import { api } from "./api.js?v=n2";
 
 export const reason = (e) => { try { return JSON.parse(e.message).detail || e.message; } catch { return e.message; } };
 
+const WORD = 32;      // as in backend/actions.py
+const long = (text) => [...text].length;      // as the server counts: an emoji is one
+
 export class ActionStore extends EventTarget {
   offered = false; #actions = new Map(); #approve = ""; #runs = new Map(); #asked = 0;      // document → Map of node → runs
 
@@ -34,7 +37,7 @@ export class ActionStore extends EventTarget {
 
   get all() { return [...this.#actions.values()]; }
   get(id) { return this.#actions.get(id); }
-  howToApprove(action) { return this.#approve.replaceAll("{id}", action.id).replaceAll("{hash}", action.hash.slice(0, 8)); }
+  howToApprove(action) { return this.#approve.replaceAll("{id}", action.id).replaceAll("{hash}", action.hash.slice(0, WORD)); }
   one(id) { return api("GET", "api/actions/one?id=" + encodeURIComponent(id)); }
 
   // The runs of a node, the newest first. A document's are asked for the first time one of its nodes is drawn.
@@ -50,7 +53,14 @@ export class ActionStore extends EventTarget {
   stop(id) { return api("POST", "api/actions/stop", { id }); }
 
   async #read(doc) {
-    try { this.#runs.set(doc, new Map(Object.entries((await api("GET", "api/actions/runs?doc=" + encodeURIComponent(doc))).runs))); } catch { /* asked again when the stream is back */ }
+    let read;
+    try { read = new Map(Object.entries((await api("GET", "api/actions/runs?doc=" + encodeURIComponent(doc))).runs)); } catch { return; }      // asked again when the stream is back
+    for (const [node, runs] of this.#runs.get(doc) ?? []) {      // the stream may have said more since the answer was made
+      const now = read.get(node) ?? [], [newest] = runs, same = now.find((r) => r.id === newest?.id);
+      if (same && same.state === "running" && (newest.state !== "running" || newest.output.length > same.output.length)) Object.assign(same, newest);
+      else if (newest && !same && !(now[0]?.at > newest.at)) read.set(node, [newest, ...now]);
+    }
+    this.#runs.set(doc, read);
   }
 
   #run(run) {
@@ -59,13 +69,13 @@ export class ActionStore extends EventTarget {
     const runs = nodes.get(run.node) ?? [], known = runs.find((r) => r.id === run.id);
     if (known) Object.assign(known, known.state === "running" ? run : {});
     else nodes.set(run.node, [{ output: "", ...run }, ...runs]);
-    if (known && run.length !== known.output.length) this.#read(run.doc).then(() => this.#changed());      // some of it was missed
+    if (known && known.state !== "running" && run.length !== long(known.output)) this.#read(run.doc).then(() => this.#changed());      // some of it was missed
     this.#changed(run.doc, run.node);
   }
 
   #output({ id, doc, node, from, text }) {
     const run = this.#runs.get(doc)?.get(node)?.find((r) => r.id === id);
-    if (!run || run.output.length !== from) return;      // the end says how long it is
+    if (!run || long(run.output) !== from) return;      // the end says how long it is
     run.output += text;
     this.#changed(doc, node);
   }

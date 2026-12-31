@@ -12,6 +12,7 @@ import json
 import os
 import re
 import time
+import unicodedata
 from pathlib import Path
 
 import siteconfig
@@ -22,13 +23,34 @@ APPROVED = Path(os.path.expanduser(os.environ.get("WRITER_ACTIONS_APPROVED", "")
 ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}/[a-z0-9][a-z0-9-]{0,39}")
 INPUT = re.compile(r"[a-z][a-z0-9 _-]{0,29}")
 OWN_WORDS = ("id", "run")                                       # of a node's block, so no input may be called that
-OWN_VARIABLES = ("PATH", "HOME", "LANG", "IFS", "ENV", "PWD", "SHELL", "BASH_ENV", "SHELLOPTS", "BASHOPTS", "PS4")
+OWN_VARIABLES = {*"PATH HOME LANG LANGUAGE IFS ENV PWD OLDPWD SHELL SHELLOPTS PS1 PS2 PS4 CDPATH GLOBIGNORE EXECIGNORE TMPDIR TERM".split(),      # what a script leans on
+                 *"RANDOM SRANDOM SECONDS EPOCHSECONDS EPOCHREALTIME LINENO SHLVL PPID UID EUID GROUPS OPTIND OPTARG OPTERR DIRSTACK FUNCNAME PIPESTATUS REPLY MAPFILE COPROC TMOUT POSIXLY_CORRECT".split()}      # bash's
+OWN_BEGINNINGS = ("LD_", "LC_", "BASH", "COMP_", "HIST", "PYTHON", "PERL", "NODE_", "GCONV_", "MALLOC_", "GLIBC_")
+WORD = 32      # of a hash's 64 letters, what an approval names: whoever writes the scripts could make two that share a short beginning
 SCRIPT_CAP, SETTINGS_CAP, VALUE_CAP, INPUTS_MAX, TIMEOUT_MAX = 64_000, 16_000, 2_000, 20, 3600
 TEXTS = {"title": 80, "about": 600, "good": 200, "bad": 200}
 
 
 class Wrong(ValueError):
     """What is wrong with an action, in words for whoever wrote it."""
+
+
+def _plain(text: str, where: str) -> str:
+    """Refuses what the owner could not see when reading it: control and formatting characters, and line ends that are none to bash."""
+    for n, line in enumerate(text.split("\n"), 1):
+        for c in line:
+            if c != "\t" and unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp"):
+                raise Wrong(f"{where} has a character on line {n} that cannot be seen (U+{ord(c):04X})")
+    return text
+
+
+def _texts(value):
+    """Every text in what JSON gave, names included."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (list, dict)):
+        for part in [*value, *value.values()] if isinstance(value, dict) else value:
+            yield from _texts(part)
 
 
 def variable(name: str) -> str:
@@ -57,6 +79,8 @@ def settings(text: str) -> dict:
         raise Wrong(f"action.json is not valid JSON: {exc}") from None
     if not isinstance(found, dict):
         raise Wrong("action.json must be an object")
+    for said in _texts(found):      # written as \u...., it is plain in the file and hidden on the page
+        _plain(said, "action.json")
     if unknown := set(found) - {*TEXTS, "inputs", "timeout_s"}:
         raise Wrong(f"action.json has {', '.join(sorted(unknown))}, which means nothing here")
     for key, cap in TEXTS.items():
@@ -76,7 +100,7 @@ def settings(text: str) -> dict:
         name = spec["name"]
         if unknown := set(spec) - {"name", "about", "default", "choices", "kind", "required"}:
             raise Wrong(f"{name} has {', '.join(sorted(unknown))}, which means nothing here")
-        if name in OWN_WORDS or variable(name) in OWN_VARIABLES or variable(name).startswith(("LD_", "BASH_FUNC")):
+        if name in OWN_WORDS or variable(name) in OWN_VARIABLES or variable(name).startswith(OWN_BEGINNINGS):
             raise Wrong(f"an input cannot be called {name}")
         if variable(name) in names:
             raise Wrong(f"two inputs would both be ${variable(name)}")
@@ -113,7 +137,7 @@ def read(ident: str) -> dict[str, str]:
         if path.stat().st_size > cap:
             raise Wrong(f"{name} is larger than {cap} bytes")
         try:
-            files[name] = path.read_text(encoding="utf-8")
+            files[name] = _plain(path.read_bytes().decode("utf-8"), name)
         except (OSError, UnicodeDecodeError):
             raise Wrong(f"{name} cannot be read as text") from None
     return files
@@ -127,12 +151,12 @@ def approvals() -> dict:
 
 
 def approve(ident: str, expected: str) -> str:
-    """Approves an action as it is on disk, if that is still what `expected` (the start of its hash) was said about."""
+    """Approves an action as it is on disk, if that is still what `expected` (the first WORD letters of its hash) was said about."""
     files = read(ident)
     settings(files["action.json"])
     now = fingerprint(files)
-    if len(expected) < 8 or not now.startswith(expected):
-        raise Wrong(f"{ident} is now {now[:8]}, not {expected}: look at it again")
+    if len(expected) < WORD or not now.startswith(expected):
+        raise Wrong(f"{ident} is now {now[:WORD]}, not {expected}: look at it again")
     kept = {**approvals(), ident: {"hash": now, "at": time.time(), "files": files}}
     APPROVED.parent.mkdir(parents=True, exist_ok=True)
     temporary = APPROVED.with_suffix(".tmp")
@@ -160,7 +184,7 @@ def _changes(before: dict, now: dict) -> list[str]:
     """What changed since the approval, a line each, beginning with "+", "-" or a space."""
     lines = []
     for name in ("run.sh", "action.json"):
-        found = list(difflib.unified_diff(before[name].splitlines(), now[name].splitlines(), lineterm="", n=2))[2:]
+        found = list(difflib.unified_diff(before[name].split("\n"), now[name].split("\n"), lineterm="", n=2))[2:]
         lines += [f"@ {name}", *(line for line in found if not line.startswith("@@"))] if found else []
     return lines
 
@@ -178,8 +202,8 @@ def propose(ident: str, action_json: str, script: str) -> dict:
     """Writes an action down, new or over the one there is. It cannot run until it has been approved."""
     if ROOT is None or not ID.fullmatch(ident):
         raise Wrong("an action's id is group/name, of small letters, digits and -")
-    settings(action_json)
-    if not script.strip():
+    settings(_plain(action_json, "action.json"))
+    if not _plain(script, "the script").strip():
         raise Wrong("the script is empty")
     if len(script.encode()) > SCRIPT_CAP or len(action_json.encode()) > SETTINGS_CAP:
         raise Wrong(f"the script may be {SCRIPT_CAP} bytes and action.json {SETTINGS_CAP}")
@@ -189,6 +213,6 @@ def propose(ident: str, action_json: str, script: str) -> dict:
     folder.mkdir(parents=True, exist_ok=True)
     for name, text in (("action.json", action_json), ("run.sh", script)):
         temporary = folder / f".{name}.tmp"
-        temporary.write_text(text, encoding="utf-8")
+        temporary.write_bytes(text.encode("utf-8"))
         os.replace(temporary, folder / name)
     return look(ident)

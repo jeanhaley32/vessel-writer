@@ -38,7 +38,13 @@ KEPT, NODES_MAX, AT_ONCE, OUTPUT_CAP, STORED_CAP, NODE_CAP = 10, 500, 3, 200_000
 TELL_EVERY_S, GRACE_S = 0.25, 20
 
 _runs: dict[str, list[dict]] = {}      # "document\nnode" → its runs, the newest first
+_find_document = None      # set by the app: path → the own path of a document that is there, or None
 _going: dict[str, dict] = {}           # a run's id → {run, key, process, stopped}
+
+
+def bind_documents(lookup) -> None:
+    global _find_document
+    _find_document = lookup
 
 
 def _key(path: str, node: str) -> str:
@@ -66,6 +72,14 @@ def _shown(run: dict) -> dict:
 def _owner_only(request: Request) -> None:
     if getattr(request.state, "role", None) != "owner":
         raise HTTPException(403, "only the owner can run an action, or stop one")
+
+
+def _document(path: str) -> str:
+    """Its own path, whichever way it was written: the runs are kept by it."""
+    found = _find_document(path)
+    if found is None:
+        raise HTTPException(404, "there is no such document")
+    return found
 
 
 def _text(body: dict, name: str, cap: int) -> str:
@@ -109,7 +123,7 @@ async def propose(body: dict):
         raise HTTPException(400, str(exc)) from None
     log.info("action %s was written by %s", body["id"], (personas.current.get() or {}).get("name", "the owner or the first assistant"))
     comments._publish({"type": "actions_changed"})
-    return {"id": found["id"], "state": found["state"], "hash": found["hash"], "approve": HOW_TO_APPROVE.replace("{id}", found["id"]).replace("{hash}", found["hash"][:8])}
+    return {"id": found["id"], "state": found["state"], "hash": found["hash"], "approve": HOW_TO_APPROVE.replace("{id}", found["id"]).replace("{hash}", found["hash"][:actions.WORD])}
 
 
 @router.get("/api/actions/runs")
@@ -127,8 +141,7 @@ async def start(body: dict, request: Request):
     given = body.get("inputs")
     if not isinstance(given, dict):
         raise HTTPException(400, "inputs must be an object")
-    if comments._find_document(doc) is None:
-        raise HTTPException(404, "there is no such document")
+    doc = _document(doc)
     action = await asyncio.to_thread(actions.look, ident)
     if action["state"] != "approved":
         raise HTTPException(409, action.get("why") or f"{action['title']} has not been approved as it is now")
@@ -145,7 +158,7 @@ async def start(body: dict, request: Request):
         raise HTTPException(429, f"{AT_ONCE} actions are running: wait for one of them")
     run = {"id": uuid.uuid4().hex[:12], "doc": doc, "node": node, "action": ident, "hash": action["hash"], "inputs": {i["name"]: env[actions.variable(i["name"])] for i in action["inputs"]},
            "at": time.time(), "state": "running", "output": ""}
-    going = _going[run["id"]] = {"run": run, "key": key, "process": None, "stopped": False}
+    going = _going[run["id"]] = {"run": run, "key": key, "process": None, "stopped": False, "loop": asyncio.get_running_loop()}
     _runs[key] = [run, *({**old, "output": old["output"][-STORED_CAP:]} for old in _runs.get(key, []))][:KEPT]
     _save()
     comments._publish({"type": "action_run", "run": _shown(run)})
@@ -181,7 +194,7 @@ async def _follow(going: dict, job: dict) -> None:
         run.update(state="passed" if status == 0 and not going["stopped"] else "failed", took=round(time.time() - run["at"], 1), status=status)
         if going["stopped"]:
             run["why"] = "You stopped it."
-        elif status == 124:
+        elif status == 124 and run["took"] >= job["timeout_s"]:
             run["why"] = f"It took longer than {job['timeout_s']} seconds."
         _save()
         comments._publish({"type": "action_run", "run": _shown(run)})
@@ -190,7 +203,7 @@ async def _follow(going: dict, job: dict) -> None:
 async def _read(process, run: dict) -> None:
     """What it prints, told to the pages a few times a second at most."""
     decode, told = codecs.getincrementaldecoder("utf-8")("replace").decode, len(run["output"])
-    due = None
+    due, cut = None, False
 
     def tell():
         nonlocal told, due
@@ -202,8 +215,9 @@ async def _read(process, run: dict) -> None:
     while True:
         piece = await process.stdout.read(8192)
         said, room = decode(piece, final=not piece).replace("\r\n", "\n").replace("\x00", ""), OUTPUT_CAP - len(run["output"])
-        if said and room > 0:
-            run["output"] += said if len(said) <= room else said[:room] + "\n(More was printed than is kept.)\n"
+        if said and not cut:
+            cut = len(said) > room
+            run["output"] += said[:room] + "\n(More was printed than is kept.)\n" if cut else said
         if not piece:
             break
         due = due or asyncio.get_running_loop().call_later(TELL_EVERY_S, tell)
@@ -219,12 +233,16 @@ async def stop(body: dict, request: Request):
     going = _going.get(body.get("id"))
     if going is None:
         raise HTTPException(404, "it is not running")
+    _end(going)
+    return {"ok": True}
+
+
+def _end(going: dict) -> None:
     going["stopped"] = True
     process = going["process"]
     if process is not None:
         process.stdin.close()
-        asyncio.get_running_loop().call_later(5, lambda: process.returncode is None and process.kill())
-    return {"ok": True}
+        going["loop"].call_later(5, lambda: process.returncode is None and process.kill())
 
 
 def _on_move(vfs, old: str, new: str) -> None:
@@ -239,6 +257,9 @@ def _on_move(vfs, old: str, new: str) -> None:
 
 
 def _on_purge(vfs, path: str) -> None:
+    for going in [g for g in _going.values() if g["key"].startswith(_key(path, ""))]:
+        going["key"] = ""      # a new document of that name has nothing to do with it
+        going["loop"].call_soon_threadsafe(_end, going)
     if gone := [k for k in _runs if k.startswith(_key(path, ""))]:
         for key in gone:
             del _runs[key]

@@ -46,7 +46,7 @@ class Actions(Case):
         return self.call("POST", "/api/actions/propose", {"id": ident, "action_json": json.dumps(spec), "script": script}, key=key)
 
     def approve(self, ident="lab/greet", word=None):
-        word = word or self.one(ident)["hash"][:8]
+        word = word or self.one(ident)["hash"][:32]
         done = subprocess.run([sys.executable, str(REPO / "tools/approve_action.py"), ident, word], env={**os.environ, **self.env}, capture_output=True, text=True)
         return done.returncode, done.stdout + done.stderr
 
@@ -74,7 +74,7 @@ class Actions(Case):
 
     def test_nothing_runs_that_is_not_approved_as_it_is(self):
         said = self.write()[1]
-        self.assertEqual((said["state"], said["approve"]), ("new", f"Say approve lab/greet {said['hash'][:8]}"))
+        self.assertEqual((said["state"], said["approve"]), ("new", f"Say approve lab/greet {said['hash'][:32]}"))
         self.assertEqual(self.run_it()[0], 409)
         self.assertEqual(self.approve()[0], 0)
         self.assertEqual(self.one()["state"], "approved")
@@ -90,11 +90,26 @@ class Actions(Case):
         self.assertIsNone(self.newest("other"))
 
     def test_what_is_approved_is_what_was_looked_at(self):
-        word = self.write()[1]["hash"][:8]
+        word = self.write()[1]["hash"][:32]
         self.write("echo something else")
-        for bad in (word, "", "1234567", self.one()["hash"][:7]):
+        for bad in (word, "", "1234567", self.one()["hash"][:31]):
             self.assertNotEqual(self.approve(word=bad or "x")[0], 0, bad)
         self.assertEqual(self.one()["state"], "new")
+
+    def test_what_cannot_be_seen_is_refused(self):
+        for hidden in ("\u2028", "\u0085", "\x0c", "\r", "\x1b", "\u202e", "\u200b", "\x00"):
+            self.assertEqual(self.write(f"# harmless{hidden}echo no")[0], 400, repr(hidden))
+            self.assertEqual(self.write(spec={**GREET, "about": f"a{hidden}b"})[0], 400, repr(hidden))      # json.dumps writes it as an escape
+        self.write()
+        (self.dir / "actions/lab/greet/run.sh").write_bytes(b"echo a\r\necho b\n")      # put there by hand
+        self.assertEqual((self.one()["state"], self.approve(word="0" * 32)[0]), ("broken", 1))
+
+    def test_a_node_is_the_same_whichever_way_its_document_is_written(self):
+        self.write("sleep 20")
+        self.approve()
+        self.assertEqual([self.run_it(doc=d)[0] for d in ("Daily.md", "./Daily.md", "/Daily.md")], [200, 409, 409])
+        self.call("POST", "/api/delete", {"path": "Daily.md"})
+        self.assertEqual(self.run_it(node="other")[0], 404)
 
     def test_the_page_must_mean_the_action_as_it_is(self):
         self.write()
@@ -129,7 +144,7 @@ class Actions(Case):
     def test_settings_are_checked(self):
         spec = lambda *inputs, **more: {"title": "T", "inputs": list(inputs), **more}
         for bad in ({}, [], {"title": " "}, spec(timeout_s=0), spec(timeout_s=True), spec(timeout_s=99999), spec(tilte="x"), spec("x"), spec({"name": "Path"}), spec({"name": "path"}), spec({"name": "ld preload"}),
-                    spec({"name": "id"}), spec({"name": "a b"}, {"name": "a-b"}), spec({"name": "a", "choices": []}), spec({"name": "a", "choices": ["x"], "default": "y"}), spec({"name": "a", "kind": "number", "default": "x"}),
+                    spec({"name": "id"}), spec({"name": "random"}), spec({"name": "posixly correct"}), spec({"name": "bash env"}), spec({"name": "tmout"}), spec({"name": "a b"}, {"name": "a-b"}), spec({"name": "a", "choices": []}), spec({"name": "a", "choices": ["x"], "default": "y"}), spec({"name": "a", "kind": "number", "default": "x"}),
                     spec({"name": "a", "secret": True})):
             self.assertEqual(self.write(spec=bad)[0], 400, bad)
         for bad in ("greet", "../greet", "lab/../x", "Lab/greet", "lab/greet/x", "/lab/greet", ""):
@@ -152,6 +167,16 @@ class Actions(Case):
         self.run_it()
         run = self.finished()
         self.assertEqual((run["state"], run["status"], run["output"]), ("failed", 3, "half\n"))
+        self.write("exit 124", "lab/own")
+        self.approve("lab/own")
+        self.run_it(ident="lab/own", node="own")
+        self.assertNotIn("why", self.finished("own"))      # its own status, not that it ran out of time
+
+    def test_what_is_dropped_is_said_even_when_the_first_part_just_fitted(self):
+        self.write("head -c 200000 /dev/zero | tr '\\0' x; sleep 0.7; echo late")
+        self.approve()
+        self.run_it()
+        self.assertTrue(self.finished()["output"].endswith("(More was printed than is kept.)\n"))
 
     def test_one_node_runs_once_at_a_time_and_three_in_all(self):
         self.write("sleep 20")
@@ -229,6 +254,10 @@ class Sandbox(unittest.TestCase):
             self.assertIn("refused", self.run_it(f"exec 3<>/dev/tcp/127.0.0.1/{own.getsockname()[1]}")[1])
         self.assertIn("Read-only", self.run_it("touch /usr/x")[1])
         self.assertLess(int(self.run_it("ls -d /proc/[0-9]* | wc -l")[1]), 10)
+
+    def test_inputs_arrive_as_they_are(self):
+        odd = {"A": "${HOME}", "B": "$HOME", "C": "$$ $(id) `id`", "D": "--ro-bind / /", "E": "", "F": "%h %% \\n \U0001f680"}
+        self.assertEqual(self.run_it('for n in A B C D E F; do printf "%s\\n" "${!n}"; done', **odd), (0, "".join(v + "\n" for v in odd.values())))
 
     def test_status_time_and_stop(self):
         self.assertEqual(self.run_it("exit 7")[0], 7)

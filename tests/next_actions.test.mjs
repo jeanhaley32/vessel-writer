@@ -41,7 +41,7 @@ async function until(get, want, ms = 10000) {
 
 const GREET = { title: "Greet somebody", about: "Says hello.", inputs: [{ name: "who", default: "you" }, { name: "how often", kind: "number", default: "1" }, { name: "tone", choices: ["plain", "loud"] }], good: "They were greeted.", bad: "Nobody was there." };
 const propose = (id, script, spec = GREET) => send("POST", "api/actions/propose", { id, script, action_json: JSON.stringify(spec) });
-const approve = async (id) => { const { hash } = await send("GET", "api/actions/one?id=" + id); execFileSync("python3", [path.join(REPO, "tools/approve_action.py"), id, hash.slice(0, 8)], { env }); };
+const approve = async (id) => { const { hash } = await send("GET", "api/actions/one?id=" + id); execFileSync("python3", [path.join(REPO, "tools/approve_action.py"), id, hash.slice(0, 32)], { env }); };
 const WRONG = ["Two nodes on this page have the id a. Give one another.", "Two nodes on this page have the id a. Give one another.", 'It needs a line "id: a-name", of small letters, digits and -.', "There is no such action.", "It does not ask for colour. Take that line out of the block."];
 const text = async (doc = "Daily.md") => (await send("GET", "api/doc?path=" + doc)).content;
 
@@ -83,7 +83,7 @@ try {
   await until(() => chip(hello), "Passed");
   await field("who").fill("nobody");
   await page.keyboard.press("Tab");
-  same("the next field keeps the focus", await until(async () => { await pause(500); return page.evaluate(() => document.activeElement.id); }, "action-hello-how_often"), "action-hello-how_often");
+  same("the next field keeps the focus", await until(async () => { await pause(500); return page.evaluate(() => document.activeElement.id); }, "action:hello:how often"), "action:hello:how often");
   await hello.getByRole("button", { name: "Run again" }).click();
   same("a failure says so", await until(async () => [await chip(hello), await hello.locator(".says").innerText()], ["Failed", "Nobody was there."]), ["Failed", "Nobody was there."]);
   await hello.getByRole("button", { name: "Use the page's" }).click();
@@ -108,9 +108,20 @@ try {
   await page.keyboard.type("ander");
   await send("POST", "api/doc/edit", { path: "Daily.md", ops: [{ op: "replace", anchor: "The end.", text: "The very end." }] });
   await pause(1200);
-  same("what is being typed stays", [await field("who").inputValue(), await page.evaluate(() => document.activeElement.id)], ["Alexander", "action-hello-who"]);
+  same("what is being typed stays", [await field("who").inputValue(), await page.evaluate(() => document.activeElement.id)], ["Alexander", "action:hello:who"]);
   await page.keyboard.press("Enter");
   same("and the edit is drawn after", await until(() => page.locator("#preview").getByText("The very end.").count(), 1), 1);
+
+  // ---- two fields one after the other, and output beyond the basic plane ----
+  await field("how often").fill("1");
+  await page.keyboard.press("Shift+Tab");
+  await field("who").fill("Zo\u{1F680}");
+  await pause(700);
+  await page.keyboard.press("Enter");
+  same("both are written", await until(async () => { const now = await text(); return [now.includes("how often: 1\n"), now.includes("who: Zo\u{1F680}\n")]; }, [true, true]), [true, true]);
+  await hello.getByRole("button", { name: "Run again" }).click();
+  same("what comes after an emoji is there while it runs on", await until(async () => [await chip(hello), await hello.locator(".out").innerText()], ["Running", "1 plain: Zo\u{1F680}\n"]), ["Running", "1 plain: Zo\u{1F680}\n"]);
+  same("to the end", await until(async () => [await chip(hello), await hello.locator(".out").innerText()], ["Passed", "1 plain: Zo\u{1F680}\ndone\n"]), ["Passed", "1 plain: Zo\u{1F680}\ndone\n"]);
 
   // ---- stop, and another page ----
   const other = await browser.newPage({ viewport: { width: 390, height: 800 } });
@@ -126,7 +137,7 @@ try {
 
   // ---- changed since it was approved ----
   await propose("lab/greet", 'echo "$WHO, your keys please"');
-  same("it waits, and says how it is approved", await until(async () => [await chip(hello), await hello.getByRole("button", { name: "Run again" }).isDisabled(), /^Say: approve lab\/greet [0-9a-f]{8}$/.test(await hello.locator(".waits code").innerText())], ["Changed", true, true]), ["Changed", true, true]);
+  same("it waits, and says how it is approved", await until(async () => [await chip(hello), await hello.getByRole("button", { name: "Run again" }).isDisabled(), /^Say: approve lab\/greet [0-9a-f]{32}$/.test(await hello.locator(".waits code").innerText())], ["Changed", true, true]), ["Changed", true, true]);
   same("what changed is shown", await until(() => hello.locator(".about ins").allInnerTexts(), ['+echo "$WHO, your keys please"\n']), ['+echo "$WHO, your keys please"\n']);
   if (shots) await page.screenshot({ path: path.join(shots, "actions-changed.png") });
   await approve("lab/greet");
@@ -144,6 +155,20 @@ try {
   await page.evaluate(() => window.vesselNext.documents.open("Bad.md"));
   same("each mistake is said", await until(() => page.locator("#preview .action-node").evaluateAll((all) => all.map((el) => (el.querySelector(".waits p") ?? el.querySelector(".says")).textContent)), WRONG), WRONG);
   same("and none of them can run", await page.locator("#preview .action-node .btn:enabled").count(), 0);
+
+  // ---- written in ways the fields cannot follow: nothing else in the document is touched ----
+  const odd = "# Odd\n\n````action\nid: a\nrun: lab/greet\nwho: one\n````\n\nwho: a sentence of mine\n\n~~~action\nid: t\nrun: lab/slow\n~~~\n\n- item\n\n  ```action\n  id: in-list\n  run: lab/greet\n  who: two\n  ```\n\n````text\n```action\nid: a\nwho: an example\n```\n````\n";
+  await send("PUT", "api/doc", { path: "Odd.md", content: odd });
+  await page.evaluate(() => window.vesselNext.documents.open("Odd.md"));
+  const first = page.locator('[id="action:a:who"]'), inList = page.locator('[id="action:in-list:who"]');
+  await first.fill("three");
+  await page.keyboard.press("Enter");
+  same("only its own line", await until(async () => await text("Odd.md") === odd.replace("who: one", "who: three"), true), true);
+  await inList.fill("four");
+  await page.keyboard.press("Enter");
+  same("a field that cannot be written shows what is there", [await inList.inputValue(), await page.getByText(/can only be changed in the text itself/).count() > 0], ["two", true]);
+  await pause(600);
+  same("and nothing was", await text("Odd.md") === odd.replace("who: one", "who: three"), true);
   same("no errors", errors, []);
 } catch (e) { failures.push({ what: "the test itself", got: String(e.stack).slice(0, 900) }); console.log("FAIL", e.stack); }
 finally { await browser?.close(); server.kill(); fs.rmSync(root, { recursive: true, force: true }); }

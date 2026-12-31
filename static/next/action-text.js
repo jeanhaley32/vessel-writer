@@ -22,24 +22,23 @@ export function readBlock(kind, source) {
   return { values, wrong };
 }
 
-export const blocksIn = (text) => [...text.matchAll(FENCE)].map((m) => ({ kind: m[1], source: m[2], at: m.index + m[0].indexOf("\n") + 1, ...readBlock(m[1], m[2]) }));
+export const blocksIn = (text) => [...text.matchAll(FENCE)].map((m) => ({ kind: m[1], ...readBlock(m[1], m[2]) }));
 
 export function writeBlock(kind, values) {
   return "```" + kind + "\n" + [...values].map(([name, value]) => `${name}: ${value}`.trimEnd() + "\n").join("") + "```";
 }
 
-// The change that gives `name` this value in the node `id`, or with no id in the page's variables; null takes the line out. The change is
-// undefined where the block cannot be told for sure.
-export function changeValue(text, id, name, value) {
-  const found = blocksIn(text).filter((b) => (id === null ? b.kind === "variables" : b.kind === "action" && b.values.get("id") === id));
-  if (found.length !== 1) return undefined;
-  const { source, at } = found[0];
-  let from = at;
-  for (const line of source.split("\n").slice(0, -1)) {
+// The change that gives `name` this value in the block that was drawn from the text `source` and is in `text` from `start` up to `end`, its
+// fences included; null takes the line out. Undefined where the block is not written the plain way, line for line as it was read.
+export function changeValue(text, { start, end, source }, name, value) {
+  const [open, ...lines] = text.slice(start, end).split("\n"), close = lines.pop();
+  if (!/^ {0,3}(`{3,}|~{3,})/.test(open) || !/^ {0,3}(`{3,}|~{3,})[ \t]*$/.test(close ?? "") || lines.join("\n") !== source.replace(/\n$/, "")) return undefined;
+  let from = start + open.length + 1;
+  for (const line of lines) {
     if (LINE.exec(line)?.[1] === name) return { from, to: from + line.length + (value === null ? 1 : 0), insert: value === null ? "" : `${name}: ${value}`.trimEnd() };
     from += line.length + 1;
   }
-  return value === null ? undefined : { from: at + source.length, insert: `${name}: ${value}`.trimEnd() + "\n" };
+  return value === null ? undefined : { from, insert: `${name}: ${value}`.trimEnd() + "\n" };
 }
 
 // An id for a new node of this action that no node in the text has.
