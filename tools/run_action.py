@@ -2,17 +2,22 @@
 """Runs one action in a sandbox that is thrown away after it: what WRITER_ACTIONS_RUNNER names (docs/actions.md).
 
     run_action.py               here
+    run_action.py --keeper COMMAND [--ssh HOST]    with the program that keeps the secrets on the machine that runs the script
     run_action.py --ssh HOST    on another machine, which needs python3 and bubblewrap and nothing of the writer's
 
-The job is one line of JSON on standard input: {"script", "env": {NAME: value}, "timeout_s"}. What the script prints comes out
+The job is one line of JSON on standard input: {"script", "env": {NAME: value}, "timeout_s"}, and for one that is given secrets
+"secrets": {NAME: name of the secret} and "action", its id. The keeper is asked for those here, so they are never in the job, and
+what the script prints has [name] wherever a value would be (as it is, or in base64 or URL form). What the script prints comes out
 on standard output, and its exit status is this program's (124: it ran out of time; 125: it could not be started). Standard
 input stays open while it runs: when it closes, because the owner pressed Stop or the writer is gone, the script is killed.
 
 In the sandbox there is /usr, read-only, an empty /work to write in, and nothing else of the machine: no home, no network, no
 other processes. Where systemd is at hand it also has limits on memory, processor and the number of processes.
 """
+import base64
 import json
 import os
+import re
 import select
 import shlex
 import shutil
@@ -20,6 +25,7 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.parse
 
 KEPT = ("PATH", "HOME", "USER", "LANG", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")      # of this program's own environment
 LIMITS = ("MemoryMax=2G", "MemorySwapMax=0", "TasksMax=256", "CPUQuota=400%")
@@ -58,7 +64,48 @@ def limited(timeout_s: int) -> list[str]:
     return ["systemd-run", "--user", "--scope", "--quiet", "--collect", *(part for limit in (*LIMITS, f"RuntimeMaxSec={timeout_s + 5}") for part in ("-p", limit)), "--"]
 
 
-def run() -> int:
+class Blanker:
+    """Takes the secrets out of what is printed, also where one comes in two pieces. What could be the beginning of one waits for the rest."""
+
+    def __init__(self, secrets: dict):
+        self.labels, self.waiting = {}, b""
+        for name, value in secrets.items():
+            for form in (value, urllib.parse.quote(value, safe=""), base64.b64encode(value.encode()).decode().rstrip("=")):
+                self.labels[form.encode()] = f"[{name}]".encode()
+        self.found = re.compile(b"|".join(map(re.escape, sorted(self.labels, key=len, reverse=True))))
+        self.longest = max(map(len, self.labels))
+
+    def __call__(self, piece: bytes) -> bytes:
+        data = self.waiting + piece
+        hold = next((i for i in range(max(0, len(data) - self.longest + 1), len(data)) if any(v.startswith(data[i:]) for v in self.labels)), len(data))
+        out, at = [], 0
+        for match in self.found.finditer(data):
+            if match.start() >= hold:
+                break
+            out += [data[at:match.start()], self.labels[match[0]]]
+            at = match.end()
+        self.waiting = data[max(hold, at):]
+        return b"".join([*out, data[at:max(hold, at)]])
+
+    def rest(self) -> bytes:
+        return self.found.sub(lambda match: self.labels[match[0]], self.waiting)
+
+
+def secrets(job: dict, keeper: list[str]) -> dict[str, str]:
+    """name → value, from the keeper. ValueError says in words why not."""
+    if not keeper:
+        raise ValueError("The machine that runs the actions has no keeper for secrets.")
+    try:
+        done = subprocess.run(keeper, input=json.dumps({"do": "give", "names": sorted(set(job["secrets"].values())), "for": job["action"]}).encode() + b"\n", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+        said = json.loads(done.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        raise ValueError("The keeper of the secrets does not answer.") from None
+    if "wrong" in said:
+        raise ValueError(f"No secret was given: {said['wrong']}.")
+    return said["values"]
+
+
+def run(keeper: list[str]) -> int:
     line = b""
     while not line.endswith(b"\n"):      # byte by byte from the descriptor itself, so that nothing is held back from select below
         byte = os.read(0, 1)
@@ -69,10 +116,18 @@ def run() -> int:
     if not shutil.which("bwrap"):
         print("bubblewrap (bwrap) is not installed on the machine that runs the actions.")
         return 125
+    env, blank = job["env"], None
+    if job.get("secrets"):
+        try:
+            values = secrets(job, keeper)
+        except ValueError as exc:
+            print(exc)
+            return 125
+        env, blank = {**env, **{variable: values[name] for variable, name in job["secrets"].items()}}, Blanker(values)
     script = held("action", job["script"].encode())
-    options = held("options", b"".join(part.encode() + b"\0" for part in sandbox(job["env"], script)))
+    options = held("options", b"".join(part.encode() + b"\0" for part in sandbox(env, script)))
     child = subprocess.Popen([*limited(job["timeout_s"]), "bwrap", "--args", str(options), "bash", "/run/action"], stdin=subprocess.DEVNULL,
-                             stderr=subprocess.STDOUT, pass_fds=(script, options), start_new_session=True)
+                             stdout=subprocess.PIPE if blank else None, bufsize=0, stderr=subprocess.STDOUT, pass_fds=(script, options), start_new_session=True)
 
     def end(*_):
         try:
@@ -80,25 +135,47 @@ def run() -> int:
         except ProcessLookupError:
             pass
 
+    def say(data: bytes) -> None:
+        sys.stdout.buffer.write(data)
+        sys.stdout.flush()
+
+    def ended() -> None:
+        """Waits for it, with what it still had to say."""
+        if blank:
+            while piece := child.stdout.read(65536):
+                say(blank(piece))
+            say(blank.rest())
+        child.wait()
+
     signal.signal(signal.SIGTERM, end)
-    until = time.monotonic() + job["timeout_s"]
+    until, said = time.monotonic() + job["timeout_s"], [child.stdout] if blank else []
     while child.poll() is None:
         if time.monotonic() > until:
             end()
-            child.wait()
+            ended()
             print(f"\nStopped: it was still running after {job['timeout_s']} seconds.", flush=True)
             return 124
-        if select.select([0], [], [], 0.1)[0] and not os.read(0, 1024):
+        ready = select.select([0, *said], [], [], 0.1)[0]
+        if child.stdout in ready:
+            if piece := child.stdout.read(65536):
+                say(blank(piece))
+            else:
+                said = []
+        if 0 in ready and not os.read(0, 1024):
             end()
-            child.wait()
+            ended()
             return 130
+    ended()
     return child.returncode if child.returncode >= 0 else 128 - child.returncode
 
 
 if __name__ == "__main__":
     for name in set(os.environ) - set(KEPT):
         del os.environ[name]
-    if sys.argv[1:2] == ["--ssh"] and len(sys.argv) == 3 and not sys.argv[2].startswith("-"):
+    args = sys.argv[1:]
+    keeper = args[1] if args[:1] == ["--keeper"] and len(args) > 1 else ""
+    args = args[2:] if keeper else args
+    if args[:1] == ["--ssh"] and len(args) == 2 and not args[1].startswith("-"):
         with open(__file__, encoding="utf-8") as own:
-            os.execvp("ssh", ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10", sys.argv[2], "exec python3 -c " + shlex.quote(own.read())])
-    sys.exit(run())
+            os.execvp("ssh", ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10", args[1], "exec python3 -c " + shlex.quote(own.read()) + (" --keeper " + shlex.quote(keeper) if keeper else "")])
+    sys.exit(run(shlex.split(os.path.expanduser(keeper))))

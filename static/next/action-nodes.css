@@ -10,7 +10,7 @@
 .action-node .chip::before { content: ""; width: 9px; height: 9px; border: 1.5px solid currentColor; border-radius: 50%; }
 .action-node[data-state="passed"] .chip { color: var(--ok); }
 .action-node:is([data-state="failed"], [data-state="broken"]) .chip { color: var(--bad); }
-.action-node:is([data-state="changed"], [data-state="new"]) .chip { color: var(--warn); }
+.action-node:is([data-state="changed"], [data-state="new"], [data-state="waiting"]) .chip { color: var(--warn); }
 .action-node[data-state="running"] .chip { color: var(--agent); }
 .action-node:is([data-state="passed"], [data-state="failed"]) .chip::before { background: currentColor; }
 .action-node:is([data-state="failed"], [data-state="broken"]) .chip::before { border-radius: 1px; }
@@ -40,8 +40,19 @@
 .action-node .about { padding: var(--s-3) var(--s-4); border-top: 1px solid var(--rule); background: var(--bg); }
 .next #preview .action-node .about pre { margin: var(--s-2) 0; border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); }
 .next #preview .action-node .about ul { margin: 0; padding: 0; list-style: none; color: var(--ink-3); }
-.action-node .waits:has(+ .fields[hidden]) { padding-bottom: var(--s-3); }
+.action-node .waits:has(+ .needs[hidden] + .fields[hidden]) { padding-bottom: var(--s-3); }
 .action-node .waits .btn { justify-self: start; margin-top: var(--s-1); }
+.next #preview .action-node .needs { display: grid; gap: var(--s-1); margin: 0; padding: var(--s-3) var(--s-4) 0; list-style: none; color: var(--warn); font: inherit; }
+.next #preview .action-node .needs[hidden] { display: none; }
+.next #preview .action-node .needs li { margin: 0; font: inherit; }
+.next #preview .action-node .needs .holds { color: var(--ink-3); }
+.next #preview .action-node .needs .quiet { color: inherit; }
+.action-node .needs:has(+ .fields[hidden]) { padding-bottom: var(--s-3); }
+.action-node > footer > span:last-child { display: flex; gap: var(--s-4); }
+.action-node .keeps { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s-2) var(--s-4); align-items: center; padding: var(--s-3) var(--s-4); border-top: 1px solid var(--rule); background: var(--bg); }
+.action-node .keeps[hidden] { display: none; }
+.next #preview .action-node .keeps p, .action-node .keeps > div { grid-column: 1 / -1; }
+.action-node .keeps > div { display: flex; align-items: center; gap: var(--s-4); }
 .action-node .approves { display: grid; gap: var(--s-2); padding: var(--s-3) var(--s-4); border-top: 1px solid var(--rule); }
 .action-node .approves[hidden] { display: none; }
 .action-node .approves label { user-select: none; }

@@ -23,7 +23,7 @@ const env = { ...process.env, WRITER_ROOT: root + "/docs", WRITER_STATE_DIR: roo
 for (const name of ["WRITER_GUEST", "SCHOOL_MODE", "WRITER_FEATURES_OFF", "WRITER_TOKEN", "WRITER_RELAY_CHAT"]) delete env[name];
 fs.writeFileSync(root + "/runner.py", `import json, os, subprocess, sys, threading
 job = json.loads(sys.stdin.readline())
-child = subprocess.Popen(["bash", "-c", job["script"]], env={"PATH": os.environ["PATH"], **job["env"]}, stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True)
+child = subprocess.Popen(["bash", "-c", job["script"]], env={"PATH": os.environ["PATH"], **job["env"], **{k: "<" + v + ">" for k, v in job.get("secrets", {}).items()}}, stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True)
 def gone():
     sys.stdin.read()
     os.killpg(child.pid, 9)
@@ -67,7 +67,7 @@ try {
   // ---- drawn, with the page's variables ----
   same("both nodes are drawn", await until(() => page.locator("#preview .action-node").count(), 2), 2);
   same("a field has the page's value, or the action's", [await field("who").inputValue(), await field("how often").inputValue(), await field("tone").inputValue(), await hello.getByText("from the page").count()], ["Sam", "1", "plain", 1]);
-  same("it is ready", [await chip(hello), await hello.locator("footer span").innerText()], ["Ready", "Not run yet"]);
+  same("it is ready", [await chip(hello), await hello.locator("footer > span").first().innerText()], ["Ready", "Not run yet"]);
   if (shots) await page.screenshot({ path: path.join(shots, "actions-ready.png") });
 
   // ---- run ----
@@ -175,7 +175,7 @@ try {
   const gone = new Promise((ok) => server.once("exit", ok));
   server.kill();
   await gone;
-  server = serve({ WRITER_ACTIONS_APPROVE_ON_PAGE: "1" });
+  server = serve({ WRITER_ACTIONS_APPROVE_ON_PAGE: "1", WRITER_SECRETS_KEEPER: `python3 ${REPO}/tests/plain_keeper.py ${root}/kept.json` });
   await until(async () => (await send("GET", "api/actions")).on_page, true, 20000);
   await page.goto(base + "next?doc=Daily.md", { waitUntil: "load" });
   const fresh = node("Not looked at"), line = fresh.getByLabel("To let it run, type: approve"), yes = fresh.getByRole("button", { name: "Approve", exact: true });
@@ -192,6 +192,72 @@ try {
   same("the word lets it run", await until(async () => [await chip(fresh), await fresh.getByRole("button", { name: "Run", exact: true }).isEnabled(), await line.isVisible()], ["Ready", true, false]), ["Ready", true, false]);
   await fresh.getByRole("button", { name: "Run", exact: true }).click();
   same("and it does", await until(() => fresh.locator(".out").innerText(), "newer\n"), "newer\n");
+
+  // ---- what has to pass first ----
+  await send("PUT", "api/doc", { path: "Steps.md", content: "# Steps\n\n```variables\nwho: Sam\n```\n\n```action\nid: last\nrun: lab/fresh\nneeds: middle\n```\n\n```action\nid: middle\nrun: lab/fresh\nneeds: check\n```\n\n```action\nid: check\nrun: lab/greet\n```\n" });
+  await propose("lab/greet", 'echo "$WHO"; [ "$WHO" != nobody ]');
+  await approve("lab/greet");
+  await page.evaluate(() => window.vesselNext.documents.open("Steps.md"));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const step = (id) => page.locator(`#preview .action-node[data-node="${id}"]`), run = (id) => step(id).getByRole("button", { name: /^Run/ });
+  const stand = async () => { const all = []; for (const id of ["check", "middle", "last"]) all.push(`${await chip(step(id))} ${await run(id).isEnabled()}`); return all; };
+  const stands = async (what, want) => same(what, await until(stand, want), want);
+  await stands("only the first can run", ["Ready true", "Waiting false", "Waiting false"]);
+  same("the others say why", await step("middle").locator(".needs").innerText(), "Needs Greet somebody, which has not run yet");
+  if (shots) await page.screenshot({ path: path.join(shots, "actions-needs.png") });
+  await run("check").click();
+  await stands("its success opens the next one", ["Passed true", "Ready true", "Waiting false"]);
+  await run("middle").click();
+  await stands("and that one the last", ["Passed true", "Passed true", "Ready true"]);
+  same("what is done is said", await step("last").locator(".needs").innerText(), "Done: Not looked at");
+  const whose = page.locator("#preview .action-variables").getByLabel("who", { exact: true });
+  await whose.fill("nobody");
+  await page.keyboard.press("Enter");
+  await stands("another value takes the pass back", ["Passed true", "Waiting false", "Waiting false"]);
+  await run("check").click();
+  await stands("a failure opens nothing", ["Failed true", "Waiting false", "Waiting false"]);
+  await whose.fill("Sam");
+  await page.keyboard.press("Enter");
+  await until(() => step("check").getByLabel("who", { exact: true }).inputValue(), "Sam");
+  await run("check").click();
+  await stands("a step that ran again wants the next one again", ["Passed true", "Passed true", "Waiting false"]);
+  same("and says so", await step("last").locator(".needs").innerText(), "Needs Not looked at, which has to run again: a step before it did");
+  await step("last").getByRole("button", { name: "Needs…" }).click();
+  await page.getByText("Do not wait for middle").click();
+  same("the line can go", await until(async () => (await text("Steps.md")).includes("id: last\nrun: lab/fresh\n```"), true), true);
+  await stands("and then it waits for nothing", ["Passed true", "Passed true", "Ready true"]);
+  await step("last").getByRole("button", { name: "Needs…" }).click();
+  await page.getByText("Greet somebody  ·  check").click();
+  same("and come back", await until(async () => (await text("Steps.md")).includes("id: last\nrun: lab/fresh\nneeds: check\n```"), true), true);
+  await send("PUT", "api/doc", { path: "Round.md", content: "# Round\n\n```action\nid: a\nrun: lab/greet\nneeds: b\n```\n\n```action\nid: b\nrun: lab/greet\nneeds: a\n```\n\n```action\nid: c\nrun: lab/greet\nneeds: d\n```\n" });
+  await page.evaluate(() => window.vesselNext.documents.open("Round.md"));
+  const ROUND = ["What it needs comes back to itself, so neither could ever run.", "What it needs comes back to itself, so neither could ever run.", "It needs d, and no node on this page has that id."];
+  same("a circle and a missing node are said", await until(() => page.locator("#preview .action-node .waits p").allInnerTexts(), ROUND), ROUND);
+  same("and cannot run", await page.locator("#preview .action-node .btn:enabled").count(), 0);
+
+  // ---- a secret: the document has its name, and the page forgets the value ----
+  const ASKS = { title: "Log in", inputs: [{ name: "key", kind: "secret" }] };
+  for (const id of ["lab/login", "lab/again"]) { await propose(id, 'echo "with $KEY"', { ...ASKS, title: id === "lab/login" ? "Log in" : "Log in again" }); await approve(id); }
+  await send("PUT", "api/doc", { path: "Keys.md", content: "# Keys\n\n```action\nid: login\nrun: lab/login\n```\n\n```action\nid: again\nrun: lab/again\nkey: site-key\n```\n" });
+  await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); return window.vesselNext.documents.open("Keys.md"); });
+  const says = (id) => step(id).locator(".waits p").innerText();
+  same("without one it cannot run", await until(async () => [await says("login"), await says("again"), await run("login").isEnabled()], ["Choose a secret for key.", "There is no secret called site-key.", false]), ["Choose a secret for key.", "There is no secret called site-key.", false]);
+  await step("login").getByLabel("key", { exact: true }).selectOption({ label: "Add a secret…" });
+  await step("login").getByLabel("Name", { exact: true }).fill("site-key");
+  await step("login").getByLabel("Value", { exact: true }).fill("s3cret-value");
+  if (shots) await page.screenshot({ path: path.join(shots, "actions-secret.png") });
+  await step("login").getByRole("button", { name: "Keep it" }).click();
+  same("the document has the name", await until(async () => (await text("Keys.md")).includes("id: login\nrun: lab/login\nkey: site-key\n```"), true), true);
+  same("the keeper the value, and the page not", [JSON.parse(fs.readFileSync(root + "/kept.json"))["site-key"].value, await page.evaluate(() => document.documentElement.outerHTML.includes("s3cret-value") || [...document.querySelectorAll("input")].some((i) => i.value === "s3cret-value"))], ["s3cret-value", false]);
+  await until(() => run("login").isEnabled(), true);
+  await run("login").click();
+  same("it runs with it", await until(() => step("login").locator(".out").innerText(), "with <site-key>\n"), "with <site-key>\n");
+  same("another action has to be let", await until(() => says("again"), "This action may not have site-key yet."), "This action may not have site-key yet.");
+  await step("again").getByRole("button", { name: "Let this action have it" }).click();
+  same("and then may", await until(() => run("again").isEnabled(), true), true);
+  await step("login").getByRole("button", { name: "Replace…" }).click();
+  await step("login").getByRole("button", { name: "Forget it" }).click();
+  same("one that is forgotten stops both", await until(async () => [await run("login").isEnabled(), await run("again").isEnabled()], [false, false]), [false, false]);
   same("no errors", errors.filter((e) => !/fetch|network/i.test(e)), []);
 } catch (e) { failures.push({ what: "the test itself", got: String(e.stack).slice(0, 900) }); console.log("FAIL", e.stack); }
 finally { await browser?.close(); server.kill(); fs.rmSync(root, { recursive: true, force: true }); }

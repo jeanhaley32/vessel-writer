@@ -21,8 +21,9 @@ DIR = os.environ.get("WRITER_ACTIONS_DIR", "").strip()
 ROOT = Path(os.path.expanduser(DIR)) if DIR else None
 APPROVED = Path(os.path.expanduser(os.environ.get("WRITER_ACTIONS_APPROVED", "").strip() or str(siteconfig.STATE_DIR / "actions-approved.json")))
 ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}/[a-z0-9][a-z0-9-]{0,39}")
+SECRET = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")      # its name, which is all the writer has of it
 INPUT = re.compile(r"[a-z][a-z0-9 _-]{0,29}")
-OWN_WORDS = ("id", "run")                                       # of a node's block, so no input may be called that
+OWN_WORDS = ("id", "run", "needs")                                       # of a node's block, so no input may be called that
 OWN_VARIABLES = {*"PATH HOME LANG LANGUAGE IFS ENV PWD OLDPWD SHELL SHELLOPTS PS1 PS2 PS4 CDPATH GLOBIGNORE EXECIGNORE TMPDIR TERM".split(),      # what a script leans on
                  *"RANDOM SRANDOM SECONDS EPOCHSECONDS EPOCHREALTIME LINENO SHLVL PPID UID EUID GROUPS OPTIND OPTARG OPTERR DIRSTACK FUNCNAME PIPESTATUS REPLY MAPFILE COPROC TMOUT POSIXLY_CORRECT".split()}      # bash's
 OWN_BEGINNINGS = ("LD_", "LC_", "BASH", "COMP_", "HIST", "PYTHON", "PERL", "NODE_", "GCONV_", "MALLOC_", "GLIBC_")
@@ -66,7 +67,9 @@ def _value(spec: dict, value) -> str:
         raise Wrong(f"{name} must be one of: {', '.join(spec['choices'])}")
     if spec.get("kind") == "number" and not re.fullmatch(r"-?\d{1,15}(\.\d{1,9})?", value):
         raise Wrong(f"{name} must be a number")
-    if spec.get("required") and not value:
+    if spec.get("kind") == "secret" and value and not SECRET.fullmatch(value):
+        raise Wrong(f"{name} must be the name of a secret, never the secret itself")
+    if (spec.get("required") or spec.get("kind") == "secret") and not value:
         raise Wrong(f"{name} is needed")
     return value
 
@@ -107,18 +110,29 @@ def settings(text: str) -> dict:
         names.add(variable(name))
         if "choices" in spec and not (isinstance(spec["choices"], list) and spec["choices"] and all(isinstance(c, str) and c for c in spec["choices"])):
             raise Wrong(f"choices of {name} must be a list of texts")
-        if spec.get("kind", "text") not in ("text", "number") or not isinstance(spec.get("required", False), bool) or not isinstance(spec.get("about", ""), str):
-            raise Wrong(f"{name}: kind is text or number, required is true or false, about is text")
+        if spec.get("kind", "text") not in ("text", "number", "secret") or not isinstance(spec.get("required", False), bool) or not isinstance(spec.get("about", ""), str):
+            raise Wrong(f"{name}: kind is text, number or secret, required is true or false, about is text")
+        if spec.get("kind") == "secret":
+            if spec.get("default") or "choices" in spec:
+                raise Wrong(f"{name} is a secret: it has no default and no choices")
+            spec["default"] = ""
+            continue
         spec.setdefault("default", spec["choices"][0] if "choices" in spec else "")
         _value({**spec, "required": False, **({} if spec["default"] else {"kind": "text"})}, spec["default"])
     return found
 
 
-def environment(spec: dict, given: dict) -> dict[str, str]:
-    """What the script is run with: each input as it was given, else its default."""
+def inputs(spec: dict, given: dict) -> dict[str, str]:
+    """Each input as it was given, else its default, checked. Of a secret it is the name."""
     if unknown := set(given) - {i["name"] for i in spec["inputs"]}:
         raise Wrong(f"{', '.join(sorted(map(str, unknown)))}: this action does not ask for that")
-    return {variable(i["name"]): _value(i, given.get(i["name"], i["default"])) for i in spec["inputs"]}
+    return {i["name"]: _value(i, given.get(i["name"], i["default"])) for i in spec["inputs"]}
+
+
+def environment(spec: dict, values: dict) -> tuple[dict[str, str], dict[str, str]]:
+    """What the script is run with, by variable: the inputs, and the names of the secrets the runner is to put in."""
+    of = lambda secret: {variable(i["name"]): values[i["name"]] for i in spec["inputs"] if (i.get("kind") == "secret") == secret}
+    return of(False), of(True)
 
 
 def fingerprint(files: dict[str, str]) -> str:

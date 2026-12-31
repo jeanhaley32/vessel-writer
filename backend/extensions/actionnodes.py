@@ -34,6 +34,7 @@ HOW_TO_APPROVE = os.environ.get("WRITER_ACTIONS_APPROVE_HINT", "").strip() or "O
 ON_PAGE = os.environ.get("WRITER_ACTIONS_APPROVE_ON_PAGE", "").strip() == "1"
 if ON_PAGE:
     HOW_TO_APPROVE = "The owner reads the script in its node and types a word there"
+SECRETS = bool(os.environ.get("WRITER_SECRETS_KEEPER", "").strip())
 OFFERED = bool(actions.ROOT and RUNNER) and not (siteconfig.GUEST or school.enabled())
 TEMPLATES = siteconfig.REPO / "templates" / "action"
 _STATE = "action-runs"
@@ -95,7 +96,7 @@ def _text(body: dict, name: str, cap: int) -> str:
 @router.get("/api/actions")
 async def listed():
     """Every action there is and whether it may run, without the scripts; and how one is approved."""
-    return {"actions": await asyncio.to_thread(actions.everything), "approve": HOW_TO_APPROVE, "on_page": ON_PAGE}
+    return {"actions": await asyncio.to_thread(actions.everything), "approve": HOW_TO_APPROVE, "on_page": ON_PAGE, "secrets": SECRETS}
 
 
 @router.get("/api/actions/one")
@@ -157,9 +158,20 @@ async def runs(doc: str):
     return {"runs": {key[len(before):]: [found[0], *map(_shown, found[1:])] for key, found in _runs.items() if key.startswith(before)}}
 
 
+def _check_needs(doc: str, needs) -> None:
+    if not isinstance(needs, list) or len(needs) > NODES_MAX or not all(isinstance(n, dict) and isinstance(n.get("node"), str) for n in needs):
+        raise HTTPException(400, "needs must be a list of {node, run}")
+    for need in needs:
+        run = next(iter(_runs.get(_key(doc, need["node"]), [])), None)
+        holds = run is not None and run["id"] == need.get("run") and run["state"] == "passed"
+        if not holds or (now := actions.look(run["action"]))["state"] != "approved" or now["hash"] != run["hash"]:
+            raise HTTPException(409, f"{need['node']} has to pass first")
+
+
 @router.post("/api/actions/run")
 async def start(body: dict, request: Request):
-    """{doc, node, action, hash, inputs}. `hash` is that of the action the page shows, so that what is pressed is what runs."""
+    """{doc, node, action, hash, inputs, needs}. `hash` is that of the action the page shows, so that what is pressed is what runs.
+    `needs` is [{node, run}], the runs the page found to hold for the nodes this one waits for: they must still be the newest, and passed."""
     _owner_only(request)
     doc, node, ident = _text(body, "doc", 1000), _text(body, "node", NODE_CAP), _text(body, "action", 81)
     given = body.get("inputs")
@@ -172,21 +184,25 @@ async def start(body: dict, request: Request):
     if body.get("hash") != action["hash"]:
         raise HTTPException(409, "the action changed since this page was loaded")
     try:
-        env = actions.environment(action, given)
+        values = actions.inputs(action, given)
     except actions.Wrong as exc:
         raise HTTPException(400, str(exc)) from None
+    await asyncio.to_thread(_check_needs, doc, body.get("needs", []))
+    env, wanted = actions.environment(action, values)
+    if wanted and not SECRETS:
+        raise HTTPException(409, "this writer has nowhere to keep secrets")
     key = _key(doc, node)
     if any(going["key"] == key for going in _going.values()):
         raise HTTPException(409, "it is running already")
     if len(_going) >= AT_ONCE:
         raise HTTPException(429, f"{AT_ONCE} actions are running: wait for one of them")
-    run = {"id": uuid.uuid4().hex[:12], "doc": doc, "node": node, "action": ident, "hash": action["hash"], "inputs": {i["name"]: env[actions.variable(i["name"])] for i in action["inputs"]},
+    run = {"id": uuid.uuid4().hex[:12], "doc": doc, "node": node, "action": ident, "hash": action["hash"], "inputs": values,
            "at": time.time(), "state": "running", "output": ""}
     going = _going[run["id"]] = {"run": run, "key": key, "process": None, "stopped": False, "loop": asyncio.get_running_loop()}
     _runs[key] = [run, *({**old, "output": old["output"][-STORED_CAP:]} for old in _runs.get(key, []))][:KEPT]
     _save()
     comments._publish({"type": "action_run", "run": _shown(run)})
-    job = {"script": action["files"]["run.sh"], "env": env, "timeout_s": action["timeout_s"]}
+    job = {"script": action["files"]["run.sh"], "env": env, "timeout_s": action["timeout_s"], **({"secrets": wanted, "action": ident} if wanted else {})}
     going["task"] = asyncio.create_task(_follow(going, job))
     return {"run": run}
 

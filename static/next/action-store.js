@@ -8,13 +8,13 @@ const WORD = 32;      // as in backend/actions.py
 const long = (text) => [...text].length;      // as the server counts: an emoji is one
 
 export class ActionStore extends EventTarget {
-  offered = false; onPage = false; #actions = new Map(); #approve = ""; #runs = new Map(); #asked = 0;      // document → Map of node → runs
+  offered = false; onPage = false; keeper = false; #secrets = null; #actions = new Map(); #approve = ""; #runs = new Map(); #asked = 0;      // document → Map of node → runs
 
   // `stream`: what hears the server's stream (comment-store.js).
   constructor(stream) {
     super();
     stream.addEventListener("stream", ({ detail }) => {
-      if (detail.type === "actions_changed") this.load();
+      if (["actions_changed", "secrets_changed"].includes(detail.type)) this.load();
       else if (detail.type === "action_run") this.#run(detail.run);
       else if (detail.type === "action_output") this.#output(detail);
     });
@@ -25,13 +25,15 @@ export class ActionStore extends EventTarget {
   async load() {
     const asked = ++this.#asked;
     try {
-      const { actions, approve, on_page: onPage } = await api("GET", "api/actions");
+      const { actions, approve, on_page: onPage, secrets: keeper } = await api("GET", "api/actions");
       if (asked !== this.#asked) return;
       this.#actions = new Map(actions.map((a) => [a.id, a]));
       this.#approve = approve;
       this.onPage = onPage;      // whether one is approved here, with a word that is typed
+      this.keeper = keeper;      // whether there is somewhere to keep secrets
       this.offered = true;
     } catch { return; }      // the server has none
+    if (this.keeper && this.all.some((a) => a.inputs.some((i) => i.kind === "secret"))) await api("GET", "api/secrets").then(({ secrets }) => { this.#secrets = new Map(secrets.map((s) => [s.name, s.for])); }, () => { this.#secrets = null; });
     await Promise.all([...this.#runs.keys()].map((doc) => this.#read(doc)));
     this.#changed();
   }
@@ -47,10 +49,13 @@ export class ActionStore extends EventTarget {
     return this.#runs.get(doc).get(node) ?? [];
   }
 
-  async run(doc, node, action, inputs) {
-    const { run } = await api("POST", "api/actions/run", { doc, node, action: action.id, hash: action.hash, inputs });
+  async run(doc, node, action, inputs, needs = []) {
+    const { run } = await api("POST", "api/actions/run", { doc, node, action: action.id, hash: action.hash, inputs, needs });
     this.#run({ ...run, length: 0 });
   }
+  // name → the actions that may have it, or null while the keeper has not answered. What a secret is, is never known here.
+  get secrets() { return this.#secrets; }
+  async secret(does, body) { await api("POST", "api/secrets/" + does, body); await this.load(); }
   async approve(id, hash, said) { await api("POST", "api/actions/approve", { id, hash, said }); await this.load(); }
   stop(id) { return api("POST", "api/actions/stop", { id }); }
 

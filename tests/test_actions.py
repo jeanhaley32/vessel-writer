@@ -29,7 +29,10 @@ sys.exit(child.wait() % 256)
 GREET = {"title": "Greet", "inputs": [{"name": "who", "default": "you"}, {"name": "how often", "kind": "number", "default": "1"}, {"name": "tone", "choices": ["plain", "loud"]}], "timeout_s": 20, "good": "Greeted."}
 
 
-class Actions(Case):
+SANDBOX = shutil.which("bwrap") and subprocess.run(["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"], capture_output=True).returncode == 0
+
+
+class Set(Case):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
@@ -65,6 +68,8 @@ class Actions(Case):
             time.sleep(0.05)
         return self.newest(node)
 
+
+class Actions(Set):
     def test_one_that_is_approved_runs_with_its_inputs(self):
         self.write('echo "$HOW_OFTEN $TONE: $WHO"')
         self.approve()
@@ -134,6 +139,29 @@ class Actions(Case):
         self.approve()
         for bad in (None, "", "0" * 64):
             self.assertEqual(self.run_it(hash=bad)[0], 409, bad)
+
+    def test_what_it_needs_must_have_passed_and_be_the_newest_run(self):
+        self.write('[ "$WHO" != nobody ]')
+        self.approve()
+        need = lambda run: self.run_it(node="then", needs=[{"node": "first", "run": run}])[0]
+        self.assertEqual((need(None), need("x")), (409, 409))
+        self.run_it()
+        passed = self.finished()["id"]
+        self.assertEqual(need(passed), 200)
+        self.finished("then")
+        self.run_it({"who": "nobody"})
+        failed = self.finished()["id"]
+        self.assertEqual((need(passed), need(failed)), (409, 409))
+        self.run_it()
+        again = self.finished()["id"]
+        self.assertEqual((need(passed), need(again)), (409, 200))
+        self.finished("then")
+        self.write("echo new")
+        self.write("echo other", "lab/other")
+        self.approve("lab/other")
+        self.assertEqual(self.run_it(node="then", ident="lab/other", needs=[{"node": "first", "run": again}])[0], 409)      # the script it passed with is no longer the one
+        for bad in ("first", ["first"], [{"run": again}]):
+            self.assertEqual(self.run_it(node="then", ident="lab/other", needs=bad)[0], 400)
 
     def test_an_assistant_may_write_and_read_but_neither_run_nor_stop(self):
         _, key = self.make("Ada")
@@ -237,6 +265,89 @@ class Actions(Case):
         self.assertEqual(self.finished()["output"], "HELLO, SAM!\nHELLO, SAM!\n")
 
 
+LOGIN = {"title": "Log in", "inputs": [{"name": "key", "kind": "secret"}, {"name": "site", "default": "test"}]}
+
+
+class Secrets(Set):
+    """With somewhere to keep secrets. The runner is the real one where there is a sandbox."""
+    def setUp(self):
+        super().setUp()
+        self.server.stop()
+        self.kept = self.dir / "kept.json"
+        self.env["WRITER_SECRETS_KEEPER"] = f"{sys.executable} {REPO}/tests/plain_keeper.py {self.kept}"
+        if SANDBOX:
+            self.env["WRITER_ACTIONS_RUNNER"] = f"{sys.executable} {REPO}/tools/run_action.py --keeper '{self.env['WRITER_SECRETS_KEEPER']}'"
+        self.server = Server(env_extra=self.env)
+        self.addCleanup(self.server.stop)
+        self.call("PUT", "/api/doc", {"path": "Daily.md", "content": "# Daily\n"})
+        self.write("echo in", "lab/login", LOGIN)
+        self.write("echo other", "lab/other", LOGIN)
+        self.write()
+
+    def secret(self, does, key=None, **body):
+        return self.call("POST", f"/api/secrets/{does}", {"name": "site-key", "action": "lab/login", **body}, key=key)
+
+    def test_one_is_passed_on_and_never_read_back(self):
+        self.assertEqual(self.secret("keep", value="s3cret-value")[0], 200)
+        self.assertEqual(json.loads(self.kept.read_text())["site-key"]["value"], "s3cret-value")
+        status, said = self.call("GET", "/api/secrets")
+        self.assertEqual((status, said), (200, {"secrets": [{"name": "site-key", "at": 1, "for": ["lab/login"]}]}))
+        status, said = self.secret("keep", value="another-value")
+        self.assertEqual((status, "another-value" in json.dumps(said)), (409, False))      # this keeper's words had it in them
+        self.assertEqual(self.secret("keep", value="another-value", replace=True)[0], 200)
+        self.assertEqual(self.secret("allow", action="lab/other")[0], 200)
+        self.assertEqual(self.call("GET", "/api/secrets")[1]["secrets"][0]["for"], ["lab/login", "lab/login", "lab/other"])
+        self.assertEqual((self.secret("forget")[0], self.call("GET", "/api/secrets")[1]["secrets"]), (200, []))
+        self.assertEqual(self.secret("give")[0], 404)
+
+    def test_what_is_refused(self):
+        for body in ({"value": "short"}, {"value": "a\nb-and-more"}, {"value": None}, {"value": "x" * 4001}, {"name": "Site Key", "value": "long-enough"}, {"name": "../x", "value": "long-enough"},
+                     {"action": "lab/greet", "value": "long-enough"}, {"action": "lab/none", "value": "long-enough"}):
+            self.assertEqual(self.secret("keep", **body)[0], 400, body)
+        _, key = self.make("Ada")
+        for does in ("keep", "allow", "forget"):
+            self.assertEqual(self.secret(does, key=key, value="long-enough")[0], 403)
+        for spec in ({"default": "x"}, {"choices": ["a"]}):
+            self.assertEqual(self.write(spec={"title": "x", "inputs": [{"name": "key", "kind": "secret", **spec}]})[0], 400)
+
+    @unittest.skipUnless(SANDBOX, "no sandbox here")
+    def test_the_script_has_it_and_nothing_else_does(self):
+        self.write('printf "%s" "${KEY:0:4}"; sleep 0.3; echo "${KEY:4} on $SITE, ${#KEY} long"; printf "%s" "$KEY" | base64', "lab/login", LOGIN)
+        self.approve("lab/login")
+        self.secret("keep", value="s3cret/value")
+        run = lambda **inputs: self.run_it(inputs, ident="lab/login")[0]
+        self.assertEqual((run(), run(key="s3cret/value")), (400, 400))      # none, and the value where its name belongs
+        self.assertEqual(run(key="site-key"), 200)
+        self.assertEqual(self.finished()["output"], "[site-key] on test, 12 long\n[site-key]\n")
+        for path in [*Path(self.server.tmp).rglob("*"), *self.dir.rglob("*")]:
+            if path.is_file() and path != self.kept:
+                self.assertNotIn(b"s3cret/value", path.read_bytes(), path)
+        self.write("echo no", "lab/other", LOGIN)
+        self.approve("lab/other")
+        self.run_it({"key": "site-key"}, node="second", ident="lab/other")
+        self.assertEqual((self.finished("second")["state"], self.newest("second")["output"]), ("failed", "No secret was given: it may not have that.\n"))
+
+
+@unittest.skipUnless(shutil.which("systemd-creds") and subprocess.run(["systemd-creds", "encrypt", "--user", "--name=t", "-", "-"], input=b"x", capture_output=True).returncode == 0, "no systemd-creds for a user here")
+class Keeper(unittest.TestCase):
+    def test_it_keeps_them_encrypted_and_gives_one_only_to_who_may_have_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            def ask(**asked):
+                done = subprocess.run([sys.executable, str(REPO / "tools/keep_secrets.py")], input=json.dumps(asked), capture_output=True, text=True, env={**os.environ, "WRITER_SECRETS_DIR": folder})
+                return json.loads(done.stdout)
+            name, one = {"name": "a-key"}, {"for": "lab/one"}
+            self.assertEqual(ask(do="keep", value="s3cret é", **name, **one), {"ok": True})
+            self.assertIn("already", ask(do="keep", value="other-one", **name, **one)["wrong"])
+            self.assertEqual(ask(do="give", names=["a-key"], **one), {"values": {"a-key": "s3cret é"}})
+            self.assertIn("may not", ask(do="give", names=["a-key"], **{"for": "lab/two"})["wrong"])
+            self.assertEqual(ask(do="allow", **name, **{"for": "lab/two"}), {"ok": True})
+            self.assertEqual(ask(do="names")["secrets"][0]["for"], ["lab/one", "lab/two"])
+            self.assertFalse([p for p in Path(folder).iterdir() if "s3cret".encode() in p.read_bytes() or p.suffix != "" and p.stat().st_mode & 0o77])
+            self.assertEqual((ask(do="forget", **name), ask(do="names")), ({"ok": True}, {"secrets": []}))
+            for bad in ({"do": "keep", "name": "../x", "value": "long-enough", **one}, {"do": "give", "names": ["a-key"], **one}, {"do": "x", **name}, {}, []):
+                self.assertIn("wrong", ask(**bad) if isinstance(bad, dict) else {"wrong": ""})
+
+
 class Without(unittest.TestCase):
     def test_a_writer_that_was_not_set_up_for_it_has_no_actions(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -248,7 +359,7 @@ class Without(unittest.TestCase):
                     server.stop()
 
 
-@unittest.skipUnless(shutil.which("bwrap") and subprocess.run(["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"], capture_output=True).returncode == 0, "no sandbox here")
+@unittest.skipUnless(SANDBOX, "no sandbox here")
 class Sandbox(unittest.TestCase):
     def run_it(self, script, timeout_s=20, hold=None, **env):
         process = subprocess.Popen([sys.executable, str(REPO / "tools/run_action.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

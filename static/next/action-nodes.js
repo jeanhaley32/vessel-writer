@@ -2,7 +2,8 @@
 // variables as fields for the whole page. What is changed in a field is written into the block, as an edit of the document. The blocks
 // themselves are read and written by action-text.js; what there is to run, and the runs, are action-store.js's.
 import { blocksIn, changeValue, freeId, readBlock, writeBlock } from "./action-text.js?v=an1";
-import { reason } from "./action-store.js?v=an2";
+import { Needs, inputOf, listed } from "./action-needs.js?v=an1";
+import { reason } from "./action-store.js?v=an4";
 import { placeIn } from "./rebase.js?v=n2";
 
 const NEAR_PX = 40;
@@ -24,7 +25,7 @@ export class ActionNodes {
     let was = false;
     store.addEventListener("changed", ({ detail: { doc, node } }) => {
       if (!was && store.offered) { was = true; this.onOffered?.(); }
-      for (const drawn of this.#drawn.values()) if (drawn.el.isConnected && (!node || (drawn.doc === doc && drawn.id === node))) drawn.update();
+      for (const drawn of this.#drawn.values()) if (drawn.el.isConnected) { if (!node || (drawn.doc === doc && drawn.id === node)) drawn.update(); else if (drawn.doc === doc) drawn.updateNeeds(); }
     });
   }
 
@@ -50,6 +51,7 @@ export class ActionNodes {
     });
     const pages = found.filter((b) => b.kind === "variables"), page = pages[0]?.wrong ? new Map() : pages[0]?.values ?? new Map(), count = new Map();
     for (const { kind, values } of found) if (kind === "action") count.set(values.get("id"), (count.get(values.get("id")) ?? 0) + 1);
+    const needs = new Needs(new Map(found.filter((b) => b.kind === "action" && !b.wrong).map((b) => [b.values.get("id"), b.values])), page, { action: (id) => this.#store.get(id), run: (id) => this.#store.runs(path, id)[0] });
     const kept = new Map();
     for (const block of found) {
       const { kind, pre, values } = block;
@@ -62,10 +64,10 @@ export class ActionNodes {
       } else {
         const id = values.get("id"), key = `${path}\n${id}`;
         if (count.get(id) > 1) wrong ??= `Two nodes on this page have the id ${id}. Give one another.`;
-        const node = !wrong && (this.#drawn.get(key) ?? new Node(this.#store, path, id, { settle: () => this.settle?.(), write: (at, name, value) => this.#write(path, at, name, value) }));
-        if (node) { node.set(values, page, at); kept.set(key, node); el = node.el; } else el = make("section", { className: "action-node broken" }, make("p", { className: "says bad", textContent: wrong }), pre.cloneNode(true));
+        const node = !wrong && (this.#drawn.get(key) ?? new Node(this.#store, path, id, { settle: () => this.settle?.(), write: (at, name, value) => this.#write(path, at, name, value), choose: this.#choose }));
+        if (node) { node.set(values, page, at, needs); kept.set(key, node); el = node.el; } else el = make("section", { className: "action-node broken" }, make("p", { className: "says bad", textContent: wrong }), pre.cloneNode(true));
       }
-      for (const name of Object.keys(el.dataset)) delete el.dataset[name];
+      for (const name of Object.keys(el.dataset)) if (name !== "state" && name !== "node") delete el.dataset[name];
       Object.assign(el.dataset, pre.dataset);      // the source map's lines
       pre.replaceWith(el);
     }
@@ -133,23 +135,25 @@ function keep(field, was, write) {
   if (!write(said)) { field.value = was; if (field.defaultValue !== undefined) field.defaultValue = was; }
 }
 
+const NEW = " new";
 const STATES = { approved: "Ready", changed: "Changed", new: "Not approved", broken: "Broken" };
 
 class Node {
-  #store; #write; #settle; #values = new Map(); #page = new Map(); #at = null; #shown = ""; #more = null; #failed = ""; #busy = false;
+  #store; #write; #settle; #choose; #needs = null; #waitedFor = ""; #values = new Map(); #page = new Map(); #at = null; #shown = ""; #more = null; #failed = ""; #busy = false;
   #title = make("strong"); #name = make("code"); #chip = make("span", { className: "chip" }); #press = make("button", { type: "button", className: "btn" });
-  #waits = make("div", { className: "waits" }); #fields = make("div", { className: "fields" }); #out = make("pre", { className: "out", tabIndex: 0, ariaLabel: "What it printed" });
+  #waits = make("div", { className: "waits" }); #before = make("ul", { className: "needs", ariaLabel: "What it needs first" }); #order = make("button", { type: "button", className: "quiet", textContent: "Needs…", title: "Which nodes have to pass before this one can run" }); #fields = make("div", { className: "fields" }); #out = make("pre", { className: "out", tabIndex: 0, ariaLabel: "What it printed" });
   #says = make("p", { className: "says", role: "status" }); #last = make("span"); #script = make("button", { type: "button", className: "quiet", textContent: "Script and runs" }); #about = make("div", { className: "about" });
-  #line = make("input", { autocomplete: "off", autocapitalize: "off", spellcheck: false }); #yes = make("button", { className: "btn primary", textContent: "Approve" }); #asked = make("label", { textContent: "To let it run, type: approve" }); #form = make("form", { className: "approves", hidden: true }, this.#asked, make("div", {}, this.#line, this.#yes)); #reading = "";      // to approve it: a word that is typed
+  #line = make("input", { autocomplete: "off", autocapitalize: "off", spellcheck: false }); #yes = make("button", { className: "btn primary", textContent: "Approve" }); #asked = make("label", { textContent: "To let it run, type: approve" }); #form = make("form", { className: "approves", hidden: true }, this.#asked, make("div", {}, this.#line, this.#yes)); #reading = ""; #secret = make("form", { className: "keeps", hidden: true });      // to approve it: a word that is typed
 
-  constructor(store, doc, id, { write, settle }) {
-    this.#store = store; this.doc = doc; this.id = id; this.#write = write; this.#settle = settle;
+  constructor(store, doc, id, { write, settle, choose }) {
+    this.#store = store; this.doc = doc; this.id = id; this.#write = write; this.#settle = settle; this.#choose = choose;
     this.el = make("section", { className: "action-node" }, make("header", {}, make("div", {}, this.#title, this.#name), this.#chip, this.#press),
-      this.#waits, this.#fields, this.#out, this.#says, make("footer", {}, this.#last, this.#script), this.#about, this.#form);
+      this.#waits, this.#before, this.#fields, this.#secret, this.#out, this.#says, make("footer", {}, this.#last, make("span", {}, this.#order, this.#script)), this.#about, this.#form);
     this.#asked.htmlFor = this.#line.id = `action:${id}:approve`;
     this.#line.oninput = () => { this.#yes.disabled = !this.#typed; };
     this.#form.onsubmit = (e) => { e.preventDefault(); if (this.#typed) this.#approves(); };
     this.#press.onclick = () => this.#pressed();
+    this.#order.onclick = () => this.#reorder();
     this.#script.onclick = () => { this.#more = this.#more ? null : { loading: true }; this.update(); if (this.#more) this.#read(); };
     this.#script.setAttribute("aria-expanded", "false");
   }
@@ -158,12 +162,25 @@ class Node {
   get #run() { return this.#store.runs(this.doc, this.id)[0]; }
 
   // `values` as the block has them, `page` the variables of the page.
-  set(values, page, at) { this.#values = values; this.#page = page; this.#at = at; this.update(); }
+  set(values, page, at, needs) { this.#values = values; this.#page = page; this.#at = at; this.#needs = needs; this.update(); }
+  #input(input) { return inputOf(this.#values, this.#page, input); }
 
-  // { value, from }: the node's own value, else the page's, else what the action starts with.
-  #input({ name, default: start }) {
-    if (this.#values.has(name)) return { value: this.#values.get(name), from: "node" };
-    return this.#page.has(name) ? { value: this.#page.get(name), from: "page" } : { value: start, from: "action" };
+  // Another node of the page ran: drawn again only where that changes what this one waits for.
+  updateNeeds() { if (JSON.stringify(this.#needs.of(this.id)) !== this.#waitedFor) this.update(); }
+
+  // One node more to wait for, or one less, written into the block's line.
+  async #reorder() {
+    const now = listed(this.#values), others = this.#needs.ids.filter((id) => id !== this.id && !now.includes(id) && !this.#needs.reaches(id, this.id));
+    const picked = await this.#choose({ title: "What has to pass first", choices: [...others.map((id) => ({ value: "+" + id, label: `${this.#needs.title(id)}  ·  ${id}` })), ...now.map((id) => ({ value: "-" + id, label: `Do not wait for ${id}` }))], none: "There is no other node it could wait for." });
+    if (!picked) return;
+    const left = picked[0] === "+" ? [...now, picked.slice(1)] : now.filter((id) => id !== picked.slice(1));
+    this.#write(this.#at, "needs", left.length ? left.join(", ") : null);
+  }
+
+  #drawNeeds(needs) {
+    this.#waitedFor = JSON.stringify(needs);
+    this.#before.hidden = !needs.length;
+    this.#before.replaceChildren(...needs.map(({ id, title, why }) => make("li", { className: why ? "" : "holds" }, make("span", { textContent: why ? "Needs " : "Done: " }), make("button", { type: "button", className: "quiet", textContent: title, onclick: () => this.el.closest("#preview")?.querySelector(`[data-node="${id}"]`)?.scrollIntoView({ block: "center" }) }), why ? `, which ${why}` : "")));
   }
 
   async #pressed() {
@@ -173,7 +190,7 @@ class Node {
     this.update();
     try {
       if (run?.state === "running") await this.#store.stop(run.id);
-      else await this.#store.run(this.doc, this.id, action, Object.fromEntries(action.inputs.map((i) => [i.name, this.#input(i).value])));
+      else await this.#store.run(this.doc, this.id, action, Object.fromEntries(action.inputs.map((i) => [i.name, this.#input(i).value])), this.#needs.of(this.id).map(({ id, run }) => ({ node: id, run })));
     } catch (e) { this.#failed = reason(e); if (e.status === 409) this.#store.load(); }
     this.#busy = false;
     this.update();
@@ -208,17 +225,19 @@ class Node {
 
   update() {
     const action = this.#action, run = this.#run, running = run?.state === "running", unknown = !action;
-    const extra = action ? [...this.#values.keys()].filter((name) => !["id", "run"].includes(name) && !action.inputs.some((i) => i.name === name)) : [];
-    const state = unknown ? "broken" : action.state, ready = state === "approved" && !extra.length;
-    this.el.dataset.state = running ? "running" : !ready ? state === "approved" ? "broken" : state : run ? run.state : "ready";
+    const extra = action ? [...this.#values.keys()].filter((name) => !["id", "run", "needs"].includes(name) && !action.inputs.some((i) => i.name === name)) : [];
+    const state = unknown ? "broken" : action.state, order = this.#needs.wrong(this.id), lacks = this.#lacks(action), ready = state === "approved" && !extra.length && !order && !lacks, needs = order ? [] : this.#needs.of(this.id), waits = needs.some((n) => n.why);
+    this.el.dataset.node = this.id;
+    this.el.dataset.state = running ? "running" : !ready ? state === "approved" ? "broken" : state : waits ? "waiting" : run ? run.state : "ready";
     this.#title.textContent = action?.title ?? this.#values.get("run");
     this.#name.textContent = this.#values.get("run");
     this.el.setAttribute("aria-label", "Action: " + this.#title.textContent);
-    this.#chip.textContent = { running: "Running", passed: "Passed", failed: "Failed", ready: "Ready" }[this.el.dataset.state] ?? STATES[this.el.dataset.state];
+    this.#chip.textContent = { running: "Running", passed: "Passed", failed: "Failed", ready: "Ready", waiting: "Waiting" }[this.el.dataset.state] ?? STATES[this.el.dataset.state];
     this.#press.textContent = running ? "Stop" : run ? "Run again" : "Run";
-    this.#press.classList.toggle("primary", !running && !run && ready);
-    this.#press.disabled = this.#busy || (!running && !ready);
-    this.#drawWaits(action, state, unknown, extra);
+    this.#press.classList.toggle("primary", !running && !run && ready && !waits);
+    this.#press.disabled = this.#busy || (!running && (!ready || waits));
+    this.#drawWaits(action, state, unknown, extra, order || lacks);
+    this.#drawNeeds(needs);
     this.#drawFields(action);
     const near = this.#out.scrollHeight - this.#out.scrollTop - this.#out.clientHeight < NEAR_PX;
     if (this.#out.textContent !== (run?.output ?? "")) this.#out.textContent = run?.output ?? "";
@@ -236,8 +255,8 @@ class Node {
   }
 
   // Why it cannot run, and what to do about it.
-  #drawWaits(action, state, unknown, extra) {
-    const says = unknown ? "There is no such action." : state === "broken" ? action.why : extra.length ? `It does not ask for ${extra.join(", ")}. Take that line out of the block.`
+  #drawWaits(action, state, unknown, extra, order) {
+    const says = unknown ? "There is no such action." : state === "broken" ? action.why : extra.length ? `It does not ask for ${extra.join(", ")}. Take that line out of the block.` : order ? order
       : state === "changed" ? "Its script or settings changed after you approved it. It can't run until you have seen the change and approved it." : state === "new" ? this.#store.onPage ? "You have not approved this one yet." : "You have not approved this one yet. Read what it does under Script and runs." : "";
     this.#waits.hidden = !says;
     if (!says) { this.#waits.replaceChildren(); return; }
@@ -248,10 +267,11 @@ class Node {
   }
 
   #drawFields(action) {
-    const inputs = action?.inputs ?? [], now = JSON.stringify([this.doc, inputs, inputs.map((i) => this.#input(i))]);
+    const inputs = action?.inputs ?? [], now = JSON.stringify([this.doc, inputs, inputs.map((i) => this.#input(i)), inputs.some((i) => i.kind === "secret") && this.#store.secrets && [...this.#store.secrets]]);
     if (now === this.#shown) return;      // nothing changed: a field in use is left alone
     this.#shown = now;
     this.#fields.replaceChildren(...inputs.flatMap((input) => {
+      if (input.kind === "secret") return this.#secretField(action, input);
       const { name, choices, about, kind } = input, { value, from } = this.#input(input), id = `action:${this.id}:${name}`;
       const field = choices ? make("select", { id }, ...[...new Set([...choices, value])].map((c) => make("option", { value: c, textContent: c, selected: c === value }))) : make("input", { id, value, title: about ?? "" });
       if (!choices) { field.defaultValue = value; if (kind === "number") field.inputMode = "decimal"; }
@@ -264,16 +284,73 @@ class Node {
     this.#fields.hidden = !inputs.length;
   }
 
+  // Why its secrets keep it from running, or "".
+  #lacks(action) {
+    const asked = (action?.inputs ?? []).filter((i) => i.kind === "secret"), kept = this.#store.secrets;
+    if (!asked.length) return "";
+    if (!this.#store.keeper) return "It needs a secret, and this writer has nowhere to keep one.";
+    if (!kept) return "The keeper of the secrets does not answer.";
+    for (const input of asked) {
+      const { value } = this.#input(input);
+      if (!value) return `Choose a secret for ${input.name}.`;
+      if (!kept.has(value)) return `There is no secret called ${value}.`;
+      if (!kept.get(value).includes(action.id)) return `This action may not have ${value} yet.`;
+    }
+    return "";
+  }
+
+  // Which secret, by name. The document gets the name; the value goes from the form below to the keeper and is nowhere else.
+  #secretField(action, input) {
+    const { name, about } = input, { value, from } = this.#input(input), kept = this.#store.secrets ?? new Map(), id = `action:${this.id}:${name}`;
+    const option = (v, text) => make("option", { value: v, textContent: text, selected: v === value });
+    const field = make("select", { id, title: about ?? "" }, option("", "Choose a secret"), ...[...new Set([...kept.keys(), ...(value ? [value] : [])])].map((n) => option(n, kept.has(n) ? n : `${n} (not kept)`)), option(NEW, "Add a secret…"));
+    field.onchange = () => {
+      if (field.value === NEW) { field.value = value; this.#keep(input, kept.has(value) ? "" : value, false); return; }
+      const said = field.value;
+      this.#settle();
+      if (!this.#write(this.#at, name, said || null)) field.value = value;
+    };
+    const button = (text, onclick) => make("button", { type: "button", className: "quiet", textContent: text, onclick });
+    const more = !kept.has(value) ? null : kept.get(value).includes(action.id) ? button("Replace…", () => this.#keep(input, value, true)) : button("Let this action have it", () => this.#asks("allow", { name: value, action: action.id }));
+    return [make("label", { htmlFor: id, textContent: name, title: about ?? "" }), make("span", {}, field, more, from === "page" ? make("small", { textContent: "from the page" }) : null)];
+  }
+
+  async #asks(does, body) {
+    this.#failed = "";
+    try { await this.#store.secret(does, body); return true; } catch (e) { this.#failed = reason(e); return false; } finally { this.update(); }
+  }
+
+  #keep(input, called, replace) {
+    const action = this.#action.id, name = make("input", { id: `action:${this.id}:secret-name`, value: called, readOnly: replace, placeholder: "github-test", autocapitalize: "off", autocomplete: "off", spellcheck: false });
+    const value = make("input", { id: `action:${this.id}:secret-value`, type: "password", autocomplete: "new-password" }), close = () => { value.value = name.value = ""; this.#secret.hidden = true; this.#secret.replaceChildren(); };
+    name.defaultValue = called;
+    const button = (text, onclick) => make("button", { type: "button", className: "quiet", textContent: text, onclick });
+    this.#secret.replaceChildren(make("label", { htmlFor: name.id, textContent: "Name" }), name, make("label", { htmlFor: value.id, textContent: replace ? "New value" : "Value" }), value,
+      make("p", { className: "small", textContent: "The value goes to the machine that runs the scripts. The document keeps the name, and nobody can read the value back here." }),
+      make("div", {}, make("button", { className: "btn primary", textContent: "Keep it" }), button("Cancel", close), replace ? button("Forget it", async () => { if (await this.#asks("forget", { name: called })) close(); }) : null));
+    this.#secret.onsubmit = async (e) => {
+      e.preventDefault();
+      const said = name.value.trim().toLowerCase(), given = value.value;
+      if (!said || !given) { (said ? value : name).focus(); return; }
+      value.value = "";      // whatever comes of it, it is not on the page any more
+      if (!await this.#asks("keep", { name: said, value: given, action, replace })) return;
+      close();
+      if (this.#input(input).value !== said) { this.#settle(); this.#write(this.#at, input.name, said); }
+    };
+    this.#secret.hidden = false;
+    (replace || called ? value : name).focus();
+  }
+
   #drawAbout() {
     this.#drawForm();
     const more = this.#more, runs = this.#store.runs(this.doc, this.id);
     this.#about.hidden = !more;
     if (!more) { this.#about.replaceChildren(); return; }
     if (more.loading || more.wrong || !more.files) { this.#about.replaceChildren(make("p", { textContent: more.wrong ?? more.why ?? "Reading…" })); return; }
-    const script = make("pre", {});
+    const script = make("pre", {}), secret = more.inputs.filter((i) => i.kind === "secret").map((i) => i.name), given = secret.length ? `. It is given secrets: ${secret.join(", ")}` : "";
     if (more.diff) for (const line of more.diff) script.append(make(line[0] === "+" ? "ins" : line[0] === "-" ? "del" : "span", { textContent: line + "\n" }));
     else script.textContent = more.files["run.sh"];
-    this.#about.replaceChildren(...(more.about ? [make("p", { textContent: more.about })] : []), make("p", { className: "small", textContent: more.diff ? "What changed since you approved it:" : more.approved_at ? `The script, as you approved it ${clock(more.approved_at)}. It runs for at most ${seconds(more.timeout_s)}, with no network.` : `The script. It would run for at most ${seconds(more.timeout_s)}, with no network.` }), script,
+    this.#about.replaceChildren(...(more.about ? [make("p", { textContent: more.about })] : []), make("p", { className: "small", textContent: more.diff ? "What changed since you approved it:" : more.approved_at ? `The script, as you approved it ${clock(more.approved_at)}. It runs for at most ${seconds(more.timeout_s)}, with no network${given}.` : `The script. It would run for at most ${seconds(more.timeout_s)}, with no network${given}.` }), script,
       ...(runs.length ? [make("ul", {}, ...runs.map((r) => make("li", { textContent: `${clock(r.at)}, ${r.state}${r.took ? `, ${seconds(r.took)}` : ""}` })))] : []));
   }
 }
