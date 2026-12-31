@@ -151,6 +151,8 @@ docker image inspect --format '{{.Id}}' writer-action        # sha256:...
 WRITER_ACTIONS_RUNNER="python3 tools/run_action.py --docker sha256:..."
 ```
 
+If the build on a Mac says that `docker-credential-desktop` is not found, put `/Applications/Docker.app/Contents/Resources/bin` on the PATH for it.
+
 The image has to be named by its digest, and is never fetched. It is what the script finds: put there what your scripts need, and no volumes. `docker` must be on
 the writer's PATH. `--keeper` is run beside the writer, not in the container; `--ssh` goes with both. What is left of risk is the kernel, which the containers share. A run may use two processors,
 so Docker needs at least two. A writer that is in a container itself would need Docker's socket for this, which is as good as root on the host: use `--ssh` there. A
