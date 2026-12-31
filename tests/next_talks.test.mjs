@@ -131,7 +131,7 @@ try {
   await page.locator(".talk .failed button").click();
   same("goes when it is sent again, once", await until(async () => (await send("GET", "api/talks/" + ident)).messages.filter((m) => m.text === "Lost?").length, 1), 1);
   same("with nothing left to press", await until(() => page.locator(".talk .failed").count(), 0), 0);
-  same("or kept", await page.evaluate(() => localStorage.getItem("vwn_talk_unsent")), "{}");
+  same("or kept", await until(() => page.evaluate(() => localStorage.getItem("vwn_talk_unsent")), "{}"), "{}");
 
   // ---- one whose page went while it was under way, and that did arrive ----
   await page.evaluate(([id, m]) => localStorage.setItem("vwn_talk_unsent", JSON.stringify({ [id]: [m] })), [ident, { role: "user", text: "Arrived", quote: "", t: Date.now(), status: "sending", id: "arrived1" }]);
