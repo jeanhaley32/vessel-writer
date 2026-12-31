@@ -1,0 +1,74 @@
+// The actions there are and what came of the runs on each document's nodes (backend/extensions/actionnodes.py), kept up to date by the
+// server's stream. Where the server has none, `offered` stays false and the blocks in a document stay as they are written.
+import { api } from "./api.js?v=n2";
+
+export const reason = (e) => { try { return JSON.parse(e.message).detail || e.message; } catch { return e.message; } };
+
+export class ActionStore extends EventTarget {
+  offered = false; #actions = new Map(); #approve = ""; #runs = new Map(); #asked = 0;      // document → Map of node → runs
+
+  // `stream`: what hears the server's stream (comment-store.js).
+  constructor(stream) {
+    super();
+    stream.addEventListener("stream", ({ detail }) => {
+      if (detail.type === "actions_changed") this.load();
+      else if (detail.type === "action_run") this.#run(detail.run);
+      else if (detail.type === "action_output") this.#output(detail);
+    });
+    stream.addEventListener("connected", () => this.load());
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && this.offered) this.load(); });      // approved elsewhere since
+  }
+
+  async load() {
+    const asked = ++this.#asked;
+    try {
+      const { actions, approve } = await api("GET", "api/actions");
+      if (asked !== this.#asked) return;
+      this.#actions = new Map(actions.map((a) => [a.id, a]));
+      this.#approve = approve;
+      this.offered = true;
+    } catch { return; }      // the server has none
+    await Promise.all([...this.#runs.keys()].map((doc) => this.#read(doc)));
+    this.#changed();
+  }
+
+  get all() { return [...this.#actions.values()]; }
+  get(id) { return this.#actions.get(id); }
+  howToApprove(action) { return this.#approve.replaceAll("{id}", action.id).replaceAll("{hash}", action.hash.slice(0, 8)); }
+  one(id) { return api("GET", "api/actions/one?id=" + encodeURIComponent(id)); }
+
+  // The runs of a node, the newest first. A document's are asked for the first time one of its nodes is drawn.
+  runs(doc, node) {
+    if (!this.#runs.has(doc)) { this.#runs.set(doc, new Map()); this.#read(doc).then(() => this.#changed()); }
+    return this.#runs.get(doc).get(node) ?? [];
+  }
+
+  async run(doc, node, action, inputs) {
+    const { run } = await api("POST", "api/actions/run", { doc, node, action: action.id, hash: action.hash, inputs });
+    this.#run({ ...run, length: 0 });
+  }
+  stop(id) { return api("POST", "api/actions/stop", { id }); }
+
+  async #read(doc) {
+    try { this.#runs.set(doc, new Map(Object.entries((await api("GET", "api/actions/runs?doc=" + encodeURIComponent(doc))).runs))); } catch { /* asked again when the stream is back */ }
+  }
+
+  #run(run) {
+    const nodes = this.#runs.get(run.doc);
+    if (!nodes) return;
+    const runs = nodes.get(run.node) ?? [], known = runs.find((r) => r.id === run.id);
+    if (known) Object.assign(known, known.state === "running" ? run : {});
+    else nodes.set(run.node, [{ output: "", ...run }, ...runs]);
+    if (known && run.length !== known.output.length) this.#read(run.doc).then(() => this.#changed());      // some of it was missed
+    this.#changed(run.doc, run.node);
+  }
+
+  #output({ id, doc, node, from, text }) {
+    const run = this.#runs.get(doc)?.get(node)?.find((r) => r.id === id);
+    if (!run || run.output.length !== from) return;      // the end says how long it is
+    run.output += text;
+    this.#changed(doc, node);
+  }
+
+  #changed(doc, node) { this.dispatchEvent(new CustomEvent("changed", { detail: { doc, node } })); }
+}

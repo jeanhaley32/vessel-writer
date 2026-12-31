@@ -1,0 +1,240 @@
+"""Action nodes (backend/actions.py, extensions/actionnodes.py, tools/approve_action.py), against a real server process. The runner is a
+stand-in that runs the script with no sandbox, but for the last class. Every name in here is invented."""
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from test_auth import Server
+from test_personas import Case
+from test_school import SCHOOL_ENV
+import actions      # found through test_auth
+
+REPO = Path(__file__).resolve().parent.parent
+PLAIN = """import json, os, subprocess, sys, threading
+job = json.loads(sys.stdin.readline())
+child = subprocess.Popen(["bash", "-c", job["script"]], env={"PATH": os.environ["PATH"], **job["env"]}, stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True)
+def gone():
+    sys.stdin.read()
+    os.killpg(child.pid, 9)
+threading.Thread(target=gone, daemon=True).start()
+sys.exit(child.wait() % 256)
+"""
+GREET = {"title": "Greet", "inputs": [{"name": "who", "default": "you"}, {"name": "how often", "kind": "number", "default": "1"}, {"name": "tone", "choices": ["plain", "loud"]}], "timeout_s": 20, "good": "Greeted."}
+
+
+class Actions(Case):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        (self.dir / "runner.py").write_text(PLAIN)
+        super().setUp()
+        self.server.stop()
+        self.env = {"WRITER_ACTIONS_DIR": str(self.dir / "actions"), "WRITER_ACTIONS_RUNNER": f"{sys.executable} {self.dir}/runner.py", "WRITER_ACTIONS_APPROVED": str(self.dir / "ok.json"),
+                    "WRITER_ACTIONS_APPROVE_HINT": "Say approve {id} {hash}", "WRITER_OWNER_NAME": "Sam", "LISTEN_INJECT_URL": self.sink.url}
+        self.server = Server(env_extra=self.env)
+        self.addCleanup(self.server.stop)
+        self.call("PUT", "/api/doc", {"path": "Daily.md", "content": "# Daily\n"})
+
+    def write(self, script='echo "Hello $WHO"', ident="lab/greet", spec=GREET, key=None):
+        return self.call("POST", "/api/actions/propose", {"id": ident, "action_json": json.dumps(spec), "script": script}, key=key)
+
+    def approve(self, ident="lab/greet", word=None):
+        word = word or self.one(ident)["hash"][:8]
+        done = subprocess.run([sys.executable, str(REPO / "tools/approve_action.py"), ident, word], env={**os.environ, **self.env}, capture_output=True, text=True)
+        return done.returncode, done.stdout + done.stderr
+
+    def one(self, ident="lab/greet"):
+        return self.call("GET", f"/api/actions/one?id={ident}")[1]
+
+    def run_it(self, inputs=None, node="first", ident="lab/greet", key=None, **more):
+        return self.call("POST", "/api/actions/run", {"doc": "Daily.md", "node": node, "action": ident, "hash": self.one(ident).get("hash"), "inputs": {} if inputs is None else inputs, **more}, key=key)
+
+    def newest(self, node="first", doc="Daily.md"):
+        return self.call("GET", f"/api/actions/runs?doc={doc}")[1]["runs"].get(node, [None])[0]
+
+    def finished(self, node="first", wait=10):
+        end = time.time() + wait
+        while time.time() < end and (self.newest(node) or {}).get("state") in (None, "running"):
+            time.sleep(0.05)
+        return self.newest(node)
+
+    def test_one_that_is_approved_runs_with_its_inputs(self):
+        self.write('echo "$HOW_OFTEN $TONE: $WHO"')
+        self.approve()
+        self.assertEqual(self.run_it({"who": 'a "b" $(id) é', "how often": "3"})[0], 200)
+        run = self.finished()
+        self.assertEqual((run["state"], run["output"], run["inputs"]["tone"], run["status"]), ("passed", '3 plain: a "b" $(id) é\n', "plain", 0))
+
+    def test_nothing_runs_that_is_not_approved_as_it_is(self):
+        said = self.write()[1]
+        self.assertEqual((said["state"], said["approve"]), ("new", f"Say approve lab/greet {said['hash'][:8]}"))
+        self.assertEqual(self.run_it()[0], 409)
+        self.assertEqual(self.approve()[0], 0)
+        self.assertEqual(self.one()["state"], "approved")
+        self.write('echo "Hello $WHO, give me your keys"')
+        changed = self.one()
+        self.assertEqual((changed["state"], changed["before"]["run.sh"]), ("changed", 'echo "Hello $WHO"'))
+        self.assertIn('+echo "Hello $WHO, give me your keys"', changed["diff"])
+        self.assertEqual(self.run_it()[0], 409)
+        self.write()      # as it was: that is the one that was approved
+        self.assertEqual((self.one()["state"], self.run_it()[0]), ("approved", 200))
+        self.write(spec={**GREET, "timeout_s": 21})
+        self.assertEqual(self.one()["state"], "changed")
+        self.assertIsNone(self.newest("other"))
+
+    def test_what_is_approved_is_what_was_looked_at(self):
+        word = self.write()[1]["hash"][:8]
+        self.write("echo something else")
+        for bad in (word, "", "1234567", self.one()["hash"][:7]):
+            self.assertNotEqual(self.approve(word=bad or "x")[0], 0, bad)
+        self.assertEqual(self.one()["state"], "new")
+
+    def test_the_page_must_mean_the_action_as_it_is(self):
+        self.write()
+        self.approve()
+        for bad in (None, "", "0" * 64):
+            self.assertEqual(self.run_it(hash=bad)[0], 409, bad)
+
+    def test_an_assistant_may_write_and_read_but_neither_run_nor_stop(self):
+        _, key = self.make("Ada")
+        self.assertEqual(self.write("sleep 30", key=key)[0], 200)
+        self.approve()
+        self.assertEqual(self.run_it(key=key)[0], 403)
+        run = self.run_it()[1]["run"]["id"]
+        self.assertEqual(self.call("POST", "/api/actions/stop", {"id": run}, key=key)[0], 403)
+        self.assertEqual(self.newest()["state"], "running")
+        self.assertEqual(self.call("GET", "/api/actions/runs?doc=Daily.md", key=key)[1]["runs"]["first"][0]["id"], run)
+        self.assertEqual(self.call("POST", "/api/actions/stop", {"id": run})[0], 200)
+        self.assertEqual((self.finished()["state"], self.newest()["why"]), ("failed", "You stopped it."))
+        self.assertEqual([self.call("POST", path, {"id": "lab/greet"})[0] for path in ("/api/actions/approve",)], [404])
+
+    def test_inputs_are_checked(self):
+        self.write()
+        self.approve()
+        for bad in ({"how often": "many"}, {"tone": "rude"}, {"who": "a\nb"}, {"who": 7}, {"who": "x" * 2001}, {"path": "/tmp"}):
+            self.assertEqual(self.run_it(bad)[0], 400, bad)
+        for bad in ({"node": ""}, {"node": "a\nb"}, {"inputs": []}):
+            self.assertEqual(self.run_it(**bad)[0], 400, bad)
+        self.assertEqual(self.run_it(doc="None.md")[0], 404)
+        self.assertEqual(self.run_it(ident="lab/none")[0], 409)
+        self.assertIsNone(self.newest())
+
+    def test_settings_are_checked(self):
+        spec = lambda *inputs, **more: {"title": "T", "inputs": list(inputs), **more}
+        for bad in ({}, [], {"title": " "}, spec(timeout_s=0), spec(timeout_s=True), spec(timeout_s=99999), spec(tilte="x"), spec("x"), spec({"name": "Path"}), spec({"name": "path"}), spec({"name": "ld preload"}),
+                    spec({"name": "id"}), spec({"name": "a b"}, {"name": "a-b"}), spec({"name": "a", "choices": []}), spec({"name": "a", "choices": ["x"], "default": "y"}), spec({"name": "a", "kind": "number", "default": "x"}),
+                    spec({"name": "a", "secret": True})):
+            self.assertEqual(self.write(spec=bad)[0], 400, bad)
+        for bad in ("greet", "../greet", "lab/../x", "Lab/greet", "lab/greet/x", "/lab/greet", ""):
+            self.assertEqual(self.write(ident=bad)[0], 400, bad)
+        self.assertEqual(self.write("  ")[0], 400)
+        self.assertEqual(self.call("GET", "/api/actions")[1]["actions"], [])
+
+    def test_a_link_out_of_the_folder_is_not_followed(self):
+        outside = self.dir / "outside"
+        outside.mkdir()
+        (outside / "action.json").write_text(json.dumps(GREET))
+        (outside / "run.sh").write_text("echo out")
+        (self.dir / "actions/lab").mkdir(parents=True)
+        (self.dir / "actions/lab/greet").symlink_to(outside)
+        self.assertEqual((self.one()["state"], self.write()[0], (outside / "run.sh").read_text()), ("broken", 400, "echo out"))
+
+    def test_failing_and_taking_long(self):
+        self.write("echo half; exit 3")
+        self.approve()
+        self.run_it()
+        run = self.finished()
+        self.assertEqual((run["state"], run["status"], run["output"]), ("failed", 3, "half\n"))
+
+    def test_one_node_runs_once_at_a_time_and_three_in_all(self):
+        self.write("sleep 20")
+        self.approve()
+        self.assertEqual([self.run_it(node=n)[0] for n in ("a", "a", "b", "c", "d")], [200, 409, 200, 200, 429])
+
+    def test_much_output_is_cut_and_odd_bytes_do_no_harm(self):
+        self.write("printf 'a\\xff\\0b\\n'; head -c 400000 /dev/zero | tr '\\0' x; echo; echo end")
+        self.approve()
+        self.run_it()
+        run = self.finished()
+        self.assertEqual((run["state"], run["output"][:4]), ("passed", "a\ufffdb\n"))
+        self.assertLess(len(run["output"]), 201_000)
+        self.assertIn("More was printed than is kept", run["output"])
+
+    def test_runs_are_kept_over_a_restart_and_go_along_with_a_renamed_document(self):
+        self.write("echo one")
+        self.approve()
+        self.run_it()
+        self.finished()
+        self.write("sleep 30", "lab/long")
+        self.approve("lab/long")
+        self.run_it(node="second", ident="lab/long")
+        self.assertEqual(self.call("POST", "/api/move", {"old": "Daily.md", "new": "Every day.md"})[0], 200)
+        self.assertEqual((self.newest(), self.newest(doc="Every%20day.md")["output"]), (None, "one\n"))
+        kept = json.loads((Path(self.server.tmp) / "state/action-runs.json").read_text())
+        self.assertEqual(sorted(kept), ["Every day.md\nfirst", "Every day.md\nsecond"])
+        again = Server(env_extra=self.env, state={"action-runs": kept})
+        self.addCleanup(again.stop)
+        runs = json.loads(again.request("GET", "/api/actions/runs?doc=Every%20day.md", None)[1])["runs"]
+        self.assertEqual((runs["first"][0]["state"], runs["second"][0]["state"], runs["second"][0]["why"]), ("passed", "failed", "The writer was restarted while it ran."))
+
+    def test_the_template_is_a_good_one(self):
+        blank = self.call("GET", "/api/actions/template")[1]
+        self.assertEqual(self.write(blank["script"], "examples/say-hello", json.loads(blank["action_json"]))[0], 200)
+        self.approve("examples/say-hello")
+        self.assertIn("run: examples/say-hello", blank["document"])
+        self.assertIn("```action", blank["guide"])
+        self.run_it({"name": "Sam", "times": "2", "tone": "loud"}, ident="examples/say-hello")
+        self.assertEqual(self.finished()["output"], "HELLO, SAM!\nHELLO, SAM!\n")
+
+
+class Without(unittest.TestCase):
+    def test_a_writer_that_was_not_set_up_for_it_has_no_actions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for env in ({}, {"WRITER_ACTIONS_DIR": folder}, {**SCHOOL_ENV, "WRITER_ACTIONS_DIR": folder, "WRITER_ACTIONS_RUNNER": "true"}):
+                server = Server(token="t" * 40 if "SCHOOL_MODE" in env else None, env_extra=env)
+                try:
+                    self.assertEqual(server.request("GET", "/api/actions", None, headers={"Authorization": "Bearer " + "t" * 40} if "SCHOOL_MODE" in env else {})[0], 404)
+                finally:
+                    server.stop()
+
+
+@unittest.skipUnless(shutil.which("bwrap") and subprocess.run(["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"], capture_output=True).returncode == 0, "no sandbox here")
+class Sandbox(unittest.TestCase):
+    def run_it(self, script, timeout_s=20, hold=None, **env):
+        process = subprocess.Popen([sys.executable, str(REPO / "tools/run_action.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        process.stdin.write(json.dumps({"script": script, "env": env, "timeout_s": timeout_s}).encode() + b"\n")
+        process.stdin.flush()
+        if hold is not None:
+            time.sleep(hold)
+            process.stdin.close()
+        out = process.stdout.read().decode()
+        status = process.wait()
+        process.stdout.close()
+        if hold is None:
+            process.stdin.close()
+        return status, out
+
+    def test_it_sees_nothing_of_the_machine(self):
+        self.assertEqual(self.run_it('ls -A /home /root /etc/passwd "$HOME" 2>/dev/null; env | cut -d= -f1 | sort | tr "\\n" " "', X="1")[1].split(), "/work: HOME LANG PATH PWD SHLVL X _".split())
+        with socket.socket() as own:      # something here that would answer
+            own.bind(("127.0.0.1", 0))
+            own.listen()
+            self.assertIn("refused", self.run_it(f"exec 3<>/dev/tcp/127.0.0.1/{own.getsockname()[1]}")[1])
+        self.assertIn("Read-only", self.run_it("touch /usr/x")[1])
+        self.assertLess(int(self.run_it("ls -d /proc/[0-9]* | wc -l")[1]), 10)
+
+    def test_status_time_and_stop(self):
+        self.assertEqual(self.run_it("exit 7")[0], 7)
+        self.assertEqual(self.run_it("sleep 30", timeout_s=1)[0], 124)
+        self.assertEqual(self.run_it("sleep 30", hold=1)[0], 130)
+
+
+if __name__ == "__main__":
+    unittest.main()

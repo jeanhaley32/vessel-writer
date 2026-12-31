@@ -6,7 +6,7 @@ import { drawLinks } from "../doclinks.js?v=cf1";
 import { api } from "./api.js?v=n2";
 import { drawFigures } from "./figures.js?v=n4F";
 import { isFigure } from "./figure-store.js?v=n1K";
-import { PreviewNotes } from "./preview-notes.js?v=n9F";
+import { PreviewNotes } from "./preview-notes.js?v=n10F";
 import { placeIn } from "./rebase.js?v=n2";
 import { mapBlocks, stamp } from "./source-map.js?v=n2";
 import { Tables } from "./tables.js?v=n1";
@@ -24,15 +24,16 @@ export class Reading {
   preview = false;      // the rendered view is wanted
   version = null;       // the earlier version on show: { hash, at, content }
   notes = localStorage.getItem(NOTES_KEY) === "1";      // the Notes switch
+  actions = null;      // draws action nodes (action-nodes.js), where the page has them
 
   // `article` shows what is read and `bar` names an earlier version; `onChange()` is told when what is on show changes.
   // `embeds` draws the figures a document embeds. `figures` is what can be done with them (figure-actions.js), null where
   // that part is switched off.
-  constructor({ article, bar, documents, notice, onChange, embeds, figures }) {
+  constructor({ article, bar, documents, notice, onChange, embeds, figures, action }) {
     this.#article = article; this.#bar = bar; this.#documents = documents; this.#notice = notice; this.#onChange = onChange;
     this.#embeds = embeds; this.#figures = figures;
     this.#tables = new Tables(article);
-    this.#notes = new PreviewNotes(article, { documents, notice, redraw: () => this.#draw(), figure: figures && (() => figures.pick()) });
+    this.#notes = new PreviewNotes(article, { documents, notice, redraw: () => this.#draw(), pick: { figure: figures && (() => figures.pick()), action } });
     bar.querySelector(".back").onclick = () => this.back();
     bar.querySelector(".restore").onclick = () => this.restore();
     article.addEventListener("click", (e) => { if (e.target.matches("input[data-task]") && !this.#tick(e.target)) e.preventDefault(); });
@@ -90,8 +91,8 @@ export class Reading {
   #draw() {
     clearTimeout(this.#timer);
     const session = this.#documents.active, article = this.#article;
-    // A redraw would take the table from under a column being dragged, or a note's box from under its typing. It can wait.
-    if (this.preview && !this.version && (this.#tables.dragging || this.#notes.busy) && article.dataset.path === session?.path) {
+    // A redraw would take the table from under a column being dragged, or a box from under its typing. It can wait.
+    if (this.preview && !this.version && (this.#tables.dragging || this.#notes.busy || this.actions?.busy) && article.dataset.path === session?.path) {
       this.#timer = setTimeout(() => this.#draw(), RENDER_AFTER_MS);
       return;
     }
@@ -109,7 +110,7 @@ export class Reading {
 
   #render(path, text) {
     const article = this.#article, top = article.scrollTop, code = codeLanguage(path, text);
-    const held = article.contains(document.activeElement) && document.activeElement.dataset.task;      // a box ticked by keyboard
+    const at = article.contains(document.activeElement) && document.activeElement, held = at && at.dataset.task;      // a box ticked by keyboard
     article.dataset.path = path;
     this.#drawn = text;
     if (code) article.replaceChildren(codeBlock(text, code));
@@ -126,9 +127,11 @@ export class Reading {
       drawFigures(article, { save: this.#figures && ((source, nth) => this.#figures.saveBlock(source, nth)) });
       // where the lines cannot be told, nothing is added from here and no note is shown
       if (blocks && stamp(article, blocks)) this.#notes.draw(source, { notes: this.notes });
+      this.actions?.draw(article, path);
     }
     article.scrollTop = top;
     if (held) article.querySelector(`input[data-task="${held}"]`)?.focus({ preventScroll: true });
+    else if (at && at !== document.activeElement) (at.isConnected ? at : at.id && document.getElementById(at.id))?.focus?.({ preventScroll: true });      // a node's field or button
   }
 
   // Writes what a box now shows into its line, as an edit of the editor's own. False when that line cannot be told for sure.

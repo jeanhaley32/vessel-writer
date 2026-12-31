@@ -50,14 +50,14 @@ function without(text, from, to) {
 }
 
 export class PreviewNotes {
-  #article; #documents; #notice; #redraw; #figure;
+  #article; #documents; #notice; #redraw; #pick;
   #text = "";        // the text the view was drawn from
   #box = null;       // the box being typed in
 
-  // `article` is the rendered view; `redraw()` draws it again from the document as it now is. `figure()` resolves with the
-  // markdown of a figure to add, or null.
-  constructor(article, { documents, notice, redraw, figure }) {
-    this.#article = article; this.#documents = documents; this.#notice = notice; this.#redraw = redraw; this.#figure = figure;
+  // `article` is the rendered view; `redraw()` draws it again from the document as it now is. `pick` has a function for
+  // each thing in the menu that is chosen from a list (a figure, an action), which resolves with its markdown, or null.
+  constructor(article, { documents, notice, redraw, pick }) {
+    this.#article = article; this.#documents = documents; this.#notice = notice; this.#redraw = redraw; this.#pick = pick;
     article.addEventListener("pointermove", (e) => {
       const text = article.querySelector(":scope > [data-from]");
       article.classList.toggle("at-left", !!text && e.clientX < text.getBoundingClientRect().left + LEFT_PX);
@@ -138,10 +138,10 @@ export class PreviewNotes {
         item.hidden = item.dataset.for === "list" ? !inList : item.dataset.for === "tasks" ? !tasks : inList;
       }
       menu.onPicked = (kind) => {
-        if (kind !== "figure") { this.#begin(gap, place, kind); return; }
+        if (!this.#pick[kind]) { this.#begin(gap, place, kind); return; }
         // a dialog, which the menu would take the focus from until it has closed
         const was = this.#text;
-        menu.addEventListener("openchangecomplete", () => this.#addFigure(place.at, was), { once: true });
+        menu.addEventListener("openchangecomplete", () => this.#addPicked(kind, place.at, was), { once: true });
       };
       menu.api.open({ anchor: add });
     };
@@ -172,11 +172,11 @@ export class PreviewNotes {
     box.focus();
   }
 
-  // `was`: the text `at` is a place in, for the view may be drawn again while the figure is chosen.
-  async #addFigure(at, was) {
-    const path = this.#article.dataset.path, embed = await this.#figure();
-    if (!embed || this.#article.dataset.path !== path) return;
-    if (this.#add(at, embed, false, was)) this.#redraw();
+  // `was`: the text `at` is a place in, for the view may be drawn again while it is chosen.
+  async #addPicked(kind, at, was) {
+    const path = this.#article.dataset.path, block = await this.#pick[kind]();
+    if (!block || this.#article.dataset.path !== path) return;
+    if (this.#add(at, block, false, was)) this.#redraw();
   }
 
   #addItem(at, value, like, step, boxed) {

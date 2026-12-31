@@ -1,0 +1,12 @@
+{
+  "title": "Say hello",
+  "about": "What it does and why, in a sentence or two. The owner reads this before approving it.",
+  "inputs": [
+    {"name": "name", "about": "Who is greeted. In the script this is $NAME.", "default": "world", "required": true},
+    {"name": "times", "about": "A space becomes _ in the script, small letters become capitals.", "kind": "number", "default": "1"},
+    {"name": "tone", "about": "With choices the owner picks from a list.", "choices": ["plain", "loud"], "default": "plain"}
+  ],
+  "timeout_s": 30,
+  "good": "Shown when it passes, that is, when the script ends with status 0.",
+  "bad": "Shown when it fails: any other status."
+}

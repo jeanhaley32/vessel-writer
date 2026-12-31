@@ -70,6 +70,7 @@ Documents open rendered, and you can add to them right there or switch to plain 
 - **Books.** Read a folder as a book and export it as an EPUB.
 - **Panes.** Put documents, or VS Code and a document, beside each other by dragging their tabs ([how](docs/next.md#panes-beside-each-other)).
 - **Several assistants.** Each with a name, a key and an inbox of its own ([how](docs/assistants.md)).
+- **Action nodes.** A button in a document that runs a script you approved, in a sandbox, with its variables on the page ([how](docs/actions.md)).
 - **Code tours.** The model walks you through a change it made, in VS Code inside the page ([how](docs/code-tour.md)).
 - **Phone and tablet.** The same page, laid out for a small screen.
 

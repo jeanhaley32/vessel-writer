@@ -1,0 +1,151 @@
+// Browser test: action nodes and a page's variables (static/next/action-nodes.js, backend/extensions/actionnodes.py). All invented.
+//   node tests/next_actions.test.mjs <playwright-core dir> <chromium> [folder for screenshots]
+import { createRequire } from "node:module";
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const [pwDir, chromiumPath, shots] = process.argv.slice(2);
+const { chromium } = createRequire(pwDir + "/")("playwright-core");
+const REPO = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const UVICORN = process.env.UVICORN || path.join(REPO, ".venv/bin/uvicorn");
+const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const failures = [];
+const same = (what, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); console.log(ok ? "ok" : "FAIL", what, ok ? "" : JSON.stringify(got)); if (!ok) failures.push({ what, got, want }); };
+const port = await new Promise((ok) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
+const root = fs.mkdtempSync(path.join(tmpdir(), "nextactions-")), base = `http://127.0.0.1:${port}/`;
+const env = { ...process.env, WRITER_ROOT: root + "/docs", WRITER_STATE_DIR: root + "/state", WRITER_CLIENTLOG: root + "/c.log", LISTEN_INJECT_URL: "http://127.0.0.1:9/",
+  WRITER_ASSISTANT_NAME: "Helper", WRITER_OWNER_NAME: "Sam", WRITER_OPENS_IN: "", WRITER_ACTIONS_DIR: root + "/actions",
+  WRITER_ACTIONS_RUNNER: `python3 ${root}/runner.py`, WRITER_ACTIONS_APPROVED: root + "/ok.json", WRITER_ACTIONS_APPROVE_HINT: "Say: approve {id} {hash}" };
+for (const name of ["WRITER_GUEST", "SCHOOL_MODE", "WRITER_FEATURES_OFF", "WRITER_TOKEN", "WRITER_RELAY_CHAT"]) delete env[name];
+fs.writeFileSync(root + "/runner.py", `import json, os, subprocess, sys, threading
+job = json.loads(sys.stdin.readline())
+child = subprocess.Popen(["bash", "-c", job["script"]], env={"PATH": os.environ["PATH"], **job["env"]}, stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True)
+def gone():
+    sys.stdin.read()
+    os.killpg(child.pid, 9)
+threading.Thread(target=gone, daemon=True).start()
+sys.exit(child.wait() % 256)
+`);
+const server = spawn(UVICORN, ["app:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", String(port), "--log-level", "warning", "--timeout-graceful-shutdown", "1"], { cwd: REPO, stdio: "ignore", env });
+const send = async (method, url, body, key) => { const r = await fetch(base + url, { method, headers: { "Content-Type": "application/json", ...(key && { Authorization: "Bearer " + key }) }, body: body && JSON.stringify(body) }); return r.ok ? r.json() : r.status; };
+async function until(get, want, ms = 10000) {
+  let got;
+  for (const end = Date.now() + ms; Date.now() < end; await pause(100)) { got = await get().catch((e) => String(e).slice(0, 200)); if (JSON.stringify(got) === JSON.stringify(want)) return want; }
+  return got;
+}
+
+
+const GREET = { title: "Greet somebody", about: "Says hello.", inputs: [{ name: "who", default: "you" }, { name: "how often", kind: "number", default: "1" }, { name: "tone", choices: ["plain", "loud"] }], good: "They were greeted.", bad: "Nobody was there." };
+const propose = (id, script, spec = GREET) => send("POST", "api/actions/propose", { id, script, action_json: JSON.stringify(spec) });
+const approve = async (id) => { const { hash } = await send("GET", "api/actions/one?id=" + id); execFileSync("python3", [path.join(REPO, "tools/approve_action.py"), id, hash.slice(0, 8)], { env }); };
+const WRONG = ["Two nodes on this page have the id a. Give one another.", "Two nodes on this page have the id a. Give one another.", 'It needs a line "id: a-name", of small letters, digits and -.', "There is no such action.", "It does not ask for colour. Take that line out of the block."];
+const text = async (doc = "Daily.md") => (await send("GET", "api/doc?path=" + doc)).content;
+
+let browser;
+try {
+  for (let i = 0; i < 80; i++) { try { if ((await fetch(base + "api/tree")).ok) break; } catch {} await pause(250); }
+  await propose("lab/greet", 'for ((n = 1; n <= HOW_OFTEN; n++)); do echo "$n $TONE: $WHO"; done; sleep 0.6; echo done; [ "$WHO" != nobody ]');
+  await approve("lab/greet");
+  await propose("lab/slow", "echo waiting; sleep 60", { title: "Take long" });
+  await approve("lab/slow");
+  await propose("lab/fresh", "echo new", { title: "Not looked at", about: "Prints a word." });
+  const start = "# Daily\n\nWhat I run.\n\n```variables\nwho: Sam\n```\n\nFirst this.\n\n```action\nid: hello\nrun: lab/greet\n```\n\nThen that.\n\n```action\nid: long\nrun: lab/slow\n```\n\nThe end.\n";
+  await send("PUT", "api/doc", { path: "Daily.md", content: start });
+  browser = await chromium.launch({ executablePath: chromiumPath });
+  const page = await browser.newPage({ viewport: { width: 1500, height: 1100 } }), errors = [];
+  page.setDefaultTimeout(8000);
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(base + "next?doc=Daily.md", { waitUntil: "load" });
+  const node = (id) => page.locator(`#preview .action-node[aria-label="Action: ${id}"]`), hello = node("Greet somebody"), long = node("Take long");
+  const chip = (n) => n.locator(".chip").innerText(), field = (name) => hello.getByLabel(name, { exact: true });
+
+  // ---- drawn, with the page's variables ----
+  same("both nodes are drawn", await until(() => page.locator("#preview .action-node").count(), 2), 2);
+  same("a field has the page's value, or the action's", [await field("who").inputValue(), await field("how often").inputValue(), await field("tone").inputValue(), await hello.getByText("from the page").count()], ["Sam", "1", "plain", 1]);
+  same("it is ready", [await chip(hello), await hello.locator("footer span").innerText()], ["Ready", "Not run yet"]);
+  if (shots) await page.screenshot({ path: path.join(shots, "actions-ready.png") });
+
+  // ---- run ----
+  await hello.getByRole("button", { name: "Run", exact: true }).click();
+  same("what it prints is there while it runs", await until(async () => [await chip(hello), await hello.locator(".out").innerText()], ["Running", "1 plain: Sam\n"]), ["Running", "1 plain: Sam\n"]);
+  same("and how it ended", await until(async () => [await chip(hello), await hello.locator(".out").innerText(), await hello.locator(".says").innerText()], ["Passed", "1 plain: Sam\ndone\n", "They were greeted."]), ["Passed", "1 plain: Sam\ndone\n", "They were greeted."]);
+  same("the document is as it was", await text() === start, true);
+
+  // ---- a value of its own, typed and run at once ----
+  await field("how often").fill("2");
+  await hello.getByRole("button", { name: "Run again" }).click();
+  same("what was just typed is what runs", await until(() => hello.locator(".out").innerText(), "1 plain: Sam\n2 plain: Sam\ndone\n"), "1 plain: Sam\n2 plain: Sam\ndone\n");
+  same("and is a line in the block", await until(async () => (await text()).includes("id: hello\nrun: lab/greet\nhow often: 2\n```"), true), true);
+  await until(() => chip(hello), "Passed");
+  await field("who").fill("nobody");
+  await page.keyboard.press("Tab");
+  same("the next field keeps the focus", await until(async () => { await pause(500); return page.evaluate(() => document.activeElement.id); }, "action-hello-how_often"), "action-hello-how_often");
+  await hello.getByRole("button", { name: "Run again" }).click();
+  same("a failure says so", await until(async () => [await chip(hello), await hello.locator(".says").innerText()], ["Failed", "Nobody was there."]), ["Failed", "Nobody was there."]);
+  await hello.getByRole("button", { name: "Use the page's" }).click();
+  same("the page's value is back", [await until(() => field("who").inputValue(), "Sam"), (await until(async () => (await text()).includes("who: nobody"), false))], ["Sam", false]);
+
+  // ---- the page's variables ----
+  const vars = page.locator("#preview .action-variables");
+  await vars.getByLabel("who", { exact: true }).fill("Alex");
+  await page.keyboard.press("Enter");
+  await page.locator("#preview h1").click();
+  same("every node takes it up", [await until(() => field("who").inputValue(), "Alex"), await until(async () => (await text()).includes("```variables\nwho: Alex\n```"), true)], ["Alex", true]);
+  await vars.getByLabel("Name of a new variable").fill("tone");
+  await vars.getByLabel("Its value").fill("loud");
+  await vars.getByRole("button", { name: "Add" }).click();
+  same("a new one too", await until(() => field("tone").inputValue(), "loud"), "loud");
+  await vars.getByRole("button", { name: "Remove tone" }).click();
+  same("and it can go", await until(() => field("tone").inputValue(), "plain"), "plain");
+
+  // ---- typing is not lost to somebody else's edit ----
+  await field("who").click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("ander");
+  await send("POST", "api/doc/edit", { path: "Daily.md", ops: [{ op: "replace", anchor: "The end.", text: "The very end." }] });
+  await pause(1200);
+  same("what is being typed stays", [await field("who").inputValue(), await page.evaluate(() => document.activeElement.id)], ["Alexander", "action-hello-who"]);
+  await page.keyboard.press("Enter");
+  same("and the edit is drawn after", await until(() => page.locator("#preview").getByText("The very end.").count(), 1), 1);
+
+  // ---- stop, and another page ----
+  const other = await browser.newPage({ viewport: { width: 390, height: 800 } });
+  await other.goto(base + "next?doc=Daily.md", { waitUntil: "load" });
+  await long.getByRole("button", { name: "Run", exact: true }).click();
+  const there = other.locator('#preview .action-node[aria-label="Action: Take long"]');
+  same("another device sees it run", await until(async () => [await there.locator(".chip").innerText(), await there.locator(".out").innerText()], ["Running", "waiting\n"]), ["Running", "waiting\n"]);
+  same("nothing is wider than a phone", await other.evaluate(() => { const at = document.querySelector("#preview"); return at.scrollWidth <= at.clientWidth; }), true);
+  if (shots) await other.screenshot({ path: path.join(shots, "actions-phone.png") });
+  await there.getByRole("button", { name: "Stop" }).click();
+  same("and can stop it", await until(async () => [await chip(long), await long.locator(".says").innerText()], ["Failed", "You stopped it."]), ["Failed", "You stopped it."]);
+  await other.close();
+
+  // ---- changed since it was approved ----
+  await propose("lab/greet", 'echo "$WHO, your keys please"');
+  same("it waits, and says how it is approved", await until(async () => [await chip(hello), await hello.getByRole("button", { name: "Run again" }).isDisabled(), /^Say: approve lab\/greet [0-9a-f]{8}$/.test(await hello.locator(".waits code").innerText())], ["Changed", true, true]), ["Changed", true, true]);
+  same("what changed is shown", await until(() => hello.locator(".about ins").allInnerTexts(), ['+echo "$WHO, your keys please"\n']), ['+echo "$WHO, your keys please"\n']);
+  if (shots) await page.screenshot({ path: path.join(shots, "actions-changed.png") });
+  await approve("lab/greet");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  same("approved elsewhere, it can run", await until(() => hello.getByRole("button", { name: "Run again" }).isEnabled(), true), true);
+
+  // ---- put in, and written wrong ----
+  await page.locator("#preview .note-gap button").last().evaluate((b) => { b.scrollIntoView({ block: "center" }); b.click(); });
+  await page.locator('#add-menu [value="action"]').click();
+  await page.getByRole("option", { name: /Not looked at/ }).or(page.locator("dialog[open], [data-open]").getByText(/Not looked at/)).first().click();
+  await page.keyboard.press("Enter");
+  same("one is added at the end", await until(async () => (await text()).endsWith("```action\nid: fresh\nrun: lab/fresh\n```\n"), true), true);
+  same("and waits to be approved", await until(async () => chip(node("Not looked at")), "Not approved"), "Not approved");
+  await send("PUT", "api/doc", { path: "Bad.md", content: "# Bad\n\n```action\nid: a\nrun: lab/greet\n```\n\n```action\nid: a\nrun: lab/greet\n```\n\n```action\nrun: lab/greet\n```\n\n```action\nid: b\nrun: lab/none\n```\n\n```action\nid: c\nrun: lab/greet\ncolour: red\n```\n" });
+  await page.evaluate(() => window.vesselNext.documents.open("Bad.md"));
+  same("each mistake is said", await until(() => page.locator("#preview .action-node").evaluateAll((all) => all.map((el) => (el.querySelector(".waits p") ?? el.querySelector(".says")).textContent)), WRONG), WRONG);
+  same("and none of them can run", await page.locator("#preview .action-node .btn:enabled").count(), 0);
+  same("no errors", errors, []);
+} catch (e) { failures.push({ what: "the test itself", got: String(e.stack).slice(0, 900) }); console.log("FAIL", e.stack); }
+finally { await browser?.close(); server.kill(); fs.rmSync(root, { recursive: true, force: true }); }
+console.log(failures.length ? `${failures.length} failed` : "all good");
+process.exit(failures.length ? 1 : 0);

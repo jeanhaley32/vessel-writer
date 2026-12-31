@@ -41,7 +41,7 @@ import { Listening } from "./listening.js?v=n2";
 import { noteExtensions } from "./notes.js?v=n2";
 import { Parts } from "./parts.js?v=n4";
 import { sizeRail } from "./rail-width.js?v=n1";
-import { Reading, versionRows } from "./reading.js?v=n22";
+import { Reading, versionRows } from "./reading.js?v=n23";
 import { Ruler } from "./ruler.js?v=n5";
 import { SlidingPane } from "./slide.js?v=n6";
 import { showExtension } from "./show-marks.js?v=n3";
@@ -51,6 +51,8 @@ import { Spread } from "./spread.js?v=sr2";
 import { Trail } from "./trail.js?v=tr3";
 import { Assistants } from "./assistants.js?v=as1";
 import { Room } from "./room.js?v=rm6";
+import { ActionNodes } from "./action-nodes.js?v=an1";
+import { ActionStore } from "./action-store.js?v=an1";
 import { setUpCopyCode } from "./copy-code.js?v=cc2";
 import { SidePane } from "./side.js?v=n8";
 import { SmallScreen } from "./small.js?v=s7";
@@ -259,7 +261,7 @@ figureView.addEventListener("layout", layFigure);
 $("#source-toggle").addEventListener("pressedchange", (e) => queueMicrotask(() => { if ((e.detail.value === true) !== figureView.sourceShown) figureView.showSource(e.detail.value === true); }));
 
 // ---- reading: the rendered view and earlier versions ----
-const reading = new Reading({ article: $("#preview"), bar: $("#version-bar"), documents, notice, embeds, figures: figureActions, onChange() {
+const reading = new Reading({ article: $("#preview"), bar: $("#version-bar"), documents, notice, embeds, figures: figureActions, action: () => actionNodes.pick(), onChange() {
   const figure = !reading.version && isFigure(documents.active?.path);
   figureView.show(figure ? documents.active : null);
   $("#work").hidden = reading.covering && !figure;
@@ -342,6 +344,19 @@ const beside = (name, hooks = {}) => {
 
 // ---- comments ----
 const commentStore = new CommentStore(outer?.events);
+
+// ---- action nodes: blocks in a document that run something (docs/actions.md) ----
+const actionStore = new ActionStore(commentStore), actionNodes = new ActionNodes(actionStore, { documents, notice, choose: (what) => choose(what) });
+const actionItem = $("#add-menu .needs-actions"), actionPlace = document.createComment("");
+actionItem.replaceWith(actionPlace);      // back once the server says there are actions
+actionNodes.settle = () => reading.freshen();
+actionNodes.onOffered = () => {
+  actionPlace.replaceWith(actionItem);
+  reading.actions = actionNodes;
+  reading.changed();
+  COMMANDS["Add an action"] = async () => { const block = await actionNodes.pick(); if (block && !window.vesselWriter.insertBlock(block)) notice("Open a markdown document to put it into."); };
+};
+actionStore.load();
 const marks = new CommentMarks(commentStore, { onOpen: (id) => comments.open(id), onChange: () => comments.draw() });
 // Each pane has its comments in the side of the page around it, which shows those of the pane in use: `outer.commentsFor` gives
 // a frame its own copy of the section, made here before anything is in it.

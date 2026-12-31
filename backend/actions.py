@@ -1,0 +1,194 @@
+"""What an action is: a folder <WRITER_ACTIONS_DIR>/<group>/<name> with action.json, which says what it asks for, and run.sh.
+
+An action runs only as it was approved. The approval holds a hash over both files and a copy of them; with one letter changed it
+is another action, and waits again. Approving is not something the writer's page or its routes can do: tools/approve_action.py
+does it, on the machine itself. A script an assistant writes is therefore only a proposal until the owner has said yes elsewhere.
+"""
+from __future__ import annotations
+
+import difflib
+import hashlib
+import json
+import os
+import re
+import time
+from pathlib import Path
+
+import siteconfig
+
+DIR = os.environ.get("WRITER_ACTIONS_DIR", "").strip()
+ROOT = Path(os.path.expanduser(DIR)) if DIR else None
+APPROVED = Path(os.path.expanduser(os.environ.get("WRITER_ACTIONS_APPROVED", "").strip() or str(siteconfig.STATE_DIR / "actions-approved.json")))
+ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}/[a-z0-9][a-z0-9-]{0,39}")
+INPUT = re.compile(r"[a-z][a-z0-9 _-]{0,29}")
+OWN_WORDS = ("id", "run")                                       # of a node's block, so no input may be called that
+OWN_VARIABLES = ("PATH", "HOME", "LANG", "IFS", "ENV", "PWD", "SHELL", "BASH_ENV", "SHELLOPTS", "BASHOPTS", "PS4")
+SCRIPT_CAP, SETTINGS_CAP, VALUE_CAP, INPUTS_MAX, TIMEOUT_MAX = 64_000, 16_000, 2_000, 20, 3600
+TEXTS = {"title": 80, "about": 600, "good": 200, "bad": 200}
+
+
+class Wrong(ValueError):
+    """What is wrong with an action, in words for whoever wrote it."""
+
+
+def variable(name: str) -> str:
+    """What an input is called in the script: "wrong tries" is $WRONG_TRIES."""
+    return re.sub(r"[ -]", "_", name).upper()
+
+
+def _value(spec: dict, value) -> str:
+    name = spec["name"]
+    if not isinstance(value, str) or len(value) > VALUE_CAP or re.search(r"[\x00-\x1f\x7f]", value):
+        raise Wrong(f"{name} must be one line of text, at most {VALUE_CAP} characters")
+    if "choices" in spec and value not in spec["choices"]:
+        raise Wrong(f"{name} must be one of: {', '.join(spec['choices'])}")
+    if spec.get("kind") == "number" and not re.fullmatch(r"-?\d{1,15}(\.\d{1,9})?", value):
+        raise Wrong(f"{name} must be a number")
+    if spec.get("required") and not value:
+        raise Wrong(f"{name} is needed")
+    return value
+
+
+def settings(text: str) -> dict:
+    """action.json, checked. A key it does not know is an error, so that a misspelt one is noticed."""
+    try:
+        found = json.loads(text)
+    except ValueError as exc:
+        raise Wrong(f"action.json is not valid JSON: {exc}") from None
+    if not isinstance(found, dict):
+        raise Wrong("action.json must be an object")
+    if unknown := set(found) - {*TEXTS, "inputs", "timeout_s"}:
+        raise Wrong(f"action.json has {', '.join(sorted(unknown))}, which means nothing here")
+    for key, cap in TEXTS.items():
+        if not isinstance(found.setdefault(key, ""), str) or len(found[key]) > cap:
+            raise Wrong(f"{key} must be text of at most {cap} characters")
+    if not found["title"].strip():
+        raise Wrong("title is needed")
+    timeout = found.setdefault("timeout_s", 60)
+    if type(timeout) is not int or not 1 <= timeout <= TIMEOUT_MAX:
+        raise Wrong(f"timeout_s must be a whole number from 1 to {TIMEOUT_MAX}")
+    inputs, names = found.setdefault("inputs", []), set()
+    if not isinstance(inputs, list) or len(inputs) > INPUTS_MAX:
+        raise Wrong(f"inputs must be a list of at most {INPUTS_MAX}")
+    for spec in inputs:
+        if not isinstance(spec, dict) or not isinstance(spec.get("name"), str) or not INPUT.fullmatch(spec["name"]):
+            raise Wrong("each input needs a name of small letters, digits, spaces, - and _, beginning with a letter")
+        name = spec["name"]
+        if unknown := set(spec) - {"name", "about", "default", "choices", "kind", "required"}:
+            raise Wrong(f"{name} has {', '.join(sorted(unknown))}, which means nothing here")
+        if name in OWN_WORDS or variable(name) in OWN_VARIABLES or variable(name).startswith(("LD_", "BASH_FUNC")):
+            raise Wrong(f"an input cannot be called {name}")
+        if variable(name) in names:
+            raise Wrong(f"two inputs would both be ${variable(name)}")
+        names.add(variable(name))
+        if "choices" in spec and not (isinstance(spec["choices"], list) and spec["choices"] and all(isinstance(c, str) and c for c in spec["choices"])):
+            raise Wrong(f"choices of {name} must be a list of texts")
+        if spec.get("kind", "text") not in ("text", "number") or not isinstance(spec.get("required", False), bool) or not isinstance(spec.get("about", ""), str):
+            raise Wrong(f"{name}: kind is text or number, required is true or false, about is text")
+        spec.setdefault("default", spec["choices"][0] if "choices" in spec else "")
+        _value({**spec, "required": False, **({} if spec["default"] else {"kind": "text"})}, spec["default"])
+    return found
+
+
+def environment(spec: dict, given: dict) -> dict[str, str]:
+    """What the script is run with: each input as it was given, else its default."""
+    if unknown := set(given) - {i["name"] for i in spec["inputs"]}:
+        raise Wrong(f"{', '.join(sorted(map(str, unknown)))}: this action does not ask for that")
+    return {variable(i["name"]): _value(i, given.get(i["name"], i["default"])) for i in spec["inputs"]}
+
+
+def fingerprint(files: dict[str, str]) -> str:
+    return hashlib.sha256(json.dumps([files["action.json"], files["run.sh"]]).encode()).hexdigest()
+
+
+def read(ident: str) -> dict[str, str]:
+    """Both files as they are now. Links are not followed out of the actions' folder."""
+    if ROOT is None or not ID.fullmatch(ident):
+        raise Wrong("there is no such action")
+    root, files = ROOT.resolve(), {}
+    for name, cap in (("action.json", SETTINGS_CAP), ("run.sh", SCRIPT_CAP)):
+        path = (root / ident / name).resolve()
+        if not path.is_relative_to(root) or not path.is_file():
+            raise Wrong(f"there is no {ident}/{name}")
+        if path.stat().st_size > cap:
+            raise Wrong(f"{name} is larger than {cap} bytes")
+        try:
+            files[name] = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            raise Wrong(f"{name} cannot be read as text") from None
+    return files
+
+
+def approvals() -> dict:
+    try:
+        return json.loads(APPROVED.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+
+
+def approve(ident: str, expected: str) -> str:
+    """Approves an action as it is on disk, if that is still what `expected` (the start of its hash) was said about."""
+    files = read(ident)
+    settings(files["action.json"])
+    now = fingerprint(files)
+    if len(expected) < 8 or not now.startswith(expected):
+        raise Wrong(f"{ident} is now {now[:8]}, not {expected}: look at it again")
+    kept = {**approvals(), ident: {"hash": now, "at": time.time(), "files": files}}
+    APPROVED.parent.mkdir(parents=True, exist_ok=True)
+    temporary = APPROVED.with_suffix(".tmp")
+    with open(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as out:
+        json.dump(kept, out, ensure_ascii=False)
+    os.replace(temporary, APPROVED)
+    return now
+
+
+def look(ident: str, kept: dict | None = None) -> dict:
+    """An action as it is now: {id, state, hash, ...}. The state is approved, changed (since it was approved), new or broken."""
+    before = (approvals() if kept is None else kept).get(ident)
+    try:
+        files = read(ident)
+        spec = settings(files["action.json"])
+    except Wrong as exc:
+        return {"id": ident, "state": "broken", "why": str(exc), "title": ident, "inputs": []}
+    now = fingerprint(files)
+    state = "approved" if before and before["hash"] == now else "changed" if before else "new"
+    return {"id": ident, "state": state, "hash": now, **spec, **({"approved_at": before["at"]} if before else {}), "files": files,
+            **({"before": before["files"], "diff": _changes(before["files"], files)} if state == "changed" else {})}
+
+
+def _changes(before: dict, now: dict) -> list[str]:
+    """What changed since the approval, a line each, beginning with "+", "-" or a space."""
+    lines = []
+    for name in ("run.sh", "action.json"):
+        found = list(difflib.unified_diff(before[name].splitlines(), now[name].splitlines(), lineterm="", n=2))[2:]
+        lines += [f"@ {name}", *(line for line in found if not line.startswith("@@"))] if found else []
+    return lines
+
+
+def everything() -> list[dict]:
+    """Every action there is, in order, without its files."""
+    if ROOT is None or not ROOT.is_dir():
+        return []
+    kept = approvals()
+    idents = sorted(f"{d.parent.name}/{d.name}" for d in ROOT.glob("*/*") if d.is_dir() and ID.fullmatch(f"{d.parent.name}/{d.name}"))
+    return [{k: v for k, v in look(i, kept).items() if k not in ("files", "before", "diff")} for i in idents]
+
+
+def propose(ident: str, action_json: str, script: str) -> dict:
+    """Writes an action down, new or over the one there is. It cannot run until it has been approved."""
+    if ROOT is None or not ID.fullmatch(ident):
+        raise Wrong("an action's id is group/name, of small letters, digits and -")
+    settings(action_json)
+    if not script.strip():
+        raise Wrong("the script is empty")
+    if len(script.encode()) > SCRIPT_CAP or len(action_json.encode()) > SETTINGS_CAP:
+        raise Wrong(f"the script may be {SCRIPT_CAP} bytes and action.json {SETTINGS_CAP}")
+    root, folder = ROOT.resolve(), ROOT / ident
+    if not folder.resolve().is_relative_to(root):
+        raise Wrong("that folder is a link to somewhere else")
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, text in (("action.json", action_json), ("run.sh", script)):
+        temporary = folder / f".{name}.tmp"
+        temporary.write_text(text, encoding="utf-8")
+        os.replace(temporary, folder / name)
+    return look(ident)
