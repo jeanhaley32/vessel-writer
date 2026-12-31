@@ -37,8 +37,8 @@ async def _ask(asked: dict) -> dict:
     if not isinstance(said, dict):
         raise HTTPException(502, "the keeper of the secrets does not answer")
     if "wrong" in said:
-        text = str(said["wrong"])[:300]
-        raise HTTPException(409, "the keeper refused" if asked.get("value") and asked["value"] in text else text)
+        text = str(said["wrong"])
+        raise HTTPException(409, "the keeper refused" if asked.get("value") and asked["value"] in text else text[:300])
     return said
 
 

@@ -234,7 +234,7 @@ class Actions(Set):
         self.approve()
         self.run_it()
         run = self.finished()
-        self.assertEqual((run["state"], run["output"][:4]), ("passed", "a\ufffdb\n"))
+        self.assertEqual((run["state"], run["output"][:5]), ("passed", "a\ufffd\ufffdb\n"))
         self.assertLess(len(run["output"]), 201_000)
         self.assertIn("More was printed than is kept", run["output"])
 
@@ -291,7 +291,8 @@ class Secrets(Set):
         self.assertEqual(self.secret("keep", value="s3cret-value")[0], 200)
         self.assertEqual(json.loads(self.kept.read_text())["site-key"]["value"], "s3cret-value")
         status, said = self.call("GET", "/api/secrets")
-        self.assertEqual((status, said), (200, {"secrets": [{"name": "site-key", "at": 1, "for": ["lab/login"]}]}))
+        self.assertEqual((status, [(s["name"], sorted(s), s["for"]) for s in said["secrets"]]), (200, [("site-key", ["at", "for", "name"], ["lab/login"])]))
+        self.assertNotIn("v" * 20, json.dumps(self.secret("keep", value="v" * 400)[1]))
         status, said = self.secret("keep", value="another-value")
         self.assertEqual((status, "another-value" in json.dumps(said)), (409, False))      # this keeper's words had it in them
         self.assertEqual(self.secret("keep", value="another-value", replace=True)[0], 200)
@@ -346,6 +347,20 @@ class Keeper(unittest.TestCase):
             self.assertEqual((ask(do="forget", **name), ask(do="names")), ({"ok": True}, {"secrets": []}))
             for bad in ({"do": "keep", "name": "../x", "value": "long-enough", **one}, {"do": "give", "names": ["a-key"], **one}, {"do": "x", **name}, {}, []):
                 self.assertIn("wrong", ask(**bad) if isinstance(bad, dict) else {"wrong": ""})
+
+
+class Blanking(unittest.TestCase):
+    def test_no_value_gets_through_however_the_output_is_cut(self):
+        sys.path.insert(0, str(REPO / "tools"))
+        from run_action import Blanker
+        long = "github_pat_" + "aB3/" * 21
+        wrapped = subprocess.run(["base64"], input=long.encode(), capture_output=True).stdout
+        cases = [({"a": "abcdef", "b": "defghi"}, b"x abcdefghi y", b"x [a] y"), ({"a": "abcdef", "b": "abcdefgh"}, b"abcdefgh abcdef.", b"[b] [a]."), ({"a": "aaaaaa"}, b"aaaaaaaa b", b"[a] b"),
+                 ({"a": "abcdef"}, b"abcde abcdeabcdef abc", b"abcde abcde[a] abc"), ({"a": long}, b"<" + wrapped + b">", b"<[a]=\n>"), ({"a": "p/q r+s"}, b"p%2Fq%20r%2Bs", b"[a]")]
+        for secrets, printed, wanted in cases:
+            for size in range(1, len(printed) + 1):
+                blank = Blanker(secrets)
+                self.assertEqual(b"".join(blank(printed[i:i + size]) for i in range(0, len(printed), size)) + blank.rest(), wanted, size)
 
 
 class Without(unittest.TestCase):

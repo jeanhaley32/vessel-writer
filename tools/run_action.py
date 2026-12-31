@@ -27,7 +27,8 @@ import sys
 import time
 import urllib.parse
 
-KEPT = ("PATH", "HOME", "USER", "LANG", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")      # of this program's own environment
+KEPT = ("PATH", "HOME", "USER", "LANG", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "WRITER_SECRETS_DIR")      # of this program's own environment
+LINE, WAITING_MAX = 76, 1 << 16      # where base64 ends a line; what is held back at most
 LIMITS = ("MemoryMax=2G", "MemorySwapMax=0", "TasksMax=256", "CPUQuota=400%")
 
 
@@ -70,25 +71,45 @@ class Blanker:
     def __init__(self, secrets: dict):
         self.labels, self.waiting = {}, b""
         for name, value in secrets.items():
-            for form in (value, urllib.parse.quote(value, safe=""), base64.b64encode(value.encode()).decode().rstrip("=")):
+            encoded = base64.b64encode(value.encode()).decode().rstrip("=")
+            for form in (value, urllib.parse.quote(value, safe=""), encoded, "\n".join(encoded[i:i + LINE] for i in range(0, len(encoded), LINE))):
                 self.labels[form.encode()] = f"[{name}]".encode()
-        self.found = re.compile(b"|".join(map(re.escape, sorted(self.labels, key=len, reverse=True))))
+        self.found = re.compile(b"(?=(" + b"|".join(map(re.escape, sorted(self.labels, key=len, reverse=True))) + b"))")
         self.longest = max(map(len, self.labels))
 
     def __call__(self, piece: bytes) -> bytes:
         data = self.waiting + piece
         hold = next((i for i in range(max(0, len(data) - self.longest + 1), len(data)) if any(v.startswith(data[i:]) for v in self.labels)), len(data))
-        out, at = [], 0
+        spans = self.spans(data, hold)
+        if spans and spans[-1][1] > hold:      # another may begin within it: it waits as a whole
+            hold = spans.pop()[0]
+        said, self.waiting = self.blanked(data[:hold], spans), data[hold:]
+        return said if len(self.waiting) <= WAITING_MAX else said + self.rest()
+
+    def spans(self, data: bytes, until: int) -> list:
+        """[from, to, label] of all there is to blank that begins before `until`; those that overlap are one."""
+        spans = []
         for match in self.found.finditer(data):
-            if match.start() >= hold:
+            start, end = match.start(), match.end(1)
+            if start >= until:
                 break
-            out += [data[at:match.start()], self.labels[match[0]]]
-            at = match.end()
-        self.waiting = data[max(hold, at):]
-        return b"".join([*out, data[at:max(hold, at)]])
+            if spans and start < spans[-1][1]:
+                spans[-1][1] = max(end, spans[-1][1])
+            else:
+                spans.append([start, end, self.labels[match[1]]])
+        return spans
+
+    @staticmethod
+    def blanked(data: bytes, spans: list) -> bytes:
+        out, at = [], 0
+        for start, end, label in spans:
+            out += [data[at:start], label]
+            at = end
+        return b"".join([*out, data[at:]])
 
     def rest(self) -> bytes:
-        return self.found.sub(lambda match: self.labels[match[0]], self.waiting)
+        data, self.waiting = self.waiting, b""
+        return self.blanked(data, self.spans(data, len(data)))
 
 
 def secrets(job: dict, keeper: list[str]) -> dict[str, str]:

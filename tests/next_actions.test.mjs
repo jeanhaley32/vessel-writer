@@ -255,6 +255,26 @@ try {
   same("another action has to be let", await until(() => says("again"), "This action may not have site-key yet."), "This action may not have site-key yet.");
   await step("again").getByRole("button", { name: "Let this action have it" }).click();
   same("and then may", await until(() => run("again").isEnabled(), true), true);
+  // the block names another action while a button or the form is there: neither may act for the one before
+  const kept = () => JSON.parse(fs.readFileSync(root + "/kept.json")), swap = (from, to) => send("POST", "api/doc/edit", { path: "Keys.md", ops: [{ op: "replace", anchor: `id: again\nrun: ${from}`, text: `id: again\nrun: ${to}` }] });
+  for (const id of ["lab/one", "lab/two"]) { await propose(id, "echo x", { ...ASKS, title: id }); await approve(id); }
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await swap("lab/again", "lab/one");
+  await until(() => step("again").locator("strong").innerText(), "lab/one");
+  await swap("lab/one", "lab/two");
+  await until(() => step("again").locator("strong").innerText(), "lab/two");
+  await step("again").getByRole("button", { name: "Let this action have it" }).click();
+  same("the action that is shown is the one that is let", await until(async () => kept()["site-key"].for, ["lab/login", "lab/again", "lab/two"]), ["lab/login", "lab/again", "lab/two"]);
+  await step("again").getByLabel("key", { exact: true }).selectOption({ label: "Add a secret…" });
+  await step("again").getByLabel("Name", { exact: true }).fill("site-key");
+  await step("again").getByLabel("Value", { exact: true }).fill("typed-for-two");
+  await step("again").getByRole("button", { name: "Keep it" }).click();
+  same("a name that is taken loses nothing", [await step("again").locator(".says").innerText(), await step("again").getByLabel("Value", { exact: true }).inputValue()], ["There is a secret called site-key already.", "typed-for-two"]);
+  await step("again").getByLabel("Name", { exact: true }).fill("");
+  await step("again").getByLabel("Value", { exact: true }).fill("");
+  await step("again").locator("strong").click();
+  await swap("lab/two", "lab/again");
+  same("the form goes with the action it was for", await until(async () => [await step("again").locator("strong").innerText(), await step("again").locator(".keeps").isVisible()], ["Log in again", false]), ["Log in again", false]);
   await step("login").getByRole("button", { name: "Replace…" }).click();
   await step("login").getByRole("button", { name: "Forget it" }).click();
   same("one that is forgotten stops both", await until(async () => [await run("login").isEnabled(), await run("again").isEnabled()], [false, false]), [false, false]);

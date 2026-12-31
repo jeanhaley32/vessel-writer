@@ -254,7 +254,7 @@ async def _read(process, run: dict) -> None:
 
     while True:
         piece = await process.stdout.read(8192)
-        said, room = decode(piece, final=not piece).replace("\r\n", "\n").replace("\x00", ""), OUTPUT_CAP - len(run["output"])
+        said, room = decode(piece, final=not piece).replace("\r\n", "\n").replace("\x00", "\ufffd"), OUTPUT_CAP - len(run["output"])
         if said and not cut:
             cut = len(said) > room
             run["output"] += said[:room] + "\n(More was printed than is kept.)\n" if cut else said

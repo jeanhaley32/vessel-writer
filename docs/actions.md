@@ -32,7 +32,7 @@ palette, puts a new one in.
 ### What has to pass first
 
 A node with `needs` cannot be run until every node it names has passed. A pass counts only while it is still true. It is taken back
-when the value of one of that node's inputs changes, when its script changes, when it runs again and fails, and when
+when the value of one of that node's inputs changes or its secret is replaced, when its script changes, when it runs again and fails, and when
 a step before it runs again; then it has to be run once more. So a check that passed for `site: test` does not
 let through what follows for `site: live`. It does not run out with time: yesterday's pass still counts.
 

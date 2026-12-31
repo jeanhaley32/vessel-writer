@@ -10,10 +10,10 @@ export function inputOf(values, page, { name, default: start }) {
 }
 
 export class Needs {
-  #nodes; #page; #action; #run;
+  #nodes; #page; #action; #run; #secret;
 
-  // `nodes`: id → its block's values, `page` the page's variables, `action(id)` and `run(node)` what is known of them now.
-  constructor(nodes, page, { action, run }) { this.#nodes = nodes; this.#page = page; this.#action = action; this.#run = run; }
+  // `nodes`: id → its block's values, `page` the page's variables, `action(id)`, `run(node)` and `secret(name)` what is known of them now.
+  constructor(nodes, page, { action, run, secret }) { this.#nodes = nodes; this.#page = page; this.#action = action; this.#run = run; this.#secret = secret; }
 
   get ids() { return [...this.#nodes.keys()]; }
   // What a node is called on the page; two with the same action are told apart by their ids.
@@ -47,6 +47,7 @@ export class Needs {
     if (run.state !== "passed") return run.state === "running" ? "is running" : "failed";
     if (run.action !== action.id || run.hash !== action.hash) return "ran with an earlier script";
     if (action.inputs.some((i) => run.inputs[i.name] !== inputOf(values, this.#page, i).value)) return "ran with other values";
+    if (action.inputs.some((i) => i.kind === "secret" && this.#secret(run.inputs[i.name])?.at > run.at)) return "ran before its secret was replaced";
     for (const before of listed(values)) {
       if (!this.#nodes.has(before) || this.#why(before, new Set([...above, id]))) return "waits for a step before it";
       if (this.#run(before).at > run.at) return "has to run again: a step before it did";

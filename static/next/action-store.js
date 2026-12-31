@@ -33,7 +33,7 @@ export class ActionStore extends EventTarget {
       this.keeper = keeper;      // whether there is somewhere to keep secrets
       this.offered = true;
     } catch { return; }      // the server has none
-    if (this.keeper && this.all.some((a) => a.inputs.some((i) => i.kind === "secret"))) await api("GET", "api/secrets").then(({ secrets }) => { this.#secrets = new Map(secrets.map((s) => [s.name, s.for])); }, () => { this.#secrets = null; });
+    if (this.keeper && this.all.some((a) => a.inputs.some((i) => i.kind === "secret"))) await api("GET", "api/secrets").then(({ secrets }) => { if (asked === this.#asked) this.#secrets = new Map(secrets.map((s) => [s.name, s])); }, () => { if (asked === this.#asked) this.#secrets = null; });
     await Promise.all([...this.#runs.keys()].map((doc) => this.#read(doc)));
     this.#changed();
   }
@@ -53,7 +53,7 @@ export class ActionStore extends EventTarget {
     const { run } = await api("POST", "api/actions/run", { doc, node, action: action.id, hash: action.hash, inputs, needs });
     this.#run({ ...run, length: 0 });
   }
-  // name → the actions that may have it, or null while the keeper has not answered. What a secret is, is never known here.
+  // name → { for: the actions that may have it, at: when it was kept }, or null while the keeper has not answered. What a secret is, is never known here.
   get secrets() { return this.#secrets; }
   async secret(does, body) { await api("POST", "api/secrets/" + does, body); await this.load(); }
   async approve(id, hash, said) { await api("POST", "api/actions/approve", { id, hash, said }); await this.load(); }
