@@ -36,6 +36,7 @@ from pycrdt import Doc, Text
 
 import auth
 import commentfollow
+import commenttables
 import exporter
 import guest
 import school
@@ -70,6 +71,8 @@ if siteconfig.GUEST and not auth.enabled():
     raise SystemExit("vessel-writer: WRITER_GUEST needs WRITER_TOKEN, which is how its owner and assistant are told from others")
 if school.enabled() and school.missing_settings():
     raise SystemExit("vessel-writer: SCHOOL_MODE needs " + ", ".join(school.missing_settings()))
+if siteconfig.comments_store_problem():
+    raise SystemExit("vessel-writer: " + siteconfig.comments_store_problem())
 vfs = VFS(ROOT)
 comments.bind_documents(vfs.find)
 boards.bind_documents(lambda path: vfs.find(path, live_only=True))
@@ -231,6 +234,7 @@ def _purge_document(path: str) -> None:
     loop, with no wait between the two, so that no save lands between them."""
     vfs.purge(path)
     _end_session(path)
+    registry.fire("on_purged", vfs=vfs, path=path)
 
 
 def _named(path: str, folder: bool = False) -> str:
@@ -1669,3 +1673,5 @@ def _carry_renames() -> None:
 
 
 _carry_renames()
+if siteconfig.COMMENTS_STORE == "both":      # once every document has the name it keeps
+    comments.bind_tables(commenttables.CommentTables(vfs))

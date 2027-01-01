@@ -30,8 +30,8 @@ relayd annotate shape) therefore still works, unchanged, with line-wide spans.
 Bounded, and persisted off the writing path. A comment is commentary on a
 draft in flight rather than a record, but a restart is not the owner deciding
 he is done with it, and losing one mid-draft reads as the feature being
-broken. Nothing here is called from on_save, so the small state write cannot
-cost a save. The per-path cap is the relevance bar: a producer that floods a
+broken. Nothing here writes that state from on_save, so it cannot cost a
+save. The per-path cap is the relevance bar: a producer that floods a
 document gets 429 rather than burying the text it is commenting on.
 """
 from __future__ import annotations
@@ -42,6 +42,7 @@ import logging
 import os
 import re
 import shlex
+import sqlite3
 import threading
 import time
 import unicodedata
@@ -91,6 +92,7 @@ _subscribers: dict[asyncio.Queue, str] = {}      # each with whose it is: "owner
 _guest_subscribers: set[asyncio.Queue] = set()
 _find_document = None      # set by the app: path -> the document's own path, or None when there is none
 _apply_proposal = None     # set by the app: makes a proposal's change to the stored or live text
+_tables = None             # set by the app where WRITER_COMMENTS_STORE is "both": the comments in the index (commenttables.py)
 
 
 def bind_documents(lookup):
@@ -103,6 +105,14 @@ def bind_editor(apply):
     _apply_proposal = apply
 
 
+def bind_tables(tables):
+    """The file is what counts: the tables are filled from it, whatever they held."""
+    global _tables
+    _tables = tables
+    _tables.write(_by_path, _meta)
+    _tables.log_differences(_by_path, _meta)
+
+
 def listeners() -> int:
     """How many streams are there to hear what is published."""
     return len(_subscribers)
@@ -110,6 +120,8 @@ def listeners() -> int:
 
 def _persist():
     statefile.save(_STATE, {"by_path": _by_path, "meta": _meta})
+    if _tables:
+        _tables.write(_by_path, _meta)
 
 
 def _publish(event: dict, between: str | None = None):
@@ -811,6 +823,20 @@ async def open_counts():
     return {"counts": {path: len(open_) for path in _by_path if (open_ := _doc_comments(path))}}
 
 
+@router.get("/api/comments/store")
+async def compare_store(request: Request):
+    """For a nightly check: whether the index holds the same comments as the file. Says where they differ, never what
+    they say."""
+    if _tables is None:
+        raise HTTPException(status_code=404, detail="comments are kept in the file alone")
+    if getattr(request.state, "role", None) != "owner":
+        raise HTTPException(status_code=403, detail="only the owner can do this")
+    try:
+        return _tables.report(_by_path, _meta)
+    except (sqlite3.Error, TimeoutError, ValueError) as e:
+        raise HTTPException(status_code=503, detail=f"the comments in the index could not be read: {e}")
+
+
 @router.get("/api/comments/stream")
 async def stream(request: Request):
     guest = _is_guest(request)
@@ -900,6 +926,21 @@ def _on_repath(documents: dict, **_):
         _follow_move(old, new)
 
 
+def _name_taken_or_freed(path: str):
+    """The file goes by names and has nothing to change; the tables go by documents."""
+    if _tables and (path in _by_path or path in _meta):
+        _tables.write(_by_path, _meta)
+
+
+def _on_save(vfs=None, path=None, **_):
+    if _tables and _tables.waiting_for(path):
+        _on_loop(_name_taken_or_freed, path)
+
+
+def _on_purged(vfs=None, path=None, **_):
+    _on_loop(_name_taken_or_freed, path)
+
+
 def _remember_loop():
     global _loop
     _loop = asyncio.get_running_loop()
@@ -907,6 +948,8 @@ def _remember_loop():
 
 registry.on("on_board_deleted", _on_board_deleted)
 registry.on("on_purge", _on_purge)
+registry.on("on_purged", _on_purged)
+registry.on("on_save", _on_save)
 registry.on("on_move", _on_move)
 registry.on("on_repath", _on_repath)
 router.add_event_handler("startup", _remember_loop)

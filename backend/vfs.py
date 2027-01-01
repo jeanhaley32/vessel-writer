@@ -12,6 +12,7 @@ to read without touching this app.
 """
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import os
@@ -66,6 +67,8 @@ RETENTION_VERSIONS = 12 * 3600 // VERSION_CADENCE_S   # 12h work / 30s = 1440
 # A markdown heading line and its words, and the fence around code, whose "#" lines are not headings.
 HEADING = re.compile(r" {0,3}#{1,6}[ \t]+(.*)")
 FENCE = re.compile(r" {0,3}(```|~~~)")
+
+BUSY_TIMEOUT_MS = 5000      # how long a statement waits for another process that is writing to the index
 
 MAX_PATH_CHARS = 512
 MAX_PATH_SEGMENTS = 24
@@ -180,7 +183,7 @@ class VFS:
         self.db = sqlite3.connect(self.root / "index.sqlite", check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.execute("PRAGMA busy_timeout=5000")
+        self.db.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
         self.db.executescript(SCHEMA)
         # migrate older DBs that predate the deleted_at tombstone column
         cols = [r[1] for r in self.db.execute("PRAGMA table_info(documents)").fetchall()]
@@ -193,6 +196,21 @@ class VFS:
     def close(self) -> None:
         with self._lock:
             self.db.close()
+
+    @contextlib.contextmanager
+    def connection(self, patience: float):
+        """The index's connection, for a module that keeps tables of its own in it. Waits at most `patience` seconds for
+        its turn (or TimeoutError), and as long again for another process that is writing."""
+        if not self._lock.acquire(timeout=patience):
+            raise TimeoutError("the index is in use")
+        try:
+            self.db.execute(f"PRAGMA busy_timeout={int(patience * 1000)}")
+            try:
+                yield self.db
+            finally:
+                self.db.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+        finally:
+            self._lock.release()
 
     # --- reads ---
     @_locked

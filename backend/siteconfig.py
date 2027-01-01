@@ -36,6 +36,17 @@ WRITER_ROOT = _path("WRITER_ROOT", DATA / "writing")
 STATE_DIR = _path("WRITER_STATE_DIR", DATA / "state")
 CLIENTLOG = _path("WRITER_CLIENTLOG", DATA / "client.log")
 
+# Where comments are kept (docs/one-database.md): in comments.json alone, or in the index database as well, which is then
+# compared with the file.
+COMMENTS_STORE = os.environ.get("WRITER_COMMENTS_STORE", "").strip() or "files"
+
+
+def comments_store_problem() -> str:
+    """Why this installation's WRITER_COMMENTS_STORE cannot be had, or ""."""
+    if COMMENTS_STORE == "database":
+        return "WRITER_COMMENTS_STORE=database is not built yet: use files or both"
+    return "" if COMMENTS_STORE in ("files", "both") else f"WRITER_COMMENTS_STORE is {COMMENTS_STORE!r}: use files or both"
+
 
 def _real(path: str) -> str:
     return os.path.realpath(os.path.expanduser(path))
