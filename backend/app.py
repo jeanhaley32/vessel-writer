@@ -43,6 +43,7 @@ import mergework
 import personas
 import pycrdt
 import siteconfig
+import snapshotlock
 import textclean
 import textdiff
 from blobstore import BlobDamaged
@@ -90,6 +91,7 @@ async def blob_damaged(request: Request, exc: BlobDamaged):
                                    "changed. An earlier version may still be whole: see its history."}, status_code=500)
 
 
+app.add_middleware(snapshotlock.Middleware)      # the innermost: only what the others let through
 app.add_middleware(textclean.Middleware)
 app.add_middleware(features.FeatureGate)
 app.add_middleware(guest.GuestGate)

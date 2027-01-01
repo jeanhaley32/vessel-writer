@@ -10,6 +10,11 @@ content. Everything lives under `$WRITER_ROOT` (`blobs/`, `index.sqlite`, and a
 `manifest.json` of path to hash), so the corpus can be read and backed up
 without the app running.
 
+Comments, chats, uploads and the other state are JSON and files under `$WRITER_STATE_DIR`. One change can touch the index and
+then a state file (a move takes its comments along), so a backup must not read the two at different moments: take an exclusive
+`flock` on `$WRITER_STATE_DIR/snapshot.lock`, make a file system snapshot, let go, and back the snapshot up
+(`backend/snapshotlock.py`). Requests that change something wait for it, at most 15 seconds.
+
 No name in a path begins or ends with a space: each segment is stripped. A store
 that holds such names from before is renamed when the server starts. A name that
 is taken gets a number. Versions, comments, boards, workspaces, books, hidden
