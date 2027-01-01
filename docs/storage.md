@@ -14,6 +14,8 @@ Comments, chats, uploads and the other state are JSON and files under `$WRITER_S
 then a state file (a move takes its comments along), so a backup must not read the two at different moments: take an exclusive
 `flock` on `$WRITER_STATE_DIR/snapshot.lock`, make a file system snapshot, let go, and back the snapshot up
 (`backend/snapshotlock.py`). Requests that change something wait for it, at most 15 seconds.
+With `WRITER_COMMENTS_STORE=both` the index holds a second copy of the comments, which is compared with their file
+([one-database.md](one-database.md)).
 
 No name in a path begins or ends with a space: each segment is stripped. A store
 that holds such names from before is renamed when the server starts. A name that
@@ -37,6 +39,7 @@ backend/
   exporter.py       document downloads and zip exports (GET /api/export)
   vfs.py            the virtual filesystem over the blobs (SQLite + manifest)
   blobstore.py      content-addressed blob store
+  commenttables.py  the comments' second copy, in the index
   extensions/       features that hook in rather than edit the core:
     ingestion.py      Postgres + Qdrant recall
     comments.py       inline comments and threads
