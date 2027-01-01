@@ -40,13 +40,13 @@ const elsewhere = `http://127.0.0.1:${other.address().port}`;
 const root = fs.mkdtempSync(path.join(tmpdir(), "nextstatus-"));
 const file = (name) => path.join(root, name);
 fs.mkdirSync(file("session")); fs.mkdirSync(file("bin"));
-const RULE = "─".repeat(40), terminal = (prompt = "") => fs.writeFileSync(file("pane"), `${RULE}\n❯ ${prompt}\n${RULE}\n`);
+const RULE = "─".repeat(40), terminal = (prompt = "", under = "") => fs.writeFileSync(file("pane"), `${RULE}\n❯ ${prompt}\n${RULE}\n${under}`);
 terminal();
 fs.writeFileSync(file("typed"), "");
 fs.writeFileSync(file("bin/tmux"), `#!/bin/sh
 case "$1" in
   capture-pane) cat "${file("pane")}" ;;
-  send-keys) if [ "$4" = "-l" ]; then echo "$5" >> "${file("typed")}"; else
+  send-keys) if [ "$4" = "Escape" ]; then echo Escape >> "${file("typed")}"; elif [ "$4" = "-l" ]; then echo "$5" >> "${file("typed")}"; else
       last=$(tail -n 1 "${file("typed")}"); kind=\${last%% *}; sed -i "1i Set \${kind#/} to \${last#* }" "${file("pane")}"; fi ;;
 esac
 `, { mode: 0o755 });
@@ -223,6 +223,21 @@ try {
   [true, true, true]);
   await shot("narrow");
   await page.setViewportSize({ width: 1440, height: 860 });
+
+  // ---- Escape in the chat ----
+  if (!await page.locator(".chat textarea").isVisible()) await page.keyboard.press("Control+j");
+  await page.evaluate(() => { window.escapes = 0; document.addEventListener("keydown", (e) => { if (e.key === "Escape") window.escapes++; }); });
+  const before = typed().length, escape = async () => { await page.focus(".chat textarea"); await page.keyboard.press("Escape"); };
+  await page.fill(".chat textarea", "half typed");
+  terminal("", "  bypass permissions on · esc to interrupt\n");
+  await escape();
+  await page.getByText("Rodin was stopped. What you sent meanwhile is next.").waitFor({ timeout: 4000 });
+  same("Escape in the chat stops the assistant, and nothing else hears it", [typed().slice(before), await page.evaluate(() => window.escapes), await page.inputValue(".chat textarea")], [["Escape"], 0, "half typed"]);
+  await pause(2100);
+  terminal();
+  await escape();
+  await becomes("an idle one is left alone, and the page has the key", () => page.evaluate(() => window.escapes), 1, 4000);
+  same("nothing was typed", typed().length, before + 1);
 
   // ---- switched off, and no relay ----
   await send("POST", "api/features", { set: { listening: false, status: false, activity: false } });

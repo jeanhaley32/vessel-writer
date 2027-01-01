@@ -33,7 +33,7 @@ const plain = (text) => text.split("\n").map((line) => {
 });
 
 export class ChatPane {
-  #root; #talk; #list; #box; #images = []; #quote = ""; #saveFigure;
+  #root; #talk; #list; #box; #images = []; #quote = ""; #saveFigure; #stop;
   #rows = new Map();      // message → its element
   #following = true;
   #heard = null;               // stops listening to the conversation before
@@ -41,9 +41,9 @@ export class ChatPane {
   #draftKey = DRAFT;
 
   // `root` is the pane, `assistant` the name for the headings. `saveFigure(source)` makes a figure of a drawn block (figures.js),
-  // where there are figures.
-  constructor(root, conversation, { assistant, notice, saveFigure = null }) {
-    this.#root = root; this.notice = notice; this.#saveFigure = saveFigure;
+  // where there are figures. `stop(conversation)` cuts off what its assistant is doing and answers whether there was anything.
+  constructor(root, conversation, { assistant, notice, saveFigure = null, stop = async () => false }) {
+    this.#root = root; this.notice = notice; this.#saveFigure = saveFigure; this.#stop = stop;
     this.#list = root.querySelector(".talk"); this.#box = root.querySelector("textarea");
     root.tabIndex = -1;      // a click anywhere in it keeps the focus in the chat
     setInterval(() => { if (this.#talk.state === "offline") this.#showState(); }, 1000);      // the countdown
@@ -208,6 +208,13 @@ export class ChatPane {
     this.#root.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); });
     this.#root.addEventListener("drop", (e) => { if (e.dataTransfer.files.length) { e.preventDefault(); this.#attach(e.dataTransfer.files); } });
     this.#root.querySelector(".quoted button").onclick = () => this.#quoted("");
+    this.#root.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing && !e.repeat && !e.defaultPrevented) this.#escape(e); });
+  }
+
+  // Escape is for the assistant while it works, and for the rest of the page (a pane that is out, the page alone) when it does not.
+  async #escape(e) {
+    e.stopPropagation(); e.preventDefault();
+    if (!await this.#stop(this.#talk)) document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   }
 
   #takes(files) { const images = imageFiles(files); return [...files].filter((file) => images.includes(file) || isPdf(file)); }

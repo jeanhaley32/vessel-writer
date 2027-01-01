@@ -10,6 +10,9 @@ session on an API key has a context and no plan.
 The model and effort can be changed too, where WRITER_ASSISTANT_TMUX names the tmux session the assistant's terminal runs
 in (WRITER_ASSISTANT_TMUX_SOCKET too, when it runs on a tmux server of its own, tmux -L): the page picks from the lists this module gives it, and the matching /model or /effort command is typed there. It is typed only at an
 empty prompt, and what the terminal answered is what the page is told.
+
+There the owner can also stop what the assistant is doing, as Escape does in the terminal: the turn is cut off, and the
+messages that wait are taken next. Escape is sent only while a turn runs: at an idle prompt, twice, it opens a menu.
 """
 from __future__ import annotations
 
@@ -22,6 +25,8 @@ import time
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
+
+import personas
 
 from . import registry, transcript
 
@@ -41,6 +46,8 @@ FALLBACK = tuple({"id": i, "name": "", "efforts": list(efforts)} for i, efforts 
     ("claude-sonnet-4-6", _NO_XHIGH), ("claude-opus-4-6", _NO_XHIGH)))
 MODEL_ID = re.compile(r"claude-[a-z0-9-]{1,60}")
 _typing = asyncio.Lock()
+AGAIN_S = 2          # a second Escape sooner than this is the same press, not one for the message that is taken next
+_stopped_at = 0.0
 _seen = (None, None, {})          # (path, mtime, answer): a poll that finds nothing new reads nothing
 
 
@@ -187,6 +194,28 @@ async def change(request: Request, body: dict):
             if said and (said != earlier or turn > 4):       # the same answer again looks like the one still showing
                 return {"said": said[-1]}
     raise HTTPException(504, "the terminal did not confirm it; open the terminal to see what it is asking")
+
+
+def at_work(pane: str) -> bool:
+    """Whether the terminal says, in the line under the prompt, that Escape would cut a turn off."""
+    return "esc to interrupt" in re.split(r"^\s*─{10,}.*$", pane, flags=re.M)[-1]
+
+
+@router.post("/api/assistant/stop")
+async def stop(request: Request):
+    """Cuts off the turn that runs. {"stopped": false} when there was none."""
+    global _stopped_at
+    _available()
+    if not TMUX:
+        raise HTTPException(404, "this writer cannot stop the assistant")
+    if getattr(request.state, "role", None) in ("guest", "student") or personas.current.get():
+        raise HTTPException(403, "only the owner can stop the assistant")
+    async with _typing:
+        if time.monotonic() - _stopped_at < AGAIN_S or not at_work(await asyncio.to_thread(_tmux, "capture-pane", "-p", "-t", TMUX)):
+            return {"stopped": False}
+        await asyncio.to_thread(_tmux, "send-keys", "-t", TMUX, "Escape")
+        _stopped_at = time.monotonic()
+    return {"stopped": True}
 
 
 registry.route(router)

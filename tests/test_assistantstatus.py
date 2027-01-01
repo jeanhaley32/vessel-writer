@@ -108,6 +108,31 @@ class AssistantStatusTest(unittest.TestCase):
             with mock.patch.object(status, "running", lambda: {"model": "claude-old-3"}):
                 self.assertEqual(status.models()[-1], {"id": "claude-old-3", "name": "", "efforts": list(status.EFFORTS)})   # a way back
 
+    def stop(self, shown, role=None):
+        typed = []
+
+        def tmux(*args):
+            return typed.append(args[-1]) or "" if args[0] == "send-keys" else shown
+        with mock.patch.object(status, "_tmux", tmux):
+            try:
+                return asyncio.run(status.stop(SimpleNamespace(state=SimpleNamespace(role=role))))["stopped"], typed
+            except HTTPException as e:
+                return e.status_code, typed
+
+    def test_escape_is_sent_only_while_a_turn_runs_and_once_for_a_press(self):
+        status._stopped_at = -60.0
+        working = pane().replace("permissions on", "permissions on · 1 shell · esc to interrupt")
+        self.assertEqual(self.stop(pane(above="it says esc to interrupt\n")), (False, []))
+        self.assertEqual(self.stop("Do you want to proceed?\n❯ 1. Yes\n  2. No\n"), (False, []))
+        for role in ("guest", "student"):
+            self.assertEqual(self.stop(working, role), (403, []))
+        self.assertEqual(self.stop(working), (True, ["Escape"]))
+        self.assertEqual(self.stop(working), (False, []))
+        status._stopped_at -= 60
+        was = status.personas.current.set({"name": "Juno"})
+        self.addCleanup(status.personas.current.reset, was)
+        self.assertEqual(self.stop(working), (403, []))
+
     def test_no_answer_is_said_to_be_no_answer(self):
         self.assertEqual(self.change({"model": "claude-sonnet-5-6"}, pane(), "Switch model?\n❯ 1. Yes\n")[0], 504)
 

@@ -92,6 +92,8 @@ What each part does and the rules it follows. The [README](../README.md) is the 
 
   The chat takes PDFs as well, up to 12 MB like the images: the assistant is told the file, and the transcript links to
   a download. A guest instance takes images only.
+- **Escape in the chat** stops what the assistant is doing, as it does in Claude Code; the messages sent meanwhile are
+  taken next. It needs `WRITER_ASSISTANT_TMUX`. While the assistant is idle the key does what it does elsewhere on the page.
 - **Inline comments.** The assistant anchors comments to exact quoted spans. Each
   comment opens a thread you can reply in, and you can start threads of your own
   on selected text. Comments are additive and resolvable, and resolving one

@@ -17,7 +17,7 @@ import { Books } from "./book-store.js?v=n1";
 import { BookBar } from "./books.js?v=cq2";
 import { Arrivals } from "./arrivals.js?v=n3";
 import { Talks } from "./talks.js?v=tk3";
-import { ChatPane } from "./chat.js?v=cs3";
+import { ChatPane } from "./chat.js?v=cs4";
 import { CommentMarks } from "./comment-marks.js?v=cq1";
 import { CommentStore } from "./comment-store.js?v=n6";
 import { CommentsPane, proposes } from "./comments.js?v=cq3";
@@ -457,7 +457,13 @@ function setUpChat() {
     const path = await figureActions.save(source);
     return path && (() => figureActions.insert(path));
   });
-  chat = new ChatPane($(".chat"), conversation, { assistant: name, notice, saveFigure });
+  const stop = async (talk) => {      // only the first assistant has a terminal to stop it in
+    if (talk !== conversation) return false;
+    const { stopped } = await api("POST", "api/assistant/stop").catch(() => ({ stopped: false }));
+    if (stopped) notice(`${name} was stopped. What you sent meanwhile is next.`);
+    return stopped;
+  };
+  chat = new ChatPane($(".chat"), conversation, { assistant: name, notice, saveFigure, stop });
   chat.say = (text, quote) => conversation.send(text, { quote });      // from another part of the page: always to the first assistant
 
   // ---- who is talked with ----
