@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from pathlib import Path
 
 import siteconfig
@@ -23,6 +24,7 @@ import textclean
 log = logging.getLogger("vessel-writer.statefile")
 
 STATE_DIR = siteconfig.STATE_DIR
+_untouchable: set[str] = set()      # names whose file could be neither read nor put aside
 
 
 def load(name: str, default):
@@ -35,11 +37,25 @@ def load(name: str, default):
     except FileNotFoundError:
         return default
     except (OSError, ValueError) as exc:
-        log.warning("state %s unreadable, starting empty (%s)", name, exc)
+        _put_aside(name, path, exc)
         return default
 
 
+def _put_aside(name: str, path: Path, why: Exception) -> None:
+    """A file that cannot be read may still hold everything but one byte. It keeps a name of its own, or the next save would write
+    the empty state over it. Where it cannot even be renamed, nothing is saved under its name until a restart."""
+    aside = path.with_name(f"{name}.unreadable-{time.time_ns()}")
+    try:
+        os.rename(path, aside)
+        log.error("state %s cannot be read (%s): put aside as %s, starting empty", name, type(why).__name__, aside.name)
+    except OSError as exc:
+        _untouchable.add(name)
+        log.error("state %s cannot be read (%s) nor put aside (%s): starting empty, and nothing is saved over it", name, type(why).__name__, exc)
+
+
 def save(name: str, value) -> None:
+    if name in _untouchable:
+        return
     try:
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         tmp = STATE_DIR / f"{name}.json.tmp"

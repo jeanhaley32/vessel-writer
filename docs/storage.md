@@ -17,6 +17,9 @@ then a state file (a move takes its comments along), so a backup must not read t
 With `WRITER_COMMENTS_STORE=both` the index holds a second copy of the comments, which is compared with their file
 ([one-database.md](one-database.md)).
 
+A state file that cannot be read is renamed to `<name>.unreadable-<time>` and the writer starts without it, so that what it held
+can still be rescued.
+
 No name in a path begins or ends with a space: each segment is stripped. A store
 that holds such names from before is renamed when the server starts. A name that
 is taken gets a number. Versions, comments, boards, workspaces, books, hidden
