@@ -109,15 +109,19 @@ export class Conversation extends EventTarget {
   }
 
   // ---- sending ----
-  // `images` are uploads ({ url, path, name }): the transcript shows the picture, the assistant is told the file. A send
+  // `images` are uploads ({ url, path, name }, and for a PDF `pdf`, what it was called): the transcript shows the picture or
+  // a link, the assistant is told the file. A send
   // that fails on the way is made again under the same id, which the relay takes once.
   async send(text, { quote = "", images = [] } = {}) {
     text = text.trim();
     if (this.state !== "open" || (!text && !images.length)) return false;
     const lines = (picture) => [text, ...images.map(picture)].filter(Boolean).join("\n");
-    const message = { role: "user", text: lines((i) => `![](${i.url})`), quote, t: Date.now(), status: "sending",
+    const message = { role: "user", text: lines((i) => (i.pdf ? `[${i.pdf}](${i.url})` : `![](${i.url})`)), quote, t: Date.now(), status: "sending",
       id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8) };
-    if (images.length) message.told = lines((i) => (i.path ? `[image attached, file on this box: ${i.path}]` : `[image attached: ${i.name} in this writer's uploads]`));
+    if (images.length) message.told = lines((i) => {
+      const what = i.pdf ? `PDF attached, ${i.pdf}` : "image attached";
+      return i.path ? `[${what}, file on this box: ${i.path}]` : `[${what}: ${i.name} in this writer's uploads]`;
+    });
     this.#add(message);
     return this.#deliver(message);
   }

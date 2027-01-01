@@ -1,9 +1,10 @@
-"""Pasted and dropped images.
+"""Pasted and dropped images, and PDFs given to the chat.
 
 An image is stored once, named by the hash of its bytes, so pasting the same
 screenshot twice costs nothing and a document that links it never goes stale.
 Only raster formats whose magic bytes check out are accepted. SVG is refused on
-purpose: served from the writer's own origin it could run script.
+purpose: served from the writer's own origin it could run script. A PDF is only
+ever given back as a download, for the same reason, and a guest instance takes none.
 
 The response carries both the URL the editor links to and the absolute path on
 this box, because the chat sends the path so Rodin can open the file. A guest
@@ -30,7 +31,7 @@ log = logging.getLogger("vessel-writer.uploads")
 UPLOAD_DIR = Path(os.path.expanduser(
     os.environ.get("WRITER_UPLOAD_DIR", str(statefile.STATE_DIR / "uploads"))))
 MAX_BYTES = 12 * 1024 * 1024
-NAME = re.compile(r"^[0-9a-f]{20}\.(png|jpg|gif|webp)$")
+NAME = re.compile(r"^[0-9a-f]{20}\.(png|jpg|gif|webp|pdf)$")
 
 router = APIRouter()
 
@@ -44,6 +45,8 @@ def _kind(data: bytes) -> str | None:
         return "gif"
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "webp"
+    if data.startswith(b"%PDF-") and not siteconfig.GUEST:
+        return "pdf"
     return None
 
 
@@ -57,7 +60,7 @@ async def upload(request: Request):
         raise HTTPException(413, "image too large")
     kind = _kind(data)
     if kind is None:
-        raise HTTPException(415, "only png, jpeg, gif and webp images are accepted")
+        raise HTTPException(415, "only png, jpeg, gif and webp images are accepted" + ("" if siteconfig.GUEST else ", and PDFs"))
     name = f"{hashlib.sha256(data).hexdigest()[:20]}.{kind}"
     path = UPLOAD_DIR / name
     if not path.exists():
@@ -76,8 +79,10 @@ def fetch(name: str):
     path = UPLOAD_DIR / name
     if not path.is_file():
         raise HTTPException(404, "not found")
-    return FileResponse(path, headers={"Cache-Control": "public, max-age=31536000, immutable",
-                                       "X-Content-Type-Options": "nosniff"})
+    headers = {"Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"}
+    if name.endswith(".pdf"):
+        headers |= {"Content-Disposition": f'attachment; filename="{name}"', "Content-Security-Policy": "sandbox"}
+    return FileResponse(path, headers=headers)
 
 
 registry.route(router)

@@ -210,6 +210,30 @@ try {
   await reload();
   same("and after a reload", await state(refused), [["sent", ""]]);
 
+  // a PDF: told as a file, shown as a link that downloads it. What the chat cannot take is said, and its name is not typed for it
+  const give = (how, name, type, text) => page.evaluate(([how, name, type, text]) => {
+    const data = new DataTransfer();
+    data.items.add(new File([text], name, { type }));
+    if (how === "paste") data.setData("text/plain", name);
+    const init = { bubbles: true, cancelable: true }, to = document.querySelector(how === "paste" ? ".chat textarea" : ".chat");
+    const event = how === "paste" ? new ClipboardEvent("paste", { ...init, clipboardData: data }) : new DragEvent("drop", { ...init, dataTransfer: data });
+    return !to.dispatchEvent(event);
+  }, [how, name, type, text]);
+  await page.fill(".chat textarea", "");
+  same("a copied PDF is taken, not its name", await give("paste", "my [tax] form.pdf", "application/pdf", "%PDF-1.7 one"), true);
+  await page.waitForSelector(".chat .images .pdf");
+  same("it waits under its name", await page.locator(".chat .images .pdf").innerText(), "my tax form.pdf");
+  await page.fill(".chat textarea", "read this"); await page.press(".chat textarea", "Enter");
+  await page.waitForSelector('.said.you[data-status="sent"]:has-text("read this")');
+  same("the PDF was told as a file", /^read this\n\[PDF attached, my tax form\.pdf, file on this box: \/\S+\/[0-9a-f]{20}\.pdf\]$/.test(relay.sent.at(-1).text), true);
+  const link = page.locator('.said.you:has-text("read this") a');
+  same("and is a link in the transcript", [await link.innerText(), await link.getAttribute("download")], ["my tax form.pdf", "my tax form.pdf"]);
+  same("any other file is not typed as its name", [await give("paste", "notes.docx", "application/msword", "x"), await page.inputValue(".chat textarea")], [true, ""]);
+  await page.getByText("Not attached: notes.docx. The chat takes pictures and PDFs.").waitFor({ timeout: 3000 });
+  await give("drop", "false.pdf", "application/pdf", "not one");
+  await page.getByText("upload failed (415)").waitFor({ timeout: 3000 });
+  same("and nothing waits", await page.locator(".chat .images > span").count(), 0);
+
   // one still on its way when the page was closed: not said to be sent, and not sent again unasked
   relay.sends = "hold";
   const unsent = relay.unsent.length;

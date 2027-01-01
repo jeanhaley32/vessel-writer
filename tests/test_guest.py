@@ -570,6 +570,9 @@ class GuestUploadTest(GuestLockdownBase):
             self.assertEqual((image.status, image.read()), (200, PNG + b"one"))
         self.assertNotIn(self.server.tmp, body)
 
+    def test_a_guest_gives_no_pdf(self):
+        self.assertEqual(self.raw("POST", "/api/upload", b"%PDF-1.7 one", "application/pdf")[0], 415)
+
     def test_the_page_tells_the_assistant_the_name_not_a_path(self):
         script = (Path(__file__).resolve().parent.parent / "static" / "panel.js").read_text()
         self.assertIn("a.path ?", script)

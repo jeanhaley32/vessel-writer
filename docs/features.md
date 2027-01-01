@@ -90,6 +90,8 @@ What each part does and the rules it follows. The [README](../README.md) is the 
 
 ## The collaborator (optional)
 
+  The chat takes PDFs as well, up to 12 MB like the images: the assistant is told the file, and the transcript links to
+  a download. A guest instance takes images only.
 - **Inline comments.** The assistant anchors comments to exact quoted spans. Each
   comment opens a thread you can reply in, and you can start threads of your own
   on selected text. Comments are additive and resolvable, and resolving one

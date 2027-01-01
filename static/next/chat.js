@@ -1,10 +1,13 @@
-// The chat pane: the transcript, the box to write in, and pictures to send along. What is said and how it travels is in
+// The chat pane: the transcript, the box to write in, and pictures and PDFs to send along. What is said and how it travels is in
 // conversation.js. Replies are markdown, cleaned by markdown.js; what you write is plain text.
 import { imageFiles, uploadImage } from "../images.js?v=cf1";
 import { drawFigures } from "./figures.js?v=n4F";
 
 const NEAR_END_PX = 40, DRAFT = "vwn_chat_draft";
 const PICTURE_LINE = /^!\[\]\((api\/upload\/[0-9a-f]{20}\.(?:png|jpg|gif|webp))\)$/;
+const PDF_LINE = /^\[([^\]\n]+)\]\((api\/upload\/[0-9a-f]{20}\.pdf)\)$/;
+const UPLOAD_MAX = 12 * 1024 * 1024;      // backend/extensions/uploads.py
+const isPdf = (file) => file.type === "application/pdf";
 const LINK = /\bhttps?:\/\/[^\s<>"')\]]*[^\s<>"')\].,;:!?]/g;
 
 function make(tag, props = {}, ...children) {
@@ -24,7 +27,8 @@ function linked(text) {
 }
 
 const plain = (text) => text.split("\n").map((line) => {
-  const picture = PICTURE_LINE.exec(line);
+  const picture = PICTURE_LINE.exec(line), pdf = PDF_LINE.exec(line);
+  if (pdf) return make("div", { className: "line" }, make("a", { href: pdf[2], download: pdf[1], textContent: pdf[1] }));
   return picture ? make("img", { className: "picture", src: picture[1], alt: "" }) : make("div", { className: "line" }, ...linked(line));
 });
 
@@ -193,24 +197,42 @@ export class ChatPane {
       this.#draft("");
       this.#images = []; this.#showImages(); this.#quoted("");
     });
-    box.addEventListener("paste", (e) => { if (imageFiles(e.clipboardData.files).length) { e.preventDefault(); this.#attach(e.clipboardData.files); } });
+    box.addEventListener("paste", (e) => {
+      const files = [...e.clipboardData.files], text = e.clipboardData.getData("text/plain").trim();
+      if (!files.length) return;
+      const onlyNames = !text || text === files.map((file) => file.name).join("\n");      // what a copied file is as text
+      if (!onlyNames && !this.#takes(files).length) return;
+      e.preventDefault();
+      this.#attach(files);
+    });
     this.#root.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); });
     this.#root.addEventListener("drop", (e) => { if (e.dataTransfer.files.length) { e.preventDefault(); this.#attach(e.dataTransfer.files); } });
     this.#root.querySelector(".quoted button").onclick = () => this.#quoted("");
   }
 
+  #takes(files) { const images = imageFiles(files); return [...files].filter((file) => images.includes(file) || isPdf(file)); }
+
   async #attach(files) {
-    for (const file of imageFiles(files)) {
-      try { this.#images.push(await uploadImage(file)); this.#showImages(); } catch (e) { this.notice(e.message); }
+    const taken = this.#takes(files), talk = this.#talk;
+    const left = [...files].filter((file) => !taken.includes(file));
+    if (left.length) this.notice(`Not attached: ${left.map((file) => file.name).join(", ")}. The chat takes pictures and PDFs.`);
+    for (const file of taken) {
+      if (file.size > UPLOAD_MAX) { this.notice(`${file.name} is too large: 12 MB at most.`); continue; }
+      try {
+        const sent = { ...await uploadImage(file), ...(isPdf(file) && { pdf: file.name.replace(/[[\]\s]+/g, " ").trim() || "file.pdf" }) };
+        (talk === this.#talk ? this.#images : this.#kept.get(talk).images).push(sent);      // another conversation may have taken the pane
+        this.#showImages();
+      } catch (e) { this.notice(e.message); }
     }
     this.#box.focus();
   }
 
   #showImages() {
     this.#root.querySelector(".images").replaceChildren(...this.#images.map((image) => {
-      const remove = make("button", { type: "button", title: "Remove this picture", ariaLabel: "Remove this picture", textContent: "×" });
+      const says = image.pdf ? `Remove ${image.pdf}` : "Remove this picture";
+      const remove = make("button", { type: "button", title: says, ariaLabel: says, textContent: "×" });
       remove.onclick = () => { this.#images = this.#images.filter((other) => other !== image); this.#showImages(); };
-      return make("span", {}, make("img", { src: image.url, alt: "" }), remove);
+      return make("span", {}, image.pdf ? make("span", { className: "pdf", textContent: image.pdf }) : make("img", { src: image.url, alt: "" }), remove);
     }));
   }
 

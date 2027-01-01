@@ -66,5 +66,6 @@
 .images:empty { display: none; }
 .images span { display: flex; align-items: flex-start; }
 .images img { height: 48px; max-width: 90px; object-fit: cover; border: 1px solid var(--rule); border-radius: var(--r); }
+.images .pdf { align-self: center; padding: var(--s-1) var(--s-2); border: 1px solid var(--rule); border-radius: var(--r); font-size: var(--fs-2); overflow-wrap: anywhere; }
 .quoted button, .images button { border: 0; background: none; padding: 0 var(--s-1); color: var(--ink-3); font: var(--fs-3)/1 var(--ui); cursor: pointer; }
 .chat:focus { outline: none; }
