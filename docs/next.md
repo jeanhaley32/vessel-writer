@@ -55,8 +55,8 @@ saying so. The View menu has the list, only the page, Focus, the whole screen, F
 download of everything, and "Details in the list" (each document's date and word count, which the current page's list
 shows in part: dates, always); the width ruler is at the top of the page; Save now is in the bottom bar, and the title in the bar renames the document.
 The list can fold into the left side and come out when the mouse reaches the edge (`slide.js`), and the assistant's
-live terminal is a tab beside the document (`terminal.js`). The list, the chat, the tickets and the terminal can each
-go to a window of their own (`parts.js`), which the writer's window then leaves out until it closes. The chat has a button for that, and one that lets it fill the page (`chat-fill.js`) until a document or another part is opened. Comments are in: marks that follow the text (here and in the rendered view), threads in the side pane with replies,
+live terminal is a tab beside the document (`terminal.js`). The list, the chat, the Room, the tickets and the terminal can each
+go to a window of their own (`parts.js`), which the writer's window then leaves out until it closes. The pane beside the document has a button for that at the end of its tabs, and one that lets it fill the page (`side-fill.js`) until a document is opened. Comments have no window: they stay with their document. Comments are in: marks that follow the text (here and in the rendered view), threads in the side pane with replies,
 resolve and restore, the assistant's notes, and writing one on a selection with a kind. A comment can propose a change
 (the text to put in place of its quote), which the other accepts or rejects; the current page shows only its words.
 Without the current page's margin

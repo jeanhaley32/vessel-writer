@@ -6,11 +6,8 @@
 .chat[data-state="offline"] .state { color: var(--bad); }
 .chat[data-state="offline"] .state::before { background: var(--bad); }
 
-.chat-head { flex: none; display: flex; align-items: center; gap: var(--s-1); padding-right: var(--s-2); border-bottom: 1px solid var(--rule); }
-.chat-head > .tool { flex: none; }
-.chat-with { flex: 1; min-width: 0; display: flex; gap: var(--s-1); padding: var(--s-2) var(--s-3); overflow-x: auto; }
+.chat-with { flex: none; display: flex; gap: var(--s-1); padding: var(--s-2) var(--s-3); overflow-x: auto; border-bottom: 1px solid var(--rule); }
 .chat-with[hidden] { display: none; }
-.chat-with[hidden] + .tool { margin-left: auto; }
 .chat-with button { position: relative; flex: none; min-height: 32px; padding: 0 var(--s-3); border: 1px solid transparent; border-radius: 99px; background: none; color: var(--ink-2); font: var(--fs-2) var(--ui); cursor: pointer; }
 .chat-with button:hover { background: var(--surface); }
 .chat-with button[aria-pressed="true"] { border-color: var(--rule); background: var(--surface); color: var(--ink); font-weight: 600; }
@@ -74,15 +71,3 @@
 .images .pdf { align-self: center; padding: var(--s-1) var(--s-2); border: 1px solid var(--rule); border-radius: var(--r); font-size: var(--fs-2); overflow-wrap: anywhere; }
 .quoted button, .images button { border: 0; background: none; padding: 0 var(--s-1); color: var(--ink-3); font: var(--fs-3)/1 var(--ui); cursor: pointer; }
 .chat:focus { outline: none; }
-
-/* ---- the chat over the whole page (chat-fill.js) ---- */
-.chat-fills #side { position: fixed; z-index: 38; top: var(--top-h, 44px); right: 0; bottom: calc(var(--status-h, 28px) + env(safe-area-inset-bottom, 0px)); left: 0; height: auto; background: var(--bg); }
-.chat-fills.kb-open #side { bottom: var(--kb, 0px); }
-.chat-fills #side > ui-tabs-list { display: none; }
-.chat-fills #drawer-right { transform: none !important; transition: none !important; box-shadow: none !important; }      /* moved, it would be what #side is placed in */
-.chat-fills .chat :is(.talk, form, .state) { width: min(100%, 820px); margin-inline: auto; }
-.part #chat-fill { display: none; }
-@media (max-width: 760px) {      /* a phone's chat has the page already; a window of its own may be as narrow, and keeps its way back */
-  .next:not(.part) :is(#chat-fill, #chat-window, #view [value="chat-fills"]) { display: none; }
-  .next:not(.part) .chat-head:has(> .chat-with[hidden]) { display: none; }
-}

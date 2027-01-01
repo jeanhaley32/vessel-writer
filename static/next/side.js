@@ -1,11 +1,13 @@
 // The pane beside the document. Each part in it (the chat, tickets, …) is a tab with a button in the top bar: the button
 // shows the part, or hides the pane when the part is already on show, and carries a mark for news while it is not.
-export class SidePane {
+export class SidePane extends EventTarget {
   #panes; #place; #tabs; #parts = new Map(); #whenOut;
 
   // `panes` is the ui-resizable the pane is in and `place` its index there. `whenOut(name)` runs when a part that is in a
   // window of its own is asked for.
+  // Tells "settled" when what it shows may have changed.
   constructor(panes, place, tabs, whenOut = () => {}) {
+    super();
     this.#panes = panes; this.#place = place; this.#tabs = tabs; this.#whenOut = whenOut;
     this.fold = null;      // the SlidingPane that folds this pane into the side, once there is one
     panes.addEventListener("layoutchange", () => this.#settle());
@@ -56,11 +58,13 @@ export class SidePane {
   show(name, take = true) {
     if (this.#parts.get(name).out) { this.#whenOut(name); return; }
     this.#tabs.value = name;
-    if (this.fold?.on) this.fold.show(true); else if (!this.open) this.#panes.api.expand(this.#place);
+    this.unfold();
     this.#settle();
     if (take) requestAnimationFrame(() => this.#parts.get(name).focus());
   }
 
+  // Open, with the part it had.
+  unfold() { if (this.fold?.on) this.fold.show(true); else if (!this.open) this.#panes.api.expand(this.#place); }
   hide() { if (this.fold?.on) this.fold.show(false); else this.#panes.api.collapse(this.#place); }
   toggle(name) { if (this.shows(name)) this.hide(); else this.show(name); }
 
@@ -80,6 +84,7 @@ export class SidePane {
         if (!shown && part.shown) part.onHide();
         part.shown = shown;
       }
+      this.dispatchEvent(new Event("settled"));
     });
   }
 }

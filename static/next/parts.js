@@ -6,7 +6,7 @@
 // Events, in the writer's own window: "out" { part }, "back" { part }, "open" { path } when a document was chosen in
 // the list's window, "morning" when the Morning page was asked for there, and "insert" { path } when a figure was to go
 // into the open document.
-export const PARTS = { documents: ["Document list", 340, 900], chat: ["Chat", 520, 900], tickets: ["Tickets", 520, 900], figures: ["Figures", 520, 900], terminal: ["Terminal", 960, 700] };
+export const PARTS = { documents: ["Document list", 340, 900], chat: ["Chat", 520, 900], room: ["Room", 520, 900], tickets: ["Tickets", 520, 900], figures: ["Figures", 520, 900], terminal: ["Terminal", 960, 700] };
 const MISSED_AFTER_MS = 4000, PING_MS = 2000;
 
 export class Parts extends EventTarget {
@@ -54,6 +54,7 @@ export class Parts extends EventTarget {
     } else if (data.kind === "gone") this.#back(data.part);
     else if (data.kind === "open") { this.#say({ kind: "taken" }); this.#tell("open", { path: data.path }); }
     else if (data.kind === "morning") { this.#say({ kind: "taken" }); this.#tell("morning", {}); }
+    else if (data.kind === "place") { this.#say({ kind: "taken" }); this.#tell("place", data.place); }
     else if (data.kind === "insert") this.#tell("insert", { path: data.path });
   }
 
@@ -78,6 +79,9 @@ export class Parts extends EventTarget {
 
   // In the list's window: the document opens in the writer's own window, and where there is none, in a new one.
   openDocument(path) { this.#ask({ kind: "open", path }, "?doc=" + encodeURIComponent(path)); }
+
+  // In the Room's window: a place in a document, { path, quote }.
+  openPlace(place) { this.#ask({ kind: "place", place }, "?doc=" + encodeURIComponent(place.path)); }
 
   // The same for the Morning page.
   openMorning() { this.#ask({ kind: "morning" }, "?morning"); }

@@ -1,5 +1,5 @@
-// Browser test: the chat over the whole page, and the buttons for that and for its own window (static/next/chat-fill.js, parts.js). All invented.
-//   node tests/next_chat_fill.test.mjs <playwright-core dir> <chromium> [folder for screenshots]
+// Browser test: the pane beside the document over the whole page, and the buttons for that and for a window of its own (static/next/side-fill.js, parts.js). All invented.
+//   node tests/next_side_fill.test.mjs <playwright-core dir> <chromium> [folder for screenshots]
 import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -51,7 +51,7 @@ try {
   for (let i = 1; i <= 40; i++) say(i);
   await page.waitForFunction(() => document.querySelectorAll(".said.them").length === 40);
   const box = (selector) => page.locator(selector).evaluate((el) => { const b = el.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); });
-  const fills = () => page.evaluate(() => document.body.classList.contains("chat-fills")), fill = () => page.click("#chat-fill");
+  const fills = () => page.evaluate(() => document.body.classList.contains("side-fills")), fill = () => page.click("#side-fill");
   const wide = async () => { const [left, , right] = await box(".chat"); return left === 0 && right === 1400; };
   const scroller = ".cm-scroller", scrolled = () => page.locator(scroller).first().evaluate((el) => el.scrollTop);
 
@@ -60,11 +60,11 @@ try {
   await pause(300);
   const before = { side: await box("#side"), scroll: await scrolled() };
   await page.fill(".chat textarea", "half a tho");
-  same("its button says what it does", await page.getAttribute("#chat-fill", "title"), "Let the chat fill the page");
+  same("its button says what it does", await page.getAttribute("#side-fill", "title"), "Let it fill the page");
   await shot("beside");
   await fill();
   same("the chat fills the page between the two bars", [await wide(), await box("#side")], [true, [0, 44, 1400, (await box(".status"))[1]]]);
-  same("the top bar is still there, and the tabs are not there twice", [await page.locator('.top [data-part="chat"]').isVisible(), await page.locator("#side > ui-tabs-list").isVisible()], [true, false]);
+  same("the top bar and the tabs are still there", [await page.locator('.top [data-part="chat"]').isVisible(), await page.locator("#side > ui-tabs-list").isVisible()], [true, true]);
   const column = await box(".talk");
   same("its text keeps to a readable column in the middle", [column[2] - column[0], column[0] === 1400 - column[2]], [820, true]);
   same("the draft is there and so is the focus", [await page.inputValue(".chat textarea"), await page.evaluate(() => document.activeElement.matches(".chat textarea"))], ["half a tho", true]);
@@ -89,16 +89,20 @@ try {
 
   // ---- what makes it give way ----
   await fill();
-  await page.click('.top [data-part="comments"]'); await pause(200);
-  same("another part: the chat gives the page back", [await fills(), await page.locator(".comments").first().isVisible(), (await box("#side"))[0] > 700], [false, true, true]);
+  await page.click('#side ui-tabs-tab[value="comments"] button'); await pause(200);
+  same("another part takes its place on the whole page", [await fills(), await page.locator(".comments").first().isVisible(), (await box("#side"))[0]], [true, true, 0]);
+  same("comments have no window of their own", await page.locator("#side-window").isVisible(), false);
+  await shot("comments");
+  await page.click('.top [data-part="comments"]'); await pause(300);
+  same("closed, it gives the page back", [await fills(), await page.evaluate(() => document.querySelector("#stage").inert)], [false, false]);
   await page.click('.top [data-part="chat"]'); await fill();
   await page.keyboard.press("Control+k"); await page.keyboard.type("Other"); await page.keyboard.press("Enter");
   await page.waitForFunction(() => window.vesselNext.documents.path === "Other.md");
   same("so does opening a document", [await fills(), await page.locator("#stage .cm-editor").first().isVisible()], [false, true]);
-  await page.click("#view button"); await page.click('#view [value="chat-fills"]'); await pause(200);
+  await page.click("#view button"); await page.click('#view [value="side-fills"]'); await pause(200);
   same("the View menu has it too", [await fills(), await wide()], [true, true]);
-  if (!await page.locator('#view [value="chat-fills"]').isVisible()) await page.click("#view button");      // a switch leaves the menu open
-  await page.click('#view [value="chat-fills"]'); await pause(200);
+  if (!await page.locator('#view [value="side-fills"]').isVisible()) await page.click("#view button");      // a switch leaves the menu open
+  await page.click('#view [value="side-fills"]'); await pause(200);
   await page.keyboard.press("Escape");
   same("and takes it back", await fills(), false);
 
@@ -116,21 +120,33 @@ try {
 
   // ---- a window of its own ----
   await fill();
-  const [own] = await Promise.all([context.waitForEvent("page"), page.click("#chat-window")]);
+  const [own] = await Promise.all([context.waitForEvent("page"), page.click("#side-window")]);
   await own.waitForSelector('.chat[data-state="open"]');
-  same("its window has the draft, a way back, and nothing to fill", [await own.inputValue(".chat textarea"), await own.getAttribute("#chat-window", "title"), await own.locator("#chat-fill").isVisible()],
-    ["half a tho", "Put the chat back into the writer", false]);
+  same("its window has the draft, a way back, and nothing to fill", [await own.inputValue(".chat textarea"), await own.innerText(".solo-bar b"), await own.locator("#side-fill").isVisible()],
+    ["half a tho", "Chat", false]);
   await page.waitForFunction(() => document.querySelector('#side ui-tabs-tab[value="chat"]').hidden);
   same("and the writer has its page back", await fills(), false);
   await own.fill(".chat textarea", "half a thought");
-  await Promise.all([own.waitForEvent("close"), own.click("#chat-window")]);
+  await Promise.all([own.waitForEvent("close"), own.click(".solo-bar button")]);
   await page.waitForFunction(() => !document.querySelector('#side ui-tabs-tab[value="chat"]').hidden);
   if (!await page.locator(".chat").isVisible()) await page.click('.top [data-part="chat"]');
   same("put back, with what was written there", await page.inputValue(".chat textarea"), "half a thought");
 
+  // ---- the Room's window, and a place in it ----
+  const ada = await (await send("POST", "api/personas", { name: "Ada", about: "Reviews" })).json();
+  await fetch(base + "api/room", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + ada.key }, body: JSON.stringify({ text: "Look here", places: [{ path: "Long.md", quote: "Line 150." }] }) });
+  await page.waitForSelector('#side ui-tabs-tab[value="room"]:not([hidden])');
+  await page.click('.top [data-part="room"]');
+  const [room] = await Promise.all([context.waitForEvent("page"), page.click("#side-window")]);
+  await room.waitForSelector(".places button");
+  await room.screenshot({ path: path.join(shots || root, "room.png") });
+  await room.locator(".places button").first().click();
+  same("a place pressed in the Room's window opens in the writer's", await page.waitForFunction(() => window.vesselNext.documents.path === "Long.md", null, { timeout: 8000 }).then(() => true, () => false), true);
+  await room.close();
+
   // ---- a phone's chat has the page already ----
   await page.setViewportSize({ width: 390, height: 800 }); await pause(300);
-  same("on a phone there is no button for either", [await page.locator("#chat-fill").isVisible(), await page.locator("#chat-window").isVisible()], [false, false]);
+  same("on a phone there is no button for either", [await page.locator("#side-fill").isVisible(), await page.locator("#side-window").isVisible()], [false, false]);
   same("no page errors", errors, []);
 } finally {
   await browser?.close();

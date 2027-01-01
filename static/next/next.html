@@ -23,8 +23,8 @@
 <link rel="stylesheet" href="static/wren/m12-type.css?v=meas3">
 <link rel="stylesheet" href="static/wren/m17-journal.css?v=bj1">
 <link rel="stylesheet" href="static/wren/m19-links.css?v=dl2">
-<link rel="stylesheet" href="static/next/next.css?v=n29">
-<link rel="stylesheet" href="static/next/chat.css?v=cs7">
+<link rel="stylesheet" href="static/next/next.css?v=n30">
+<link rel="stylesheet" href="static/next/chat.css?v=cs8">
 <link rel="stylesheet" href="static/next/status.css?v=n1">
 <link rel="stylesheet" href="static/next/comments.css?v=n7Z">
 <link rel="stylesheet" href="static/next/tickets.css?v=n1">
@@ -103,7 +103,7 @@
         <ui-menu-checkbox-item value="slide-right" class="needs-side" title="Chat, comments and the rest hide in the right side until the mouse comes to the edge"><ui-menu-item-indicator keep-mounted></ui-menu-item-indicator>Fold the right side away</ui-menu-checkbox-item>
         <ui-menu-checkbox-item value="full" shortcut="mod+alt+f"><ui-menu-item-indicator keep-mounted></ui-menu-item-indicator>Only the page</ui-menu-checkbox-item>
         <ui-menu-checkbox-item value="focus" shortcut="mod+shift+f"><ui-menu-item-indicator keep-mounted></ui-menu-item-indicator>Focus on the paragraph</ui-menu-checkbox-item>
-        <ui-menu-checkbox-item value="chat-fills" title="Over the list and the document, which stay as they are underneath" hidden><ui-menu-item-indicator keep-mounted></ui-menu-item-indicator></ui-menu-checkbox-item>
+        <ui-menu-checkbox-item value="side-fills" class="needs-side" title="Chat, comments and the rest over the list and the document, which stay as they are underneath" hidden><ui-menu-item-indicator keep-mounted></ui-menu-item-indicator></ui-menu-checkbox-item>
         <ui-menu-checkbox-item value="follow" title="While you are in the chat, the page goes to what is being talked about" hidden><ui-menu-item-indicator keep-mounted></ui-menu-item-indicator></ui-menu-checkbox-item>
         <ui-menu-item value="screen">Whole screen</ui-menu-item>
         <ui-menu-sub>
@@ -111,6 +111,7 @@
           <ui-menu-sub-content>
             <ui-menu-item value="window:documents">Document list</ui-menu-item>
             <ui-menu-item value="window:chat" class="needs-relay">Chat</ui-menu-item>
+            <ui-menu-item value="window:room" hidden>Room</ui-menu-item>
             <ui-menu-item value="window:tickets" class="needs-tickets">Tickets</ui-menu-item>
             <ui-menu-item value="window:figures" class="needs-figures">Figures</ui-menu-item>
             <ui-menu-item value="window:terminal" class="needs-relay">Terminal</ui-menu-item>
@@ -135,7 +136,7 @@
   <button type="button" id="list-edge" class="edge" title="Documents" aria-label="Show the document list" aria-expanded="false"></button>
   <div id="drawer-right" class="drawer"></div>
   <button type="button" id="side-edge" class="edge" title="Chat, comments and the rest" aria-label="Show the right side" aria-expanded="false"></button>
-  <div id="solo"></div>
+  <div id="solo"><div class="solo-bar" hidden><b></b><button type="button" class="tool"><svg class="i" aria-hidden="true"><use href="#i-window-back"/></svg>Put it back into the writer</button></div></div>
   <ui-resizable id="panes" auto-save-id="vwn_panes">
     <ui-resizable-panel id="docs-pane" default-size="240px" min-size="160px" max-size="480px" collapsible>
       <aside class="docs" aria-label="Documents">
@@ -218,13 +219,13 @@
           <ui-tabs-tab value="figures" hidden><button type="button">Figures</button></ui-tabs-tab>
           <ui-tabs-tab value="terminal" hidden><button type="button">Terminal</button></ui-tabs-tab>
         </ui-tabs-list>
+        <div class="side-tools">
+          <button type="button" class="tool" id="side-window"><svg class="i" aria-hidden="true"><use href="#i-window"/></svg></button>
+          <button type="button" class="tool" id="side-fill"><svg class="i" aria-hidden="true"><use href="#i-grow"/></svg></button>
+        </div>
         <ui-tabs-panel value="chat" keep-mounted>
           <section class="chat" aria-label="Chat" data-state="connecting">
-            <div class="chat-head">
-              <div class="chat-with" role="group" aria-label="Who you talk with" hidden></div>
-              <button type="button" class="tool" id="chat-window"><svg class="i" aria-hidden="true"><use href="#i-window"/></svg></button>
-              <button type="button" class="tool" id="chat-fill"><svg class="i" aria-hidden="true"><use href="#i-grow"/></svg></button>
-            </div>
+            <div class="chat-with" role="group" aria-label="Who you talk with" hidden></div>
             <span class="state" role="status"></span>
             <div class="talk" role="log" aria-label="Messages" tabindex="0"></div>
             <form>
@@ -627,6 +628,6 @@
   <script src="static/markdown.js?v=md4"></script>
   <script src="static/diagrams.js?v=slow1"></script>
   <script src="static/typst-figures.js?v=tf5J"></script>
-  <script type="module" src="static/next/next.js?v=n183"></script>
+  <script type="module" src="static/next/next.js?v=n184"></script>
 </body>
 </html>

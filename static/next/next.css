@@ -81,10 +81,12 @@ body.next {
 .row-text { display: flex; flex: 1; min-width: 0; flex-direction: column; }
 .row-details { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font: calc(var(--fs-1) * var(--docs-scale, 1))/1.4 var(--ui); }
 
-#side { height: 100%; }
-#side > ui-tabs-list { flex: none; height: 40px; padding: 0 var(--s-2); }
+#side { position: relative; height: 100%; }
+#side > ui-tabs-list { flex: none; height: 40px; padding: 0 64px 0 var(--s-1); }
+.side-tools { position: absolute; z-index: 1; top: 0; right: var(--s-1); display: flex; align-items: center; height: 40px; }
+.side-tools .tool { padding-inline: 6px; }
 #side ui-tabs-tab { min-width: 0; }
-#side ui-tabs-tab > button { height: 100%; min-width: 0; max-width: 100%; padding-inline: var(--s-2);
+#side ui-tabs-tab > button { height: 100%; min-width: 0; max-width: 100%; padding-inline: var(--s-1); font-size: var(--fs-1);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #side > ui-tabs-panel { flex: 1; min-height: 0; padding: 0; }
 .top .unread { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
@@ -121,9 +123,19 @@ body.next {
 #solo { display: none; }
 body.next.part { grid-template-rows: minmax(0, 1fr); }
 .part #solo { display: block; grid-row: 1; min-height: 0; height: 100dvh; background: var(--bg); }
-.part #solo > * { height: 100%; }
+.part #solo { display: flex; flex-direction: column; }
+.part #solo > * { flex: 1; min-height: 0; }
+.solo-bar { display: flex; flex: none !important; align-items: center; justify-content: space-between; padding: var(--s-1) var(--s-2) var(--s-1) var(--s-4); border-bottom: 1px solid var(--rule); }
+.solo-bar[hidden] { display: none; }
 .part :is(.top, #panes, .status, .drawer, .edge, #leave-full) { display: none !important; }      /* the panes set their own display */
-.part .chat :is(.talk, form, .state) { width: min(100%, 820px); margin-inline: auto; }
+.part .chat :is(.talk, form, .state), .side-fills .chat :is(.talk, form, .state) { width: min(100%, 820px); margin-inline: auto; }
+.part .room > *, .side-fills .room > *, .side-fills .comments .scroll > * { width: min(100%, 820px); margin-inline: auto; }
+
+/* ---- the pane beside the document over the whole page (side-fill.js) ---- */
+.side-fills #side { position: fixed; z-index: 38; top: var(--top-h, 44px); right: 0; bottom: calc(var(--status-h, 28px) + env(safe-area-inset-bottom, 0px)); left: 0; height: auto; background: var(--bg); }
+.side-fills.kb-open #side { bottom: var(--kb, 0px); }
+.side-fills #drawer-right { transform: none !important; transition: none !important; box-shadow: none !important; }      /* moved, it would be what #side is placed in */
+@media (max-width: 760px) { .next:not(.part) :is(.side-tools, #view [value="side-fills"]) { display: none; } }      /* a phone's sheet has the page already */
 .top [data-out] { opacity: .6; }
 .top [data-out]::after { content: "↗"; }
 

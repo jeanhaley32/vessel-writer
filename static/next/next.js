@@ -39,8 +39,8 @@ import { LinkMoves } from "./link-moves.js?v=n1L";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
 import { noteExtensions } from "./notes.js?v=n2";
-import { ChatFill } from "./chat-fill.js?v=n1";
-import { Parts } from "./parts.js?v=n5";
+import { SideFill } from "./side-fill.js?v=n1";
+import { Parts, PARTS } from "./parts.js?v=n6";
 import { sizeRail } from "./rail-width.js?v=n1";
 import { Reading, versionRows } from "./reading.js?v=n23";
 import { Ruler } from "./ruler.js?v=n5";
@@ -55,7 +55,7 @@ import { Room } from "./room.js?v=rm6";
 import { ActionNodes } from "./action-nodes.js?v=an7";
 import { ActionStore } from "./action-store.js?v=an6";
 import { setUpCopyCode } from "./copy-code.js?v=cc2";
-import { SidePane } from "./side.js?v=n8";
+import { SidePane } from "./side.js?v=n9";
 import { SmallScreen } from "./small.js?v=s8";
 import { DocumentState } from "./state.js?v=n1";
 import { TerminalPane } from "./terminal.js?v=n1";
@@ -338,6 +338,19 @@ if (!hasTerminal) $('[value="window:terminal"]')?.remove();
 // ---- beside the document ----
 const side = new SidePane(panes, 2, $("#side"), (name) => parts.open(name));
 // A part of the side pane: beside the document, or alone in a window of its own (`solo`).
+let sideFill = null;
+if (!solo) {
+  sideFill = new SideFill({ button: $("#side-fill"), behind: [$("#docs-pane"), $("#stage")], side, keepPlace: (change) => (chat ? chat.keepPlace(change) : change()) });
+  const own = $("#side-window");
+  own.onclick = () => parts.open(side.showing);
+  side.addEventListener("settled", () => {      // comments stay with their document
+    const name = side.showing, can = !!name && Object.hasOwn(PARTS, name);
+    own.hidden = !can;
+    if (can) { own.title = `${PARTS[name][0]} in a window of its own`; own.setAttribute("aria-label", own.title); }
+  });
+  $("#side").addEventListener("click", (e) => { if (e.target.closest(".comments .threads .quote")) sideFill.set(false); });      // to its words in the text
+  parts.addEventListener("out", () => sideFill.set(false));
+}
 const beside = (name, hooks = {}) => {
   if (!solo) side.add(name, hooks);
   else if (solo === name) { hooks.onShow?.(); requestAnimationFrame(() => hooks.focus?.()); }
@@ -439,7 +452,7 @@ if (!solo) {
 }
 
 // ---- the chat ----
-let chat = null, chatFill = null, drawChatNames = null;
+let chat = null, drawChatNames = null;
 function setUpChat() {
   const name = CONFIG.assistant;
   const conversation = new Conversation(CONFIG.relay), connection = $("#connection");
@@ -501,15 +514,7 @@ function setUpChat() {
   talks.addEventListener("changed", () => { chat.use(talks.chosen ?? conversation, talks.chosen?.name ?? name); drawNames(); });
   document.addEventListener("visibilitychange", drawNames);
   drawChatNames = drawNames;
-  beside("chat", { onShow: () => { arrivals.seen("chat"); drawNames(); }, onHide: () => chatFill?.set(false), focus: () => chat.focus() });
-  const own = $("#chat-window"), says = solo ? "Put the chat back into the writer" : "Chat in a window of its own";
-  own.title = says; own.setAttribute("aria-label", says);
-  own.querySelector("use").setAttribute("href", solo ? "#i-window-back" : "#i-window");
-  own.onclick = () => (solo ? parts.putBack() : parts.open("chat"));
-  if (!solo) {
-    chatFill = new ChatFill({ button: $("#chat-fill"), behind: [$("#docs-pane"), $("#stage")], side, chat });
-    view.add("chat-fills", { label: "Chat fills the page", is: () => chatFill.on, set: (on) => chatFill.set(on) });
-  }
+  beside("chat", { onShow: () => { arrivals.seen("chat"); drawNames(); }, focus: () => chat.focus() });
   parts.addEventListener("out", (e) => { if (e.detail.part === "chat") conversation.pause(); });
   parts.addEventListener("back", (e) => { if (e.detail.part === "chat") { chat.back(); conversation.connect(); } });
   drawNames();
@@ -594,7 +599,8 @@ const COMMANDS = {
   "Keyboard shortcuts": () => { $("#keys").open = true; },
   "Tools and Lessons": () => $("#tools-btn").click(),
   "Download everything": () => download("all=1", notice),
-  ...(hasChat && { "Show or hide the chat": () => side.toggle("chat"), "Chat fills the page": () => chatFill.toggle(), "Chat in a window of its own": () => parts.open("chat") }),
+  ...(hasChat && { "Show or hide the chat": () => side.toggle("chat"), "Chat in a window of its own": () => parts.open("chat") }),
+  "The right side fills the page": () => sideFill?.toggle(),
   "Show or hide the comments": () => side.toggle("comments"),
   ...(hasTerminal && { "Show or hide the terminal": () => side.toggle("terminal") }),
   ...(hasTickets && { "Show or hide the tickets": () => side.toggle("tickets"), "New ticket": () => showTicket(null) }),
@@ -633,7 +639,7 @@ function fillPalette() {
 $("#palette ui-command").addEventListener("action", ({ detail: { value } }) => {
   $("#palette").open = false;
   const target = value.slice(value.indexOf(":") + 1);
-  if (value.startsWith("open:")) chatFill?.set(false);      // also where it goes to another pane
+  if (value.startsWith("open:")) sideFill?.set(false);      // also where it goes to another pane
   if (value.startsWith("open:")) (splits ?? documents).open(target); else if (value.startsWith("ticket:")) showTicket(target); else COMMANDS[target]();
 });
 $("#palette").addEventListener("openchange", (e) => {
@@ -706,7 +712,11 @@ await Promise.all(["ui-tree", "ui-resizable", "ui-menu", "ui-tabs", "ui-popover"
 if (solo) {      // one part alone: it has the window, and nothing else is set up
   document.body.classList.add("part");
   document.body.classList.toggle("pane", !!outer);
-  $("#solo").append($({ page: "#stage", documents: ".docs", chat: ".chat", tickets: ".tickets", figures: ".figures", terminal: ".terminal" }[solo]));
+  $("#solo").append($({ page: "#stage", documents: ".docs", chat: ".chat", room: ".room", tickets: ".tickets", figures: ".figures", terminal: ".terminal" }[solo]));
+  if (!outer) {
+    const bar = $(".solo-bar");
+    bar.hidden = false; bar.querySelector("b").textContent = PARTS[solo][0]; bar.querySelector("button").onclick = () => parts.putBack();
+  }
   if (!outer) documents.open = (path) => parts.openDocument(path);      // a document chosen here opens in the writer's own window
 }
 if (hasChat && (!solo || solo === "chat")) setUpChat();
@@ -720,7 +730,7 @@ if (hasTerminal && (!solo || solo === "terminal")) {      // where there is an a
   beside("terminal", { onShow: () => terminal.show(), onHide: () => terminal.hide(), focus: () => terminal.focus() });
   $('.top [data-part="terminal"]').title = `${CONFIG.assistant}'s live terminal, to step in when it needs it`;
 }
-if (!solo) setUpRoom();
+if (!solo || solo === "room") setUpRoom();
 if (figureActions && (!solo || solo === "figures")) {
   const gallery = new FigureGallery($(".figures"), figures, figureActions, { onOpen: (path) => { small?.away(); documents.open(path); } });
   beside("figures", { focus: () => gallery.focus() });
@@ -743,12 +753,12 @@ if (!solo) commentStore.addEventListener("stream", async ({ detail: { type, id, 
   const say = (said) => api("POST", "api/panes/answer", { id, page: PANES_PAGE, ...said }).catch(() => {});
   if (type === "panes_do") {
     const held = !document.hasFocus() ? "away" : focusedIn();
-    if (!held) chatFill?.set(false);      // the panes are what it is about
+    if (!held) sideFill?.set(false);      // the panes are what it is about
     const why = held ?? await splits.act(asked);
     say(why ? { done: false, reason: why } : { done: true, panes: splits.told() });
     return;
   }
-  const { frames } = splits, places = (pane) => (chatFill?.on ? null : pane === "main" ? (morning?.shown || code?.shown || spread.shown ? null : place()) : frames.get(pane)?.place());
+  const { frames } = splits, places = (pane) => (sideFill?.on ? null : pane === "main" ? (morning?.shown || code?.shown || spread.shown ? null : place()) : frames.get(pane)?.place());
   say({ in_use: document.hasFocus() && !document.hidden, side: side.open ? side.showing : null,
     workspace: workspaces.current?.name ?? null, reading: spread.shown || undefined,
     panes: splits.told().map((pane) => ({ ...pane, ...(closely && { here: places(pane.pane) ?? undefined }) })) });
@@ -764,8 +774,9 @@ if (show) show.ready.then((there) => {
 if (!solo) {
   const beside = $("#side-pane") ? slideRight : null;
   if (beside) side.foldWith(beside); else for (const el of document.querySelectorAll(".needs-side")) el.remove();
-  small = new SmallScreen({ list: slide, beside, side, panes, comments, assistant: CONFIG.assistant, notice, onChange: fillPalette, onAway: () => chatFill?.set(false) });
+  small = new SmallScreen({ list: slide, beside, side, panes, comments, assistant: CONFIG.assistant, notice, onChange: fillPalette, onAway: () => sideFill?.set(false) });
   drawChatNames?.();      // the phone's bar says who it is with
+  if (beside) view.add("side-fills", { label: "The right side fills the page", is: () => sideFill.on, set: (on) => sideFill.set(on) });
   slide.start();
   beside?.start();
 }
@@ -774,19 +785,21 @@ view.onWindow = (name) => parts.open(name);
 // The assistants' room: there from the start where the server has one and there is somebody for it, else when somebody comes.
 function setUpRoom() {
   const badge = $('.top [data-part="room"] .count');
-  const room = new Room($(".room"), { stream: commentStore, assistant: CONFIG.assistant || "Assistant", titleOf, shown: () => added && side.shows("room"),
-    open: (place) => show?.go(place),
+  const room = new Room($(".room"), { stream: commentStore, assistant: CONFIG.assistant || "Assistant", titleOf, shown: () => (solo ? !document.hidden : added && side.shows("room")),
+    open: (place) => (solo ? parts.openPlace(place) : show?.go(place)),
     onNews(message) {
+      if (solo) return;
       badge.textContent = room.unseen; badge.hidden = !room.unseen;
       if (!room.unseen) $('.top [data-part="room"] .unread').hidden = true;      // seen on another device
       if (message || room.wanted) add();
       if (!message) return;
-      if (side.shows("room")) return;
+      if (side.shows("room") || parts.isOut("room")) return;
       side.mark("room");
       arrivals.tell({ from: "room", who: message.as ?? (CONFIG.assistant || "Assistant"), text: message.text, open: () => side.show("room") });
     } });
+  if (solo) { room.load().then(() => room.show()); return; }
   let added = false;
-  const add = () => { if (!added) { added = true; side.add("room", { onShow: () => { arrivals.seen("room"); room.show(); }, focus: () => room.focus() }); COMMANDS["Show or hide the room"] = () => side.toggle("room"); fillPalette(); } };
+  const add = () => { if (!added) { added = true; $('[value="window:room"]').hidden = false; side.add("room", { onShow: () => { arrivals.seen("room"); room.show(); }, focus: () => room.focus() }); COMMANDS["Show or hide the room"] = () => side.toggle("room"); fillPalette(); } };
   room.load();
 }
 // The list of assistants, where the server has it: not for a guest or a student.
@@ -806,6 +819,7 @@ const setOut = (part, out) => {
 parts.addEventListener("out", (e) => setOut(e.detail.part, true));
 parts.addEventListener("back", (e) => setOut(e.detail.part, false));
 parts.addEventListener("open", (e) => { documents.open(e.detail.path); window.focus(); });
+parts.addEventListener("place", (e) => { show?.go(e.detail); window.focus(); });
 parts.addEventListener("morning", () => { morning?.show(); window.focus(); });
 // The Morning page. Nothing of it is loaded while it is switched off.
 if (!OFF.has("morning") && (!solo || solo === "documents")) {
