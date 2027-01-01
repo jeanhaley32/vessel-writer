@@ -347,7 +347,7 @@ try {
   await chat();
   await show({ path: "Note.md", passages });
   await page.keyboard.press("Escape");
-  same("Escape puts the way back away", await back.isVisible(), false);
+  same("Escape puts the way back away", await back.waitFor({ state: "hidden", timeout: 3000 }).then(() => false, () => true), false);      // the chat asks the server first whether there is something to stop
   await goHome();
   await chat();
   await show({ path: "Note.md", passages });

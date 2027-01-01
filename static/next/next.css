@@ -85,11 +85,11 @@ body.next {
 #side > ui-tabs-list { flex: none; height: 40px; padding: 0 64px 0 var(--s-1); }
 .side-tools { position: absolute; z-index: 1; top: 0; right: var(--s-1); display: flex; align-items: center; height: 40px; }
 .side-tools .tool { padding-inline: 6px; }
-@media (any-pointer: coarse) { .side-tools { height: 44px; } .side-tools .tool { min-width: 40px; min-height: 40px; justify-content: center; } #side > ui-tabs-list { padding-right: 88px; } #side ui-tabs-tab > button { min-width: 40px; } }      /* for a finger */
 #side ui-tabs-tab { min-width: 0; }
 #side ui-tabs-tab > button { height: 100%; min-width: 0; max-width: 100%; padding-inline: var(--s-1); font-size: var(--fs-1);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #side > ui-tabs-panel { flex: 1; min-height: 0; padding: 0; }
+@media (any-pointer: coarse) { .side-tools { height: 44px; } .side-tools .tool { min-width: 40px; min-height: 40px; justify-content: center; } #side > ui-tabs-list { padding-right: 88px; } #side :is(ui-tabs-tab, ui-tabs-tab > button) { min-width: 40px; } }      /* for a finger */
 .top .unread { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 
 .next main { position: relative; display: flex; flex-direction: column; height: 100%; background: var(--surface); }
