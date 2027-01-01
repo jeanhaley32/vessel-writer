@@ -105,7 +105,8 @@ tools/approve_action.py lab/check-site <word>
 
 The word is the first half of the hash, so that a script that was changed after it was looked at is not approved in its place. (Half
 of it, and not a few letters: whoever writes the scripts could make two that begin alike.) A script or its settings may not hold
-characters that cannot be seen, such as control characters or text direction marks; such an action is "broken". An
+characters that cannot be seen, such as control characters or text direction marks, nor any space but the ordinary one and the
+tab; such an action is "broken". An
 assistant that has a shell on this machine could run that command too; it must not, unless the owner has said so for that action.
 
 With `WRITER_ACTIONS_APPROVE_ON_PAGE=1` it can be done in the node as well: the owner opens the script, types the word `approve`

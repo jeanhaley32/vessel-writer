@@ -76,11 +76,14 @@ def remove_book(body: dict):
 
 def _moved(old: str, new: str, **_):
     old, new = norm(old), norm(new)
-    follow = lambda p: new + p[len(old):] if p == old or p.startswith(old + "/") else p
+    within = lambda p, folder: p == folder or p.startswith(folder + "/")
+    follow = lambda p: new + p[len(old):] if within(p, old) else p
     with _lock:
         books = _load()
         after = {}
         for folder, book in books.items():
+            if within(folder, new) and not within(folder, old):
+                continue        # of a folder that was deleted: nothing can be moved to where one still is
             folder = follow(folder)
             after[folder] = {**book, "order": [p for p in map(follow, book["order"]) if p.startswith(folder + "/")]}
         if after != books:

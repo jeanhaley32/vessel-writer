@@ -3,7 +3,7 @@
 // themselves are read and written by action-text.js; what there is to run, and the runs, are action-store.js's.
 import { blocksIn, changeValue, freeId, readBlock, writeBlock } from "./action-text.js?v=an1";
 import { Needs, inputOf, listed } from "./action-needs.js?v=an3";
-import { reason } from "./action-store.js?v=an5";
+import { reason } from "./action-store.js?v=an6";
 import { placeIn } from "./rebase.js?v=n2";
 
 const NEAR_PX = 40;

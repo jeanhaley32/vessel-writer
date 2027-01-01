@@ -29,6 +29,8 @@ OWN_VARIABLES = {*"PATH HOME LANG LANGUAGE IFS ENV PWD OLDPWD SHELL SHELLOPTS PS
 OWN_BEGINNINGS = ("LD_", "LC_", "BASH", "COMP_", "HIST", "PYTHON", "PERL", "NODE_", "GCONV_", "MALLOC_", "GLIBC_")
 WORD = 32      # of a hash's 64 letters, what an approval names: whoever writes the scripts could make two that share a short beginning
 SCRIPT_CAP, SETTINGS_CAP, VALUE_CAP, INPUTS_MAX, TIMEOUT_MAX = 64_000, 16_000, 2_000, 20, 3600
+BLANK = {*"\u2800\u115f\u1160\u3164\uffa0\u034f\u17b4\u17b5\U00016fe4\U0001d159"}      # signs, letters and marks by their kind, drawn as nothing
+SELECTOR = re.compile("[\u180b-\u180d\u180f\ufe00-\ufe0f\U000e0100-\U000e01ef]")      # picks a form of the sign before it, such as an emoji's
 TEXTS = {"title": 80, "about": 600, "good": 200, "bad": 200}
 
 
@@ -36,12 +38,24 @@ class Wrong(ValueError):
     """What is wrong with an action, in words for whoever wrote it."""
 
 
+def _unseen(c: str, before: str) -> bool:
+    """Whether a character shows as nothing, or as a space that is none to bash. `before` is the one it follows on its line."""
+    if c in " \t":
+        return False
+    kind = unicodedata.category(c)
+    if kind[0] in "CZ" or c in BLANK:
+        return True
+    if kind[0] != "M":
+        return False
+    return before in " \t" or (bool(SELECTOR.match(c)) and before.isascii())      # a mark needs a letter to sit on, a selector a sign to change
+
+
 def _plain(text: str, where: str) -> str:
-    """Refuses what the owner could not see when reading it: control and formatting characters, and line ends that are none to bash."""
+    """Refuses what the owner could not see when reading it."""
     for n, line in enumerate(text.split("\n"), 1):
-        for c in line:
-            if c != "\t" and unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp"):
-                raise Wrong(f"{where} has a character on line {n} that cannot be seen (U+{ord(c):04X})")
+        for before, c in zip(" " + line, line):
+            if _unseen(c, before):
+                raise Wrong(f"{where} has a character on line {n} that cannot be seen or is not the space it looks like (U+{ord(c):04X})")
     return text
 
 

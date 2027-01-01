@@ -124,6 +124,10 @@ class Actions(Set):
         for hidden in ("\u2028", "\u0085", "\x0c", "\r", "\x1b", "\u202e", "\u200b", "\x00"):
             self.assertEqual(self.write(f"# harmless{hidden}echo no")[0], 400, repr(hidden))
             self.assertEqual(self.write(spec={**GREET, "about": f"a{hidden}b"})[0], 400, repr(hidden))      # json.dumps writes it as an escape
+        for blank in "\u00a0\u2003\u3000\u2800\u3164\u115f\u1160\uffa0\u034f\u17b4\u180b\ufe0f\U000e0100\U0001d159\u0301\ue000\u2065":
+            self.assertEqual(self.write(f"true {blank}# a note ; echo no")[0], 400, repr(blank))
+        for seen in ("echo é e\u0301 日本 한글 ✓ ⚠\ufe0f 😀", "if true\n\tthen echo ok\nfi"):
+            self.assertEqual(self.write(seen)[0], 200, seen)
         self.write()
         (self.dir / "actions/lab/greet/run.sh").write_bytes(b"echo a\r\necho b\n")      # put there by hand
         self.assertEqual((self.one()["state"], self.approve(word="0" * 32)[0]), ("broken", 1))

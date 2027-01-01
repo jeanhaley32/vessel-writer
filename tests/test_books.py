@@ -31,6 +31,15 @@ class BooksTest(unittest.TestCase):
         books._moved(old="stories/novel/b.md", new="elsewhere/b.md")
         self.assertEqual(books.list_books()["books"]["stories/novel"]["order"], ["stories/novel/start.md"])
 
+    def test_a_book_moved_to_where_a_deleted_one_was_stays_itself(self):
+        for first, last in (("kept", "gone"), ("gone", "kept")):      # whichever was made first
+            for folder in (first, last, "gone/part"):
+                books.put_book({"folder": folder, "title": f"The {folder}", "order": [f"{folder}/one.md"]})
+            books._moved(old="kept", new="gone")
+            left = books.list_books()["books"]
+            self.assertEqual({folder: (book["title"], book["order"]) for folder, book in left.items()}, {"gone": ("The kept", ["gone/one.md"])})
+            books.remove_book({"folder": "gone"})
+
     def test_a_page_is_in_the_books_folder(self):
         for body in ({}, {"folder": "a", "order": ["b/x.md"]}, {"folder": "a", "order": "a/x.md"}):
             with self.assertRaises(HTTPException):
