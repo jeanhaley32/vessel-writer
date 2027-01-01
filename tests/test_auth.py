@@ -5,6 +5,7 @@ Needs the app's dependencies, so run it with the project's venv:
     .venv/bin/python -m unittest discover -s tests
 """
 import asyncio
+import fcntl
 import http.cookiejar
 import json
 import os
@@ -30,10 +31,24 @@ except ImportError:          # no fastapi on this interpreter
 TOKEN = "correct-horse-battery-staple"
 
 
+_reserved = []      # open while this process lives
+
+
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A port no other test run on this machine was given: it is free until the server is up, and two suites that took the
+    same one would talk to each other's server."""
+    while True:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        reservation = open(Path(tempfile.gettempdir(), f"writer-test-port-{port}"), "w")
+        try:
+            fcntl.flock(reservation, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            reservation.close()
+            continue
+        _reserved.append(reservation)
+        return port
 
 
 class Server:
