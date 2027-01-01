@@ -67,6 +67,9 @@ export class Parts extends EventTarget {
     window.open(`${location.pathname}?part=${part}`, "vwn-" + part, `popup,width=${width},height=${height}`);
   }
 
+  // In a part's window: back into the writer's. One that was not opened by it cannot close itself, and becomes the writer.
+  putBack() { window.close(); setTimeout(() => { location.href = location.pathname; }, 400); }
+
   // In the figures' window: the figure goes into the document in the writer's own.
   insert(path) { this.#say({ kind: "insert", path }); }
 

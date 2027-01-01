@@ -29,17 +29,17 @@ function icon(id, className = "") {
 }
 
 export class SmallScreen {
-  #list; #beside; #side; #panes; #comments; #assistant; #notice; #onChange;
+  #list; #beside; #side; #panes; #comments; #assistant; #notice; #onChange; #onAway;
   #phone = matchMedia(PHONE); #upright = matchMedia(UPRIGHT);
   #tabs = new Map();      // part → its tab; "documents" is the list's
   #bar; #head; #mode = null;      // "phone", "upright" or null on a wide screen
 
   // `list` and `beside` are the SlidingPanes of the document list and of the side pane (null where there is no side pane),
   // `side` the SidePane, its parts already added. `onChange()` runs when the screen is turned or resized
-  // to another layout.
-  constructor({ list, beside, side, panes, comments, assistant, notice, onChange = () => {} }) {
+  // to another layout, `onAway()` whenever a document is to be in front, on any screen.
+  constructor({ list, beside, side, panes, comments, assistant, notice, onChange = () => {}, onAway = () => {} }) {
     this.#list = list; this.#beside = beside; this.#side = side; this.#panes = panes; this.#comments = comments;
-    this.#assistant = assistant || "Assistant"; this.#notice = notice; this.#onChange = onChange;
+    this.#assistant = assistant || "Assistant"; this.#notice = notice; this.#onChange = onChange; this.#onAway = onAway;
     this.#buildTabs();
     this.#buildSheet();
     this.#buildMenu();
@@ -57,6 +57,7 @@ export class SmallScreen {
 
   // Back to the page: a document was chosen.
   away() {
+    this.#onAway();
     if (!this.#mode) return;
     this.#list.show(false);
     if (this.#mode === "phone") this.#beside?.show(false);

@@ -89,6 +89,9 @@ export class ChatPane {
     for (const message of this.#talk.history()) this.#show(message);
   }
 
+  // Back from a window of its own: what was said there, and what was left in the box, which may have been sent.
+  back() { this.#recall = null; this.#draft(localStorage.getItem(this.#draftKey) || ""); this.reload(); }
+
   // ---- the transcript ----
   #show(message) {
     const row = make("article", { className: `said ${{ user: "you", note: "note" }[message.role] ?? "them"}` });
@@ -167,6 +170,16 @@ export class ChatPane {
     new MutationObserver((changes) => { for (const { addedNodes } of changes) for (const node of addedNodes) if (node instanceof Element) size.observe(node); toEnd(); })
       .observe(list, { childList: true });
     toEnd();
+  }
+
+  // Runs what makes the pane wider or narrower, and leaves what was being read where it was. At the end, it stays at the end.
+  keepPlace(change) {
+    const list = this.#list, top = () => list.getBoundingClientRect().top, from = top();
+    const row = this.#following ? null : [...list.children].find((el) => el.getBoundingClientRect().bottom > from), was = row?.getBoundingClientRect();
+    change();
+    if (!row) return;
+    const now = row.getBoundingClientRect(), above = was.top - from;
+    list.scrollTop += now.top - top() - (above < 0 ? above * now.height / was.height : above);      // a long message: as far into it as before
   }
 
   // ---- writing ----

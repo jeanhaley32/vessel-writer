@@ -17,7 +17,7 @@ import { Books } from "./book-store.js?v=n1";
 import { BookBar } from "./books.js?v=cq2";
 import { Arrivals } from "./arrivals.js?v=n3";
 import { Talks } from "./talks.js?v=tk3";
-import { ChatPane } from "./chat.js?v=cs6";
+import { ChatPane } from "./chat.js?v=cs8";
 import { CommentMarks } from "./comment-marks.js?v=cq1";
 import { CommentStore } from "./comment-store.js?v=n6";
 import { CommentsPane, proposes } from "./comments.js?v=cq3";
@@ -39,7 +39,8 @@ import { LinkMoves } from "./link-moves.js?v=n1L";
 import { ListeningSwitch } from "./listening-switch.js?v=n1";
 import { Listening } from "./listening.js?v=n2";
 import { noteExtensions } from "./notes.js?v=n2";
-import { Parts } from "./parts.js?v=n4";
+import { ChatFill } from "./chat-fill.js?v=n1";
+import { Parts } from "./parts.js?v=n5";
 import { sizeRail } from "./rail-width.js?v=n1";
 import { Reading, versionRows } from "./reading.js?v=n23";
 import { Ruler } from "./ruler.js?v=n5";
@@ -55,7 +56,7 @@ import { ActionNodes } from "./action-nodes.js?v=an7";
 import { ActionStore } from "./action-store.js?v=an6";
 import { setUpCopyCode } from "./copy-code.js?v=cc2";
 import { SidePane } from "./side.js?v=n8";
-import { SmallScreen } from "./small.js?v=s7";
+import { SmallScreen } from "./small.js?v=s8";
 import { DocumentState } from "./state.js?v=n1";
 import { TerminalPane } from "./terminal.js?v=n1";
 import { setUpTools } from "./tools.js?v=n3";
@@ -438,7 +439,7 @@ if (!solo) {
 }
 
 // ---- the chat ----
-let chat = null, drawChatNames = null;
+let chat = null, chatFill = null, drawChatNames = null;
 function setUpChat() {
   const name = CONFIG.assistant;
   const conversation = new Conversation(CONFIG.relay), connection = $("#connection");
@@ -500,9 +501,17 @@ function setUpChat() {
   talks.addEventListener("changed", () => { chat.use(talks.chosen ?? conversation, talks.chosen?.name ?? name); drawNames(); });
   document.addEventListener("visibilitychange", drawNames);
   drawChatNames = drawNames;
-  beside("chat", { onShow: () => { arrivals.seen("chat"); drawNames(); }, focus: () => chat.focus() });
+  beside("chat", { onShow: () => { arrivals.seen("chat"); drawNames(); }, onHide: () => chatFill?.set(false), focus: () => chat.focus() });
+  const own = $("#chat-window"), says = solo ? "Put the chat back into the writer" : "Chat in a window of its own";
+  own.title = says; own.setAttribute("aria-label", says);
+  own.querySelector("use").setAttribute("href", solo ? "#i-window-back" : "#i-window");
+  own.onclick = () => (solo ? parts.putBack() : parts.open("chat"));
+  if (!solo) {
+    chatFill = new ChatFill({ button: $("#chat-fill"), behind: [$("#docs-pane"), $("#stage")], side, chat });
+    view.add("chat-fills", { label: "Chat fills the page", is: () => chatFill.on, set: (on) => chatFill.set(on) });
+  }
   parts.addEventListener("out", (e) => { if (e.detail.part === "chat") conversation.pause(); });
-  parts.addEventListener("back", (e) => { if (e.detail.part === "chat") { chat.reload(); conversation.connect(); } });
+  parts.addEventListener("back", (e) => { if (e.detail.part === "chat") { chat.back(); conversation.connect(); } });
   drawNames();
   parts.addEventListener("ask", (e) => chat.ask(e.detail.passage));
 }
@@ -585,7 +594,7 @@ const COMMANDS = {
   "Keyboard shortcuts": () => { $("#keys").open = true; },
   "Tools and Lessons": () => $("#tools-btn").click(),
   "Download everything": () => download("all=1", notice),
-  ...(hasChat && { "Show or hide the chat": () => side.toggle("chat") }),
+  ...(hasChat && { "Show or hide the chat": () => side.toggle("chat"), "Chat fills the page": () => chatFill.toggle(), "Chat in a window of its own": () => parts.open("chat") }),
   "Show or hide the comments": () => side.toggle("comments"),
   ...(hasTerminal && { "Show or hide the terminal": () => side.toggle("terminal") }),
   ...(hasTickets && { "Show or hide the tickets": () => side.toggle("tickets"), "New ticket": () => showTicket(null) }),
@@ -624,6 +633,7 @@ function fillPalette() {
 $("#palette ui-command").addEventListener("action", ({ detail: { value } }) => {
   $("#palette").open = false;
   const target = value.slice(value.indexOf(":") + 1);
+  if (value.startsWith("open:")) chatFill?.set(false);      // also where it goes to another pane
   if (value.startsWith("open:")) (splits ?? documents).open(target); else if (value.startsWith("ticket:")) showTicket(target); else COMMANDS[target]();
 });
 $("#palette").addEventListener("openchange", (e) => {
@@ -732,11 +742,13 @@ if (!solo) commentStore.addEventListener("stream", async ({ detail: { type, id, 
   if (type !== "panes_ask" && type !== "panes_do") return;
   const say = (said) => api("POST", "api/panes/answer", { id, page: PANES_PAGE, ...said }).catch(() => {});
   if (type === "panes_do") {
-    const why = !document.hasFocus() ? "away" : focusedIn() ?? await splits.act(asked);
+    const held = !document.hasFocus() ? "away" : focusedIn();
+    if (!held) chatFill?.set(false);      // the panes are what it is about
+    const why = held ?? await splits.act(asked);
     say(why ? { done: false, reason: why } : { done: true, panes: splits.told() });
     return;
   }
-  const { frames } = splits, places = (pane) => (pane === "main" ? (morning?.shown || code?.shown || spread.shown ? null : place()) : frames.get(pane)?.place());
+  const { frames } = splits, places = (pane) => (chatFill?.on ? null : pane === "main" ? (morning?.shown || code?.shown || spread.shown ? null : place()) : frames.get(pane)?.place());
   say({ in_use: document.hasFocus() && !document.hidden, side: side.open ? side.showing : null,
     workspace: workspaces.current?.name ?? null, reading: spread.shown || undefined,
     panes: splits.told().map((pane) => ({ ...pane, ...(closely && { here: places(pane.pane) ?? undefined }) })) });
@@ -752,7 +764,7 @@ if (show) show.ready.then((there) => {
 if (!solo) {
   const beside = $("#side-pane") ? slideRight : null;
   if (beside) side.foldWith(beside); else for (const el of document.querySelectorAll(".needs-side")) el.remove();
-  small = new SmallScreen({ list: slide, beside, side, panes, comments, assistant: CONFIG.assistant, notice, onChange: fillPalette });
+  small = new SmallScreen({ list: slide, beside, side, panes, comments, assistant: CONFIG.assistant, notice, onChange: fillPalette, onAway: () => chatFill?.set(false) });
   drawChatNames?.();      // the phone's bar says who it is with
   slide.start();
   beside?.start();
