@@ -210,6 +210,22 @@ try {
   await reload();
   same("and after a reload", await state(refused), [["sent", ""]]);
 
+  // the messages sent before, with the arrows
+  const box = page.locator(".chat textarea"), inBox = () => box.inputValue();
+  for (const words of ["first thing", "two\nlines", "two\nlines", "last thing"]) { await box.fill(words); await box.press("Enter"); }
+  await page.waitForFunction(() => [...document.querySelectorAll(".said.you")].at(-1).dataset.status === "sent" && !document.querySelector(".chat textarea").value);
+  await box.fill("half a thought");
+  const seen = [];
+  for (const key of ["ArrowUp", "ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown"]) { await box.press(key); await pause(80); seen.push(await inBox()); }
+  same("Up goes back through what was sent, each once, and Down comes back to the draft", seen, ["last thing", "two\nlines", "first thing", "two\nlines", "last thing", "half a thought", "half a thought"]);
+  await box.fill("one\ntwo");
+  await box.press("ArrowUp"); await pause(80);
+  same("inside a text the arrow only moves", await inBox(), "one\ntwo");
+  await box.fill("");
+  await box.press("ArrowUp"); await pause(80); await box.press("!"); await box.press("Enter");
+  await page.waitForFunction(() => [...document.querySelectorAll(".said.you")].at(-1).textContent.includes("last thing!"));
+  same("one that is changed is sent as a new message", relay.sent.at(-1).text, "last thing!");
+
   // a PDF: told as a file, shown as a link that downloads it. What the chat cannot take is said, and its name is not typed for it
   const give = (how, name, type, text) => page.evaluate(([how, name, type, text]) => {
     const data = new DataTransfer();

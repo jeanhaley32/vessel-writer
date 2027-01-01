@@ -108,6 +108,9 @@ export class Conversation extends EventTarget {
     this.#tell("message", { message });
   }
 
+  // A line of the page's own in the transcript: nobody is sent it.
+  note(text) { this.#add({ role: "note", text, quote: "", t: Date.now() }); }
+
   // ---- sending ----
   // `images` are uploads ({ url, path, name }, and for a PDF `pdf`, what it was called): the transcript shows the picture or
   // a link, the assistant is told the file. A send

@@ -231,13 +231,15 @@ try {
   await page.fill(".chat textarea", "half typed");
   terminal("", "  bypass permissions on · esc to interrupt\n");
   await escape();
-  await page.getByText("Rodin was stopped. What you sent meanwhile is next.").waitFor({ timeout: 4000 });
+  await page.locator(".said.note", { hasText: "You pressed Esc. Stopped." }).waitFor({ timeout: 4000 });
   same("Escape in the chat stops the assistant, and nothing else hears it", [typed().slice(before), await page.evaluate(() => window.escapes), await page.inputValue(".chat textarea")], [["Escape"], 0, "half typed"]);
   await pause(2100);
   terminal();
   await escape();
   await becomes("an idle one is left alone, and the page has the key", () => page.evaluate(() => window.escapes), 1, 4000);
-  same("nothing was typed", typed().length, before + 1);
+  same("nothing was typed, and that is said", [typed().length, await page.locator(".chat .send span").innerText(), await page.locator(".said.note").count()], [before + 1, "Nothing to stop", 1]);
+  await becomes("for a moment", () => page.locator(".chat .send span").innerText(), "Shift Enter for a new line", 4000);
+  await shot("escape");
 
   // ---- switched off, and no relay ----
   await send("POST", "api/features", { set: { listening: false, status: false, activity: false } });

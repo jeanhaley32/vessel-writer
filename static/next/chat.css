@@ -23,6 +23,8 @@
 .said:is([data-status="sending"], [data-status="retrying"]) { opacity: .6; }
 .said.receipt { color: var(--ink-3); font: var(--fs-1)/1.4 var(--ui); }
 .said.receipt::before { content: none; }
+.said.note { color: var(--ink-3); font: var(--fs-1)/1.4 var(--ui); text-align: center; }
+.said.note::before { content: none; }
 .said .line { white-space: pre-wrap; min-height: 1.5em; }
 .said a { color: var(--accent); }
 .said blockquote, .quoted blockquote { margin: 0 0 var(--s-2); padding-left: var(--s-2); border-left: 2px solid var(--accent); color: var(--ink-3); font-size: var(--fs-2); white-space: pre-wrap; overflow-wrap: anywhere;

@@ -94,6 +94,7 @@ What each part does and the rules it follows. The [README](../README.md) is the 
   a download. A guest instance takes images only.
 - **Escape in the chat** stops what the assistant is doing, as it does in Claude Code; the messages sent meanwhile are
   taken next. It needs `WRITER_ASSISTANT_TMUX`. While the assistant is idle the key does what it does elsewhere on the page.
+- **The Up arrow in the chat** brings back what you sent before, to change and send again; Down goes forward to your draft.
 - **Inline comments.** The assistant anchors comments to exact quoted spans. Each
   comment opens a thread you can reply in, and you can start threads of your own
   on selected text. Comments are additive and resolvable, and resolving one

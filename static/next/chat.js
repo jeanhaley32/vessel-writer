@@ -3,7 +3,7 @@
 import { imageFiles, uploadImage } from "../images.js?v=cf1";
 import { drawFigures } from "./figures.js?v=n4F";
 
-const NEAR_END_PX = 40, DRAFT = "vwn_chat_draft";
+const NEAR_END_PX = 40, HINT_MS = 2500, DRAFT = "vwn_chat_draft";
 const PICTURE_LINE = /^!\[\]\((api\/upload\/[0-9a-f]{20}\.(?:png|jpg|gif|webp))\)$/;
 const PDF_LINE = /^\[([^\]\n]+)\]\((api\/upload\/[0-9a-f]{20}\.pdf)\)$/;
 const UPLOAD_MAX = 12 * 1024 * 1024;      // backend/extensions/uploads.py
@@ -33,7 +33,8 @@ const plain = (text) => text.split("\n").map((line) => {
 });
 
 export class ChatPane {
-  #root; #talk; #list; #box; #images = []; #quote = ""; #saveFigure; #stop;
+  #root; #talk; #list; #box; #images = []; #quote = ""; #saveFigure; #stop; #hinting = 0;
+  #recall = null;              // while an earlier message is in the box: { at, draft }, counted back from the newest, and what was there
   #rows = new Map();      // message → its element
   #following = true;
   #heard = null;               // stops listening to the conversation before
@@ -58,6 +59,7 @@ export class ChatPane {
   use(conversation, assistant) {
     if (conversation === this.#talk) return;
     this.#kept.set(this.#talk, { quote: this.#quote, images: this.#images });
+    this.#recall = null;
     this.#hear(conversation, assistant);
     const { quote = "", images = [] } = this.#kept.get(conversation) ?? {};
     this.#images = images; this.#showImages(); this.#quoted(quote);
@@ -89,11 +91,11 @@ export class ChatPane {
 
   // ---- the transcript ----
   #show(message) {
-    const row = make("article", { className: `said ${message.role === "user" ? "you" : "them"}` });
+    const row = make("article", { className: `said ${{ user: "you", note: "note" }[message.role] ?? "them"}` });
     if (message.role !== "user" && /^\s*✓ handled:/.test(message.text)) row.classList.add("receipt");      // the relay's note that a schedule was dealt with
     if (message.t) row.title = new Date(message.t).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
     if (message.quote) row.append(make("blockquote", { textContent: message.quote }));
-    const reply = message.role === "user" ? null : window.vesselMarkdown.available() && window.vesselMarkdown.render(message.text);
+    const reply = message.role === "user" || message.role === "note" ? null : window.vesselMarkdown.available() && window.vesselMarkdown.render(message.text);
     if (reply) {
       for (const img of reply.querySelectorAll("img")) img.className = "picture";
       const text = make("div", { className: "reply" }, reply);
@@ -183,17 +185,19 @@ export class ChatPane {
   #write() {
     const box = this.#box, form = this.#root.querySelector("form");
     this.#draft(localStorage.getItem(this.#draftKey) || "");
-    box.addEventListener("input", () => this.#draft(box.value));
+    box.addEventListener("input", () => { this.#recall = null; this.#draft(box.value); });
     form.querySelector("[type=submit]").onmousedown = (e) => e.preventDefault();      // the focus stays in the box
     // another text size; a hidden box has no height to measure, and would be squashed
     new MutationObserver(() => { if (box.clientHeight) this.#fit(); }).observe(document.documentElement, { attributeFilter: ["style"] });
     box.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
+      if (["ArrowUp", "ArrowDown"].includes(e.key) && !e.isComposing && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) this.#arrow(e);
     });
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       if (this.#talk.state !== "open" || (!box.value.trim() && !this.#images.length)) return;
       this.#talk.send(box.value, { quote: this.#quote, images: this.#images });
+      this.#recall = null;
       this.#draft("");
       this.#images = []; this.#showImages(); this.#quoted("");
     });
@@ -211,10 +215,42 @@ export class ChatPane {
     this.#root.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing && !e.repeat && !e.defaultPrevented) this.#escape(e); });
   }
 
+  // ---- what you sent before ----
+  // Up in the first line brings back the message before, to change and send again, and Down the one after, until what was
+  // being written is there again. Within the lines of a longer text the arrows move as they always do.
+  #arrow(e) {
+    const box = this.#box, up = e.key === "ArrowUp", { selectionStart: at, selectionEnd: end, value } = box;
+    if (at !== end || (!up && !this.#recall)) return;
+    if (!(this.#recall && at === value.length) && (up ? value.slice(0, at) : value.slice(at)).includes("\n")) return;      // there is a line to go to
+    const go = () => this.#bringBack(up ? 1 : -1), edge = up ? 0 : value.length;
+    if (this.#recall && at === value.length) { e.preventDefault(); go(); return; }      // just brought back: the next press goes on
+    requestAnimationFrame(() => { if (box.value === value && [at, edge].includes(box.selectionStart)) go(); });      // in a long line that wraps, the arrow has moved
+  }
+
+  #bringBack(by) {
+    const sent = [];
+    for (const { role, text } of this.#talk.history().reverse()) {
+      const words = role === "user" ? text.split("\n").filter((line) => !PICTURE_LINE.test(line) && !PDF_LINE.test(line)).join("\n").trim() : "";
+      if (words && !sent.includes(words)) sent.push(words);
+    }
+    const { at, draft } = this.#recall ?? { at: -1, draft: this.#box.value }, next = at + by;
+    if (next >= sent.length) return;
+    this.#recall = next < 0 ? null : { at: next, draft };
+    this.#draft(next < 0 ? draft : sent[next]);
+    this.#box.setSelectionRange(this.#box.value.length, this.#box.value.length);
+  }
+
   // Escape is for the assistant while it works, and for the rest of the page (a pane that is out, the page alone) when it does not.
   async #escape(e) {
     e.stopPropagation(); e.preventDefault();
-    if (!await this.#stop(this.#talk)) document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    const talk = this.#talk, hint = this.#root.querySelector(".send span"), usual = hint.dataset.usual ??= hint.textContent;
+    clearTimeout(this.#hinting);
+    hint.textContent = "Esc sent…";
+    const stopped = await this.#stop(talk);
+    if (stopped) talk.note("You pressed Esc. Stopped.");
+    else document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    hint.textContent = stopped ? usual : "Nothing to stop";
+    this.#hinting = setTimeout(() => { hint.textContent = usual; }, HINT_MS);
   }
 
   #takes(files) { const images = imageFiles(files); return [...files].filter((file) => images.includes(file) || isPdf(file)); }

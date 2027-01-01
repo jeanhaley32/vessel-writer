@@ -17,12 +17,12 @@ import { Books } from "./book-store.js?v=n1";
 import { BookBar } from "./books.js?v=cq2";
 import { Arrivals } from "./arrivals.js?v=n3";
 import { Talks } from "./talks.js?v=tk3";
-import { ChatPane } from "./chat.js?v=cs4";
+import { ChatPane } from "./chat.js?v=cs6";
 import { CommentMarks } from "./comment-marks.js?v=cq1";
 import { CommentStore } from "./comment-store.js?v=n6";
 import { CommentsPane, proposes } from "./comments.js?v=cq3";
 import { CommentPeek } from "./comment-peek.js?v=cq3";
-import { Conversation } from "./conversation.js?v=cs2";
+import { Conversation } from "./conversation.js?v=cs3";
 import { Documents } from "./documents.js?v=n10";
 import { download } from "./download.js?v=n1";
 import { FigureActions } from "./figure-actions.js?v=n1K";
@@ -460,7 +460,6 @@ function setUpChat() {
   const stop = async (talk) => {      // only the first assistant has a terminal to stop it in
     if (talk !== conversation) return false;
     const { stopped } = await api("POST", "api/assistant/stop").catch(() => ({ stopped: false }));
-    if (stopped) notice(`${name} was stopped. What you sent meanwhile is next.`);
     return stopped;
   };
   chat = new ChatPane($(".chat"), conversation, { assistant: name, notice, saveFigure, stop });
@@ -496,7 +495,7 @@ function setUpChat() {
     if ((side.shows("chat") && talk === talks.chosen) || parts.isOut("chat") || /^\s*✓ handled:/.test(text)) return;
     arrivals.tell({ from: "chat", who: talk?.name ?? name, text, open: () => { talkWith(talk); side.show("chat"); } });
   };
-  conversation.addEventListener("message", ({ detail: { message } }) => { if (message.role !== "user") { answered(null, message.text); drawNames(); } });
+  conversation.addEventListener("message", ({ detail: { message } }) => { if (message.role !== "user" && message.role !== "note") { answered(null, message.text); drawNames(); } });
   talks.addEventListener("news", ({ detail: { talk, message } }) => answered(talk, message.text));
   talks.addEventListener("changed", () => { chat.use(talks.chosen ?? conversation, talks.chosen?.name ?? name); drawNames(); });
   document.addEventListener("visibilitychange", drawNames);
