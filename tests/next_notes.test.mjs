@@ -219,19 +219,28 @@ try {
   const LIST = "Shopping:\n\n- [ ] eggs\n- [x] milk\n\n1. one\n2. two\n\nEnd.\n";
   await show("List.md", LIST);
   const itemGaps = page.locator("#preview li.item-gap button");
-  same("a list has a place to add between its items and after the last", await becomes(() => itemGaps.count(), 4), 4);
+  same("a list has a place to add between its items, and none of its own after the last", await becomes(() => itemGaps.count(), 2), 2);
+  const offered = () => page.locator("#preview .note-gap").evaluateAll((all) => all.filter((g) => getComputedStyle(g).visibility === "visible").length);
+  const milk = await page.locator("#preview li", { hasText: "milk" }).boundingBox();
+  await page.mouse.move(milk.x + 10, milk.y + milk.height / 2);
+  await pause(1000);
+  same("pointing at a list's last item offers one button, not two", await offered(), 1);
   await itemGaps.nth(0).evaluate((b) => b.click());
   same("among tasks the menu offers a task or an item like them", await page.locator("#add-menu ui-menu-item:visible").evaluateAll((items) => items.map((i) => i.getAttribute("value"))), ["like-task", "like"]);
   await pick("like-task");
   await page.locator("#preview .text-box").fill("bread"); await page.keyboard.press("Enter");
   await becomes(() => page.evaluate(() => window.vesselWriter.getContent().includes("bread")), true);
-  await itemGaps.nth(1).evaluate((b) => b.click()); await pick("like");
+  await gaps.nth(2).evaluate((b) => b.click());      // under the tasks
+  same("the button under a list offers an item of it, and any block", await page.locator("#add-menu ui-menu-item:visible").evaluateAll((items) => items.map((i) => i.getAttribute("value")).slice(0, 3)), ["like-task", "like", "text"]);
+  await pick("like");
   await page.locator("#preview .text-box").fill("no box"); await page.keyboard.press("Enter");
   await becomes(() => page.evaluate(() => window.vesselWriter.getContent().includes("- no box\n")), true);
   await page.evaluate(() => { const v = window.vesselNext.documents.active.view, at = v.state.doc.toString().indexOf("- no box\n"); v.dispatch({ changes: { from: at, to: at + 9 } }); });
   await becomes(() => page.evaluate(() => window.vesselWriter.getContent().includes("no box")), false);
-  await itemGaps.last().evaluate((b) => b.click());      // after "two"
+  await itemGaps.last().evaluate((b) => b.click());      // between "one" and "two"
   same("in a list without tasks only an item is offered", await page.locator("#add-menu ui-menu-item:visible").evaluateAll((items) => items.map((i) => i.getAttribute("value"))), ["like"]);
+  await page.keyboard.press("Escape");
+  await gaps.nth(3).evaluate((b) => b.click());      // under the numbers
   await pick("like");
   await page.locator("#preview .text-box").fill("three"); await page.keyboard.press("Enter");
   same("an item is added as its neighbours are written: a task box unticked, the next number",
@@ -364,7 +373,18 @@ try {
   await phone.tap("#preview-toggle button");
   await phone.tap("#notes-toggle button");
   const tapped = phone.locator("#preview > .note-gap button").nth(1);
-  await tapped.waitFor();
+  await tapped.waitFor({ state: "attached" });
+  // which of the places to add are on show, as their places among all of them
+  const shown = () => phone.locator("#preview .note-gap").evaluateAll((all) => all.flatMap((g, n) => (getComputedStyle(g).visibility === "visible" ? [n] : [])));
+  same("on a phone no + note breaks up the reading", await shown(), []);
+  await phone.locator("#preview > p", { hasText: "Beta." }).tap();
+  same("tapping a block shows the one under it", await becomes(shown, [2]), [2]);
+  await phone.locator("#preview > p", { hasText: "Alpha." }).tap();
+  same("and only under the block tapped last", await becomes(shown, [1]), [1]);
+  const top = await phone.locator("#preview > p").first().boundingBox();
+  await phone.touchscreen.tap(top.x + 20, top.y - 6);
+  same("a tap above the first block shows the one there", await becomes(shown, [0]), [0]);
+  await phone.locator("#preview > p", { hasText: "Alpha." }).tap();
   same("on a phone the + note is on show and big enough to tap", await tapped.evaluate((b) => [getComputedStyle(b.parentElement).opacity > 0, b.getBoundingClientRect().height >= 40]), [true, true]);
   await tapped.tap();
   await phone.locator('#add-menu [value="note"]').tap();
@@ -373,6 +393,15 @@ try {
   same("and adds one", await phone.evaluate(() => window.vesselWriter.getContent()), "Alpha.\n\n<!-- by thumb -->\n\nBeta.\n");
   await phone.waitForSelector("#preview .next-note");
   if (shots) await phone.screenshot({ path: path.join(shots, "phone.png") });
+  await send("PUT", "api/doc", { path: "Items.md", content: "- one\n- two\n- three\n\nEnd.\n" });
+  await phone.evaluate(() => window.vesselNext.files.sync());
+  await phone.evaluate(() => { window.vesselNext.documents.open("Items.md"); });
+  await phone.waitForSelector('#preview[data-path="Items.md"] li.item-gap', { state: "attached" });
+  // the places are, in order: above the list, after "one", after "two", under the list, under "End."
+  for (const [words, want] of [["two", [2]], ["three", [3]]]) {
+    await phone.locator("#preview li", { hasText: words }).tap();
+    same(`a tap on the item "${words}" shows one button, right under it`, await becomes(shown, want), want);
+  }
 
   same("no page errors", errors, []);
 } finally {

@@ -66,6 +66,20 @@ export class PreviewNotes {
       article.classList.toggle("at-end", !last || e.clientY > last.getBoundingClientRect().bottom);
     }, { passive: true });
     article.addEventListener("pointerleave", () => article.classList.remove("at-left", "at-end"));
+    article.addEventListener("click", (e) => this.#tapped(e));
+  }
+
+  // A finger cannot point without pressing, so there the place to add on show is the one under what was tapped last
+  // (notes.css): under a list's item or a block, or above the first block for a tap over it.
+  #tapped(e) {
+    if (e.target.closest(".note-gap, .note-box")) return;
+    const article = this.#article, upTo = (all) => all.findLast((el) => el.getBoundingClientRect().top <= e.clientY);
+    const block = upTo([...article.querySelectorAll(":scope > [data-from]")]);
+    const item = block && upTo([...block.querySelectorAll(":scope > li[data-line]")]);
+    let gap = item?.nextElementSibling ?? (block ? block.nextElementSibling : article.querySelector(":scope > .note-gap"));
+    while (gap && !gap.matches(".note-gap")) gap = gap.nextElementSibling;      // notes may be drawn between
+    article.querySelector(".note-gap.tapped")?.classList.remove("tapped");
+    gap?.classList.add("tapped");
   }
 
   // A box is in use, which a redraw would take away.
@@ -91,14 +105,15 @@ export class PreviewNotes {
     }
     const starts = [0];
     for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) starts.push(i + 1);
-    for (const block of blocks) article.insertBefore(this.#gap(starts[block.dataset.from - 1]), block);
-    article.append(this.#gap(text.length));
-    // inside a list: a line between its items, and after the last, that adds an item written as its neighbours are
-    for (const list of blocks) {
+    // inside a list: a line between its items that adds one written as its neighbours are. After the last there is only the
+    // line under the list, which offers such an item too: `tails` has where each list would take it.
+    const tails = blocks.map((list) => {
       const items = [...list.children].filter((li) => li.dataset.line);
       items.forEach((li, n) => { if (n) list.insertBefore(this.#itemGap(starts[li.dataset.line - 1], li.dataset.line - 1), li); });
-      if (items.length) list.append(this.#itemGap(starts[list.dataset.to] ?? text.length, items.at(-1).dataset.line - 1, 1));
-    }
+      return items.length ? { at: starts[list.dataset.to] ?? text.length, like: items.at(-1).dataset.line - 1, step: 1 } : undefined;
+    });
+    blocks.forEach((block, n) => article.insertBefore(this.#gap(starts[block.dataset.from - 1], tails[n - 1]), block));
+    article.append(this.#gap(text.length, tails.at(-1)));
   }
 
   // Within a block, where the parser left the comment; otherwise between the blocks around it.
@@ -123,22 +138,22 @@ export class PreviewNotes {
   }
 
   // Where something can be added: one button, which asks what it is to be (the menu is next.html's #add-menu) and then
-  // opens a box for it. `at` is where it would be written. Between a list's items `like` is the line (from 0) of the item
-  // a new one is written like, and `step` how far on its number is from that one's.
-  #gap(at) { return this.#adder(make("div", "note-gap"), { at }); }
-  #itemGap(at, like, step = 0) { return this.#adder(make("li", "note-gap item-gap"), { at, like, step }); }
+  // opens a box for it. `at` is where it would be written. For a list's item `like` is the line (from 0) of the item a new
+  // one is written like, and `step` how far on its number is from that one's; `tail` is these three under a list.
+  #gap(at, tail) { return this.#adder(make("div", "note-gap"), { at, tail }); }
+  #itemGap(at, like) { return this.#adder(make("li", "note-gap item-gap"), { at, like, step: 0 }); }
 
   #adder(gap, place) {
     const add = make("button", "", { type: "button", "aria-label": "Add here", "aria-haspopup": "menu" });
     add.textContent = "+ Add";
     add.onclick = () => {
-      const menu = document.querySelector("#add-menu"), inList = place.like !== undefined;
-      const tasks = inList && !!MARKER.exec(this.#text.split("\n")[place.like] ?? "")?.[6];
+      const menu = document.querySelector("#add-menu"), inList = place.like !== undefined, list = inList ? place : place.tail;
+      const tasks = !!list && !!MARKER.exec(this.#text.split("\n")[list.like] ?? "")?.[6];
       for (const item of menu.querySelectorAll("[data-for]")) {
-        item.hidden = item.dataset.for === "list" ? !inList : item.dataset.for === "tasks" ? !tasks : inList;
+        item.hidden = item.dataset.for === "list" ? !list : item.dataset.for === "tasks" ? !tasks : inList;
       }
       menu.onPicked = (kind) => {
-        if (!this.#pick[kind]) { this.#begin(gap, place, kind); return; }
+        if (!this.#pick[kind]) { this.#begin(gap, kind.startsWith("like") ? list : place, kind); return; }
         // a dialog, which the menu would take the focus from until it has closed
         const was = this.#text;
         menu.addEventListener("openchangecomplete", () => this.#addPicked(kind, place.at, was), { once: true });

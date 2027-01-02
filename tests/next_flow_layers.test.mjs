@@ -71,6 +71,28 @@ await run(async (h) => {
     await does("use", "Today"); has("and it is said why nothing goes into it", await text("[role=status]"), "“Today” is locked"); await key("Escape");
   });
   {
+    const note = () => page.evaluate(() => { const el = document.querySelector(".flow-locked"); return el?.checkVisibility() ? el.querySelector("span").textContent : null; });
+    const LOCKED = "In the locked layer “Today”", k = await h.scale(), [x, y] = await h.box("top");
+    await does("lock", "Today"); await h.settled();
+    const was = await h.source();
+    await page.mouse.click(x + 170 * k, y - 10 * k); same("a press on a locked box says which layer has it", await note(), LOCKED);
+    same("by the press, and in sight", await page.evaluate(() => { const r = document.querySelector(".flow-locked").getBoundingClientRect(); return [r.left >= 0, r.right <= innerWidth, r.top >= 0, r.bottom <= innerHeight]; }), [true, true, true, true]);
+    await h.shot("locked");
+    await key("Escape"); same("Escape puts that away", await note(), null);
+    await page.mouse.click(x + 50 * k, y - 12 * k); same("on a locked arrow too", await note(), LOCKED);
+    const { title } = await page.evaluate(() => { const r = [...document.querySelector("#picture").shadowRoot.querySelectorAll('path[stroke-miterlimit="800000"]')][0].getBoundingClientRect(); return { title: [r.x + r.width / 2, r.y + 3] }; });
+    await page.mouse.click(...title); same("and on a locked boundary", await note(), LOCKED);
+    await page.mouse.click(x, y); same("a press on what is not locked says nothing", [await note(), await h.chosen()], [null, ["top"]]);
+    await page.mouse.click(x + 60 * k, y + 10 * k); same("nor one on nothing", [await note(), await h.chosen()], [null, []]);
+    await page.mouse.click(x + 170 * k, y - 10 * k);
+    await h.one("unlocked from there", async () => { await page.click(".flow-locked button"); }, async (source) => {
+      same("the layer is locked no longer, and the note is gone", [source.includes("locked: true"), await note()], [false, null]);
+      await page.mouse.click(x + 170 * k, y - 10 * k); same("and what was pressed can be", await h.chosen(), ["far"]);
+    });
+    same("and one undo locks it again", await h.source(), was);
+    await h.undo();
+  }
+  {
     await does("lock", "Today"); await does("hide", "Planned"); await h.settled();
     const was = await h.source(); await page.locator(".flow-layer").focus(); await key("r"); const [x, y] = await h.point("far").catch(() => [600, 260]); await page.mouse.click(x, y + 60); await pause(200);
     same("with nowhere for it to go a new box is not made, and that is said", [await h.source() === was, (await text("[role=status]")).startsWith("Every layer is hidden or locked")], [true, true]);
