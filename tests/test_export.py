@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import threading
 import time
 import unittest
@@ -161,13 +162,13 @@ class ExporterTest(unittest.TestCase):
     def test_names_that_clean_to_the_same_entry_are_numbered(self):
         self.save("d/a\\b.md", "d/a_b.md", "d/a\nb.md", "d/a_b")
         names = sorted(n.split("/", 1)[1] for n in self.zip().namelist())
-        self.assertEqual(names, ["d/a_b", "d/a_b (2).md", "d/a_b (3).md", "d/a_b.md"])
+        self.assertEqual(names, ["d/a_b (2).md", "d/a_b (3).md", "d/a_b (4).md", "d/a_b.md"])
 
     def test_a_document_named_as_a_folder_is_numbered_so_that_the_zip_unpacks(self):
-        self.save("design/y.md", "design", "a/b/c.md", "a/b", "a/e", "bare")
-        self.vfs.mkdir("bare")                  # an empty folder is one too
-        self.save("f/x.md", "f", "f (2)")       # the next number is a document of its own, which keeps its name
-        self.save("g/x.md", "g", "g (2)/x.md")  # and here it is a folder
+        self.save("design.md/y.md", "design.md", "a/b.md/c.md", "a/b", "a/e", "bare")
+        self.vfs.mkdir("bare.md")                        # an empty folder is one too
+        self.save("f.md/x.md", "f.md", "f (2).md")       # the next number is a document of its own, which keeps its name
+        self.save("g.md/x.md", "g.md", "g (2).md/x.md")  # and here it is a folder
         archive = self.zip()
         out = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, out)
@@ -175,10 +176,17 @@ class ExporterTest(unittest.TestCase):
         [top] = out.iterdir()
         files = {p.relative_to(top).as_posix(): p.read_text() for p in top.rglob("*") if p.is_file()}
         self.assertEqual(files, {name: f"text of {path}\n" for name, path in (
-            ("design (2)", "design"), ("design/y.md", "design/y.md"), ("a/b (2)", "a/b"), ("a/b/c.md", "a/b/c.md"),
-            ("a/e", "a/e"), ("bare (2)", "bare"), ("f (3)", "f"), ("f (2)", "f (2)"), ("f/x.md", "f/x.md"),
-            ("g (3)", "g"), ("g/x.md", "g/x.md"), ("g (2)/x.md", "g (2)/x.md"))})
-        self.assertTrue((top / "bare").is_dir())
+            ("design (2).md", "design.md"), ("design.md/y.md", "design.md/y.md"), ("a/b (2).md", "a/b"), ("a/b.md/c.md", "a/b.md/c.md"),
+            ("a/e.md", "a/e"), ("bare (2).md", "bare"), ("f (3).md", "f.md"), ("f (2).md", "f (2).md"), ("f.md/x.md", "f.md/x.md"),
+            ("g (3).md", "g.md"), ("g.md/x.md", "g.md/x.md"), ("g (2).md/x.md", "g (2).md/x.md"))})
+        self.assertTrue((top / "bare.md").is_dir())
+
+    def test_names_that_a_mac_or_windows_takes_for_one_or_does_not_take(self):
+        self.save("n/Plan.md", "n/plan.md", "n/caf\u00e9.md", "n/cafe\u0301.md", "n/Meeting 3.5", 'n/what? "now": a*b.md', "n/con.md", "n/COM1", "n/trailing./x.md", "n/main.py")
+        names = [n.split("/", 1)[1] for n in self.zip().namelist()]
+        self.assertEqual(len({unicodedata.normalize("NFC", n).casefold() for n in names}), len(names), names)
+        for name in ("n/Meeting 3.5.md", "n/what_ _now__ a_b.md", "n/_con.md", "n/_COM1.md", "n/trailing_/x.md", "n/main.py"):
+            self.assertIn(name, names)
 
     def test_non_ascii_names_survive_in_the_zip(self):
         self.save("café/日本語.md")

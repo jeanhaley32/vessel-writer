@@ -13,6 +13,7 @@ import re
 import tempfile
 import threading
 import time
+import unicodedata
 import zipfile
 from urllib.parse import quote
 
@@ -23,7 +24,9 @@ MAX_BYTES = 500 * 1024 * 1024
 SPOOL_BYTES = 8 * 1024 * 1024
 CHUNK = 64 * 1024
 DRIVE_LETTER = re.compile(r"^[A-Za-z]:")
-UNSAFE_IN_SEGMENT = re.compile(r"[\\\x00-\x1f\x7f]")
+UNSAFE_IN_SEGMENT = re.compile(r'[\\<>:"|?*\x00-\x1f\x7f]')      # what Windows has no name with
+WINDOWS_OWN = re.compile(r"(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)")
+ENDING = re.compile(r"(?<=.)\.(?=\w*[a-z])\w{1,12}$", re.I)      # "Meeting 3.5" has none
 UNSAFE_IN_FALLBACK = re.compile(r'[^\x20-\x7e]|["\\;%]')
 
 
@@ -37,7 +40,11 @@ class TooLarge(ValueError):
 
 def document_name(path: str) -> str:
     name = norm(path).rsplit("/", 1)[-1]
-    return name if os.path.splitext(name)[1] else name + ".md"
+    return with_ending(name)
+
+
+def with_ending(name: str) -> str:
+    return name if ENDING.search(name) else name + ".md"
 
 
 def disposition(name: str) -> str:
@@ -49,9 +56,15 @@ def disposition(name: str) -> str:
 
 def _clean_segment(segment: str) -> str:
     segment = UNSAFE_IN_SEGMENT.sub("_", segment)
+    if segment in ("", ".", ".."):
+        return "_"
     if DRIVE_LETTER.match(segment):
         segment = f"{segment[0]}_{segment[2:]}"
-    return "_" if segment in ("", ".", "..") else segment
+    if segment[-1:] in (".", " "):      # Windows drops them, and two names become one
+        segment = segment[:-1] + "_"
+    if WINDOWS_OWN.match(segment):
+        segment = "_" + segment
+    return segment
 
 
 def entry_name(*paths: str) -> str:
@@ -73,6 +86,11 @@ def _numbered(name: str, n: int) -> str:
     return (folder + "/" if folder else "") + f"{stem} ({n}){ext}"
 
 
+def _same(name: str) -> str:
+    """One text for all names that a Mac or Windows takes for the same: capitals, and an accent written in two ways."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", name).casefold())
+
+
 class _Names:
     """Entry names handed out so far. Two paths can clean to one name, so the later one is numbered. So is a file
     named as one of the `folders`, which could not be unpacked beside it; its number passes over `documents`, the
@@ -80,20 +98,20 @@ class _Names:
 
     def __init__(self, folders: set[str] = frozenset(), documents: set[str] = frozenset()):
         self.taken: set[str] = set()
-        self.folders, self.documents = folders, documents
+        self.folders, self.documents = set(map(_same, folders)), set(map(_same, documents))
 
     def file(self, name: str) -> str:
         n, candidate = 1, name
-        while candidate in self.taken or candidate in self.folders or (n > 1 and candidate in self.documents):
+        while (same := _same(candidate)) in self.taken or same in self.folders or (n > 1 and same in self.documents):
             n += 1
             candidate = _numbered(name, n)
-        self.taken.add(candidate)
+        self.taken.add(same)
         return candidate
 
     def folder(self, name: str) -> str | None:
-        if name in self.taken:
+        if _same(name) in self.taken:
             return None
-        self.taken.add(name)
+        self.taken.add(_same(name))
         return name + "/"
 
 
@@ -191,7 +209,7 @@ def build_zip_file(vfs: VFS, folder: str = "", spool_dir=None):
     out = tempfile.SpooledTemporaryFile(max_size=SPOOL_BYTES, dir=spool_dir)
     try:
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
-            entries = {d["path"]: entry_name(top, d["path"][strip:]) for d in documents}
+            entries = {d["path"]: entry_name(top, with_ending(d["path"][strip:])) for d in documents}
             folders = _occupied(list(entries.values())) | _occupied([entry_name(top, r[strip:]) + "/" for r in rows])
             names, total, unreadable = _Names(folders, set(entries.values())), 0, []
             for meta in documents:
