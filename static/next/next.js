@@ -51,6 +51,7 @@ import { Splits } from "./splits.js?v=sp9";
 import { Spread } from "./spread.js?v=sr2";
 import { Trail } from "./trail.js?v=tr3";
 import { Assistants } from "./assistants.js?v=as1";
+import { DeletedDocuments } from "./deleted.js?v=de1";
 import { Room } from "./room.js?v=rm6";
 import { ActionNodes } from "./action-nodes.js?v=an7";
 import { ActionStore } from "./action-store.js?v=an6";
@@ -61,7 +62,7 @@ import { DocumentState } from "./state.js?v=n1";
 import { TerminalPane } from "./terminal.js?v=n1";
 import { setUpTools } from "./tools.js?v=n3";
 import { watchForUpdate } from "./updated.js?v=n1";
-import { View } from "./view.js?v=n8";
+import { View } from "./view.js?v=n9";
 import { Workspaces } from "./workspace-store.js?v=n2";
 import { WorkspacePicker } from "./workspaces.js?v=n5";
 import { TicketsPane } from "./tickets.js?v=n4";
@@ -802,6 +803,8 @@ function setUpRoom() {
   const add = () => { if (!added) { added = true; $('[value="window:room"]').hidden = false; side.add("room", { onShow: () => { arrivals.seen("room"); room.show(); }, focus: () => room.focus() }); COMMANDS["Show or hide the room"] = () => side.toggle("room"); fillPalette(); } };
   room.load();
 }
+const deleted = new DeletedDocuments($("#deleted"), { open: (path) => documents.open(path), changed: () => files.sync() });
+view.onDeleted = COMMANDS["Deleted documents"] = () => deleted.show();
 // The list of assistants, where the server has it: not for a guest or a student.
 if (!solo) fetch("api/personas").then((r) => {
   if (!r.ok) return;

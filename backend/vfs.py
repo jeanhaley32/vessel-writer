@@ -609,6 +609,12 @@ class VFS:
         return [dict(r) for r in rows]
 
     @_locked
+    def deleted_at(self, path: str) -> float | None:
+        """When the document at `path` was deleted. None: it is not, or there is none."""
+        row = self.db.execute("SELECT deleted_at FROM documents WHERE path=?", (norm(path),)).fetchone()
+        return row["deleted_at"] if row else None
+
+    @_locked
     def tombstoned_bytes(self) -> int:
         """Disk held only by deleted documents: their blobs that no live document's versions use."""
         rows = self.db.execute(

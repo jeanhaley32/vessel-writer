@@ -21,6 +21,7 @@ export class View {
       features: () => this.#openFeatures(),
       keys: () => { els.keys.open = true; },
       assistants: () => this.onAssistants?.(),
+      deleted: () => this.onDeleted?.(),
       everything: () => { download("all=1", notice); },
     })[e.detail.value]?.());
     els.menu.addEventListener("action", (e) => { if (e.detail.value.startsWith("window:")) this.onWindow(e.detail.value.slice(7)); });

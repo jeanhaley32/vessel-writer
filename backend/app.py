@@ -238,6 +238,16 @@ def _purge_document(path: str) -> None:
     registry.fire("on_purged", vfs=vfs, path=path)
 
 
+def _purge_if_still_deleted(path: str, deleted_at: float) -> bool:
+    """Purge what was listed as deleted then, unless it was brought back, or deleted again, since. Looked at on the loop
+    with no wait before the purge, where a request that brings it back cannot come between."""
+    if vfs.deleted_at(path) != deleted_at:
+        return False
+    registry.fire("on_purge", vfs=vfs, path=path)      # ingestion clears PG + Qdrant
+    _purge_document(path)
+    return True
+
+
 def _named(path: str, folder: bool = False) -> str:
     """The path a request means. A tab or a link from before a rename at start-up (VFS.clean_paths) still says the old
     name, which norm() can turn into another's."""
@@ -867,9 +877,13 @@ def search(q: str, folder: str = "", limit: int = Query(100, ge=1, le=500)):
 
 
 @app.get("/api/deleted")
-def deleted():
-    """The deleted documents that /api/undelete can still bring back, the latest first."""
-    return {"documents": sorted(vfs.tombstones(), key=lambda t: -t["deleted_at"])}
+def deleted(all: bool = False):
+    """The deleted documents that /api/undelete can still bring back, the latest first, and how long they are kept. What was
+    in a hidden folder is left out, as in /api/structure, unless `all`."""
+    documents = sorted(vfs.tombstones(), key=lambda t: -t["deleted_at"])
+    if not all:
+        documents = hidden.visible({"documents": documents, "folders": []})["documents"]
+    return {"documents": documents, "keep_days": siteconfig.KEEP_DELETED_DAYS}
 
 
 @app.post("/api/reconcile")
@@ -904,7 +918,7 @@ async def delete(body: PathBody):
 
 
 @app.post("/api/undelete")
-def undelete(body: PathBody):
+async def undelete(body: PathBody):
     res = vfs.undelete(_named(body.path))
     if res["restored"] is None:
         raise HTTPException(404, "that document is gone")
@@ -913,16 +927,13 @@ def undelete(body: PathBody):
 
 
 @app.post("/api/reap")
-def reap(grace_days: float = 7):
+def reap(grace_days: float | None = None):
     """Physically purge docs tombstoned longer than grace_days: PG + Qdrant
     (via the on_purge hook) then the VFS row/versions/blobs. Runs server-side so
     the app stays the single owner of the SQLite index."""
-    older = grace_days * 86400
-    purged = []
-    for t in vfs.tombstones(older_than_s=older):
-        registry.fire("on_purge", vfs=vfs, path=t["path"])  # ingestion clears PG + Qdrant
-        from_thread.run_sync(_purge_document, t["path"])    # sessions belong to the loop
-        purged.append(t["path"])
+    grace_days = siteconfig.KEEP_DELETED_DAYS if grace_days is None else grace_days
+    purged = [t["path"] for t in vfs.tombstones(older_than_s=grace_days * 86400)
+              if from_thread.run_sync(_purge_if_still_deleted, t["path"], t["deleted_at"])]      # sessions belong to the loop
     return {"grace_days": grace_days, "purged": purged, "count": len(purged)}
 
 

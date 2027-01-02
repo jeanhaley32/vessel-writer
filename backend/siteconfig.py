@@ -39,6 +39,9 @@ CLIENTLOG = _path("WRITER_CLIENTLOG", DATA / "client.log")
 # How long what is typed may wait in a live session before the server stores it without being asked.
 AUTOSAVE_SECONDS = max(0.2, float(os.environ.get("WRITER_AUTOSAVE_SECONDS") or 5))
 
+# How long a deleted document can be brought back, before the clean-up (/api/reap) may take it away for good.
+KEEP_DELETED_DAYS = max(0.0, float(os.environ.get("WRITER_KEEP_DELETED_DAYS") or 30))
+
 # Where comments are kept (docs/one-database.md): in comments.json alone, or in the index database as well, which is then
 # compared with the file.
 COMMENTS_STORE = os.environ.get("WRITER_COMMENTS_STORE", "").strip() or "files"

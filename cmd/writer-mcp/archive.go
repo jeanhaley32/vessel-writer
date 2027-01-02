@@ -209,7 +209,7 @@ func docVersion(ctx context.Context, c *Client, in versionArgs) (*mcp.CallToolRe
 
 func deletedDocs(ctx context.Context, c *Client) (deletedOut, error) {
 	var out deletedOut
-	err := c.do(ctx, "GET", "/api/deleted", nil, &out)
+	err := c.do(ctx, "GET", "/api/deleted?all=1", nil, &out)
 	return out, err
 }
 

@@ -59,6 +59,7 @@ once. A reverse proxy must pass on the `Host` the browser sent, port included
 | `WRITER_ROOT` | `./data/writing` | documents, blobs, index |
 | `WRITER_STATE_DIR` | `./data/state` | comments, listening mode, uploads, mornings, the token file, the launcher list |
 | `WRITER_AUTOSAVE_SECONDS` | `5` | how long typing may wait before the server stores an open document by itself ([storage.md](storage.md)) |
+| `WRITER_KEEP_DELETED_DAYS` | `30` | how long a deleted document can be brought back before `POST /api/reap` may take it away |
 | `WRITER_COMMENTS_STORE` | `files` | `both` keeps the comments in the index database as well and compares the two ([one-database.md](one-database.md)) |
 | `WRITER_HOST` / `WRITER_PORT` | `127.0.0.1` / `8791` | bind address (`run.sh`) |
 | `WRITER_ALLOWED_HOSTS` | empty | the names this writer answers to; empty answers any (see above) |

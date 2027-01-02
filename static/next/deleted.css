@@ -1,0 +1,15 @@
+/* The deleted documents that can still be brought back (deleted.js) */
+.next .deleted { width: min(620px, calc(100vw - 32px)); max-width: none; }
+.deleted .sought { width: 100%; box-sizing: border-box; margin-top: var(--s-3); padding: var(--s-2); border: 1px solid var(--rule); border-radius: var(--r); background: var(--bg); color: var(--ink); font: inherit; }
+.deleted .gone { display: grid; gap: var(--s-2); max-height: 55dvh; margin: var(--s-4) 0; overflow-y: auto; }
+.deleted .none { margin: 0; color: var(--ink-3); }
+.deleted .one { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-2) var(--s-4); padding: var(--s-2) var(--s-3); border: 1px solid var(--rule); border-radius: var(--r); }
+.deleted .what { min-width: 0; overflow-wrap: anywhere; }
+.deleted .what span { margin-left: var(--s-2); color: var(--ink-3); font-size: var(--fs-1); }
+.deleted .what small { display: block; color: var(--ink-2); font-size: var(--fs-1); }
+.deleted .do { display: flex; gap: var(--s-1); }
+.deleted pre { grid-column: 1 / -1; max-height: 30dvh; margin: 0; padding: var(--s-2); overflow: auto; background: var(--bg); font-size: var(--fs-1); white-space: pre-wrap; overflow-wrap: anywhere; }
+.deleted pre[hidden], .deleted .sought[hidden] { display: none; }
+.deleted .row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+@media (max-width: 760px) { .deleted .one { grid-template-columns: 1fr; } }
+@media (pointer: coarse) { .deleted .do button, .deleted .row button { min-height: 44px; } }

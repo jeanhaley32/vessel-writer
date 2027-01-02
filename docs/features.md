@@ -26,7 +26,7 @@ What each part does and the rules it follows. The [README](../README.md) is the 
   undoable edit.
 - **Files.** Folders, drag-to-move, rename in place, and a delete that can be
   undone. `POST /api/reap` purges what has stayed deleted past a grace
-  period (seven days by default); run it from a timer.
+  period (30 days by default, `WRITER_KEEP_DELETED_DAYS`); run it from a timer.
 - **Links after a rename or a move.** When documents link to what was renamed or
   moved (wiki links, markdown links, embedded figures), the page lists them and
   asks whether to update them. Only the link targets change, in the form they

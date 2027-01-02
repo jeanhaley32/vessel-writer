@@ -53,7 +53,7 @@ in the history (`GET /api/doc?live=1`, which they read through, answers 410 for
 it; without `live` the writer still serves it, as the pages need). `doc_replace`
 rewrites one whole, but only over the text whose hash the caller read, and the
 old text stays in the history. `doc_delete` is a soft delete that `doc_restore`
-undoes until the reaper purges it (7 days by default), and `folder_delete` takes
+undoes until the reaper purges it (30 days by default), and `folder_delete` takes
 only an empty folder. `doc_move` and `folder_move` change where documents are
 and nothing in them: history, comments and boards go along, and an open page
 follows. A test lists by name the tools that may replace or delete, so another
