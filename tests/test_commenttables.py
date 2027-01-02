@@ -233,7 +233,7 @@ class Starting(Case):
             self.start(store)
             self.put("A.md")
             self.comment("A.md")
-            self.assertEqual(table_names(self.root), {"documents", "versions", "folders", "renames", "sqlite_sequence"})
+            self.assertEqual(table_names(self.root), {"documents", "versions", "folders", "renames", "shortcuts", "sqlite_sequence"})
             self.assertEqual(self.ask("GET", "/api/comments/store")[0], 404)
 
     def test_any_other_value_is_refused_by_name_before_anything_is_made(self):
