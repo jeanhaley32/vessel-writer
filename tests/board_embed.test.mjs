@@ -96,6 +96,9 @@ async function session(url, { width = 1300, height = 900, theme } = {}) {
     window.__hits = [];
     window.alert = (x) => window.__hits.push(String(x));
   }, theme || null);
+  // The reading view is built again a moment after a document is opened (its first sync), and then its embeds are empty until
+  // they draw: what is read of them is read in one step with finding them all drawn
+  await ctx.addInitScript(() => { window.__drawn = () => [...document.querySelectorAll("#preview .board-embed")].every((f) => f.dataset.state !== "loading"); });
   await ctx.route((u) => u.hostname !== "127.0.0.1" && !/^(data|blob|about):/.test(u.protocol), (route) => { outside.push(route.request().url()); route.abort(); });
   const page = await ctx.newPage();
   page.errors = [];
@@ -122,8 +125,11 @@ async function reading(p, doc) {
   await p.waitForFunction(() => document.body.classList.contains("mode-writer") || !document.body.classList.contains("mode-board"));
   if (!(await p.locator("#preview").isVisible())) await p.evaluate(() => document.querySelector("#view-btn").click());
   await p.waitForSelector("#preview .board-embed[data-state=ready]", { timeout: 8000 });
+  await p.waitForFunction(() => window.__drawn(), null, { timeout: 8000 });
 }
-const embeds = (p, where = "#preview") => p.evaluate((where) => [...document.querySelectorAll(where + " .board-embed")].map((f) => ({
+// what `read` says of the page, once the reading view's embeds are drawn
+const drawn = async (p, read, arg) => (await p.waitForFunction(read, arg, { timeout: 8000 })).jsonValue();
+const embeds = (p, where = "#preview") => drawn(p, (where) => (where !== "#preview" || window.__drawn()) && [...document.querySelectorAll(where + " .board-embed")].map((f) => ({
   state: f.dataset.state, note: f.querySelector(".board-embed-note").hidden ? "" : f.querySelector(".board-embed-note").textContent,
   title: f.querySelector(".board-embed-title").textContent,
   nodes: (f.querySelector(".board-embed-view").shadowRoot || f.querySelector(".board-embed-view")).querySelectorAll(".bnode").length })), where);
@@ -164,7 +170,8 @@ async function scenario(ui) {
     expect(`${ui}: the code blocks are gone`, await p.evaluate(() => document.querySelectorAll("#preview code.language-board").length), 0);
 
     // the picture is the pane's own: same classes, text inside its boxes, tokens from the page
-    const look = await p.evaluate(() => {
+    const look = await drawn(p, () => {
+      if (!window.__drawn()) return null;
       const f = document.querySelector("#preview .board-embed");
       const svg = f.querySelector("svg.board-svg");
       const clipped = [...svg.querySelectorAll(".bnode")].filter((g) => {
@@ -186,12 +193,12 @@ async function scenario(ui) {
     if (SHOT_DIR) await p.screenshot({ path: path.join(SHOT_DIR, `${ui}-reading-view.png`) });
 
     // the theme follows the page
-    await p.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
-    await sleep(100);
-    const dark = await p.evaluate(() => getComputedStyle(document.querySelector("#preview .bnode .bn-label")).fill);
-    await p.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
-    await sleep(100);
-    const light = await p.evaluate(() => getComputedStyle(document.querySelector("#preview .bnode .bn-label")).fill);
+    const fill = async (theme) => {
+      await p.evaluate((theme) => document.documentElement.setAttribute("data-theme", theme), theme);
+      await sleep(100);
+      return drawn(p, () => window.__drawn() && getComputedStyle(document.querySelector("#preview .bnode .bn-label")).fill);
+    };
+    const dark = await fill("dark"), light = await fill("light");
     truthy(`${ui}: a theme change recolours it`, dark !== light);
 
     // --- live ---
@@ -203,9 +210,9 @@ async function scenario(ui) {
     truthy(`${ui}: an undo shows too`, true);
     // the owner's hand edits (update and remove), drawn by the same replay: the label changes, the node goes, a note is there
     // and none of it can be picked in a read-only embed
-    const view = (p) => p.evaluate(() => { const v = document.querySelector("#preview .board-embed .board-embed-view");
+    const view = (p) => drawn(p, () => { if (!window.__drawn()) return null; const v = document.querySelector("#preview .board-embed .board-embed-view");
       return { labels: [...v.querySelectorAll(".bnode .bn-label")].map((t) => t.textContent), notes: [...v.querySelectorAll(".bn-note")].map((t) => t.textContent),
-               pickable: v.querySelectorAll("[tabindex], [role=button]").length }; });
+               pickable: v.querySelectorAll("[tabindex], [role=button]").length, links: document.querySelectorAll("#preview .board-embed .board-embed-view .blink").length }; });
     const first = (await call("GET", "/api/board?path=notes.md&board=main")).ops.find((o) => o.op === "node");
     await call("POST", "/api/board/append", { path: "notes.md", board: "main", by: "owner", batch: "you: edit by hand", ops: [
       { op: "update", id: first.id, label: "Renamed by hand" }, { op: "note", text: "a note by hand" }] });
@@ -213,7 +220,7 @@ async function scenario(ui) {
     expect(`${ui}: an owner's edit and note show in the embed, read-only`, [(await view(p)).labels.includes("Renamed by hand"), (await view(p)).notes, (await view(p)).pickable], [true, ["a note by hand"], 0]);
     await call("POST", "/api/board/append", { path: "notes.md", board: "main", by: "owner", ops: [{ op: "remove", id: first.id }] });
     await p.waitForFunction(() => document.querySelector("#preview .board-embed .board-embed-view").querySelectorAll(".bnode").length === 1, null, { timeout: 5000 });
-    expect(`${ui}: a removal takes the node and its links out of the embed`, [(await view(p)).labels.includes("Renamed by hand"), await p.evaluate(() => document.querySelectorAll("#preview .board-embed .board-embed-view .blink").length)], [false, 0]);
+    expect(`${ui}: a removal takes the node and its links out of the embed`, [(await view(p)).labels.includes("Renamed by hand"), (await view(p)).links], [false, 0]);
     await call("POST", "/api/board/undo", { path: "notes.md", board: "main" });
     await call("POST", "/api/board/undo", { path: "notes.md", board: "main" });
     await p.waitForFunction(() => document.querySelector("#preview .board-embed .board-embed-view").querySelectorAll(".bnode").length === 2, null, { timeout: 5000 });
@@ -226,10 +233,13 @@ async function scenario(ui) {
     truthy(`${ui}: a deleted board goes back to a note`, true);
 
     // rendering the view again keeps the embeds and does not pile up streams or fetches
+    // An answer over 3 s old is rightly asked for again (STALE_MS in board-embed.js), and on a busy machine some are that old by
+    // now: the page's clock is put back meanwhile, so that all of them are fresh
     const before = p.embedFetches.length;
-    await p.evaluate(() => { document.querySelector("#view-btn").click(); document.querySelector("#view-btn").click(); });
+    await p.evaluate(() => { const now = Date.now, then = now() - 60000; window.__now = now; Date.now = () => then; document.querySelector("#view-btn").click(); document.querySelector("#view-btn").click(); });
     await p.waitForSelector("#preview .board-embed[data-state=ready]");
     await sleep(300);
+    await p.evaluate(() => { Date.now = window.__now; });
     expect(`${ui}: still seven embeds after the view is built again`, (await embeds(p)).length, 7);
     truthy(`${ui}: the view built again draws from what it knew (at most one fetch per board)`, p.embedFetches.length - before <= 0);
 
