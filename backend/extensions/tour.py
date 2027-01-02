@@ -36,6 +36,7 @@ TITLE_CAP, NOTE_CAP, PATH_CAP, REVISION_CAP, WHY_CAP, TEXT_CAP = 100, 1500, 1000
 LINE_MAX = 10**7
 MESSAGES_MAX = 100           # messages on one stop
 EARLIER = 6                  # messages before the newest that go to the assistant with it
+IDLE_S = 24 * 3600          # a tour nobody has touched for this long has ended
 ANSWER_S = 6                 # how long VS Code has to say it has shown a stop
 BEAT_S = 15
 MAX_SUBSCRIBERS = 32         # open tour streams
@@ -118,12 +119,18 @@ def _load() -> dict | None:
     try:
         tour = json.loads(FILE.read_text(encoding="utf-8"))
         if isinstance(tour, dict) and tour.get("stops"):
-            return tour
+            return {**tour, "state": "ended"} if _forgotten(tour) else tour
     except FileNotFoundError:
         pass
     except ValueError as e:
         log.warning("%s is damaged: %s", FILE.name, e)
     return None
+
+
+def _forgotten(tour: dict) -> bool:
+    """Open, and nobody has moved it or said anything for a day. One where the owner still waits for an answer stays."""
+    return (tour.get("state") == "open" and time.time() - FILE.stat().st_mtime > IDLE_S
+            and not any(stop["messages"] and stop["messages"][-1]["by"] == "owner" for stop in tour["stops"]))
 
 
 def _current() -> dict:

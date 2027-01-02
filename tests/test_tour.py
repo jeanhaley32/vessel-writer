@@ -5,6 +5,7 @@ POST. Everything in the tours is invented.
 """
 import contextlib
 import json
+import os
 import socket
 import threading
 import time
@@ -279,6 +280,23 @@ class TalkTest(Case):
         self.assertEqual(self.read()["at"], 2)      # there are no longer three
         self.post(tour("t2"))
         self.assertEqual((self.read()["at"], self.messages(2)), (1, []))
+
+    def test_one_nobody_touches_for_a_day_has_ended_unless_the_owner_waits(self):
+        file = f"{self.server.tmp}/state/tour.json"
+
+        def after(hours):
+            os.utime(file, (time.time() - hours * 3600,) * 2)
+            return self.read()["state"]
+        self.assertEqual((after(23), after(25)), ("open", "ended"))
+        self.assertEqual(self.call("POST", "/api/tour/go", {"n": 2})[0], 409)
+        self.post(tour("t2"))
+        self.assertEqual(self.read()["state"], "open")
+        with open(file) as stored:
+            value = json.load(stored)
+        value["stops"][0]["messages"].append({"id": "m", "by": "owner", "text": "why?", "at": 1, "delivered": True})
+        with open(file, "w") as stored:
+            json.dump(value, stored)
+        self.assertEqual(after(99), "open")
 
     def test_it_outlives_a_restart(self):
         with open(f"{self.server.tmp}/state/tour.json") as stored:
