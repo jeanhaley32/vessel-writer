@@ -76,8 +76,12 @@ function M.render(s)
 end
 
 function M.refresh(s, done)
+  s.asked = (s.asked or 0) + 1
+  local mine = s.asked
   http.request(s.partner, 'GET', '/api/comments?path=' .. http.encode(s.path), nil, function(err, data)
     if s.stopped or err then return done and done(err) end
+    if mine < (s.drawn or 0) then return done and done() end -- a later question was answered first
+    s.drawn = mine
     local known = {}
     for _, c in ipairs(s.comments or {}) do
       known[c.id] = true
