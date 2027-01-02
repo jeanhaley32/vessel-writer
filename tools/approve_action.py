@@ -35,6 +35,9 @@ def main(args: list[str]) -> int:
     else:
         for name, text in action["files"].items():
             print(f"---- {name}\n{text}")
+    if action["odd"]:
+        print("Not plain signs, which may look like others:",
+              *(f"  {o['file']} line {o['line']}: {o['sign']}  {o['code']} {o['name']}" for o in action["odd"]), sep="\n")
     print(f"{args[0]} is {action['state']}. To approve it: approve_action.py {args[0]} {action['hash'][:actions.WORD]}")
     return 0
 

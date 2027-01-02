@@ -335,6 +335,14 @@ class Secrets(Set):
 
 
 @unittest.skipUnless(shutil.which("systemd-creds") and subprocess.run(["systemd-creds", "encrypt", "--user", "--name=t", "-", "-"], input=b"x", capture_output=True).returncode == 0, "no systemd-creds for a user here")
+class OddSigns(unittest.TestCase):
+    def test_what_may_look_like_a_plain_sign_is_named_with_its_place(self):
+        found = actions.odd_signs({"run.sh": "#!/bin/sh\nc\u0430t x  # caf\u00e9 caf\u00e9\n\uff03 echo", "action.json": "{}"})
+        self.assertEqual([(o["line"], o["code"], o["name"]) for o in found],
+                         [(2, "U+0430", "cyrillic small letter a"), (2, "U+00E9", "latin small letter e with acute"), (3, "U+FF03", "fullwidth number sign")])
+        self.assertEqual(actions.odd_signs({"run.sh": "echo plain\tok\n"}), [])
+
+
 class Keeper(unittest.TestCase):
     def test_it_keeps_them_encrypted_and_gives_one_only_to_who_may_have_it(self):
         with tempfile.TemporaryDirectory() as folder:

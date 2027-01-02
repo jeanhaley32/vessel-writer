@@ -187,6 +187,10 @@ try {
   if (shots) { await fresh.scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(shots, "actions-approve.png") }); }
   await propose("lab/fresh", "echo newer", { title: "Not looked at", about: "Prints a word." });
   same("another script takes away what was typed", await until(async () => [await fresh.locator(".about pre").innerText(), await line.inputValue()], ["echo newer", ""]), ["echo newer", ""]);
+  await propose("lab/fresh", "echo newer\nc\u0430t notes", { title: "Not looked at", about: "Prints a word." });
+  same("a sign that only looks like a plain one is marked, and named with its line", await until(async () => [await fresh.locator(".about mark.odd").allInnerTexts(), /cyrillic small letter a, line 2/.test(await fresh.locator(".about p.odd").innerText())], [["\u0430"], true]), [["\u0430"], true]);
+  await propose("lab/fresh", "echo newer", { title: "Not looked at", about: "Prints a word." });
+  same("and nothing is, once it is gone", await until(async () => await fresh.locator(".about .odd").count(), 0), 0);
   await line.pressSequentially("Approve");
   await yes.click();
   same("the word lets it run", await until(async () => [await chip(fresh), await fresh.getByRole("button", { name: "Run", exact: true }).isEnabled(), await line.isVisible()], ["Ready", true, false]), ["Ready", true, false]);

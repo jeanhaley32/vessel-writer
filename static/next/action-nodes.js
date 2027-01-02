@@ -11,6 +11,9 @@ const clock = (at) => new Date(at * 1000).toLocaleString([], { month: "short", d
 const seconds = (n) => (n < 90 ? `${Math.max(1, Math.round(n))} s` : `${Math.round(n / 60)} min`);
 const oneLine = (value) => value.replace(/[\r\n]+/g, " ").trim();
 
+// A script's text with every sign outside plain ASCII marked: a Cyrillic "а" reads as an "a" and is another command.
+const withOddSigns = (text) => text.split(/([^\n\t\x20-\x7e]+)/u).map((part, i) => (i % 2 ? make("mark", { className: "odd", textContent: part, title: [...part].map((c) => "U+" + c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")).join(" ") }) : part)).filter((part) => part !== "");
+
 function make(tag, props = {}, ...children) {
   const el = Object.assign(document.createElement(tag), props);
   el.append(...children.filter((c) => c !== null));
@@ -358,9 +361,11 @@ class Node {
     if (!more) { this.#about.replaceChildren(); return; }
     if (more.loading || more.wrong || !more.files) { this.#about.replaceChildren(make("p", { textContent: more.wrong ?? more.why ?? "Reading…" })); return; }
     const script = make("pre", {}), secret = more.inputs.filter((i) => i.kind === "secret").map((i) => i.name), given = secret.length ? `. It is given secrets: ${secret.join(", ")}` : "";
-    if (more.diff) for (const line of more.diff) script.append(make(line[0] === "+" ? "ins" : line[0] === "-" ? "del" : "span", { textContent: line + "\n" }));
-    else script.textContent = more.files["run.sh"];
-    this.#about.replaceChildren(...(more.about ? [make("p", { textContent: more.about })] : []), make("p", { className: "small", textContent: more.diff ? "What changed since you approved it:" : more.approved_at ? `The script, as you approved it ${clock(more.approved_at)}. It runs for at most ${seconds(more.timeout_s)}, with no network${given}.` : `The script. It would run for at most ${seconds(more.timeout_s)}, with no network${given}.` }), script,
+    if (more.diff) for (const line of more.diff) script.append(make(line[0] === "+" ? "ins" : line[0] === "-" ? "del" : "span", {}, ...withOddSigns(line + "\n")));
+    else script.append(...withOddSigns(more.files["run.sh"]));
+    const odd = more.odd ?? [], named = odd.slice(0, 8).map((o) => `${o.sign} (${o.name || o.code}, ${o.file === "run.sh" ? "" : o.file + " "}line ${o.line})`).join(", ");
+    this.#about.replaceChildren(...(more.about ? [make("p", { textContent: more.about })] : []), make("p", { className: "small", textContent: more.diff ? "What changed since you approved it:" : more.approved_at ? `The script, as you approved it ${clock(more.approved_at)}. It runs for at most ${seconds(more.timeout_s)}, with no network${given}.` : `The script. It would run for at most ${seconds(more.timeout_s)}, with no network${given}.` }),
+      ...(odd.length ? [make("p", { className: "small odd", textContent: `Marked below: signs that are not plain letters, and may only look like one. ${named}${odd.length > 8 ? ` and ${odd.length - 8} more` : ""}.` })] : []), script,
       ...(runs.length ? [make("ul", {}, ...runs.map((r) => make("li", { textContent: `${clock(r.at)}, ${r.state}${r.took ? `, ${seconds(r.took)}` : ""}` })))] : []));
   }
 }

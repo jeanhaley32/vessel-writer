@@ -58,6 +58,8 @@
 .action-node .approves label { user-select: none; }
 .action-node .approves > div { display: flex; gap: var(--s-2); }
 .action-node :is(ins, del, pre > span) { display: block; color: inherit; text-decoration: none; }
+.action-node mark.odd { padding: 0 1px; border-bottom: 2px solid var(--bad); background: color-mix(in srgb, var(--bad) 18%, transparent); color: inherit; }
+.action-node p.odd { color: var(--bad); }
 .action-node ins { background: color-mix(in srgb, var(--ok) 16%, transparent); }
 .action-node del { background: color-mix(in srgb, var(--bad) 14%, transparent); }
 @media (max-width: 560px) {

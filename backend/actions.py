@@ -205,8 +205,19 @@ def look(ident: str, kept: dict | None = None) -> dict:
         return {"id": ident, "state": "broken", "why": str(exc), "title": ident, "inputs": []}
     now = fingerprint(files)
     state = "approved" if before and before["hash"] == now else "changed" if before else "new"
-    return {"id": ident, "state": state, "hash": now, **spec, **({"approved_at": before["at"]} if before else {}), "files": files,
+    return {"id": ident, "state": state, "hash": now, **spec, **({"approved_at": before["at"]} if before else {}), "files": files, "odd": odd_signs(files),
             **({"before": before["files"], "diff": _changes(before["files"], files)} if state == "changed" else {})}
+
+
+def odd_signs(files: dict) -> list[dict]:
+    """Every sign outside plain ASCII, once per file and line: one that looks like a plain sign may be another, which makes a
+    line do something else than it seems to. Nothing is refused for it; whoever approves is shown them."""
+    found = []
+    for name, text in files.items():
+        for n, line in enumerate(text.split("\n"), 1):
+            found += [{"file": name, "line": n, "sign": c, "code": f"U+{ord(c):04X}", "name": unicodedata.name(c, "").lower()}
+                      for c in dict.fromkeys(line) if ord(c) > 126]
+    return found
 
 
 def _changes(before: dict, now: dict) -> list[str]:
@@ -224,7 +235,7 @@ def everything() -> list[dict]:
         return []
     kept = approvals()
     idents = sorted(f"{d.parent.name}/{d.name}" for d in ROOT.glob("*/*") if d.is_dir() and ID.fullmatch(f"{d.parent.name}/{d.name}"))
-    return [{k: v for k, v in look(i, kept).items() if k not in ("files", "before", "diff")} for i in idents]
+    return [{k: v for k, v in look(i, kept).items() if k not in ("files", "before", "diff", "odd")} for i in idents]
 
 
 def propose(ident: str, action_json: str, script: str) -> dict:
