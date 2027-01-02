@@ -69,6 +69,12 @@ class Server:
         if token:
             env["WRITER_TOKEN"] = token
         env.update(env_extra or {})
+        self.env, self.app_dir = env, app_dir
+        self.start()
+
+    def start(self):
+        """Also again, on the same store and state, once it has stopped."""
+        env, app_dir = self.env, self.app_dir
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "app:app", "--app-dir", str(app_dir or REPO / "backend"),
              "--host", "127.0.0.1", "--port", str(self.port)],

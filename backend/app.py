@@ -39,6 +39,7 @@ import commentfollow
 import commenttables
 import exporter
 import guest
+import livekeep
 import school
 import mergework
 import personas
@@ -502,6 +503,9 @@ def _store(path: str, content: str, title: str | None = None, keep_previous: boo
         res = vfs.save(path, content, title, keep_previous, who=None if theirs else personas.by_name())
     except ValueError as e:
         raise HTTPException(400, str(e))
+    session = _ysessions.get(res["path"])
+    if session is not None and session.get("unstored") is not None and _session_text(session) == content:
+        session["unstored"] = None
     if res.get("revived"):
         registry.fire("on_undelete", vfs=vfs, path=res["path"])
     # extension hook: fire only when a NEW 30s version slot opens — not on the
@@ -971,8 +975,9 @@ async def restore(path: str, hash: str):
 # document safely: the change is merged in as an edit by its own Yjs client and
 # broadcast, instead of being written underneath the tabs.
 #
-# Sessions live in memory. A restart ends them; tabs notice the new session id
-# on reconnect and reload.
+# Sessions live in memory. What is typed into one is stored when a tab asks for it, and by the server itself when none
+# has for AUTOSAVE_SECONDS. They are carried over a restart (livekeep); after a crash tabs notice the new session id
+# on reconnect and hand their text over.
 _ysessions: dict[str, dict] = {}                   # path -> {"id", "doc", "seed", "lock", "pending", "used"}
 _ysubs: dict[str, set[asyncio.Queue]] = {}         # path -> set of subscriber queues
 SYNC_PROTOCOL = 2
@@ -1059,6 +1064,88 @@ async def _start_merge_pool() -> None:
     except Exception:
         log.exception("merge worker did not start; merges will start one or run in a thread")
         _drop_pool()
+
+
+# --- Storing what is open without being asked ---------------------------------
+# A tab asks for its text to be stored once its typing pauses. One that is closed, asleep or offline at that moment never
+# does, and someone who types without a pause is not stored meanwhile, so the server does not rely on it.
+AUTOSAVE_SECONDS = siteconfig.AUTOSAVE_SECONDS
+_autosaver: asyncio.Task | None = None
+
+
+def _store_open(path: str, session: dict) -> bool:
+    """Store the text of a live session, if it is one the server may store by itself. False: not now. An emptied document
+    is left to whoever emptied it, as the page does; a deleted one is not brought back; a full guest stays full."""
+    text, stored = _session_text(session), vfs.read(path, live_only=True)
+    if stored is None or (not text.strip() and stored["content"].strip()):
+        session["unstored"] = None
+        return False
+    if text != stored["content"]:
+        if siteconfig.GUEST:
+            size, had = len(text.encode()), len(stored["content"].encode())
+            if guest.admit(max(0, size - had), shrinking=size <= had) is not None:
+                return False
+        _store(path, text, theirs=True)
+    session["unstored"] = None
+    return True
+
+
+async def _store_overdue(older_than: float) -> None:
+    """Store every open document whose typing has waited longer than that."""
+    for path, session in list(_ysessions.items()):
+        since = session.get("unstored")
+        if since is None or time.monotonic() - since < older_than:
+            continue
+        try:
+            async with snapshotlock.shared():
+                # Read again after the wait: a tab may have stored it, or the document gone.
+                if _ysessions.get(path) is session and session.get("unstored") is not None and not session["lock"].locked():
+                    if not _store_open(path, session) and session.get("unstored") is not None:
+                        session["unstored"] = time.monotonic()
+        except Exception:
+            session["unstored"] = time.monotonic()      # the text is still in the session: try again in a while
+            log.exception("could not store the open document %s", path)
+
+
+async def _autosave() -> None:
+    while True:
+        await asyncio.sleep(min(2.0, AUTOSAVE_SECONDS))
+        await _store_overdue(AUTOSAVE_SECONDS)
+
+
+@app.on_event("startup")
+async def _take_up_sessions() -> None:
+    global _autosaver
+    for kept in livekeep.take():
+        try:
+            path, stored = kept["path"], vfs.read(kept["path"], live_only=True)
+            if stored is None or stored["hash"] != kept["stored"] or len(_ysessions) >= MAX_SESSIONS:
+                continue
+            _ysessions[path] = {**livekeep.unpacked(kept), "lock": asyncio.Lock(), "used": time.monotonic(),
+                                "unstored": time.monotonic()}
+        except Exception:
+            log.exception("a live session could not be taken up again; its tabs rejoin")
+    _autosaver = asyncio.create_task(_autosave())
+
+
+@app.on_event("shutdown")
+async def _put_sessions_down() -> None:
+    """By now no request is under way, so what the sessions hold is all that was sent."""
+    if _autosaver is not None:
+        _autosaver.cancel()
+    await _store_overdue(0)
+    kept = []
+    for path, session in sorted(_ysessions.items(), key=lambda item: -item[1]["used"]):
+        try:
+            stored = vfs.read(path, live_only=True)
+            if stored is not None:
+                kept.append(livekeep.packed(path, session, stored["hash"]))
+        except Exception:
+            log.exception("the live session of %s is not carried over", path)
+    try:
+        livekeep.write(kept)
+    except OSError:
+        log.exception("live sessions are not carried over")
 
 
 @app.on_event("shutdown")
@@ -1416,6 +1503,8 @@ async def yupdate(body: YUpdateBody, request: Request):
         raise HTTPException(400, "update must be a base64 Yjs update")
     _track_pending(session, update)
     session["used"] = time.monotonic()
+    if session.get("unstored") is None:
+        session["unstored"] = session["used"]
     _broadcast(_norm(body.path), body.update)
     if guest_role:
         _measure_guest_session(_norm(body.path), session, update)

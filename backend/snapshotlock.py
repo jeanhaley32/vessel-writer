@@ -9,6 +9,7 @@ is free. Nothing waits for it longer than WAIT_SECONDS: writing goes on without 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import fcntl
 import logging
 import os
@@ -45,6 +46,17 @@ async def _shared() -> int | None:
     except BaseException:      # the request was given up while it waited
         os.close(fd)
         raise
+
+
+@contextlib.asynccontextmanager
+async def shared():
+    """For a change that no request makes, such as the server storing an open document by itself."""
+    fd = await _shared()
+    try:
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 class Middleware:

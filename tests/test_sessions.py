@@ -118,6 +118,7 @@ class FullTest(Writer):
 
     MOST = 200
     TEXT = "The first paragraph.\n\nThe last paragraph."
+    ENV = {"WRITER_AUTOSAVE_SECONDS": "3600"}      # a session whose text is not stored has to stay that way here
 
     def setUp(self):
         super().setUp()

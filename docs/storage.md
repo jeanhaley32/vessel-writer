@@ -17,6 +17,13 @@ then a state file (a move takes its comments along), so a backup must not read t
 With `WRITER_COMMENTS_STORE=both` the index holds a second copy of the comments, which is compared with their file
 ([one-database.md](one-database.md)).
 
+What is typed reaches the server at once and is held in a live session in memory. A page asks for it to be stored when the typing
+pauses, and the server stores it by itself once it has waited `WRITER_AUTOSAVE_SECONDS` (5), for a page that was closed, went
+offline, or has someone typing without a pause. It never stores an emptied text over one that had content. When the server stops
+it stores what is left and writes the live sessions to `$WRITER_STATE_DIR/live-sessions.json`. The next start takes them up under
+the same names and removes the file, so an open page goes on as after a lost connection (`backend/livekeep.py`). A crash loses at
+most those few seconds, and only what no open page still holds.
+
 A state file that cannot be read is renamed to `<name>.unreadable-<time>` and the writer starts without it, so that what it held
 can still be rescued.
 
@@ -37,6 +44,7 @@ backend/
   app.py            FastAPI app: pages, document API, live co-editing sessions
   auth.py           owner-token authentication
   mergework.py      merges a whole-document write into a live session, in a worker process
+  livekeep.py       carries live sessions over a restart
   textdiff.py       bounded minimal diffs, for merging whole-document writes
   textclean.py      takes lone surrogates out of what is sent and what is stored
   exporter.py       document downloads and zip exports (GET /api/export)
