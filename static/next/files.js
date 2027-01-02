@@ -174,7 +174,12 @@ export class Files {
     this.#tree.replaceChildren(...items.map((item) => this.#row(item)));
     this.#tree.items = items;
     this.#tree.api.setExpanded(open);
-    if (focused) [...this.#tree.querySelectorAll("ui-tree-item")].find((el) => el.getAttribute("value") === focused)?.focus();
+    const row = focused && [...this.#tree.querySelectorAll("ui-tree-item")].find((el) => el.getAttribute("value") === focused);
+    if (!row) return;
+    // The tree gives a new row its tabindex only later. Until then focus() does nothing, and the tree, finding the focused
+    // row gone, moves the focus to a folder: F2 would then rename the wrong thing.
+    row.tabIndex = -1;
+    row.focus();
   }
 
   #row(item) {

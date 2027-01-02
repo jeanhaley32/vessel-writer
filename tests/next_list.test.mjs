@@ -79,14 +79,27 @@ try {
   await page.locator("#move .choices button", { hasText: "Top level" }).click();
   same("a folder moves to the top level with what is in it", await moved("box/deep/Down.md", "deep/Down.md"), ["deep/Down.md"]);
 
+  // the dialog that was just closed gives the focus back a moment later, to the row it was opened from
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute("value"));
+  const choose = async (value) => {
+    for (let settled = false; !settled;) {
+      await row(value).focus();
+      await pause(120);
+      settled = await focused() === value;
+    }
+  };
+
+  // ---- a list drawn again, as after a move or a change made elsewhere, leaves the focus where it is ----
+  for (const value of ["f:a.py", "d:shelf", "f:shelf/On.md"]) {
+    await choose(value);
+    await page.evaluate(() => window.vesselNext.files.showDetails(false));      // off already: this only draws the list again
+    await pause(300);
+    same(`${value} keeps the focus when the list is drawn again`, await focused(), value);
+  }
+
   // ---- a rename keeps the kind of file; F2 is how these are renamed ----
   const rename = async (from, typed, want) => {
-    // the dialog that was just closed gives the focus back a moment later, to the row it was opened from
-    for (let settled = false; !settled;) {
-      await row("f:" + from).focus();
-      await pause(120);
-      settled = await page.evaluate((value) => document.activeElement?.getAttribute("value") === value, "f:" + from);
-    }
+    await choose("f:" + from);
     await page.keyboard.press("F2");
     await answer(typed);
     same(`${from} renamed to "${typed}" is ${want}`, await moved(from === want ? "" : from, want), [want]);
