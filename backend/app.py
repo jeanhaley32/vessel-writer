@@ -212,8 +212,10 @@ def mkdir(body: PathBody):
 
 @app.post("/api/rmdir")
 async def rmdir(body: RmdirBody):      # on the loop, as delete is: no save can come between the delete and the end of its session
+    path = _named(body.path, folder=True)
+    _store_typing(path)
     try:
-        res = vfs.rmdir(_named(body.path, folder=True), body.recursive)
+        res = vfs.rmdir(path, body.recursive)
     except ValueError as e:
         raise HTTPException(409, str(e))
     for d in res.get("deleted_docs", []):
@@ -915,6 +917,7 @@ def reconcile():
 @app.post("/api/move")
 async def move(body: MoveBody):
     body.old = _named(body.old, folder=body.kind == "folder")
+    _store_typing(body.old)
     try:
         res = vfs.move(body.old, body.new, body.kind)
     except ValueError as e:
@@ -930,7 +933,9 @@ async def move(body: MoveBody):
 
 @app.post("/api/delete")
 async def delete(body: PathBody):
-    res = vfs.delete(_named(body.path))
+    path = _named(body.path)
+    _store_typing(path)
+    res = vfs.delete(path)
     _end_session(res["deleted"])
     # tombstone marker propagates to recall so deleted writing stops surfacing
     registry.fire("on_delete", vfs=vfs, path=res["deleted"])
@@ -1120,6 +1125,19 @@ def _store_open(path: str, session: dict) -> bool:
         _store(path, text, theirs=True)
     session["unstored"] = None
     return True
+
+
+def _store_typing(path: str) -> None:
+    """Store what is typed but not stored in the document `path`, or in those of the folder, before its session ends. A tab then
+    hands its text over to a document that has all of it. One that the server had stored a part of by itself, which the tab
+    was not told, would otherwise be merged with a correction of that part, and both would stay."""
+    path = _norm(path)
+    for name, session in list(_ysessions.items()):
+        if (name == path or name.startswith(path + "/")) and session.get("unstored") is not None and not session["lock"].locked():
+            try:
+                _store_open(name, session)
+            except Exception:
+                log.exception("could not store the open document %s before its session ends", name)
 
 
 async def _store_overdue(older_than: float) -> None:

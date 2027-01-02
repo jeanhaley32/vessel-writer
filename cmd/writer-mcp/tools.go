@@ -478,7 +478,7 @@ func registerTools(s *mcp.Server, c *Client, snap *Snapshotter) []string {
 		Name: "doc_delete",
 		Description: "Delete one document, and only when the owner has asked for that document to " +
 			"go. It is a soft delete: the document leaves the tree at once and the owner can restore " +
-			"it until the reaper purges it (7 days by default). One exact document path, never a " +
+			"it until the reaper purges it (30 days by default). One exact document path, never a " +
 			"folder. It fails if no live document is there. It cannot change any text.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, in pathArgs) (*mcp.CallToolResult, map[string]any, error) {
 		return deleteDoc(ctx, c, in)

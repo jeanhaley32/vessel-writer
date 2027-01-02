@@ -67,6 +67,40 @@ class AutosaveTest(Live):
         self.until_stored("a.md", "one two three")
         self.assertTrue(self.live("a.md"))
 
+    def handed_over(self, change, rest, old="d/a.md", new="d/b.md", moved=("d/a.md", "d/b.md")):
+        """What is stored when a tab's typing was stored by the server, the tab then changed it, and somebody moved the document:
+        the tab hands its text over against what it last stored itself."""
+        self.put(old, "Intro\n")
+        tab = Tab(self, old)
+        tab.post(tab.type("Teh ca"))
+        self.until_stored(old, "Intro\nTeh ca")
+        before = tab.doc.get_state()
+        del tab.text[6:]
+        tab.text.insert(6, change)
+        tab.post(tab.doc.get_update(before))
+        self.assertEqual(self.call("POST", "/api/move", dict(zip(("old", "new"), moved)))[0], 200)
+        tab.type(rest)                                   # typed before the tab has heard of it
+        self.put(new, tab.content, external=True, base="Intro\n", write_id="w1")
+        return self.stored(new), tab.content
+
+    def test_a_correction_is_not_doubled_by_a_rename(self):
+        self.assertEqual(self.handed_over("The cat sat", " down"), ("Intro\nThe cat sat down",) * 2)
+
+    def test_nor_by_a_folder_s(self):
+        self.assertEqual(self.handed_over("The cat sat", "", new="e/a.md", moved=("d", "e")), ("Intro\nThe cat sat",) * 2)
+
+    def test_a_sentence_taken_out_does_not_come_back_with_a_rename(self):
+        self.assertEqual(self.handed_over("", ""), ("Intro\n",) * 2)
+
+    def test_the_last_words_before_a_delete_can_be_brought_back(self):
+        for path, call, body in (("a.md", "/api/delete", {"path": "a.md"}), ("f/a.md", "/api/rmdir", {"path": "f", "recursive": True})):
+            self.put(path, "one")
+            tab = Tab(self, path)
+            tab.post(tab.type(" two"))
+            self.assertEqual(self.call("POST", call, body)[0], 200)
+            self.call("POST", "/api/undelete", {"path": path})
+            self.assertEqual(self.stored(path), "one two")
+
     def test_an_emptied_document_is_not_stored(self):
         self.put("a.md", "kept")
         tab = Tab(self, "a.md")

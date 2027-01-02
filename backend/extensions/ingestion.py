@@ -280,7 +280,7 @@ def _on_undelete(vfs=None, path=None, **_):
 def _on_purge(vfs=None, path=None, **_):
     if not PG_DSN or not path:
         return
-    _guard(_purge, path)   # reaper is synchronous/low-frequency; run inline
+    threading.Thread(target=lambda: _guard(_purge, path), daemon=True).start()      # fired on the event loop, which must not wait for it
 
 
 def _repath(old: str, new: str):

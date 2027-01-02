@@ -286,7 +286,7 @@ func registerArchiveTools(s *mcp.Server, c *Client, add func(*mcp.Tool) *mcp.Too
 
 	mcp.AddTool(s, add(&mcp.Tool{
 		Name:        "deleted_list",
-		Description: "List the deleted documents that can still be restored, the latest first. The reaper purges them for good, after 7 days by default.",
+		Description: "List the deleted documents that can still be restored, the latest first. The reaper purges them for good, after 30 days by default.",
 	}), func(ctx context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, deletedOut, error) {
 		out, err := deletedDocs(ctx, c)
 		return nil, out, err

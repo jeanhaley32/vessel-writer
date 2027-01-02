@@ -302,6 +302,10 @@ class RejoinWriteTest(unittest.TestCase):
             stored, whole = saved[:at] + typed[:first] + saved[at:], saved[:at] + typed + saved[at:]
             self.assertEqual(textdiff.rejoin_merge(saved, whole, stored, stored), whole)
 
+    def test_what_somebody_else_took_out_meanwhile_stays_out(self):
+        base, without = "one\n\ntwo\n\nthree\n", "one\n\nthree\n"
+        self.assertEqual(textdiff.rejoin_merge(base, base + "mine\n", without, without), without + "mine\n")
+
     def test_the_same_write_sent_again_is_not_merged_again(self):
         """A pair of texts whose merge, merged again, comes out different."""
         rng = random.Random(5)
