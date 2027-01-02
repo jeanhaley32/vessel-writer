@@ -305,6 +305,16 @@ class StudentReachTest(unittest.TestCase):
             status, _, _ = self.server.request("PUT", "/api/doc", {"path": "x.md", "content": "y", **extra}, headers=headers)
             self.assertEqual(status, 400, extra)
 
+    def test_a_student_whose_session_is_gone_hands_his_typing_over(self):
+        headers = {"Cf-Access-Jwt-Assertion": sign(self.key)}
+
+        def put(content, **more):
+            return self.server.request("PUT", "/api/doc", {"path": "back.md", "content": content, **more}, headers=headers)[0]
+        self.assertEqual(put("one"), 200)
+        self.assertEqual(put("one two", collab=True, session="gone"), 409)
+        self.assertEqual(put("one two", external=True, base="one", write_id="w"), 200)
+        self.assertIn('"one two"', self.server.request("GET", "/api/doc?path=back.md", headers=headers)[1])
+
     def test_a_path_that_is_far_too_long_or_deep_is_refused(self):
         headers = {"Cf-Access-Jwt-Assertion": sign(self.key)}
         deep = "/".join(["a"] * 5000)

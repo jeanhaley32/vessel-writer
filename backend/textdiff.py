@@ -479,18 +479,25 @@ def _older(seed: str, base: str, theirs: str, max_chars: int | None) -> bool:
     return bool(lacks)
 
 
+def _only_adds(seed: str, ours: str, max_chars: int | None) -> bool:
+    """Whether `ours` is `seed` with text added and none taken away."""
+    return len(ours) >= len(seed) and not any(delete for _, delete, _ in minimal_splices(seed, ours, max_chars))
+
+
 def rejoin_merge(base: str, ours: str, seed: str | None, theirs: str, max_chars: int | None = MAX_CHARS) -> str:
     """`ours`, a tab's text, written into `theirs`, the document as it is now, where `base` is what the tab last
     saved or opened. The tab has since been sent what others wrote, which is in `ours` but not in `base`; if the
     document was started from `seed` (the text the new session was seeded from, or the stored text) and `ours`
     already has every change that `seed` has over `base`, then `seed` is what the tab and the document share, and
-    the tab's own typing is `ours`'s difference from it. Otherwise it is `ours`'s difference from `base`.
+    the tab's own typing is `ours`'s difference from it. So it is when `ours` is `seed` with only text added: that is what a
+    tab looks like whose typing the server stored by itself, in the middle of a line, before it died. Otherwise it is
+    `ours`'s difference from `base`.
 
     A session that is still the one the tab was in was seeded from a text older than `base`: that one lacks what the tab
     has saved since, which `theirs` has. Taking it for the shared text would put those lines in twice."""
     if theirs == base:
         return ours      # nobody wrote anything meanwhile
-    if seed is not None and seed != base and merge3(base, ours, seed, max_chars) == ours:
+    if seed is not None and seed != base and (_only_adds(seed, ours, max_chars) or merge3(base, ours, seed, max_chars) == ours):
         if ours == seed or not _older(seed, base, theirs, max_chars):
             base = seed
     return merge3(base, ours, theirs, max_chars)

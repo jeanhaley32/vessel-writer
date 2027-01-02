@@ -290,6 +290,18 @@ class RejoinWriteTest(unittest.TestCase):
         self.assertEqual(self.put("stale.md", "X a b", external=True, base="X a")[0], 200)
         self.assertEqual(self.text("stale.md", live=True), "X a B")
 
+    def test_after_a_crash_in_the_middle_of_typing_nothing_is_there_twice(self):
+        """The server stored a tab's typing by itself and died; the tab hands over its text against what it last saved itself."""
+        self.assertEqual(textdiff.rejoin_merge("Dear hel", "Dear hello world.", "Dear hello wor", "Dear hello wor"), "Dear hello world.")
+        rng = random.Random(11)
+        for _ in range(300):
+            saved = prose(rng)
+            at = rng.choice([i for i in range(len(saved) + 1) if i == len(saved) or saved[i] in " \n"])
+            typed = " ".join(rng.choice(("one", "two", "three.", "four")) for _ in range(12))
+            first = rng.randint(1, len(typed) - 1)
+            stored, whole = saved[:at] + typed[:first] + saved[at:], saved[:at] + typed + saved[at:]
+            self.assertEqual(textdiff.rejoin_merge(saved, whole, stored, stored), whole)
+
     def test_the_same_write_sent_again_is_not_merged_again(self):
         """A pair of texts whose merge, merged again, comes out different."""
         rng = random.Random(5)

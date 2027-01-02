@@ -334,7 +334,7 @@ async def put_doc(body: SaveBody, request: Request):
     session = _ysessions.get(path)
     if role in ("student", "guest") and body.author:
         raise HTTPException(400, "a student saves as himself" if role == "student" else "this login saves as itself")
-    if role == "student" and body.external:
+    if role == "student" and body.external and body.base is None:      # with a base it is his own tab, back after a restart
         raise HTTPException(400, "a student saves as himself")
     if session is not None and body.collab and body.session == session["id"] and session.get("refused"):
         # Some of this session's updates were refused (a full guest, a document at its cap), so the tab's text
@@ -417,21 +417,22 @@ _rejoin_writes: "collections.OrderedDict[tuple[str, str], dict]" = collections.O
 
 def _forget_rejoins() -> None:
     now = time.monotonic()
-    held = sum(len(w["ours"]) for w in _rejoin_writes.values() if w["ours"] is not None)
+    held = sum(w["size"] for w in _rejoin_writes.values())
     for key in list(_rejoin_writes):
         write = _rejoin_writes[key]
         if write["lock"].locked():
             continue
         if now - write["at"] > REJOIN_KEEP_SECONDS or held > REJOIN_KEEP_BYTES:
-            held -= len(write["ours"] or "")
+            held -= write["size"]
             del _rejoin_writes[key]
 
 
 async def _rejoin_put(body: SaveBody, role: str | None, path: str) -> dict:
+    _forget_rejoins()
     before_session = _ysessions.get(path)
     before = _session_text(before_session) if before_session is not None else (vfs.read(body.path) or {}).get("content", "")
     key = (path, body.write_id) if body.write_id else None
-    write = _rejoin_writes.setdefault(key, {"lock": asyncio.Lock(), "ours": None, "result": None, "at": 0.0}) if key else None
+    write = _rejoin_writes.setdefault(key, {"lock": asyncio.Lock(), "ours": None, "size": 0, "result": None, "at": time.monotonic()}) if key else None
     if write is None:
         return await _rejoin_made(body, role, path, body.base, before)
     async with write["lock"]:
@@ -442,11 +443,10 @@ async def _rejoin_put(body: SaveBody, role: str | None, path: str) -> dict:
             base = write["ours"]
         res = await _rejoin_made(body, role, path, base, before)
         if isinstance(res, dict):                 # a refusal wrote nothing, so there is nothing to remember
-            write.update(ours=body.content, result=res, at=time.monotonic())
+            write.update(ours=body.content, size=len(body.content.encode()), result=res, at=time.monotonic())
         else:
             write["at"] = time.monotonic()
         _rejoin_writes.move_to_end(key)
-    _forget_rejoins()
     return res
 
 
