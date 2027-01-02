@@ -201,9 +201,6 @@ eventually('a question reaches writer with its line', function()
   asked = api('GET', '/api/comments?path=' .. path).comments[1]
   return asked.text == 'why is this here?' and asked.quote == 'func a() {' and asked.author == 'jean'
 end)
-api('POST', '/api/comments/reply', { path = path, id = asked.id, author = 'rodin', text = 'It prints a.' })
-api('POST', '/api/comments', { path = path, author = 'rodin', text = 'Name this better.', quote = 'func b() {' })
-eventually('a partner comment is announced', function() return e.said 'Rodin commented on line' end)
 local function hanging()
   return e.lua [[
     local ns, out = vim.api.nvim_get_namespaces()['writer-comments'], {}
@@ -217,17 +214,26 @@ local function hanging()
     return table.concat(out, '\n')
   ]]
 end
+-- Each change is let arrive before the partner makes the next.
+eventually('the question hangs under its line', function() return hanging():find('func a() { <-   │ why is this here?', 1, true) end)
+api('POST', '/api/comments/reply', { path = path, id = asked.id, author = 'rodin', text = 'It prints a.' })
+eventually('a reply is counted under it', function() return hanging():find('1 reply', 1, true) end)
+api('POST', '/api/comments', { path = path, author = 'rodin', text = 'Name this better.', quote = 'func b() {' })
+eventually('a partner comment is announced', function() return e.said 'Rodin commented on line' end)
 eventually('comments hang under their own lines', function()
   local h = hanging()
   return h:find('func a() { <-   │ why is this here?', 1, true) and h:find('func b() { <-   │ Name this better.', 1, true) and h:find('1 reply', 1, true)
 end)
 e.keys 'ggO// pushed down<CR>// again<Esc>'
-eventually('a comment moves with its code', function() return hanging():find('func b() { <-   │ Name this better.', 1, true) end)
+eventually('a comment moves with its code', function()
+  return vim.startswith(e.text(), '// pushed down\n// again\n') and hanging():find('func b() { <-   │ Name this better.', 1, true)
+end)
 e.cmd 'Writer next'
 eventually('next goes to a comment', function() return e.lua 'return vim.api.nvim_get_current_line()' == 'func a() {' end)
 e.cmd 'Writer thread'
 eventually('the thread shows the reply', function() return e.text():find('It prints a.', 1, true) end)
 e.keys 'q'
+eventually('the thread window closes', function() return e.lua 'return vim.api.nvim_win_get_config(0).relative' == '' end)
 e.cmd 'Writer reply thanks'
 eventually('a reply is sent', function() return #api('GET', '/api/comments?path=' .. path).comments[1].replies == 2 end)
 e.cmd 'Writer resolve'
@@ -256,7 +262,7 @@ check('a key in use is left alone', e.lua "return vim.fn.maparg('\\\\rn', 'n')" 
 -- Chat.
 e.cmd 'Writer chat'
 eventually('chat opens', function() return e.lua "return vim.fn.bufname():match 'say$'" == 'say' end)
-vim.wait(500)
+eventually('and hears the relay', function() return vim.system({ 'curl', '-s', vim.env.RELAY .. '/streams' }):wait().stdout ~= '0' end)
 e.keys 'ihello there<C-s>'
 eventually('chat shows both sides', function()
   local log = e.lua "return table.concat(vim.api.nvim_buf_get_lines(vim.fn.bufnr 'writer-chat://rodin$', 0, -1, false), '\\n')"
@@ -269,7 +275,7 @@ e.cmd 'Writer edits off'
 -- Closing sends the last keystrokes, and a change made meanwhile is merged on the way back in.
 e.cmd('drop ' .. file)
 e.keys 'Go// last words<Esc>'
-vim.wait(20)
+eventually('the last words are typed', function() return e.text():find('// last words', 1, true) end)
 e.cmd 'silent write'
 e.quit()
 eventually('the last keystrokes went up on the way out', function() return stored(path):find('// last words', 1, true) end)
