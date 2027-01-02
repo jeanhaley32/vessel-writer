@@ -47,6 +47,16 @@ def running(needle: str) -> list[str]:
     return [line for line in out.splitlines() if needle in line]
 
 
+def family(pid: int) -> dict[int, str]:
+    """The process pid and everything started under it: each one's pid and command line."""
+    out = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,command="], capture_output=True, text=True).stdout
+    table = {int(p): (int(parent), command) for p, parent, command in (line.split(None, 2) for line in out.splitlines())}
+    found = [pid] if pid in table else []
+    for one in found:      # grows as it goes: children, then theirs
+        found += [p for p, (parent, _) in table.items() if parent == one]
+    return {p: table[p][1] for p in found}
+
+
 def doc_examples():
     """The typst blocks in docs/typst-figures.md: every example a reader is told to copy."""
     text = (REPO / "docs" / "typst-figures.md").read_text()
@@ -564,12 +574,23 @@ class DarwinPathTest(CacheDir):
 class CompileTest(CacheDir):
     def test_a_looping_document_is_killed(self):
         tf.TIMEOUT = 1.5
+        # Its own processes, by pid, noted as they are about to be killed: other tests run typst at the same time
+        own, killpg = {}, os.killpg
+
+        def noting(pid, sig):
+            own.update(family(pid))
+            killpg(pid, sig)
         started = time.monotonic()
-        with self.assertRaises(tf.FigureError) as ctx:
+        with self.assertRaises(tf.FigureError) as ctx, mock.patch.object(tf.os, "killpg", noting):
             tf.render("#let n = 0\n#for i in range(100000) { for j in range(100000) { n = n + i * j } }", "light")
         self.assertEqual(ctx.exception.status, 504)
         self.assertLess(time.monotonic() - started, 5)
-        self.assertEqual(running("typst compile --root"), [])
+        self.assertTrue(any("compile --root" in command for command in own.values()), own)
+        # The sandbox's inner processes end just after the outer one: wait for that
+        deadline = time.monotonic() + 5
+        while (left := {p: c for p in own if (c := family(p).get(p)) == own[p]}) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(left, {})
         self.assertEqual(list(tf.CACHE_DIR.glob("*.svg")), [], "a timeout is never cached")
 
     def test_a_document_that_wants_too_much_memory_fails_plainly(self):
