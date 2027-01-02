@@ -1,5 +1,5 @@
 // Test of static/next/rebase.js. No browser and no server.
-//   node tests/next_rebase.test.mjs
+//   node tests/next_rebase.test.mjs              SEED=n draws the random cases of an earlier run again
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -29,20 +29,36 @@ for (const [a, b] of [["a😀", "a😁😀"], ["😀b", "😀😁b"], ["x😀y",
   same(`cuts fall between characters (${a} → ${b})`, [whole(a, from), whole(a, to)], [true, true]);
 }
 
-// Any two changes that do not touch give the text with both, whichever way round.
+// Any two changes that do not touch give the text with both, whichever way round. Where a letter at the joint repeats, one
+// text can come from a change in more than one place (an x typed after "fox" may as well be one typed before its x), and
+// the texts are all that carry() gets: then each of those readings is right.
+const SEED = Number(process.env.SEED ?? Math.floor(Math.random() * 2 ** 32)) >>> 0;
+let state = SEED;
+const random = () => {      // mulberry32: Math.random takes no seed
+  let t = (state = (state + 0x6d2b79f5) >>> 0);
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+};
+const places = (text, { from, to, insert }) => {      // every change of that size that gives the same text
+  const made = apply(text, { from, to, insert }), size = to - from;
+  return Array.from({ length: text.length - size + 1 }, (_, at) => ({ from: at, to: at + size, insert: made.slice(at, at + insert.length) })).filter((other) => apply(text, other) === made);
+};
+const readings = (text, one, other) => places(text, one).flatMap((a) => places(text, other).flatMap((b) =>
+  [[a, b], [b, a]].filter(([later, sooner]) => sooner.to <= later.from).map(([later, sooner]) => apply(apply(text, later), sooner))));
+
 const words = ["", "x", "yz", "\n", "long word "];
 let checked = 0;
 for (let i = 0; i < 4000; i++) {
-  const rnd = (n) => Math.floor(Math.random() * n), base = "The quick brown fox jumps over the lazy dog.";
+  const rnd = (n) => Math.floor(random() * n), base = "The quick brown fox jumps over the lazy dog.";
   const edit = () => { const from = rnd(base.length + 1), to = Math.min(base.length, from + rnd(4)); return { from, to, insert: words[rnd(words.length)] }; };
   const mine = edit(), theirs = edit();
   if (!(mine.to < theirs.from || theirs.to < mine.from)) continue;      // apart, with something between them
   const got = apply(apply(base, theirs), carry(base, apply(base, mine), apply(base, theirs)));
-  const [first, second] = mine.from > theirs.from ? [mine, theirs] : [theirs, mine];
-  const want = apply(apply(base, first), second);
-  if (got !== want) { failures.push({ what: "two changes apart", mine, theirs, got, want }); break; }
+  const want = readings(base, mine, theirs);
+  if (!want.includes(got)) { failures.push({ what: "two changes apart", mine, theirs, got, want: [...new Set(want)] }); break; }
   checked++;
 }
 if (checked < 500) failures.push({ what: "enough random cases", got: checked });
-if (failures.length) { console.error(JSON.stringify(failures, null, 1)); process.exit(1); }
+if (failures.length) { console.error(JSON.stringify(failures, null, 1)); console.error(`SEED=${SEED}`); process.exit(1); }
 console.log("ok");
