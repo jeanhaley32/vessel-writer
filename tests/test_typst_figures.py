@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -240,9 +241,12 @@ class RunnerTest(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 3)
 
     def test_its_children_go_with_it(self):
-        mark = f"typst-test-{os.getpid()}-{time.monotonic_ns()}"
+        mark = f"sleep 31.{time.monotonic_ns()}"      # a length of sleep that is nobody else's
+        started = Path(tempfile.mkdtemp(), "started")
+        self.addCleanup(shutil.rmtree, started.parent)
         with self.assertRaises(tf.FigureError):
-            tf._run(["sh", "-c", f"sleep 31 & exec -a {mark} sleep 32"], 0.5, 1000)
+            tf._run(["sh", "-c", f"{mark} & echo $! >{started}; sleep 32"], 0.5, 1000)
+        self.assertTrue(started.read_text().strip().isdigit())
         time.sleep(0.3)
         self.assertEqual(running(mark), [])
 
