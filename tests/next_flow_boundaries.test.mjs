@@ -130,6 +130,14 @@ await run(async (h) => {
   }, async () => same("in the outer", [await holds("out"), await holds("lone"), await holds("in")], [["a", "in", "lone"], ["d"], ["b"]]));
   await live("into the inner of two", async () => { const from = await h.point("d"), to = await h.point("b"); await h.drag(from, [to[0] + 6, to[1] + 10]); }, async () => same("the inner has it", [await holds("in"), await holds("out"), await holds("lone")], [["b", "d"], ["a", "in"], []]));
   await live("the outer goes with all that is in it", async () => { const { title } = await h.area("out"), k = await scale(); await h.drag(title, [title[0] + 8 * k, title[1] - 60 * k]); }, async () => { const a = await at("a"), b = await at("b"); same("both boxes", [b[0] - a[0], b[1] - a[1], a[1], await holds("out")], [120, 0, -60, ["a", "in"]]); });
+  await h.open(NESTED);
+  {
+    const was = await h.area("lone");
+    await live("the last box of an area taken away", async () => { await h.click("d"); await key("Delete"); }, async () => {
+      const now = await h.area("lone"), mid = (r) => [r.x + r.w / 2, r.y + r.h / 2];
+      near("the empty area stays where it was", mid(now), mid(was), 4);
+    });
+  }
 
   // ---- made ----
   await h.open(CLOUD);

@@ -693,8 +693,8 @@ export class FlowEditor {
   #delete(contents = false) {
     const i = this.#arrowIndex, ids = [...(contents ? this.#withContents([...this.#chosen]) : this.#chosen)], areas = ids.filter((id) => this.#isArea(id)), boxes = ids.filter((id) => !this.#isArea(id));
     if (i >= 0) this.#change((flow) => [...M.removeEdges(flow, [i]), ...this.#pins(flow)]);
-    else if (areas.length) this.#change((flow) => M.inTurn(flow, (now) => this.#pins(now, ids), (now) => M.removeNodes(now, boxes), (now) => M.removeAreas(now, areas)));
-    else if (ids.length) this.#change((flow) => [...M.removeNodes(flow, ids), ...this.#pins(flow, ids)]);
+    else if (areas.length) this.#change((flow) => M.inTurn(flow, (now) => this.#pins(now, ids), (now) => M.removeNodes(now, boxes), (now) => M.removeAreas(now, areas), (now) => this.#pins(now, ids)));
+    else if (ids.length) this.#change((flow) => M.inTurn(flow, (now) => this.#pins(now, ids), (now) => M.removeNodes(now, ids), (now) => this.#pins(now, ids)));
     this.#layer.focus({ preventScroll: true });
   }
 
@@ -776,7 +776,7 @@ export class FlowEditor {
     const not = moves.size ? [...here, ...frames.map(([id]) => id)] : [...stay, ...this.#scene.areas.keys()];
     this.#change((flow) => {
       const put = (now) => [M.place(now, Object.fromEntries(here.map((id) => [id, places[id]]))), frames.map(([id, own]) => M.setArea(now, id, own.size ? own : { at: own.at })), this.#pins(now, not)].flat(3);
-      const make = moves.size ? M.inTurn(flow, put, ...[...moves].map(([id, area]) => (now) => M.putIn(now, area, [id]))) : put(flow);
+      const make = moves.size ? M.inTurn(flow, put, ...[...moves].map(([id, area]) => (now) => M.putIn(now, area, [id])), (now) => this.#pins(now, not)) : put(flow);      // and an area that lost its last box stays
       this.#live = new Map();
       return make;
     });
