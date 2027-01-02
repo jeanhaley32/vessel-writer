@@ -67,6 +67,8 @@ body.next {
 .docs-list [data-slot="tree-label"] { position: relative; min-height: 28px; padding-right: var(--s-1); border-radius: 0; color: var(--ink-2);
   font: calc(var(--fs-3) * var(--docs-scale, 1))/1.4 var(--text); }
 .docs-list [data-slot="tree-label"][data-branch] { color: var(--ink-3); font: calc(var(--fs-1) * var(--docs-scale, 1))/1.4 var(--ui); }
+.docs-list .shortcut { flex: none; display: inline-flex; margin-left: var(--s-1); color: var(--ink-soft); }
+.docs-list .shortcut .i { width: 12px; height: 12px; }
 .docs-list .noted { flex: none; margin-left: var(--s-1); padding: 0 var(--s-1); border-radius: var(--r); background: var(--mark); box-shadow: inset 0 -1px 0 var(--mark-line); color: var(--ink);
   font: 600 var(--fs-1)/1.5 var(--ui); }
 .docs-list [data-slot="tree-label"]:hover { color: var(--ink); background: none; }

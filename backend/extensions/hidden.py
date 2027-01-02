@@ -48,7 +48,8 @@ def visible(structure: dict) -> dict:
         return structure
     return {**structure,
             "folders": [f for f in structure.get("folders", []) if not _under(f, hidden)],
-            "documents": [d for d in structure.get("documents", []) if not _under(d["path"], hidden)]}
+            "documents": [d for d in structure.get("documents", []) if not _under(d["path"], hidden)],
+            "shortcuts": [s for s in structure.get("shortcuts", []) if not _under(s["path"], hidden) and not _under(s["folder"], hidden)]}
 
 
 @router.get("/api/hidden")

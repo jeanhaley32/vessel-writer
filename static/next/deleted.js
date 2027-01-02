@@ -1,7 +1,7 @@
 // The deleted documents that can still be brought back (View, Deleted documents…): what each was, when it went and how long it is
 // kept, with its text to read first. The clean-up takes them away for good after that (backend/app.py, reap).
 import { api } from "./api.js?v=n2";
-import { titleOf } from "./files.js?v=n13";
+import { titleOf } from "./files.js?v=n14";
 
 const DAY = 86400, READ_CHARS = 6000, SEARCH_FROM = 8;
 

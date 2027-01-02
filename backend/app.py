@@ -181,6 +181,27 @@ def structure(request: Request, all: bool = False, words: bool = False, headings
     return Response(body, media_type="application/json", headers=headers)
 
 
+class ShortcutBody(BaseModel):
+    path: str
+    folder: str
+
+
+@app.post("/api/shortcut")
+def add_shortcut(body: ShortcutBody):
+    """The document shows in this folder as well. It stays one document, in the folder it is in."""
+    try:
+        return vfs.add_shortcut(_named(body.path), body.folder)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post("/api/shortcut/remove")
+def remove_shortcut(body: ShortcutBody):
+    if not vfs.remove_shortcut(_named(body.path), body.folder):
+        raise HTTPException(404, "the document does not show there")
+    return {"ok": True}
+
+
 @app.post("/api/mkdir")
 def mkdir(body: PathBody):
     try:

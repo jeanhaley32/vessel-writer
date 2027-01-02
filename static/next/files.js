@@ -11,6 +11,10 @@ export const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1);
 export const titleOf = (path) => nameOf(path).replace(/\.md$/, "");
 const join = (folder, name) => (folder ? folder + "/" : "") + name;
 const isFolder = (value) => value.startsWith("d:");      // a folder and a document may share a path, so values say which
+// A document that shows in a second folder has a row there too: "s:<folder>//<path>". No path has an empty part.
+const isShortcut = (value) => value.startsWith("s:");
+const pathOf = (value) => (isShortcut(value) ? value.slice(value.indexOf("//") + 2) : value.slice(2));
+const placeOf = (value) => (isShortcut(value) ? value.slice(2, value.indexOf("//")) : parentOf(value.slice(2)));
 
 function make(tag, attributes = {}, ...children) {
   const el = document.createElement(tag);
@@ -49,7 +53,7 @@ function renamed(name, old) {
 }
 
 // [{ value, label, path, children }], folders first, each in name order.
-export function treeItems({ folders, documents }) {
+export function treeItems({ folders, documents, shortcuts = [] }) {
   const roots = [], byPath = new Map([["", roots]]);
   const folder = (path) => {
     if (byPath.has(path)) return byPath.get(path);
@@ -60,6 +64,7 @@ export function treeItems({ folders, documents }) {
   };
   for (const path of folders) folder(path);
   for (const { path } of documents) folder(parentOf(path)).push({ value: "f:" + path, label: titleOf(path), path });
+  for (const { path, folder: place } of shortcuts) folder(place).push({ value: `s:${place}//${path}`, label: titleOf(path), path, shortcut: true });
   const order = (a, b) => (!!b.children - !!a.children) || a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: "base" });
   for (const children of byPath.values()) children.sort(order);
   return roots;
@@ -94,7 +99,7 @@ export class Files {
     workspaces.addEventListener("changed", () => this.#draw());
     this.onList = onList;
     this.#moved = onMoved;
-    tree.addEventListener("action", (e) => { if (!isFolder(e.detail.value)) open(e.detail.value.slice(2)); });
+    tree.addEventListener("action", (e) => { if (!isFolder(e.detail.value)) open(pathOf(e.detail.value)); });
     tree.addEventListener("expandedchange", () => queueMicrotask(() => this.#remember()));
     tree.addEventListener("contextmenu", (e) => {
       const item = e.target.closest("ui-tree-item");
@@ -106,7 +111,8 @@ export class Files {
       const item = e.key === "F2" && e.target.closest("ui-tree-item");
       if (!item || item.hasAttribute("data-missing")) return;
       e.preventDefault();
-      this.rename(item.getAttribute("value"));
+      const value = item.getAttribute("value");
+      this.rename(isShortcut(value) ? "f:" + pathOf(value) : value);
     });
     tree.addEventListener("click", (e) => {
       const more = e.target.closest(".more");
@@ -183,13 +189,13 @@ export class Files {
   }
 
   #row(item) {
-    const label = make("ui-tree-item-label", { draggable: "true", title: item.path });
+    const label = make("ui-tree-item-label", { draggable: "true", title: item.shortcut ? `${item.path}, which shows here as well` : item.path });
     if (item.children) label.append(make("ui-tree-item-indicator"));
     if (item.missing) label.classList.add("missing");
     const noted = !item.children && this.#noted[item.path];
     const name = make("span", { class: "row-name" }, item.label), dated = !item.children && this.#dated?.get(item.path);
-    label.append(dated ? make("span", { class: "row-text" }, name, make("span", { class: "row-details" }, detailsOf(dated))) : name, ...(item.missing ? [make("small", {}, "missing")] : []),
-      ...(noted ? [make("span", { class: "noted", title: `${noted} open ${noted === 1 ? "comment" : "comments"}` }, String(noted))] : []), make("button", { type: "button", class: "more", tabindex: "-1", "aria-label": `Actions for ${item.label}` }, icon("dots")));
+    label.append(dated ? make("span", { class: "row-text" }, name, make("span", { class: "row-details" }, detailsOf(dated))) : name, ...(item.missing ? [make("small", {}, "missing")] : []), ...(item.shortcut ? [make("span", { class: "shortcut", role: "img", "aria-label": "also in another folder" }, icon("shortcut"))] : []),
+      ...(noted ? [make("span", { class: "noted", title: `${noted} open ${noted === 1 ? "comment" : "comments"}` }, String(noted))] : []), make("button", { type: "button", class: "more", tabindex: "-1", "aria-label": `Actions for ${item.label}${item.shortcut ? " here" : ""}` }, icon("dots")));
     const row = make("ui-tree-item", { value: item.value, label: item.label, ...(item.missing && { "data-missing": "" }) }, label);
     if (item.children) row.append(make("ui-tree-group", {}, ...item.children.map((child) => this.#row(child))));
     return row;
@@ -201,11 +207,11 @@ export class Files {
   // ---- the row menu ----
   #openMenu(item, anchor) {
     const value = item.getAttribute("value"), missing = item.hasAttribute("data-missing");
-    const about = this.#entry({ kind: isFolder(value) ? "folder" : "doc", path: value.slice(2) }), entry = this.#menu.querySelector('[value="workspace"]');
-    for (const el of this.#menu.querySelectorAll("ui-menu-item, ui-menu-separator")) el.hidden = missing || (!!el.dataset.for && (el.dataset.for === "folder") !== isFolder(value));
+    const row = { kind: isFolder(value) ? "folder" : "doc", path: pathOf(value) }, about = this.#entry(row), entry = this.#menu.querySelector('[value="workspace"]');
+    for (const el of this.#menu.querySelectorAll("ui-menu-item, ui-menu-separator")) el.hidden = missing || (!!el.dataset.for && !el.dataset.for.split(" ").includes(isFolder(value) ? "folder" : isShortcut(value) ? "shortcut" : "document"));
     entry.hidden = !about;
     entry.textContent = about?.label ?? "";
-    const more = missing ? [] : this.#more({ kind: isFolder(value) ? "folder" : "doc", path: value.slice(2) });
+    const more = missing ? [] : this.#more(row);
     const group = this.#menu.querySelector(".more-entries");
     group.hidden = !more.length;
     group.replaceChildren(make("ui-menu-separator"), ...more.map(({ label }, i) => make("ui-menu-item", { value: "more:" + i }, label)));
@@ -214,13 +220,16 @@ export class Files {
 
   #then = null;      // what waits for the row menu to have closed, so that a second menu can open where it was
   #run(action, { value, anchor, about, more }) {
-    const path = value.slice(2);
+    const path = pathOf(value);
     if (action.startsWith("more:")) { this.#then = more[action.slice(5)].run; return; }      // it may ask something, which the menu would take focus from
     return {
       workspace: () => { this.#then = () => about.run(anchor); },
       open: () => this.#open(path),
       rename: () => this.rename(value),
       move: () => { this.#then = () => this.moveTo(value); },
+      also: () => { this.#then = () => this.alsoIn(path); },
+      original: () => { this.reveal(path); [...this.#tree.querySelectorAll("ui-tree-item")].find((el) => el.getAttribute("value") === "f:" + path)?.focus(); },
+      unshow: () => this.#unshow(path, placeOf(value)),
       download: () => { download(`${isFolder(value) ? "folder" : "path"}=${encodeURIComponent(path)}`, this.#notice); },
       "new-document": () => this.create("document", path),
       "new-folder": () => this.create("folder", path),
@@ -262,20 +271,43 @@ export class Files {
 
   // What a drop does, with the folder chosen from a list: for a touch screen and the keyboard.
   async moveTo(value) {
-    const path = value.slice(2), folders = [""];
-    const walk = (items) => { for (const item of items) if (item.children) { folders.push(item.path); walk(item.children); } };
-    walk(treeItems(this.list));
-    const choices = folders.filter((folder) => this.#fits(value, folder))
-      .map((folder) => ({ value: folder, label: folder.replaceAll("/", " / ") || "Top level" }));
+    const path = value.slice(2), choices = this.#folders((folder) => this.#fits(value, folder));
     const title = `Move “${isFolder(value) ? nameOf(path) : titleOf(path)}” to`;
     const to = await this.#choose({ title, choices, none: "There is no other folder to move it to." });
     if (to !== null) await this.#moveInto(value, to);
   }
 
+  #folders(fits) {
+    const folders = [""];
+    const walk = (items) => { for (const item of items) if (item.children) { folders.push(item.path); walk(item.children); } };
+    walk(treeItems(this.list));
+    return folders.filter(fits).map((folder) => ({ value: folder, label: folder.replaceAll("/", " / ") || "Top level" }));
+  }
+
+  // The document shows in a second folder. It stays one document, where it is.
+  async alsoIn(path) {
+    const there = new Set((this.list.shortcuts ?? []).filter((s) => s.path === path).map((s) => s.folder)).add(parentOf(path));
+    const folder = await this.#choose({ title: `Show “${titleOf(path)}” in`, choices: this.#folders((f) => !there.has(f)), none: "It shows in every folder there is." });
+    if (folder === null) return;
+    await this.#attempt(`show “${titleOf(path)}” there`, async () => {
+      await api("POST", "api/shortcut", { path, folder });
+      this.#notice(`“${titleOf(path)}” shows in ${folder || "the top level"} too. It is still one document.`, "Undo", () => this.#unshow(path, folder, false));
+    });
+    if (folder) this.#tree.api.expand("d:" + folder);
+  }
+
+  async #unshow(path, folder, undo = true) {
+    await this.#attempt(`take “${titleOf(path)}” out of there`, async () => {
+      await api("POST", "api/shortcut/remove", { path, folder });
+      if (undo) this.#notice(`“${titleOf(path)}” no longer shows in ${folder || "the top level"}. The document is still in ${parentOf(path) || "the top level"}.`, "Undo",
+        () => this.#attempt("undo", () => api("POST", "api/shortcut", { path, folder })));
+    });
+  }
+
   // Whether a row can go into a folder: not the one it is in, and a folder not into itself.
   #fits(value, folder) {
     const path = value.slice(2);
-    return parentOf(path) !== folder && !(isFolder(value) && (folder + "/").startsWith(path + "/"));
+    return !isShortcut(value) && parentOf(path) !== folder && !(isFolder(value) && (folder + "/").startsWith(path + "/"));
   }
 
   #moveInto(value, folder) { return this.move(value, join(folder, nameOf(value.slice(2)))); }
@@ -306,11 +338,12 @@ export class Files {
         this.#notice(`Deleted “${titleOf(path)}”`, "Undo", () => this.#attempt("undo", () => api("POST", "api/undelete", { path })));
         return;
       }
-      const { deleted_docs: documents = [], workspace_items: places = [] } = await api("POST", "api/rmdir", { path, recursive: true });
+      const { deleted_docs: documents = [], workspace_items: places = [], shortcuts = [] } = await api("POST", "api/rmdir", { path, recursive: true });
       this.#workspaces.refresh();
       this.#notice(`Deleted folder “${nameOf(path)}”`, "Undo", () => this.#attempt("undo", async () => {
         await api("POST", "api/mkdir", { path });
         for (const document of documents) await api("POST", "api/undelete", { path: document });
+        for (const shortcut of shortcuts) await api("POST", "api/shortcut", shortcut);
         for (const { id, add, at } of places) await api("POST", "api/workspaces/" + id, { add, at });
         this.#workspaces.refresh();
       }));
@@ -324,7 +357,7 @@ export class Files {
       const item = target.closest("ui-tree-item");
       if (!item) return "";
       const value = item.getAttribute("value");
-      return isFolder(value) ? value.slice(2) : parentOf(value.slice(2));
+      return isFolder(value) ? value.slice(2) : placeOf(value);
     };
     const allowed = (folder) => this.#dragged && this.#fits(this.#dragged, folder);
     const light = (el) => { zone.querySelector(".drop")?.classList.remove("drop"); el?.classList.add("drop"); };

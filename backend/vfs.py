@@ -46,6 +46,12 @@ CREATE TABLE IF NOT EXISTS folders (
     path       TEXT PRIMARY KEY,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS shortcuts (  -- a second folder a document shows in; it goes by the document's id, so a rename cannot lose it
+    doc_id     INTEGER NOT NULL,
+    folder     TEXT NOT NULL,            -- "" is the top level
+    created_at REAL NOT NULL,
+    PRIMARY KEY (doc_id, folder)
+);
 CREATE TABLE IF NOT EXISTS renames (  -- what clean_paths renamed
     old     TEXT NOT NULL,
     new     TEXT NOT NULL,
@@ -243,7 +249,37 @@ class VFS:
     def structure(self) -> dict:
         """Everything the UI needs to render a directory tree: explicit folders
         (including empty ones) + live documents."""
-        return {"folders": self.folders(), "documents": self.tree()}
+        return {"folders": self.folders(), "documents": self.tree(), "shortcuts": self.shortcuts()}
+
+    @_locked
+    def shortcuts(self) -> list[dict]:
+        """{path, folder}: the document at `path` shows in `folder` as well. Those of deleted documents are left out; they
+        are there again when the document is."""
+        return [dict(r) for r in self.db.execute(
+            "SELECT d.path, s.folder FROM shortcuts s JOIN documents d ON d.id=s.doc_id WHERE d.deleted_at IS NULL ORDER BY s.folder, d.path")]
+
+    @_locked
+    def add_shortcut(self, path: str, folder: str) -> dict:
+        path, folder = norm(path), norm(folder)
+        row = self.db.execute("SELECT id FROM documents WHERE path=? AND deleted_at IS NULL", (path,)).fetchone()
+        if row is None:
+            raise ValueError(f"no document at {path!r}")
+        if folder == path.rpartition("/")[0]:
+            raise ValueError("the document is in that folder already")
+        if folder and self._exists("documents", folder) and not self._is_folder(folder):
+            raise ValueError(f"{folder!r} is a document, not a folder")
+        if folder:
+            self.mkdir(folder)      # one that is only the path of its documents would go away with them
+        self.db.execute("INSERT OR IGNORE INTO shortcuts(doc_id, folder, created_at) VALUES(?,?,?)", (row["id"], folder, time.time()))
+        self.db.commit()
+        return {"path": path, "folder": folder}
+
+    @_locked
+    def remove_shortcut(self, path: str, folder: str) -> bool:
+        gone = self.db.execute("DELETE FROM shortcuts WHERE folder=? AND doc_id=(SELECT id FROM documents WHERE path=?)",
+                               (norm(folder), norm(path))).rowcount
+        self.db.commit()
+        return gone > 0
 
     def structure_with(self, words: bool = False, headings: bool = False) -> dict:
         """structure() with what has to be read from each document: its word count, for the list's details, and a markdown
@@ -511,14 +547,16 @@ class VFS:
         if not docs and not subs:
             raise ValueError(f"no folder at {path!r}, so there is nothing to remove (one that was never created by "
                              "itself goes away with its last document)")
-        if not recursive and (docs or [s for s in subs if s != path]):
+        shortcuts = [s for s in self.shortcuts() if s["folder"] == path or s["folder"].startswith(path + "/")]
+        if not recursive and (docs or shortcuts or [s for s in subs if s != path]):
             raise ValueError("folder not empty")
         for d in docs:
             self.delete(d)
         for s in subs:
             self.db.execute("DELETE FROM folders WHERE path=?", (s,))
+        self.db.execute("DELETE FROM shortcuts WHERE folder=? OR (folder >= ? AND folder < ?)", (path, low, high))
         self.db.commit()
-        return {"removed_folder": path, "deleted_docs": docs}
+        return {"removed_folder": path, "deleted_docs": docs, "shortcuts": shortcuts}
 
     @_locked
     def move(self, old: str, new: str, kind: str | None = None) -> dict:
@@ -572,7 +610,14 @@ class VFS:
         if self._exists("documents", new) or self._is_folder(new):
             raise ValueError(f"something already exists at {new!r}")
         self.db.execute("UPDATE documents SET path=?, updated_at=? WHERE path=?", (new, now, old))
+        self._drop_needless_shortcuts()
         return {"path": new, "folder": False, "moved_docs": [(old, new)]}
+
+    def _drop_needless_shortcuts(self) -> None:
+        """Those in the folder their document is in by now."""
+        for r in self.db.execute("SELECT s.doc_id, s.folder, d.path FROM shortcuts s JOIN documents d ON d.id=s.doc_id").fetchall():
+            if r["path"].rpartition("/")[0] == r["folder"]:
+                self.db.execute("DELETE FROM shortcuts WHERE doc_id=? AND folder=?", (r["doc_id"], r["folder"]))
 
     def _move_folder(self, old: str, new: str, now: float) -> dict:
         if new.startswith(old + "/"):
@@ -588,6 +633,9 @@ class VFS:
             target = new + r["path"][len(old):]
             self.db.execute("UPDATE documents SET path=?, updated_at=? WHERE path=?", (target, now, r["path"]))
             moved_docs.append((r["path"], target))
+        for r in self.db.execute("SELECT DISTINCT folder FROM shortcuts WHERE folder=? OR (folder >= ? AND folder < ?)", (old, low, high)).fetchall():
+            self.db.execute("UPDATE shortcuts SET folder=? WHERE folder=?", (new + r["folder"][len(old):], r["folder"]))
+        self._drop_needless_shortcuts()
         return {"path": new, "folder": True, "moved_docs": moved_docs}
 
     @_locked
@@ -653,6 +701,7 @@ class VFS:
                   self.db.execute("SELECT hash FROM versions WHERE doc_id=?", (r["id"],)).fetchall()]
         hashes.append(r["current_hash"])
         self.db.execute("DELETE FROM versions WHERE doc_id=?", (r["id"],))
+        self.db.execute("DELETE FROM shortcuts WHERE doc_id=?", (r["id"],))
         self.db.execute("DELETE FROM documents WHERE id=?", (r["id"],))
         self.db.commit()
         for h in set(hashes):

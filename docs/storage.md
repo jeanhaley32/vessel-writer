@@ -24,6 +24,10 @@ it stores what is left and writes the live sessions to `$WRITER_STATE_DIR/live-s
 the same names and removes the file, so an open page goes on as after a lost connection (`backend/livekeep.py`). A crash loses at
 most those few seconds, and only what no open page still holds.
 
+A document can show in a second folder (`POST /api/shortcut {path, folder}`, in the list's menu as "Also show in…"). That is a
+row in `shortcuts`, by the document's id: there is one document, with one path and one history, and the shortcut follows a move
+of either the document or the folder. Deleting the folder takes only the shortcut away. Zips and the manifest have the document once.
+
 A document keeps 1,440 versions, twelve hours of writing at one each half minute. Past that its history gets thinner, not
 shorter: each new version takes out the older one that is missed least, the one whose going leaves the smallest gap for its age.
 The first version and the last 120 always stay.
