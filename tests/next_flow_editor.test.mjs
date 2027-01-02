@@ -2,7 +2,7 @@
 // page (tests/pages/flow_host.html), with the real renderer: every action's source, the picture drawn again, the choice
 // kept and undo as one step. Skips when typst is not installed.
 //   node tests/next_flow_editor.test.mjs <playwright-core dir> <chromium> [folder for screenshots]
-import { CHAIN, CHART, FAR, Host, base, errors, has, near, openBrowser, parts, pause, report, run, same, session } from "./flow_browser.mjs";
+import { CHAIN, CHART, FAR, Host, base, errors, has, near, openBrowser, parts, pause, report, run, same, session, until } from "./flow_browser.mjs";
 
 const argv = process.argv.slice(2);      // tools/browser_tests.sh looks for this: a playwright-core folder and a Chromium
 if (argv.length < 2) throw new Error("say where playwright-core and a Chromium are");
@@ -35,7 +35,7 @@ await run(async (h) => {
     same("rename: still chosen", await h.chosen(), ["c"]);
   });
   await h.one("rename by Enter", async () => { await h.click("a"); await page.keyboard.press("Enter"); await h.words("Begin"); }, async (source) => has("the comment beside it stays", source, '("a", "Begin", "pill"), // the way in'));
-  await h.click("a"); await page.keyboard.press("Enter"); await page.waitForSelector(".flow-words"); await page.keyboard.type("no"); await page.keyboard.press("Escape");
+  await h.click("a"); await page.keyboard.press("Enter"); await until("the field for the words, before Escape", page.waitForSelector(".flow-words")); await page.keyboard.type("no"); await page.keyboard.press("Escape");
   same("Escape leaves the name as it was", [await h.source(), await page.locator(".flow-words").count(), await h.chosen()], [CHART, 0, ["a"]]);
   await h.one("shape", async () => { await h.click("c"); await h.pick("box", "shape", "db"); }, async (source) => { has("shape: the source", source, '("c", "Carry on", "db")'); same("shape: still chosen", await h.chosen(), ["c"]); });
   await h.one("colour", async () => { await h.click("b"); await h.pick("box", "colour", "4"); }, async (source) => has("colour: the source, and the key it does not know", source, '("b", "Is it fine?", "diamond", 4, (kind: "question"))'));
@@ -49,18 +49,18 @@ await run(async (h) => {
   {
     await h.click("a");
     await h.act("after");
-    await page.waitForSelector(".flow-words");
+    await until("add after: the field to name the new box", page.waitForSelector(".flow-words"));
     has("add after: a box and its arrow", await h.source(), '("new-step", "New step", (at: (');
     has("add after: from the one chosen", await h.source(), '("a", "new-step"),');
     same("add after: the new one is chosen, and can be named at once", [await h.chosen(), await page.evaluate(() => document.activeElement.value)], [["new-step"], "New step"]);
     await h.words("Look first");
-    await h.settled();
+    await h.settled("add after: named");
     has("add after: named", await h.source(), '("new-step", "Look first", (at: (');
     await h.undo(); await h.undo();
     same("add after: two undos", await h.source(), CHART);
   }
   await h.open(CHAIN);
-  await h.click("a"); await h.act("after"); await page.waitForSelector(".flow-words", { timeout: 60000 }); await page.keyboard.press("Escape");
+  await h.click("a"); await h.act("after"); await until("add after in a chain: the field to name the new box", page.waitForSelector(".flow-words", { timeout: 60000 })); await page.keyboard.press("Escape");
   has("in a chain the arrows are written out", await h.source(), 'edges: (("a", "b"), ("b", "c"), ("a", "new-step"),)');
 
   // the bar keeps off the other boxes where there is room beside them
@@ -97,7 +97,7 @@ await run(async (h) => {
     const before = { a: await h.box("a"), c: await h.box("c"), d: await h.box("d") }, k = await h.scale(), start = await h.point("c"), renders = await page.evaluate(() => window.host.renders);
     const drawn = () => page.evaluate(() => { const r = [...document.querySelector("#picture").shadowRoot.querySelectorAll('path[stroke="#1f5fa8"]')][0].getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
     await h.drag(start, [start[0] + 20 * k, start[1] - 63 * k], { drop: false });
-    await page.waitForFunction((y) => document.querySelector('.flow-box[data-id="c"]').getBoundingClientRect().y < y - 40, before.c[1] - before.c[3] / 2);
+    await until("the dragged box to follow the pointer", page.waitForFunction((y) => document.querySelector('.flow-box[data-id="c"]').getBoundingClientRect().y < y - 40, before.c[1] - before.c[3] / 2));
     near("while it is dragged the box itself is under the pointer", await drawn(), (await h.box("c")).slice(0, 2), 0.5);
     same("and there is no edit, no new drawing and no bar", await page.evaluate(() => [window.host.edits.length, window.host.renders, [...document.querySelectorAll(".flow-bar-box, .flow-bar-arrow")].some((el) => el.checkVisibility())]), [0, renders, false]);
     await h.shot("dragging");
@@ -106,7 +106,7 @@ await run(async (h) => {
     same("on letting go there is one edit", await h.edits(), 1);
     has("the first drag places only the box that was dragged", (await h.source()).replace(/\(at: \(\d+pt, -\d+pt\)\)/, "PLACE"), '("c", "Carry on", PLACE),');
     same("on the grid of 4pt", (await h.source()).match(/at: \((\d+)pt, -(\d+)pt\)/).slice(1).map((n) => n % 4), [0, 0]);
-    await h.settled();
+    await h.settled("the first drag");
     same("it is still chosen when it has been drawn", await h.chosen(), ["c"]);
     const a = await h.box("a"), c = await h.box("c"), d = await h.box("d"), apart = (p, q) => [p[0] - q[0], p[1] - q[1]];
     near("the box is where it was let go, from the others", apart(c, a), [dropped[0] - before.a[0], dropped[1] - before.a[1]]);
@@ -128,11 +128,11 @@ await run(async (h) => {
     same("near another box's middle a guide line shows", (await page.locator(".flow-guide").count()) > 0, true);
     await h.shot("guides");
     await page.mouse.up();
-    await h.settled();
+    await h.settled("a drag to a guide line");
     has("and the box lines up with it", await h.source(), '("c", "Gamma", (at: (0pt, 180pt)))');
     const off = await h.point("c");
     await h.drag(off, [off[0] + 3 * k, off[1] + 5 * k], { keys: ["Control"] });
-    await h.settled();
+    await h.settled("a drag with Ctrl by the guide line");
     has("with Ctrl it does not", await h.source(), '("c", "Gamma", (at: (3pt, 185pt)))');
   }
   {      // a row of other shapes and odd sizes, let go a little off: level all the same
@@ -144,7 +144,7 @@ await run(async (h) => {
       await h.drag([x, y], [x + 0.5, y + (50 - from[id] + off[id]) * k]);
     }
     same("boxes lined up by hand have the very same number", [...(await h.source()).matchAll(/at: \(-?\d+pt, (-?\d+)pt\)/g)].map((m) => Number(m[1])), [50, 50, 50, 50, 50]);
-    await h.settled();
+    await h.settled("boxes lined up by hand");
   }
   await h.open(FAR);
   await h.one("a nudge", async () => { await h.click("b"); await page.keyboard.press("ArrowRight"); }, async (source) => { has("a nudge is 4pt", source, '("b", "Beta", (at: (204pt, 0pt)))'); same("a nudge: still chosen", await h.chosen(), ["b"]); });
@@ -181,8 +181,8 @@ await run(async (h) => {
     has("to nothing: joined", source, '("c", "new-step", (from: "right")),');
     await page.keyboard.press("Escape");
   });
-  await h.drag(await h.hold("c", "right"), [900, 600]); await page.waitForSelector('.flow-drop [value="box"]'); await page.keyboard.press("Escape");
-  await page.waitForFunction(() => !document.querySelector(".flow-pull"));
+  await h.drag(await h.hold("c", "right"), [900, 600]); await until("an arrow pulled to nothing: the offer of a box", page.waitForSelector('.flow-drop [value="box"]')); await page.keyboard.press("Escape");
+  await until("the pulled arrow to go after Escape", page.waitForFunction(() => !document.querySelector(".flow-pull")));
   same("or nothing", await h.source(), FAR);
   const end = (which) => page.evaluate((which) => { const r = document.querySelector(`[data-end="${which}"] .dot`).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, which);
   await h.one("an arrow's end to another box", async () => { await h.clickArrow("a", "b"); await h.drag(await end("to"), await h.point("c", -1, 0)); }, async (source) => { has("an end: the source", source, '("a", "c", (to: "left"))'); same("an end: still chosen", await h.arrow(), "a>c"); });
@@ -218,19 +218,19 @@ await run(async (h) => {
   {
     const [x, y] = await h.point("a"), k = await h.scale();
     const id = await page.evaluate(([x, y]) => window.host.editor.addAt(x, y, { label: "Users", shape: "db", colour: 3, size: [80, 40], keys: { kind: "database" } }), [x + 60 * k, y + 80 * k]);
-    await h.settled();
+    await h.settled("addAt");
     has("addAt puts a full description at a point", await h.source(), '("users", "Users", "db", 3, (kind: "database", at: (60pt, 80pt), size: (80pt, 40pt)))');
     same("and it is chosen, and joined to nothing", [id, await h.chosen(), (await h.source()).endsWith('edges: (("a", "b"),))')], ["users", ["users"], true]);
   }
   await h.open("#flow(())");
   await page.evaluate(() => { const r = document.querySelector(".flow-layer").getBoundingClientRect(); window.host.editor.addAt(r.x + 30, r.y + 30, { label: "One" }); });
-  await h.settled();
+  await h.settled("addAt on an empty chart");
   has("on an empty chart too", await h.source(), '#flow((("one", "One", (at: (');
   has("which then chains nothing", await h.source(), "edges: none)");
   await h.open("#flow(())");
   await h.act("add");
   { const r = await page.evaluate(() => { const r = document.querySelector(".flow-layer").getBoundingClientRect(); return [r.x, r.y]; }); await page.mouse.click(r[0] + 60, r[1] + 40); }
-  await page.waitForSelector(".flow-words", { timeout: 60000 }); await h.words("First"); await h.settled();
+  await until("a first box from the bar: the field to name it", page.waitForSelector(".flow-words", { timeout: 60000 })); await h.words("First"); await h.settled("a first box from the bar");
   has("a first box from the bar", await h.source(), '("new-step", "First", (at: (');
 
   // ---- resizing ----
@@ -254,7 +254,7 @@ await run(async (h) => {
     report(x < 190 && y < -5 && w > 55 && height > 36 && w % 2 === 0 && height % 2 === 0, "a corner: both ways", [x, y, w, height], "up and to the left");
   });
   await h.click("c");
-  { const at = await grip("1 1"), k = await h.scale(), before = await h.box("c"); await h.drag(at, [at[0] - 200 * k, at[1] - 200 * k]); await h.settled(); const after = await h.box("c"); near("never smaller than its words", [after[2], after[3]], [before[2], before[3]], 3 * k); }
+  { const at = await grip("1 1"), k = await h.scale(), before = await h.box("c"); await h.drag(at, [at[0] - 200 * k, at[1] - 200 * k]); await h.settled("resized to less than its words"); const after = await h.box("c"); near("never smaller than its words", [after[2], after[3]], [before[2], before[3]], 3 * k); }
 
   // ---- several, and back to automatic ----
   await h.open(FAR);
@@ -309,8 +309,8 @@ await run(async (h) => {
   await h.open(CHART);
   same("and the next one can be edited again", [await page.locator(".flow-off").isVisible(), await page.locator(".flow-editor").isVisible()], [false, true]);
   await page.fill("#source", CHART + " #oops(");
-  await page.waitForFunction(() => !document.querySelector(".flow-editor").checkVisibility());
-  await page.fill("#source", CHART); await h.settled();
+  await until("the editor to go from a source that does not parse", page.waitForFunction(() => !document.querySelector(".flow-editor").checkVisibility()));
+  await page.fill("#source", CHART); await h.settled("the source mended");
   await h.click("a"); await h.clickArrow("a", "b"); await page.keyboard.press("Escape"); await page.mouse.move(5, 5);
   same("looking and choosing change nothing", [await h.source(), await h.edits()], [CHART, 0]);
   await h.open('#flow((("a", "<img src=x onerror=alert(1)>"), ("b", "<script>alert(2)</script>")))');
@@ -323,21 +323,23 @@ await run(async (h) => {
     const t = await session({ hasTouch: true, isMobile: true, viewport: { width: 420, height: 800 } }), cdp = await t.page.context().newCDPSession(t.page);
     const touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
     const swipe = async ([x, y], dx, dy) => { await touch("touchStart", x, y); for (let i = 1; i <= 8; i++) { await touch("touchMove", x + dx * i / 8, y + dy * i / 8); await pause(16); } await touch("touchEnd"); };
+    // a swipe goes on scrolling after the finger has left: where the page is once that has run out
+    const atRest = () => t.page.evaluate(async () => { for (let last = -1, same = 0; same < 20;) { await new Promise(requestAnimationFrame); same = scrollY === last ? same + 1 : 0; last = scrollY; } return scrollY; });
     await t.open(FAR);
     await swipe(await t.point("c"), 0, -90);
-    await t.page.waitForFunction(() => scrollY > 30);
+    await until("the swipe to scroll the page", t.page.waitForFunction(() => scrollY > 30));
     same("a swipe over a box that is not chosen scrolls the page, and moves nothing", [await t.source(), await t.chosen()], [FAR, []]);
+    await atRest();      // or it would carry the page off again
     await t.page.evaluate(() => scrollTo(0, 0));
-    await t.page.waitForFunction(() => scrollY === 0);
+    await until("the page to be back at the top", t.page.waitForFunction(() => scrollY === 0));
     await t.page.touchscreen.tap(...await t.point("c"));
     same("a tap chooses it", await t.chosen(), ["c"]);
     const sizes = await t.page.evaluate(() => [...document.querySelectorAll(".flow-hold .hit, .flow-grip .hit"), ...document.querySelectorAll(".flow-bar-box .tool")].filter((el) => el.checkVisibility()).map((el) => { const r = el.getBoundingClientRect(); return Math.min(r.width, r.height); }));
     report(sizes.length > 12 && sizes.every((size) => size >= 39.5), "what a finger is to hit is 40 px", sizes, ">= 40");
     await t.shot("touch");
-    // the first swipe may still be running out
-    const from = await t.page.evaluate(async () => { for (let last = -1, same = 0; same < 20;) { await new Promise(requestAnimationFrame); same = scrollY === last ? same + 1 : 0; last = scrollY; } return scrollY; });
+    const from = await atRest();
     await swipe(await t.point("c"), 24, 60);
-    await t.settled();
+    await t.settled("a drag by a finger");
     same("then it can be dragged, and the page stays", [await t.source() === FAR, await t.edits(), await t.page.evaluate(() => scrollY)], [false, 1, from]);
     // boxes that stand close, on a small picture
     await t.open('#flow((("a", "Alpha", (at: (0pt, 0pt))), ("b", "Beta", (at: (75pt, 0pt))), ("c", "Gamma", (at: (150pt, 0pt)))), edges: none)');
@@ -349,11 +351,11 @@ await run(async (h) => {
         return boxes.every((b) => r.right <= b.left || r.left >= b.right || r.bottom <= b.top || r.top >= b.bottom) && document.elementFromPoint(x, y)?.closest(".flow-side") === el; })];
     }), [4, true, true, true, true]);
     await t.page.touchscreen.tap(...await t.page.evaluate(() => { const r = document.querySelector('.flow-side[data-point="right"] .dot').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }));
-    await t.settled();
+    await t.settled("a tap on a side arrow");
     has("a tap on one joins the box to the next", await t.source(), 'edges: (("b", "c"),)');
     await t.page.touchscreen.tap(...await t.point("b"));
     await t.page.touchscreen.tap(...await t.page.evaluate(() => { const r = document.querySelector('.flow-side[data-point="bottom"] .dot').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }));
-    await t.settled();
+    await t.settled("a tap on a side arrow with no box beyond");
     has("or adds one where there is none", await t.source(), '("b", "new-step")');
   }
   // ---- in the writer's own figure view ----
@@ -363,44 +365,46 @@ await run(async (h) => {
     await send("PUT", "api/doc", { path: "Time.typ", content: '#timeline(("1", "a"), ("2", "b"))', external: true });
     const context = await openBrowser().newContext({ viewport: { width: 1500, height: 900 } }), page = await context.newPage(), w = new Host(page);
     page.on("pageerror", (e) => errors.push(e.message));
-    await page.goto(base + "next", { waitUntil: "load" });
-    await page.waitForFunction(() => window.vesselNext?.documents && window.vesselNext.figureView);
+    await until("the writer to load", page.goto(base + "next", { waitUntil: "load" }));
+    await until("the writer's documents and figure view", page.waitForFunction(() => window.vesselNext?.documents && window.vesselNext.figureView));
     await page.setViewportSize({ width: 1500, height: 880 });      // before there is any picture
     await page.evaluate(() => window.vesselNext.documents.open("Way.typ"));
     const text = () => page.evaluate(() => window.vesselNext.figureView.source);
-    const drawn = () => page.waitForFunction(() => { const v = window.vesselNext?.figureView; return v?.drawn && v.drawn.source === v.source && document.querySelector(".flow-layer")?.checkVisibility(); }, null, { timeout: 60000 });
+    const drawn = (name) => until(`${name}: the figure view drawn`, page.waitForFunction(() => { const v = window.vesselNext?.figureView; return v?.drawn && v.drawn.source === v.source && document.querySelector(".flow-layer")?.checkVisibility(); }, null, { timeout: 60000 }));
+    const changed = (name, was) => until(`${name}: the document to change`, page.waitForFunction((was) => window.vesselNext.figureView.source !== was, was));
+    const back = (name, to) => until(`${name}: the document to be as it was`, page.waitForFunction((was) => window.vesselNext.figureView.source === was, to));
     const on = async (what) => { const offs = await parts(page, () => window.vesselNext.figureView.drawn.svg); report(offs.length > 3 && offs.every((off) => off < 1.6), what, offs, "all < 1.6"); };
-    await drawn();
+    await drawn("opened");
     await on("in the figure view the overlay is on the picture");
     await w.click("c");
-    await page.waitForFunction(() => { const r = document.querySelector(".flow-bar-box"), s = document.querySelector(".figure-stage").getBoundingClientRect(), b = r.getBoundingClientRect(); return r.checkVisibility() && b.left >= s.left && b.right <= s.right && b.top >= s.top && b.bottom <= s.bottom; });
+    await until("the bar of a box to come inside the view", page.waitForFunction(() => { const r = document.querySelector(".flow-bar-box"), s = document.querySelector(".figure-stage").getBoundingClientRect(), b = r.getBoundingClientRect(); return r.checkVisibility() && b.left >= s.left && b.right <= s.right && b.top >= s.top && b.bottom <= s.bottom; }));
     same("the bar of a box is inside the view, and the chart's own under the picture", await page.evaluate(() => !!document.querySelector(".figure-tools .flow-bar-chart")?.checkVisibility()), true);
     await w.shot("next");
     const from = await w.point("c");
     await w.drag(from, [from[0] + 40, from[1] - 44]);
-    await page.waitForFunction((was) => window.vesselNext.figureView.source !== was, CHART);
-    await drawn();
-    await page.waitForFunction(() => !document.querySelector(".flow-layer").getAnimations().length);
+    await changed("a drag in the figure view", CHART);
+    await drawn("a drag in the figure view");
+    await until("the picture to come to rest", page.waitForFunction(() => !document.querySelector(".flow-layer").getAnimations().length));
     has("a drag changes the document", await text(), '("c", "Carry on", (at: (');
     await on("and the overlay is on the new picture");
     same("which is another element, and the box is still chosen, and the keys still go to it", [await w.chosen(), await page.evaluate(() => document.activeElement.classList.contains("flow-layer"))], [["c"], true]);
     const placed = await text();
-    await page.keyboard.press("ArrowUp"); await page.waitForFunction((was) => window.vesselNext.figureView.source !== was, placed); await drawn();
-    await page.keyboard.press("Control+z"); await page.waitForFunction((was) => window.vesselNext.figureView.source === was, placed); await drawn();
-    await page.keyboard.press("Control+z"); await page.waitForFunction((was) => window.vesselNext.figureView.source === was, CHART);
+    await page.keyboard.press("ArrowUp"); await changed("a nudge", placed); await drawn("a nudge");
+    await page.keyboard.press("Control+z"); await back("undo of the nudge", placed); await drawn("undo of the nudge");
+    await page.keyboard.press("Control+z"); await back("undo of the drag", CHART);
     same("Ctrl Z on the picture undoes one step at a time", await text(), CHART);
-    await page.keyboard.press("Control+y"); await page.waitForFunction((was) => window.vesselNext.figureView.source === was, placed); await page.keyboard.press("Control+z"); await drawn();
-    await page.mouse.dblclick(...await w.point("a")); await w.words("In"); await page.waitForFunction((was) => window.vesselNext.figureView.source !== was, CHART);
+    await page.keyboard.press("Control+y"); await back("redo of the drag", placed); await page.keyboard.press("Control+z"); await drawn("undo of the redo");
+    await page.mouse.dblclick(...await w.point("a")); await w.words("In"); await changed("a new name", CHART);
     for (let i = 0; i < 60 && !(await send("GET", "api/doc?path=Way.typ")).content.includes('"In"'); i++) await pause(250);
     has("a new name is saved", (await send("GET", "api/doc?path=Way.typ")).content, '("a", "In", "pill"), // the way in');
-    await drawn();
+    await drawn("the new name saved");
     await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
-    await page.waitForFunction(() => window.vesselNext.figureView.drawn.figure.dataset.theme === "dark"); await drawn();
+    await until("a picture in the dark theme", page.waitForFunction(() => window.vesselNext.figureView.drawn.figure.dataset.theme === "dark")); await drawn("the dark theme");
     await on("another theme's picture too");
     same("with the same box chosen", await w.chosen(), ["a"]);
     await w.shot("next-dark");
     await page.evaluate(() => window.vesselNext.documents.open("Time.typ"));
-    await page.waitForFunction(() => document.querySelector(".figure-says .flow-off")?.checkVisibility(), null, { timeout: 60000 });
+    await until("a timeline to say it is no flowchart", page.waitForFunction(() => document.querySelector(".figure-says .flow-off")?.checkVisibility(), null, { timeout: 60000 }));
     has("a figure that is no flowchart says so under its picture", await page.textContent(".flow-off"), "there is no flowchart in it");
     await context.close();
   }

@@ -22,6 +22,10 @@ export const report = (ok, what, got, want) => { console.log(ok ? "ok" : "FAIL",
 export const same = (what, got, want) => report(JSON.stringify(got) === JSON.stringify(want), what, got, want);
 export const near = (what, got, want, tol = 1.5) => report(got.length === want.length && got.every((n, i) => Math.abs(n - want[i]) <= tol), what, got, `${want} +-${tol}`);
 export const has = (what, text, part) => report(text.includes(part), what, text, "has " + part);
+// A wait, or a step with waits in it, by name: one that gives up says where it was, the outermost name first
+export const until = async (name, waiting) => {
+  try { return await waiting; } catch (e) { e.steps = [name, ...e.steps ?? []]; throw e; }
+};
 
 const port = await new Promise((ok) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const root = fs.mkdtempSync(path.join(tmpdir(), "nextflow-")); export const base = `http://127.0.0.1:${port}/`;
@@ -61,22 +65,22 @@ export async function session(options = {}) {
   const page = await context.newPage();
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("dialog", (d) => { errors.push("dialog"); d.dismiss(); });
-  await page.goto(base + "flow-host");
-  await page.waitForFunction(() => window.host);
+  await until("the host page to load", page.goto(base + "flow-host"));
+  await until("the host page's script", page.waitForFunction(() => window.host));
   const host = new Host(page);
   await host.open("#flow(())");
-  await page.waitForFunction(() => customElements.get("ui-menu") && customElements.get("ui-toolbar"));
+  await until("the menus and toolbars of the page", page.waitForFunction(() => customElements.get("ui-menu") && customElements.get("ui-toolbar")));
   return host;
 }
 
 export class Host {
   constructor(page) { this.page = page; }
-  async open(source) { await this.page.keyboard.press("Escape"); await this.page.evaluate((s) => { window.host.open(s); }, source); await this.settled(); }
+  async open(source) { await this.page.keyboard.press("Escape"); await this.page.evaluate((s) => { window.host.open(s); }, source); await this.settled(`opening ${source.replace(/\s+/g, " ").slice(0, 60)}`); }
   source() { return this.page.inputValue("#source"); }
   edits() { return this.page.evaluate(() => window.host.edits.length); }
   // drawn from the source as it is now, and at rest
-  settled() {
-    return this.page.waitForFunction(() => window.host.drew === document.querySelector("#source").value && !window.host.waiting && !document.querySelector(".flow-layer").getAnimations().length, null, { timeout: 150000 });
+  settled(name = "the picture") {
+    return until(`${name}: drawn and at rest`, this.page.waitForFunction(() => window.host.drew === document.querySelector("#source").value && !window.host.waiting && !document.querySelector(".flow-layer").getAnimations().length, null, { timeout: 150000 }));
   }
   // the box as drawn: its middle and size on the screen
   box(id) {
@@ -126,31 +130,35 @@ export class Host {
     await this.#reach(item);
     await this.page.click(item);
   }
-  async words(text) { await this.page.waitForSelector(".flow-words"); await this.page.keyboard.press("Control+a"); await this.page.keyboard.type(text); await this.page.keyboard.press("Enter"); }
-  async undo() { await this.page.locator(".flow-layer").focus(); await this.page.keyboard.press("Control+z"); await this.settled(); }
+  async words(text) { await until(`the field to write "${text}" in`, this.page.waitForSelector(".flow-words")); await this.page.keyboard.press("Control+a"); await this.page.keyboard.type(text); await this.page.keyboard.press("Enter"); }
+  async undo() { await this.page.locator(".flow-layer").focus(); await this.page.keyboard.press("Control+z"); await this.settled("after an undo"); }
   shot(name) { return shots ? this.page.screenshot({ path: path.join(shots, `flow-${name}.png`) }) : null; }
   // `run` once: the source it makes is one edit, drawn, and one undo gives the old one back
-  async one(what, run, check) {
-    const before = await this.source(), edits = await this.edits();
-    await run();
-    await this.page.waitForFunction((n) => window.host.edits.length > n, edits, { timeout: 10000 }).catch(() => {});
-    await this.settled();
-    const offs = await parts(this.page);
-    report(offs.every((off) => off < 1.6), `${what}: the overlay is on the picture`, offs, "all < 1.6");
-    same(`${what}: one edit, and it draws`, [await this.edits() - edits, await this.page.evaluate(() => window.host.error)], [1, null]);
-    await check(await this.source());
-    await this.undo();
-    same(`${what}: one undo`, await this.source(), before);
+  one(what, run, check) {
+    return until(what, (async () => {
+      const before = await this.source(), edits = await this.edits();
+      await run();
+      await this.page.waitForFunction((n) => window.host.edits.length > n, edits, { timeout: 10000 }).catch(() => {});
+      await this.settled("after the edit");
+      const offs = await parts(this.page);
+      report(offs.every((off) => off < 1.6), `${what}: the overlay is on the picture`, offs, "all < 1.6");
+      same(`${what}: one edit, and it draws`, [await this.edits() - edits, await this.page.evaluate(() => window.host.error)], [1, null]);
+      await check(await this.source());
+      await this.undo();
+      same(`${what}: one undo`, await this.source(), before);
+    })());
   }
 }
 
 export async function run(body) {
+  let stopped = "";
   try {
     for (let i = 0; i < 80; i++) { try { if ((await fetch(base + "api/tree")).ok) break; } catch {} await pause(250); }
     browser = await chromium.launch({ executablePath: chromiumPath });
     await body(await session());
     same("nothing went wrong in the page", errors, []);
   } catch (e) {
+    stopped = e.steps ? `, stopped at ${e.steps.join(" > ")}` : "";
     failures.push({ what: "the test ran", got: String(e.stack), want: "no exception" });
   } finally {
     await browser?.close();
@@ -158,6 +166,6 @@ export async function run(body) {
     fs.rmSync(root, { recursive: true, force: true });
   }
   for (const { what, got, want } of failures) console.log(`FAIL  ${what}\n      got  ${JSON.stringify(got)}\n      want ${JSON.stringify(want)}`);
-  console.log(failures.length ? `${failures.length} failed` : "all passed");
+  console.log(failures.length ? `${failures.length} failed${stopped}` : "all passed");      // last, where tools/browser_tests.sh shows it
   process.exit(failures.length ? 1 : 0);
 }

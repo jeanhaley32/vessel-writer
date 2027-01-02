@@ -2,7 +2,7 @@
 // round boxes, joined and left by a drag, moved, resized and deleted, with what is shown while Typst has not drawn yet held
 // against what it then draws, and where things are and what is on top.
 //   node tests/next_flow_boundaries.test.mjs <playwright-core dir> <chromium> [folder for screenshots]
-import { Host, base, errors, has, near, openBrowser, pause, report, run, same, session } from "./flow_browser.mjs";
+import { Host, base, errors, has, near, openBrowser, pause, report, run, same, session, until } from "./flow_browser.mjs";
 
 const argv = process.argv.slice(2);
 if (argv.length < 2) throw new Error("say where playwright-core and a Chromium are");
@@ -41,7 +41,7 @@ await run(async (h) => {
   // Like h.one, and what is painted right after it, before Typst has drawn anything, against what Typst then draws
   const live = async (what, act, check) => {
     let off;
-    await h.one(what, async () => { await page.evaluate(() => { window.host.pause = 900; }); await act(); await page.waitForFunction((n) => window.host.edits.length > n, 0); const was = await painted(page); await h.settled(); off = [apart(was, await painted(page)), was]; await page.evaluate(() => { window.host.pause = 300; }); }, check);
+    await h.one(what, async () => { await page.evaluate(() => { window.host.pause = 900; }); await act(); await until("an edit", page.waitForFunction((n) => window.host.edits.length > n, 0)); const was = await painted(page); await h.settled("after the edit"); off = [apart(was, await painted(page)), was]; await page.evaluate(() => { window.host.pause = 300; }); }, check);
     report(off[0] < 1.6, `${what}: the frames shown are those then drawn`, off, "< 1.6 px");
   };
 
@@ -56,7 +56,7 @@ await run(async (h) => {
       const far = await h.area("cloud");
       same("not lit while its middle is outside", far.lit, false);
       await page.mouse.move(from[0] - 175 * k, from[1] + 10 * k, { steps: 3 });
-      await page.waitForFunction(() => document.querySelector(".flow-area.target"));
+      await until("the area to light as the box comes in", page.waitForFunction(() => document.querySelector(".flow-area.target")));
       const lit = await h.area("cloud"), box = await h.box("c");
       report(lit.x + lit.w > box[0] + box[2] / 2 && lit.y + lit.h > box[1] + box[3] / 2, "before it is let go the area is lit and has room for it", [lit, box], "round it");
       near("and is painted there", (await painted(page))[0], [lit.x, lit.y, lit.w, lit.h], 1.5);
@@ -126,30 +126,30 @@ await run(async (h) => {
   await live("an area is dropped in another", async () => {
     const { title } = await h.area("lone"), out = await h.area("out"), lone = await h.area("lone");
     await h.drag(title, [title[0] + out.x + out.w * 0.3 - lone.x - lone.w / 2, title[1] + out.y + out.h * 0.9 - lone.y - lone.h / 2], { drop: false });
-    await page.waitForFunction(() => document.querySelector('.flow-area.target')?.dataset.id === "out"); await page.mouse.up();
+    await until("the outer area to light", page.waitForFunction(() => document.querySelector('.flow-area.target')?.dataset.id === "out")); await page.mouse.up();
   }, async () => same("in the outer", [await holds("out"), await holds("lone"), await holds("in")], [["a", "in", "lone"], ["d"], ["b"]]));
   await live("into the inner of two", async () => { const from = await h.point("d"), to = await h.point("b"); await h.drag(from, [to[0] + 6, to[1] + 10]); }, async () => same("the inner has it", [await holds("in"), await holds("out"), await holds("lone")], [["b", "d"], ["a", "in"], []]));
   await live("the outer goes with all that is in it", async () => { const { title } = await h.area("out"), k = await scale(); await h.drag(title, [title[0] + 8 * k, title[1] - 60 * k]); }, async () => { const a = await at("a"), b = await at("b"); same("both boxes", [b[0] - a[0], b[1] - a[1], a[1], await holds("out")], [120, 0, -60, ["a", "in"]]); });
 
   // ---- made ----
   await h.open(CLOUD);
-  await live("F with boxes chosen", async () => { await h.click("c"); await page.keyboard.down("Shift"); await h.click("d"); await page.keyboard.up("Shift"); await key("f"); await page.waitForSelector(".flow-words"); await h.shot("boundary-new"); }, async (source) => {
+  await live("F with boxes chosen", async () => { await h.click("c"); await page.keyboard.down("Shift"); await h.click("d"); await page.keyboard.up("Shift"); await key("f"); await until("the field for the new boundary's title", page.waitForSelector(".flow-words")); await h.shot("boundary-new"); }, async (source) => {
     has("one round them", source, '("new-boundary", "New boundary", ("c", "d"))'); same("its title is being written", await page.evaluate(() => document.activeElement.className), "flow-words"); await key("Escape");
   });
   {
     const edits = await h.edits();
-    await h.click("d"); await page.click('.flow-bar-box [data-act="area"]'); await h.words("The bank"); await h.settled();
+    await h.click("d"); await page.click('.flow-bar-box [data-act="area"]'); await h.words("The bank"); await h.settled("an area from the bar");
     has("the same from the bar, and the title typed", await h.source(), '"The bank", ("d",)'); same("two edits", await h.edits() - edits, 2); await h.undo(); await h.undo();
   }
   await live("F and a drag", async () => {
     await key("Escape"); await key("f"); const c = await h.point("c"), d = await h.point("d"), k = await scale();
     await h.drag([d[0] - 60 * k, d[1] + 40 * k], [c[0] + 60 * k, c[1] - 50 * k], { drop: false }); await pause(60);
     same("what it would hold is lit while it is drawn", await page.evaluate(() => [...document.querySelectorAll(".flow-box.target")].map((el) => el.dataset.id)), ["c", "d"]);
-    await page.mouse.up(); await page.waitForSelector(".flow-words"); await key("Escape");
+    await page.mouse.up(); await until("the field for the drawn area's title", page.waitForSelector(".flow-words")); await key("Escape");
   }, async (source) => report(/"New boundary", \("c", "d"\), \(at: \(300pt, \d+pt\), size: \(1\d\dpt, 2\d\dpt\)\)/.test(source), "it is as it was drawn, and holds them", source, "c and d, at and size"));
-  await live("F and a press", async () => { await page.click('.flow-bar-chart [data-act="area"]'); const a = await h.point("a"), k = await scale(); await page.mouse.click(a[0] + 40 * k, a[1] + 140 * k); await page.waitForSelector(".flow-words"); await key("Escape"); }, async (source) => { has("an empty one", source, '"New boundary", (), (at: ('); same("the arrow tool is not left on", await page.evaluate(() => document.querySelector(".flow-editor").dataset.mode), ""); });
+  await live("F and a press", async () => { await page.click('.flow-bar-chart [data-act="area"]'); const a = await h.point("a"), k = await scale(); await page.mouse.click(a[0] + 40 * k, a[1] + 140 * k); await until("the field for the pressed area's title", page.waitForSelector(".flow-words")); await key("Escape"); }, async (source) => { has("an empty one", source, '"New boundary", (), (at: ('); same("the arrow tool is not left on", await page.evaluate(() => document.querySelector(".flow-editor").dataset.mode), ""); });
   await h.open("#flow((), edges: none)");
-  await h.one("in an empty chart", async () => { await key("f"); const r = await page.evaluate(() => { const b = document.querySelector(".flow-field").getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }); await page.mouse.click(...r); await page.waitForSelector(".flow-words"); await key("Escape"); }, async (source) => has("one is all there is", source, "areas: (("));
+  await h.one("in an empty chart", async () => { await key("f"); const r = await page.evaluate(() => { const b = document.querySelector(".flow-field").getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }); await page.mouse.click(...r); await until("the field for the title in an empty chart", page.waitForSelector(".flow-words")); await key("Escape"); }, async (source) => has("one is all there is", source, "areas: (("));
 
   // ---- the menu ----
   await h.open(CLOUD);
@@ -158,7 +158,7 @@ await run(async (h) => {
   await live("no background", async () => { await choose(); await h.pick("area", "colour", "none"); }, async (source) => { has("only the line", source, '(colour: 2, owner: "us", fill: none)'); });
   {
     const fills = () => page.evaluate(() => [...document.querySelector("#picture").shadowRoot.querySelectorAll("path[stroke-width='0.7']")].map((el) => el.previousElementSibling.getAttribute("fill")));
-    const [red] = await fills(); await choose(); await h.pick("area", "colour", "5"); await h.settled(); const [green] = await fills();
+    const [red] = await fills(); await choose(); await h.pick("area", "colour", "5"); await h.settled("another colour"); const [green] = await fills();
     report(red !== green && red !== "none", "another colour is another background", [red, green], "two colours"); await h.undo();
   }
   await h.one("its title", async () => { await choose(); await key("Enter"); await h.words("Ours <b>"); }, async (source) => { has("title", source, '("cloud", "Ours <b>", ("a", "b")'); same("which is text", await page.evaluate(() => document.querySelector("#picture").shadowRoot.querySelectorAll("b").length), 0); });
@@ -169,12 +169,12 @@ await run(async (h) => {
   await live("a side arrow of a box in it", async () => { await page.mouse.click(...await h.hold("b", "bottom")); }, async () => {
     same("the new box joins", await holds("cloud"), ["a", "b", "new-step"]); const area = await h.area("cloud"), box = await h.box("new-step"); report(area.y + area.h > box[1] + box[3] / 2, "and the area has grown round it", [area, box], "round it");
   });
-  await live("a box put down in it", async () => { await key("Escape"); await key("r"); const a = await h.point("a"), b = await h.point("b"); await page.mouse.click((a[0] + b[0]) / 2, a[1] + 14); await page.waitForSelector(".flow-words"); await key("Escape"); }, async () => same("is in it", await holds("cloud"), ["a", "b", "new-step"]));
+  await live("a box put down in it", async () => { await key("Escape"); await key("r"); const a = await h.point("a"), b = await h.point("b"); await page.mouse.click((a[0] + b[0]) / 2, a[1] + 14); await until("the field for the new box's words", page.waitForSelector(".flow-words")); await key("Escape"); }, async () => same("is in it", await holds("cloud"), ["a", "b", "new-step"]));
   await live("a side arrow of a box outside it keeps out of it", async () => { await page.mouse.click(...await h.hold("c", "left")); }, async () => {
     const area = await h.area("cloud"), box = await h.box("new-step"); same("it is not in it, and not on it", [await holds("cloud"), area.x + area.w < box[0] - box[2] / 2], [["a", "b"], true]);
   });
   await live("a copy of all of it", async () => { await choose(); await key("Control+d"); }, async (source) => { has("its text over again", source, '("cloud-2", "In the cloud", ("a-2", "b-2"), (colour: 2, owner: "us"))'); has("its arrows", source, '("a-2", "b-2")'); same("chosen", await h.chosen(), ["cloud-2"]); });
-  await live("a copy by Alt", async () => { const { title } = await h.area("cloud"), k = await scale(); await h.drag(title, [title[0], title[1] + 130 * k], { keys: ["Alt"], drop: false }); await page.waitForSelector(".flow-copy"); await page.keyboard.down("Alt"); await page.mouse.move(title[0], title[1] + 131 * k); await page.mouse.up(); await page.keyboard.up("Alt"); }, async (source) => { has("a second", source, '("cloud-2", '); same("the first is where it was", await at("a"), [0, 0]); });
+  await live("a copy by Alt", async () => { const { title } = await h.area("cloud"), k = await scale(); await h.drag(title, [title[0], title[1] + 130 * k], { keys: ["Alt"], drop: false }); await until("the copy under the pointer", page.waitForSelector(".flow-copy")); await page.keyboard.down("Alt"); await page.mouse.move(title[0], title[1] + 131 * k); await page.mouse.up(); await page.keyboard.up("Alt"); }, async (source) => { has("a second", source, '("cloud-2", '); same("the first is where it was", await at("a"), [0, 0]); });
   await live("the arrow keys move it", async () => { await choose(); await page.keyboard.down("ArrowDown"); await page.keyboard.down("ArrowDown"); await page.keyboard.up("ArrowDown"); }, async () => same("all of it, by one edit for as long as a key is held", [await at("a"), await at("b"), await holds("cloud")], [[0, 8], [120, 8], ["a", "b"]]));
   await live("an arrow to its border", async () => { const { border } = await h.area("cloud"); await h.drag(await h.hold("d", "left"), border); }, async (source) => has("joins it", source, '("d", "cloud"'));
 
@@ -182,7 +182,7 @@ await run(async (h) => {
   const PLAIN = '#flow((("a", "One"), ("b", "Two"), ("c", "Three"), ("d", "Four")), edges: (("a", "b"), ("b", "c"), ("c", "d", "word"), ("host", "d")), areas: (("host", "A host with a long title", ("b",)),))';
   await h.open(PLAIN);
   await live("one that has no places", async () => { const { title } = await h.area("host"), k = await scale(); await h.drag(title, [title[0], title[1] + 90 * k]); }, async (source) => same("it holds what it held", [await holds("host"), !!(await at("b"))], [["b"], true]));
-  await live("joined there, nothing else moves", async () => { const from = await h.point("c"), to = await h.point("b"), was = [await h.point("a"), await h.point("d")]; await h.drag(from, [to[0] + 12, to[1] + 12]); await h.settled(); near("a and d", [await h.point("a"), await h.point("d")].flat(), was.flat(), 2); }, async () => same("in", await holds("host"), ["b", "c"]));
+  await live("joined there, nothing else moves", async () => { const from = await h.point("c"), to = await h.point("b"), was = [await h.point("a"), await h.point("d")]; await h.drag(from, [to[0] + 12, to[1] + 12]); await h.settled("joined by a drag"); near("a and d", [await h.point("a"), await h.point("d")].flat(), was.flat(), 2); }, async () => same("in", await holds("host"), ["b", "c"]));
   await h.one("arranged again", async () => { await h.pick("chart", "chart", "arrange:down"); }, async (source) => has("down", source, 'dir: "down"'));
   await page.context().close();
 
@@ -196,7 +196,7 @@ await run(async (h) => {
     await t.page.touchscreen.tap((a[0] + b[0]) / 2, area.y + area.h - 3);
     same("a tap in it chooses it", await t.chosen(), ["cloud"]);
     await t.shot("boundary-touch");
-    await swipe((await t.area("cloud")).title, 10, 60); await t.settled();
+    await swipe((await t.area("cloud")).title, 10, 60); await t.settled("an area dragged by a finger");
     report((await t.source()).includes("at: (") && !(await t.source()).includes('"Alpha", (at: (0pt, 0pt)'), "chosen, it is dragged by its title", await t.source(), "a moved");
     same("all of it", (await t.source()).includes('("cloud", "In the cloud", ("a", "b")'), true);
     await t.page.context().close();
@@ -210,15 +210,15 @@ await run(async (h) => {
     for (const theme of ["light", "dark"]) for (const [name, options] of [["1360", { viewport: { width: 1360, height: 800 } }], ["390", { viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true }]]) {
       const context = await openBrowser().newContext({ ...options, colorScheme: theme }), page = await context.newPage(), w = new Host(page);
       page.on("pageerror", (e) => errors.push(e.message));
-      await page.goto(base + "next?doc=Shop.typ", { waitUntil: "load" });
-      await page.waitForFunction(() => window.vesselNext?.kits?.kit && document.querySelector(".flow-layer")?.checkVisibility(), null, { timeout: 150000 }); await pause(1500);
+      await until(`${name} ${theme}: the writer to load`, page.goto(base + "next?doc=Shop.typ", { waitUntil: "load" }));
+      await until(`${name} ${theme}: the kit and the chart`, page.waitForFunction(() => window.vesselNext?.kits?.kit && document.querySelector(".flow-layer")?.checkVisibility(), null, { timeout: 150000 })); await pause(1500);
       const text = () => page.evaluate(() => window.vesselNext.figureView.source), from = await w.point("db"), to = await w.point("orders"), cdp = await context.newCDPSession(page);
       if (name === "1360") { await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(to[0] + 20, to[1] + 20, { steps: 5 }); }
       else {
         const touch = (type, [x, y]) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
         await page.touchscreen.tap(...from); await pause(500); await touch("touchStart", from); for (let i = 1; i <= 6; i++) { await touch("touchMove", from.map((n, j) => n + (to[j] + 16 - n) * i / 6)); await pause(16); }
       }
-      await page.waitForFunction(() => document.querySelector(".flow-area.target")); await pause(100);
+      await until(`${name} ${theme}: the area to light`, page.waitForFunction(() => document.querySelector(".flow-area.target"))); await pause(100);
       await w.shot(`boundary-${name}-${theme}`);
       if (name === "1360") await page.mouse.up(); else await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       has(`${name} ${theme}: dropped in`, await text(), '("web", "orders", "db"), (kind: "host")');
