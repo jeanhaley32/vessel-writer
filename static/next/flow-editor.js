@@ -38,6 +38,7 @@ const PT = 4 / 3;      // pixels to a point, at the size a picture is drawn
 const GRID = 4, STEP = 4;      // points
 const START = { mouse: 3, touch: 8 };      // pixels before a press is a drag
 const TWICE_MS = 400;
+const LOCKED_MS = 6000;      // how long it is said that what was pressed is locked
 const CLEAR = 5;      // points: a box the layout places gives way to one placed by hand that comes this near (house.typ)
 const FITTED = { width: "", maxWidth: "", margin: "" };
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -66,6 +67,11 @@ const rectOf = (box, room = 0) => ({ x: box.x - box.w / 2 - room, y: box.y - box
 const inside = (box, [x, y], room = 0) => Math.abs(x - box.x) <= box.w / 2 + room && Math.abs(y - box.y) <= box.h / 2 + room;
 const holdsPoint = (box, [x, y]) => Math.abs(x - box.x) < box.w / 2 && Math.abs(y - box.y) < box.h / 2;
 const nothing = new Map();
+// How far a point is from a line through points
+const offLine = (path, [x, y]) => Math.min(...path.slice(1).map(([bx, by], i) => {
+  const [ax, ay] = path[i], dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(x - ax - t * dx, y - ay - t * dy);
+}));
 // An arrow by its ends and which of those between the two it is, as an index would name another after an edit
 const nameOf = (edges, i) => JSON.stringify([edges[i].from, edges[i].to, edges.slice(0, i).filter((e) => e.from === edges[i].from && e.to === edges[i].to).length]);
 
@@ -78,6 +84,8 @@ export class FlowEditor {
   #said = make("p", { className: "flow-said", role: "status" });
   #room = make("div", { className: "flow-room" });      // as far as the chart goes by now, so that all of it can be scrolled to
   #words = null;      // the box over a label while it is being written
+  #locked = make("div", { className: "flow-locked", hidden: true });      // why a press did nothing
+  #lockedName = null; #lockedFor = 0;      // the layer it names, and its timer
   #bars; #drop = new FlowDrop();
 
   #kit = null;
@@ -117,7 +125,8 @@ export class FlowEditor {
       area: new FlowBar("area", "The chosen boundary", (name, value) => this.#act(name, value)),
       chart: new FlowBar("chart", "The whole chart", (name, value) => this.#act(name, value)) };
     this.#layer.append(...Object.values(this.#groups));
-    this.#root.append(this.#room, this.#layer, this.#bars.box.el, this.#bars.arrow.el, this.#bars.area.el, this.#drop.el, this.#said);
+    this.#locked.append(make("span"), make("button", { type: "button", className: "tool boxed", textContent: "Unlock", onclick: () => this.#unlock() }));
+    this.#root.append(this.#room, this.#layer, this.#bars.box.el, this.#bars.arrow.el, this.#bars.area.el, this.#drop.el, this.#locked, this.#said);
     says?.append(this.#off);
     if (tools) tools.append(this.#bars.chart.el); else this.#root.append(this.#bars.chart.el);
     this.#layers = new LayerList((...what) => this.#onLayers(...what));
@@ -173,6 +182,7 @@ export class FlowEditor {
 
   destroy() {
     this.#stop.abort();
+    clearTimeout(this.#lockedFor);
     this.#detach();
     this.#keys.remove();
     for (const el of [this.#root, this.#off, this.#layers.el, ...Object.values(this.#bars).map((bar) => bar.el)]) el.remove();
@@ -221,6 +231,7 @@ export class FlowEditor {
   #turnOff(reason) {
     this.#cancel();
     this.#words?.close(false);
+    this.#unsay();
     this.#root.hidden = true;
     this.#bars.chart.hide();
     this.#layers.hide();
@@ -328,6 +339,40 @@ export class FlowEditor {
   // Not in a layer that is hidden or locked
   #isFree(thing) { const layer = this.#flow.layers[M.layerOf(this.#flow, thing)]; return !layer?.hidden && !layer?.locked; }
   #free(id) { const thing = this.#thing(id); return !!thing && this.#isFree(thing); }
+  // The layer of what lies locked at a point, or null. What is locked is not in the overlay, so that no press is its own: it
+  // is looked for in the chart, a box before an arrow before an area, and of each the one in front.
+  #lockedAt(spot) {
+    const flow = this.#flow, { boxes, arrows, areas } = this.#scene, near = (this.#coarse ? 20 : 7) / this.#scale;
+    const pressed = [
+      [...boxes.keys()].filter((id) => inside(this.#box(id), spot)).map((id) => M.nodeOf(flow, id)),
+      flow.edges.filter((_, i, edges) => { const part = arrows.get(nameOf(edges, i)); return part && (offLine(part.path, spot) <= near || (part.label && inside(part.label, spot))); }),
+      [...areas].filter(([, frame]) => holdsPoint(frame, spot)).reverse().map(([id]) => M.areaOf(flow, id)),      // the innermost first
+    ];
+    const front = (things) => things.sort((a, b) => M.layerOf(flow, b) - M.layerOf(flow, a)), [box, arrow, area] = pressed;
+    const thing = front(box)[0] ?? front(arrow)[0] ?? area[0];
+    return thing && !this.#isFree(thing) ? flow.layers[M.layerOf(flow, thing)].name : null;
+  }
+  #sayLocked(name, spot) {
+    this.#lockedName = name;
+    this.#locked.firstChild.textContent = this.#said.textContent = `In the locked layer “${name}”`;
+    this.#locked.hidden = false;
+    this.#beside(this.#locked, { x: spot[0], y: spot[1], w: 0, h: 0 }, 12);
+    clearTimeout(this.#lockedFor);
+    // not from under a pointer or the keys that are on their way to its button
+    const leave = () => { if (this.#locked.matches(":hover, :focus-within")) this.#lockedFor = setTimeout(leave, LOCKED_MS); else this.#unsay(); };
+    this.#lockedFor = setTimeout(leave, LOCKED_MS);
+  }
+  #unsay() {
+    clearTimeout(this.#lockedFor);
+    this.#locked.hidden = true;
+    this.#lockedName = null;
+  }
+  #unlock() {
+    const name = this.#lockedName;
+    this.#unsay();
+    this.#layer.focus({ preventScroll: true });
+    this.#change((flow) => M.lockLayer(flow, name, false));
+  }
   // The innermost area at a point
   #areaAt(spot) { return [...this.#scene.areas].filter(([id, frame]) => this.#free(id) && holdsPoint(frame, spot)).at(-1)?.[0] ?? null; }
   // Those of some boxes and areas that are in no other of them
@@ -394,6 +439,7 @@ export class FlowEditor {
     this.#groups.boxes.replaceChildren(...front.map(([, id]) => draw("rect", { class: "flow-box", rx: 3, "data-part": "box", "data-id": id })));
     this.#groups.areas.replaceChildren(...[...this.#scene.areas.keys()].filter((id) => this.#free(id)).map((id) => draw("g", { class: "flow-area", "data-part": "area", "data-id": id },
       draw("rect", { class: "line", rx: 7 }), draw("rect", { class: "hit" }), draw("rect", { class: "grab", rx: 3 }))));
+    if (this.#lockedName && !flow.layers.some((layer) => layer.name === this.#lockedName && layer.locked)) this.#unsay();
     if (this.#layersOpen) this.#showLayers(); else this.#layers.hide();
     this.refresh();
   }
@@ -567,6 +613,7 @@ export class FlowEditor {
 
   // ---- choosing ----
   #choose(ids, arrow = null) {
+    this.#unsay();
     this.#chosen = new Set(ids);
     this.#arrow = arrow;
     this.#hover = null;      // what the pointer rests on has its handles again when the pointer next moves: until then only what is chosen has any
@@ -745,6 +792,7 @@ export class FlowEditor {
     const el = e.target.closest("[data-part]"), { part = "field", id, point, side, end, arrow } = el?.dataset ?? {}, start = this.#at(e);
     const base = { start, from: [e.clientX, e.clientY], pointer: e.pointerId, moved: false, need: START[coarse ? "touch" : "mouse"], id, arrow };
     this.#nudged();
+    this.#unsay();
     this.#layer.focus({ preventScroll: true });
     if (this.#spaced || this.#mode?.kind === "pan") this.#gesture = { ...base, kind: "pan", last: base.from };
     else if (this.#mode?.kind === "place") this.#gesture = { ...base, kind: "draw" };
@@ -1013,6 +1061,13 @@ export class FlowEditor {
     }
     if (kind === "pull" && FACES[leave] && !leave.includes("-")) { this.#grow(id, leave); return; }
     if (kind === "pull" || kind === "size" || kind === "end") { this.#mark(); return; }
+    const locked = id === undefined && arrow === undefined && this.#lockedAt(start);
+    if (locked) {
+      this.#last = null;
+      if (!e.shiftKey) this.#choose([]);
+      this.#sayLocked(locked, start);
+      return;
+    }
     if (id === undefined && arrow === undefined && !e.shiftKey) id = this.#areaAt(start) ?? undefined;      // in an area, and on nothing in it
     const what = id ?? arrow ?? null, twice = what !== null && this.#last?.what === what && e.timeStamp - this.#last.when < TWICE_MS;
     this.#last = { what, when: e.timeStamp };
@@ -1256,7 +1311,7 @@ export class FlowEditor {
     this.#last = null;
     if (key === "Escape") {
       if (this.#gesture || this.#mode || this.#line || this.#live.size) { this.#cancel(); return true; }
-      if (!this.#chosen.size && this.#arrow === null) return false;
+      if (!this.#chosen.size && this.#arrow === null && this.#locked.hidden) return false;
       this.#choose([]);
       this.#layer.focus({ preventScroll: true });
       return true;
