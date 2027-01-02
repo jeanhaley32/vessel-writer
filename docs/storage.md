@@ -24,6 +24,10 @@ it stores what is left and writes the live sessions to `$WRITER_STATE_DIR/live-s
 the same names and removes the file, so an open page goes on as after a lost connection (`backend/livekeep.py`). A crash loses at
 most those few seconds, and only what no open page still holds.
 
+A document keeps 1,440 versions, twelve hours of writing at one each half minute. Past that its history gets thinner, not
+shorter: each new version takes out the older one that is missed least, the one whose going leaves the smallest gap for its age.
+The first version and the last 120 always stay.
+
 A state file that cannot be read is renamed to `<name>.unreadable-<time>` and the writer starts without it, so that what it held
 can still be rescued.
 

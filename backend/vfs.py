@@ -59,9 +59,10 @@ CREATE TABLE IF NOT EXISTS renames (  -- what clean_paths renamed
 # for crash-safety, but saves landing within VERSION_CADENCE_S of the current
 # version REPLACE it in place (intermediate blob GC'd) rather than appending —
 # so version history is ~30s-granular instead of exploding. We keep at most
-# 12 hours of work-time of those 30s slots, then thin the oldest.
+# 12 hours of work-time of those 30s slots; past that a history is thinned, never cut off (thinned).
 VERSION_CADENCE_S = 30
 RETENTION_VERSIONS = 12 * 3600 // VERSION_CADENCE_S   # 12h work / 30s = 1440
+KEEP_NEWEST = 120                                      # the last hour of work, whole
 
 
 # A markdown heading line and its words, and the fence around code, whose "#" lines are not headings.
@@ -83,6 +84,18 @@ def _clean_name(name: str) -> str:
     """One segment as norm() leaves it, "" for one it drops."""
     name = name.strip()
     return "" if name in (".", "..") else name
+
+
+def thinned(times: list[float], keep: int, now: float) -> list[int]:
+    """Which of these versions (their times, oldest first) to drop so that `keep` are left. Each time it is the one whose
+    going leaves the smallest gap for its age, so a history gets thinner the further back it goes: what is an hour old
+    may keep every half minute, what is a year old one in some days. The first, and the newest KEEP_NEWEST, always stay."""
+    left, gone = list(range(len(times))), []
+    while len(left) > max(keep, KEEP_NEWEST + 2):
+        k = min(range(1, len(left) - KEEP_NEWEST),
+                key=lambda i: (times[left[i + 1]] - times[left[i - 1]]) / max(1.0, now - times[left[i]]))
+        gone.append(left.pop(k))
+    return gone
 
 
 def norm(path: str) -> str:
@@ -437,14 +450,7 @@ class VFS:
         self.db.execute("UPDATE documents SET current_hash=?, updated_at=?, title=? WHERE id=?",
                         (digest, now, new_title, doc_id))
 
-        # Retention: keep at most RETENTION_VERSIONS newest versions for this doc.
-        dropped = [r["hash"] for r in self.db.execute(
-            "SELECT hash FROM versions WHERE doc_id=? ORDER BY at DESC LIMIT -1 OFFSET ?",
-            (doc_id, RETENTION_VERSIONS)).fetchall()]
-        if dropped:
-            self.db.execute(
-                "DELETE FROM versions WHERE id IN (SELECT id FROM versions WHERE doc_id=? ORDER BY at DESC LIMIT -1 OFFSET ?)",
-                (doc_id, RETENTION_VERSIONS))
+        dropped = self._thin(doc_id, now) if new_version else []
         self.db.commit()
 
         # GC any blob no longer referenced by a version or a document's current_hash.
@@ -452,6 +458,16 @@ class VFS:
             self._gc_blob(h)
         self._emit_manifest()
         return {"path": path, "hash": digest, "changed": True, "new_version": new_version, "revived": revived}
+
+    def _thin(self, doc_id: int, now: float) -> list[str]:
+        """Past RETENTION_VERSIONS, take versions out of the history where they are missed least (thinned). Returns the
+        hashes they held, for the caller to let go of once this is committed."""
+        rows = self.db.execute("SELECT id, hash, at FROM versions WHERE doc_id=? ORDER BY at, id", (doc_id,)).fetchall()
+        if len(rows) <= RETENTION_VERSIONS:
+            return []
+        gone = thinned([r["at"] for r in rows], RETENTION_VERSIONS, now)
+        self.db.executemany("DELETE FROM versions WHERE id=?", [(rows[i]["id"],) for i in gone])
+        return [rows[i]["hash"] for i in gone]
 
     def _gc_blob(self, digest: str | None) -> None:
         if not digest:
